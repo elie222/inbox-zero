@@ -942,6 +942,30 @@ describe("getFilableAttachments", () => {
 
     const message = getMockParsedMessage({
       attachments: [documentAttachment, inlineImage],
+      textHtml: '<p>Thanks</p><img src="cid:signature-logo">',
+    });
+
+    expect(getFilableAttachments(message)).toEqual([documentAttachment]);
+  });
+
+  it("keeps inline-disposition documents without a Content-ID", () => {
+    const documentAttachment = {
+      ...createAttachment({
+        attachmentId: "attachment-1",
+        filename: "invoice.pdf",
+        mimeType: "application/pdf",
+      }),
+      headers: {
+        "content-description": "",
+        "content-disposition": 'inline; filename="invoice.pdf"',
+        "content-id": "",
+        "content-transfer-encoding": "base64",
+        "content-type": 'application/pdf; name="invoice.pdf"',
+      },
+    };
+
+    const message = getMockParsedMessage({
+      attachments: [documentAttachment],
     });
 
     expect(getFilableAttachments(message)).toEqual([documentAttachment]);
