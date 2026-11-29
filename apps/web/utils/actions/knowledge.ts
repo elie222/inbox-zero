@@ -1,5 +1,6 @@
 "use server";
 
+import { randomUUID } from "node:crypto";
 import prisma from "@/utils/prisma";
 import {
   createKnowledgeBody,
@@ -26,41 +27,52 @@ export const createKnowledgeAction = actionClient
       ctx: { emailAccountId, userId },
       parsedInput: { title, content },
     }) => {
-      // The limit check and the insert share one transaction behind a per-account lock, so two
-      // concurrent creates cannot both read "under the limit" and both insert.
-      await prisma.$transaction(async (tx) => {
-        await tx.$executeRaw`
-          SELECT pg_advisory_xact_lock(hashtext(${`knowledge:${emailAccountId}`}))
-        `;
+      const knowledgeCount = await prisma.knowledge.count({
+        where: { emailAccountId },
+      });
 
-        const knowledgeCount = await tx.knowledge.count({
-          where: { emailAccountId },
-        });
+      // Free path: insert only while the account is still under the limit. The lock and the
+      // conditional insert run as one array transaction (a single connection), and the insert
+      // counts after the lock is held, so concurrent creates cannot both take the last slot.
+      if (
+        knowledgeCount < KNOWLEDGE_BASIC_MAX_ITEMS &&
+        content.length <= KNOWLEDGE_BASIC_MAX_CHARS
+      ) {
+        const [, inserted] = await prisma.$transaction([
+          prisma.$executeRaw`
+            SELECT pg_advisory_xact_lock(hashtext(${`knowledge:${emailAccountId}`}::text))
+          `,
+          prisma.$executeRaw`
+            INSERT INTO "Knowledge" ("id", "updatedAt", "title", "content", "emailAccountId")
+            SELECT ${randomUUID()}::text, now(), ${title}::text, ${content}::text, ${emailAccountId}::text
+            WHERE (
+              SELECT count(*) FROM "Knowledge" WHERE "emailAccountId" = ${emailAccountId}::text
+            ) < ${KNOWLEDGE_BASIC_MAX_ITEMS}::bigint
+          `,
+        ]);
 
-        // premium check
-        if (
-          knowledgeCount >= KNOWLEDGE_BASIC_MAX_ITEMS ||
-          content.length > KNOWLEDGE_BASIC_MAX_CHARS
-        ) {
-          const hasAccess = await checkHasAccess({
-            userId,
-            minimumTier: PremiumTier.PLUS_MONTHLY,
-          });
+        if (inserted > 0) return;
+      }
 
-          if (!hasAccess) {
-            throw new SafeError(
-              `You can save up to ${KNOWLEDGE_BASIC_MAX_CHARS} characters and ${KNOWLEDGE_BASIC_MAX_ITEMS} item to your knowledge base. Upgrade to a higher tier to save unlimited content.`,
-            );
-          }
-        }
+      // Over the free limit, or another request took the last slot: premium is checked outside
+      // any transaction, then a plain create.
+      const hasAccess = await checkHasAccess({
+        userId,
+        minimumTier: PremiumTier.PLUS_MONTHLY,
+      });
 
-        await tx.knowledge.create({
-          data: {
-            title,
-            content,
-            emailAccountId,
-          },
-        });
+      if (!hasAccess) {
+        throw new SafeError(
+          `You can save up to ${KNOWLEDGE_BASIC_MAX_CHARS} characters and ${KNOWLEDGE_BASIC_MAX_ITEMS} item to your knowledge base. Upgrade to a higher tier to save unlimited content.`,
+        );
+      }
+
+      await prisma.knowledge.create({
+        data: {
+          title,
+          content,
+          emailAccountId,
+        },
       });
     },
   );
