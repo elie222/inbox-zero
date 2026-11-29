@@ -79,7 +79,7 @@ test("draft quality", async () => {
 ## Running
 
 ```bash
-# Single model (default env-configured model)
+# Single model (default: claude-haiku-5.5)
 pnpm test-ai eval/your-feature
 
 # All preset models
@@ -162,7 +162,7 @@ Cache records are stored in `.context/eval-result-cache/` by default. The cache 
 
 ## Environment Variables
 
-- `EVAL_MODELS` — not set: single run with env model; `all`: the shipped models (GPT-6 Luna, Claude Haiku 5.5); comma-separated: specific presets; a JSON array like `[{"provider":"openrouter","model":"google/gemini-3.8-flash","label":"Gemini"}]`: any other model. Only run other models when asked, since they cost money.
+- `EVAL_MODELS` — not set: single run on Claude Haiku 5.5, the production default; `all`: the shipped models (GPT-6 Luna, Claude Haiku 5.5); comma-separated: specific presets; a JSON array like `[{"provider":"openrouter","model":"google/gemini-3.8-flash","label":"Gemini"}]`: any other model. Only run other models when asked, since they cost money.
 - `EVAL_REPORT_PATH` — save markdown + JSON report to file
 - `EVAL_HISTORY_DIR` — save per-run JSON history; defaults to `.context/eval-results` for AI evals; set `off` to disable
 - `EVAL_RESULT_CACHE` — opt into scenario-level result caching: `readwrite`, `readonly`, or `refresh`

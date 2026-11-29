@@ -25,9 +25,9 @@ export function shouldRunEvalTests(): boolean {
 /**
  * Runs a describe block for each model in the eval matrix.
  *
- * When EVAL_MODELS is not set, runs a single block using the catalog's
- * default model (gpt-6-luna), so results are comparable across
- * machines regardless of local env model configuration.
+ * When EVAL_MODELS is not set, runs a single block on claude-haiku-5.5, the
+ * model production runs by default, so prompts are tuned on what users get and
+ * results are comparable across machines regardless of local env config.
  *
  * When EVAL_MODELS=all or a JSON array, runs one block per model
  * with the emailAccount configured to route through that model.
@@ -48,7 +48,7 @@ export function describeEvalMatrix(
   const models = getEvalModels();
 
   if (models.length === 0) {
-    const fallback = EVAL_MODEL_CATALOG["gpt-6-luna"];
+    const fallback = EVAL_MODEL_CATALOG["claude-haiku-5.5"];
     describe(name, () => {
       fn(fallback, getEmailAccountForModel(fallback, overrides));
     });
