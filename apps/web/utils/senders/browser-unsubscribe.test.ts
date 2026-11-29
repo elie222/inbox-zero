@@ -41,6 +41,7 @@ describe("browser unsubscribe", () => {
           headers: {
             ...message.headers,
             from: "Sender <sender@example.com>",
+            to: "owner@example.com",
             "list-unsubscribe": "<https://example.com/unsubscribe?token=owned>",
           },
         },
@@ -68,6 +69,28 @@ describe("browser unsubscribe", () => {
       url: "https://example.com/unsubscribe?token=owned",
       recipientEmail: "owner@example.com",
     });
+  });
+
+  it("sends the alias the mail was delivered to, not the account address", async () => {
+    const message = getMockParsedMessage();
+    getMessagesFromSender.mockResolvedValue({
+      messages: [
+        {
+          ...message,
+          headers: {
+            ...message.headers,
+            from: "Sender <sender@example.com>",
+            to: "shop.x7k2@alias.example",
+            "list-unsubscribe": "<https://example.com/unsubscribe?token=owned>",
+          },
+        },
+      ],
+    });
+
+    await browserUnsubscribe(options);
+
+    const payload = JSON.parse(fetchMock.mock.calls[0][1].body);
+    expect(payload.recipientEmail).toBe("shop.x7k2@alias.example");
   });
 
   it("rejects a response belonging to another job", async () => {

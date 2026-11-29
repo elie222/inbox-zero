@@ -3,7 +3,10 @@ import { request as httpsRequest } from "node:https";
 import type { IncomingHttpHeaders } from "node:http";
 import { NewsletterStatus } from "@/generated/prisma/enums";
 import { env } from "@/env";
+import { canonicalizeEmailAddress } from "@/utils/email";
+import { createEmailProvider } from "@/utils/email/provider";
 import { browserUnsubscribe } from "@/utils/senders/browser-unsubscribe";
+import { getUnsubscribeRecipient } from "@/utils/senders/unsubscribe-recipient";
 import type { Logger } from "@/utils/logger";
 import type { EmailProvider } from "@/utils/email/types";
 import { findAutoArchiveFilters } from "@/utils/senders/filters";
@@ -16,6 +19,7 @@ import {
   resolveSafeExternalHttpUrl,
 } from "@inboxzero/network/safe-url";
 import { getHttpUnsubscribeLink } from "@/utils/parse/unsubscribe";
+import { findUnsubscribeLink } from "@/utils/parse/parseHtml.server";
 import {
   encodeFormBody,
   inspectUnsubscribeHtml,
@@ -198,6 +202,7 @@ async function unsubscribeByLadder({
 }): Promise<AutomaticUnsubscribeResult> {
   const httpResult = await attemptAutomaticUnsubscribe({
     emailAccountId,
+    senderEmail,
     unsubscribeLink,
     listUnsubscribeHeader,
     logger,
@@ -210,11 +215,13 @@ async function unsubscribeByLadder({
 
 async function attemptAutomaticUnsubscribe({
   emailAccountId,
+  senderEmail,
   unsubscribeLink,
   listUnsubscribeHeader,
   logger,
 }: {
   emailAccountId: string;
+  senderEmail: string;
   unsubscribeLink?: string | null;
   listUnsubscribeHeader?: string | null;
   logger: Logger;
@@ -265,14 +272,37 @@ async function attemptAutomaticUnsubscribe({
   });
 
   let submittedUnconfirmedForm = false;
+  let missingRecipient = false;
 
   if (page.body && page.finalUrl) {
     const account = await getEmailAccountWithAi({ emailAccountId });
-    const inspected = inspectUnsubscribeHtml({
+    let inspected = inspectUnsubscribeHtml({
       html: page.body,
       pageUrl: page.finalUrl,
-      recipientEmail: account?.email,
     });
+    if (
+      inspected.kind === "unsupported" &&
+      inspected.needsRecipient &&
+      account
+    ) {
+      const recipientEmail = await findUnsubscribeRecipient({
+        emailAccountId,
+        provider: account.account.provider,
+        senderEmail,
+        unsubscribeUrl,
+        accountEmail: account.email,
+        logger,
+      });
+      if (recipientEmail) {
+        inspected = inspectUnsubscribeHtml({
+          html: page.body,
+          pageUrl: page.finalUrl,
+          recipientEmail,
+        });
+      } else {
+        missingRecipient = true;
+      }
+    }
     // With no worker to escalate to, a successful GET already resolves as
     // success below, so classifying it costs a model call and changes nothing.
     const classifierCanChangeOutcome =
@@ -333,7 +363,11 @@ async function attemptAutomaticUnsubscribe({
     }
   }
 
-  if (env.UNSUBSCRIBE_WORKER_URL || submittedUnconfirmedForm) {
+  if (
+    env.UNSUBSCRIBE_WORKER_URL ||
+    submittedUnconfirmedForm ||
+    missingRecipient
+  ) {
     return {
       attempted: true,
       success: false,
@@ -594,6 +628,61 @@ function getRedirectMethod({
   }
 
   return currentMethod;
+}
+
+// The link may come from the client, so the address is read from the sender's
+// own mail in this account, the way the browser worker reads it. Without that
+// mail there is no answer: guessing the account address could hand it to the
+// sender of an alias.
+async function findUnsubscribeRecipient({
+  emailAccountId,
+  provider: providerName,
+  senderEmail,
+  unsubscribeUrl,
+  accountEmail,
+  logger,
+}: {
+  emailAccountId: string;
+  provider: string;
+  senderEmail: string;
+  unsubscribeUrl: string;
+  accountEmail: string;
+  logger: Logger;
+}): Promise<string | undefined> {
+  try {
+    const provider = await createEmailProvider({
+      emailAccountId,
+      provider: providerName,
+      logger,
+    });
+    const { messages } = await provider.getMessagesFromSender({
+      senderEmail,
+      maxResults: 5,
+    });
+    const fromSender = messages.filter(
+      (message) =>
+        canonicalizeEmailAddress(message.headers.from) === senderEmail,
+    );
+    // Two aliases can be subscribed to the same sender, so prefer the message
+    // the link came from.
+    const message =
+      fromSender.find(
+        (message) =>
+          getHttpUnsubscribeLink({
+            listUnsubscribeHeader: message.headers["list-unsubscribe"],
+            unsubscribeLink: findUnsubscribeLink(message.textHtml),
+          }) === unsubscribeUrl,
+      ) ?? fromSender[0];
+    if (!message) return;
+    return getUnsubscribeRecipient({
+      headers: message.headers,
+      senderEmail,
+      accountEmail,
+    });
+  } catch (error) {
+    logger.warn("Could not look up the unsubscribe recipient", { error });
+    return;
+  }
 }
 
 function withFormQuery(

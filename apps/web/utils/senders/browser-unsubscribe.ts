@@ -6,6 +6,7 @@ import { createEmailProvider } from "@/utils/email/provider";
 import { canonicalizeEmailAddress } from "@/utils/email";
 import { getHttpUnsubscribeLink } from "@/utils/parse/unsubscribe";
 import { findUnsubscribeLink } from "@/utils/parse/parseHtml.server";
+import { getUnsubscribeRecipient } from "@/utils/senders/unsubscribe-recipient";
 import { isSafeExternalHttpUrl } from "@inboxzero/network/safe-url";
 import type { Logger } from "@/utils/logger";
 import type { AutomaticUnsubscribeResult } from "@/utils/senders/unsubscribe";
@@ -48,6 +49,7 @@ export async function browserUnsubscribe({
     );
     // Resolve from this account's mailbox, never a client-supplied recipient URL.
     let unsubscribeUrl: string | undefined;
+    let recipientEmail = account.email;
     for (const message of messages) {
       if (canonicalizeEmailAddress(message.headers.from) !== senderEmail)
         continue;
@@ -57,6 +59,11 @@ export async function browserUnsubscribe({
       });
       if (url?.startsWith("https:") && isSafeExternalHttpUrl(url)) {
         unsubscribeUrl = url;
+        recipientEmail = getUnsubscribeRecipient({
+          headers: message.headers,
+          senderEmail,
+          accountEmail: account.email,
+        });
         break;
       }
     }
@@ -72,7 +79,7 @@ export async function browserUnsubscribe({
       body: JSON.stringify({
         jobId,
         url: unsubscribeUrl,
-        recipientEmail: account.email,
+        recipientEmail,
       }),
       signal: AbortSignal.timeout(Math.max(1, deadline - Date.now())),
     });
