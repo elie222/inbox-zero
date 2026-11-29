@@ -40,9 +40,23 @@ describe("getUnsubscribeRecipient", () => {
     ).toBe(accountEmail);
   });
 
+  it("declines an envelope alias not verified by the mailbox provider", () => {
+    expect(
+      getUnsubscribeRecipient({
+        accountEmail,
+        headers: {
+          to: "shop@alias.example",
+          "x-simplelogin-envelope-to": "shop@alias.example",
+        },
+        verifiedAliases: [],
+      }),
+    ).toBeUndefined();
+  });
+
   it("uses the SimpleLogin alias the mail came in on", () => {
     expect(
       getUnsubscribeRecipient({
+        verifiedAliases: ["shop.x7k2@alias.example"],
         headers: {
           to: "Shop <shop.x7k2@alias.example>",
           "x-simplelogin-envelope-to": "shop.x7k2@alias.example",
@@ -55,6 +69,7 @@ describe("getUnsubscribeRecipient", () => {
   it("uses the SimpleLogin alias when the sender put a list address on To", () => {
     expect(
       getUnsubscribeRecipient({
+        verifiedAliases: ["shop.x7k2@alias.example"],
         headers: {
           to: "list@sender.example",
           "x-simplelogin-envelope-to": "shop.x7k2@alias.example",

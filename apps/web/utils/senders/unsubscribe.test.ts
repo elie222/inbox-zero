@@ -18,7 +18,15 @@ vi.mock("@/utils/ai/senders/unsubscribe-page", () => ({
   aiCheckUnsubscribePageState: checkUnsubscribePageStateMock,
 }));
 vi.mock("@/utils/email/provider", () => ({
-  createEmailProvider: vi.fn(async () => ({ getMessagesFromSender })),
+  createEmailProvider: vi.fn(async () => ({
+    getMessagesFromSender,
+    getSendAsAddresses: async () =>
+      [
+        "shop.x7k2@alias.example",
+        "first@alias.example",
+        "second@alias.example",
+      ].map((email) => ({ email })),
+  })),
 }));
 
 const {
@@ -256,6 +264,7 @@ describe("sender-unsubscribe", () => {
             ...getMockParsedMessage().headers,
             from: "Sender <sender@example.com>",
             to: "owner@example.com",
+            "list-unsubscribe": "<https://example.com/unsubscribe>",
           },
         }),
       ],
@@ -587,6 +596,20 @@ describe("sender-unsubscribe", () => {
 
     expect(httpsRequestMock).toHaveBeenCalledTimes(2);
     expect(result.unsubscribe.success).toBe(false);
+  });
+
+  it("does not submit the account address from a different link", async () => {
+    dnsLookupMock.mockResolvedValue([{ address: "93.184.216.34", family: 4 }]);
+    queueHttpsResponse({ statusCode: 404 });
+    queueHttpsResponse({ statusCode: 200, body: EMAIL_FORM_PAGE });
+    const result = await unsubscribeSenderAndMark({
+      emailAccountId: "email-account-1",
+      senderEmail: "sender@example.com",
+      unsubscribeLink: "https://example.com/other",
+      logger,
+    });
+    expect(httpsRequestMock).toHaveBeenCalledTimes(2);
+    expect(result.status).toBeNull();
   });
 
   it("does not use an alias from mail without the link", async () => {
