@@ -15,6 +15,7 @@ import {
   changeMailSchema,
 } from "@/utils/mcp/mail-client";
 import { env } from "@/env";
+import { isMcpSendAvailable } from "@/utils/mcp/config";
 import type { Logger } from "@/utils/logger";
 import {
   getMailClientResourceUri,
@@ -27,7 +28,12 @@ export function registerMailClient(
   logger: Logger,
 ) {
   const resourceUri = getMailClientResourceUri();
-  if (!resourceUri) return;
+  if (
+    !resourceUri ||
+    !env.NEXT_PUBLIC_MAIL_APP_ENABLED ||
+    !env.MCP_MAILBOX_TOOLS_ENABLED
+  )
+    return;
 
   server.registerResource(
     "mail-client",
@@ -130,18 +136,20 @@ export function registerMailClient(
     destructiveHint: false,
     resource: true,
   });
-  register({
-    name: "send_mail",
-    title: "Send mail",
-    description:
-      "Send email using the connected application’s mcp:send capability. The mail client UI asks the user to confirm recipients and content before invoking this tool; callers must obtain that confirmation. Body is plain text. Reuse mutationId, queuedAt, and the exact payload on retries to avoid duplicate sends. An uncertain result must be reconciled in Sent before another send. Requires mcp:send permission.",
-    schema: sendMailSchema,
-    scope: "mcp:send",
-    handler: sendMailForMcp,
-    appOnly: true,
-    destructiveHint: true,
-    resource: false,
-  });
+  if (isMcpSendAvailable()) {
+    register({
+      name: "send_mail",
+      title: "Send mail",
+      description:
+        "Send email using the connected application’s mcp:send capability. The mail client UI asks the user to confirm recipients and content before invoking this tool; callers must obtain that confirmation. Body is plain text. Reuse mutationId, queuedAt, and the exact payload on retries to avoid duplicate sends. An uncertain result must be reconciled in Sent before another send. Requires mcp:send permission.",
+      schema: sendMailSchema,
+      scope: "mcp:send",
+      handler: sendMailForMcp,
+      appOnly: true,
+      destructiveHint: true,
+      resource: false,
+    });
+  }
   register({
     name: "change_mail",
     title: "Organize mail",
@@ -238,7 +246,7 @@ export function getMailPermissions(scopes: string[]) {
   return {
     read: scopes.includes("mcp:read"),
     write: scopes.includes("mcp:write"),
-    send: scopes.includes("mcp:send"),
+    send: isMcpSendAvailable() && scopes.includes("mcp:send"),
     settingsUrl: `${env.NEXT_PUBLIC_BASE_URL}/settings`,
   };
 }

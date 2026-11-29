@@ -7,6 +7,7 @@ import { getResponseTimeStats } from "@/utils/stats/response-time/controller";
 import { toRuleWriteInput } from "@/app/api/v1/rules/request";
 import { apiRuleSelect, serializeRule } from "@/app/api/v1/rules/serializers";
 import { ruleRequestBodySchema } from "@/app/api/v1/rules/validation";
+import { env } from "@/env";
 import { BRAND_NAME } from "@/utils/branding";
 import { createEmailProvider } from "@/utils/email/provider";
 import { createScopedLogger } from "@/utils/logger";
@@ -81,8 +82,9 @@ export async function handleMcpServerRequest(
   const server = new McpServer(
     { name: `${BRAND_NAME} MCP`, version: "1.0.0" },
     {
-      instructions:
-        "Use list_email_accounts when targeting a specific inbox. Search and read tools return mail; create_draft saves a mailbox draft and never sends. Rule and stats tools accept emailAccountId or emailAddress and default to the first linked account.",
+      instructions: env.MCP_MAILBOX_TOOLS_ENABLED
+        ? "Use list_email_accounts when targeting a specific inbox. Search and read tools return mail; create_draft saves a mailbox draft and never sends. Rule and stats tools accept emailAccountId or emailAddress and default to the first linked account."
+        : "Use list_email_accounts when targeting a specific inbox. Rule and stats tools accept emailAccountId or emailAddress and default to the first linked account.",
     },
   );
 
@@ -123,85 +125,93 @@ export async function handleMcpServerRequest(
     })),
   );
 
-  server.registerTool(
-    "search_inbox",
-    {
-      title: "Search inbox",
-      description:
-        "Search one inbox and return message metadata and snippets. Does not return full message bodies, send email, or change mail.",
-      inputSchema: searchInboxInputShape,
-      annotations: { ...mailboxReadAnnotations, title: "Search inbox" },
-    },
-    runTool("search_inbox", "mcp:read", async (args) =>
-      searchInboxForMcp({
-        userId,
-        query: String(args.query),
-        maxResults:
-          typeof args.maxResults === "number" ? args.maxResults : undefined,
-        pageToken:
-          typeof args.pageToken === "string" ? args.pageToken : undefined,
-        emailAccountId:
-          typeof args.emailAccountId === "string"
-            ? args.emailAccountId
-            : undefined,
-        emailAddress:
-          typeof args.emailAddress === "string" ? args.emailAddress : undefined,
-        logger: toolLogger,
-      }),
-    ),
-  );
+  if (env.MCP_MAILBOX_TOOLS_ENABLED) {
+    server.registerTool(
+      "search_inbox",
+      {
+        title: "Search inbox",
+        description:
+          "Search one inbox and return message metadata and snippets. Does not return full message bodies, send email, or change mail.",
+        inputSchema: searchInboxInputShape,
+        annotations: { ...mailboxReadAnnotations, title: "Search inbox" },
+      },
+      runTool("search_inbox", "mcp:read", async (args) =>
+        searchInboxForMcp({
+          userId,
+          query: String(args.query),
+          maxResults:
+            typeof args.maxResults === "number" ? args.maxResults : undefined,
+          pageToken:
+            typeof args.pageToken === "string" ? args.pageToken : undefined,
+          emailAccountId:
+            typeof args.emailAccountId === "string"
+              ? args.emailAccountId
+              : undefined,
+          emailAddress:
+            typeof args.emailAddress === "string"
+              ? args.emailAddress
+              : undefined,
+          logger: toolLogger,
+        }),
+      ),
+    );
 
-  server.registerTool(
-    "read_thread",
-    {
-      title: "Read thread",
-      description:
-        "Read messages from one inbox thread by thread ID. Returns plain-text bodies truncated per message.",
-      inputSchema: readThreadInputShape,
-      annotations: { ...mailboxReadAnnotations, title: "Read thread" },
-    },
-    runTool("read_thread", "mcp:read", async (args) =>
-      readThreadForMcp({
-        userId,
-        threadId: String(args.threadId),
-        maxMessages:
-          typeof args.maxMessages === "number" ? args.maxMessages : undefined,
-        emailAccountId:
-          typeof args.emailAccountId === "string"
-            ? args.emailAccountId
-            : undefined,
-        emailAddress:
-          typeof args.emailAddress === "string" ? args.emailAddress : undefined,
-        logger: toolLogger,
-      }),
-    ),
-  );
+    server.registerTool(
+      "read_thread",
+      {
+        title: "Read thread",
+        description:
+          "Read messages from one inbox thread by thread ID. Returns plain-text bodies truncated per message.",
+        inputSchema: readThreadInputShape,
+        annotations: { ...mailboxReadAnnotations, title: "Read thread" },
+      },
+      runTool("read_thread", "mcp:read", async (args) =>
+        readThreadForMcp({
+          userId,
+          threadId: String(args.threadId),
+          maxMessages:
+            typeof args.maxMessages === "number" ? args.maxMessages : undefined,
+          emailAccountId:
+            typeof args.emailAccountId === "string"
+              ? args.emailAccountId
+              : undefined,
+          emailAddress:
+            typeof args.emailAddress === "string"
+              ? args.emailAddress
+              : undefined,
+          logger: toolLogger,
+        }),
+      ),
+    );
 
-  server.registerTool(
-    "create_draft",
-    {
-      title: "Create draft",
-      description:
-        "Create a mailbox draft with a recipient, subject, and body. Saves the draft for review without sending email.",
-      inputSchema: createDraftInputShape,
-      annotations: { ...mailboxWriteAnnotations, title: "Create draft" },
-    },
-    runTool("create_draft", "mcp:write", async (args) =>
-      createDraftForMcp({
-        userId,
-        to: String(args.to),
-        subject: String(args.subject),
-        body: String(args.body),
-        emailAccountId:
-          typeof args.emailAccountId === "string"
-            ? args.emailAccountId
-            : undefined,
-        emailAddress:
-          typeof args.emailAddress === "string" ? args.emailAddress : undefined,
-        logger: toolLogger,
-      }),
-    ),
-  );
+    server.registerTool(
+      "create_draft",
+      {
+        title: "Create draft",
+        description:
+          "Create a mailbox draft with a recipient, subject, and body. Saves the draft for review without sending email.",
+        inputSchema: createDraftInputShape,
+        annotations: { ...mailboxWriteAnnotations, title: "Create draft" },
+      },
+      runTool("create_draft", "mcp:write", async (args) =>
+        createDraftForMcp({
+          userId,
+          to: String(args.to),
+          subject: String(args.subject),
+          body: String(args.body),
+          emailAccountId:
+            typeof args.emailAccountId === "string"
+              ? args.emailAccountId
+              : undefined,
+          emailAddress:
+            typeof args.emailAddress === "string"
+              ? args.emailAddress
+              : undefined,
+          logger: toolLogger,
+        }),
+      ),
+    );
+  }
 
   server.registerTool(
     "list_rules",

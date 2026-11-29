@@ -15,13 +15,16 @@ vi.mock("next/server", () => ({ after: () => {} }));
 vi.mock("@inboxzero/transactional-email/src/delivery", () => ({
   deliverTransactionalEmail: vi.fn(),
 }));
-vi.mock("@/env", () => ({
+const { env } = vi.hoisted(() => ({
   env: {
     MCP_SERVER_ENABLED: true,
-    NEXT_PUBLIC_EXTERNAL_API_ENABLED: true,
     NEXT_PUBLIC_BASE_URL: "http://localhost:3000",
+    NEXT_PUBLIC_EMAIL_SEND_ENABLED: true,
+    NEXT_PUBLIC_MAIL_APP_ENABLED: true,
+    MCP_MAILBOX_TOOLS_ENABLED: true,
   },
 }));
+vi.mock("@/env", () => ({ env }));
 
 const origin = "http://localhost:3000";
 const resource = `${origin}/mcp`;
@@ -31,10 +34,24 @@ const resource = `${origin}/mcp`;
 describe("MCP OAuth flow", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    env.NEXT_PUBLIC_EMAIL_SEND_ENABLED = true;
     prisma.user.findUnique.mockResolvedValue({
       mcpServerEnabled: true,
       mcpTokenVersion: 0,
     } as never);
+  });
+
+  it("refuses to register a client for sending when the deployment cannot send", async () => {
+    env.NEXT_PUBLIC_EMAIL_SEND_ENABLED = false;
+    const { request } = await signUp();
+    expect(
+      (await registerClient(request, "mcp:read mcp:send offline_access"))
+        .status,
+    ).toBe(400);
+    expect(
+      (await registerClient(request, "mcp:read mcp:write offline_access"))
+        .status,
+    ).toBe(201);
   });
 
   it("issues only the scopes selected at consent, excluding optional sending", async () => {
@@ -383,7 +400,7 @@ describe("MCP OAuth flow", () => {
   });
 });
 
-async function createFlow(scope = "mcp:read offline_access") {
+async function signUp() {
   const db = {
     user: [],
     session: [],
@@ -447,14 +464,12 @@ async function createFlow(scope = "mcp:read offline_access") {
     .getSetCookie()
     .map((value) => value.split(";")[0])
     .join("; ");
-  const registration = await request("/oauth2/register", {
-    client_name: "Test MCP client",
-    redirect_uris: ["https://client.example.com/callback"],
-    token_endpoint_auth_method: "none",
-    grant_types: ["authorization_code", "refresh_token"],
-    response_types: ["code"],
-    scope,
-  });
+  return { auth, db, request, cookie, userId };
+}
+
+async function createFlow(scope = "mcp:read offline_access") {
+  const { auth, db, request, cookie, userId } = await signUp();
+  const registration = await registerClient(request, scope);
   expect(registration.status).toBe(201);
   const client = await registration.json();
   const verifier = "test-pkce-verifier-with-at-least-forty-three-characters";
@@ -489,4 +504,18 @@ async function createFlow(scope = "mcp:read offline_access") {
     token,
     clientId: client.client_id,
   };
+}
+
+function registerClient(
+  request: Awaited<ReturnType<typeof signUp>>["request"],
+  scope: string,
+) {
+  return request("/oauth2/register", {
+    client_name: "Test MCP client",
+    redirect_uris: ["https://client.example.com/callback"],
+    token_endpoint_auth_method: "none",
+    grant_types: ["authorization_code", "refresh_token"],
+    response_types: ["code"],
+    scope,
+  });
 }

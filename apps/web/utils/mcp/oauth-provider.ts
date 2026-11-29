@@ -4,14 +4,15 @@ import { createAuthMiddleware } from "better-auth/api";
 import { jwt } from "better-auth/plugins";
 import prisma from "@/utils/prisma";
 import {
-  MCP_SCOPES,
   getMcpResourceUrl,
+  getMcpScopes,
   isMcpServerAvailable,
 } from "@/utils/mcp/config";
 import { applyNativeMcpClientRegistration } from "@/utils/mcp/oauth-registration";
 
 export function mcpOAuthPlugins() {
   if (!isMcpServerAvailable()) return [];
+  const scopes = getMcpScopes();
 
   return [
     jwt({ disableSettingJwtHeader: true }),
@@ -19,12 +20,12 @@ export function mcpOAuthPlugins() {
     oauthProvider({
       loginPage: "/mcp/login",
       consentPage: "/mcp/consent",
-      scopes: [...MCP_SCOPES],
+      scopes,
       resources: [
         {
           identifier: getMcpResourceUrl(),
           name: "Inbox Zero MCP",
-          allowedScopes: [...MCP_SCOPES],
+          allowedScopes: scopes,
         },
       ],
       clientRegistrationDefaultResources: [getMcpResourceUrl()],
@@ -33,7 +34,7 @@ export function mcpOAuthPlugins() {
       allowDynamicClientRegistration: true,
       allowUnauthenticatedClientRegistration: true,
       clientRegistrationDefaultScopes: ["mcp:read", "offline_access"],
-      clientRegistrationAllowedScopes: [...MCP_SCOPES],
+      clientRegistrationAllowedScopes: scopes,
       customAccessTokenClaims: async ({ user, resources }) => {
         if (
           !user ||

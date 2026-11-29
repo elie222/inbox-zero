@@ -12,12 +12,18 @@ The standard tools never send mail: drafts stay in the mailbox until you send th
 For a deployment you administer, apply the database migrations and set:
 
 ```bash
-NEXT_PUBLIC_EXTERNAL_API_ENABLED=true
 MCP_SERVER_ENABLED=true
-API_KEY_SALT=<random salt>
 ```
 
-The server is disabled by default. Configure `NEXT_PUBLIC_BASE_URL` to your deployment's canonical public HTTPS origin. Restart the application after changing server configuration; changing the public API flag also requires rebuilding its client assets.
+The server is disabled by default. It does not require the external API (`NEXT_PUBLIC_EXTERNAL_API_ENABLED`) or API keys. Configure `NEXT_PUBLIC_BASE_URL` to your deployment's canonical public HTTPS origin. Restart the application after changing server configuration.
+
+### Limit the tools
+
+The server follows the deployment's feature flags:
+
+- `NEXT_PUBLIC_EMAIL_SEND_ENABLED=false` removes the `mcp:send` scope from OAuth metadata, client registration, and consent, and the server rejects sending.
+- `NEXT_PUBLIC_MAIL_APP_ENABLED=false` removes the in-chat mail client tools.
+- `MCP_MAILBOX_TOOLS_ENABLED=false` limits the server to account, rule, and statistics tools. Mail search, reading, drafts, organizing, and sending are not registered, and `mcp:send` is not offered.
 
 ## Connect an assistant
 
@@ -108,4 +114,4 @@ Dynamic client registration, token exchange, and MCP `POST` requests are rate-li
 
 The server uses Better Auth 1.7.4, which includes the OAuth resource-binding security fix. It permits exactly its MCP endpoint, requires that resource during token issuance, and rejects access tokens with additional audiences. Existing deployments must follow the [Better Auth upgrade checklist](https://github.com/elie222/inbox-zero/blob/main/docs/better-auth-1.7-upgrade.md) before applying the authentication migration.
 
-MCP accepts HTTPS base URLs, with HTTP allowed only for local loopback development. Turning off the server flag suspends access; users can still revoke previously enabled access from Settings while the external API settings remain available.
+MCP accepts HTTPS base URLs, with HTTP allowed only for local loopback development. Turning off the server flag suspends access; users can still revoke previously enabled access from Settings.

@@ -3,6 +3,7 @@ import { createEmailProvider } from "@/utils/email/provider";
 import { resolveMcpEmailAccount } from "@/utils/mcp/account-selection";
 import { executeDurableEmailSend } from "@/utils/email/durable-email-send";
 import { createTestLogger, getMockMessage } from "@/__tests__/helpers";
+import { env } from "@/env";
 import {
   browseMailForMcp,
   readMailForMcp,
@@ -14,6 +15,10 @@ vi.mock("server-only", () => ({}));
 vi.mock("@/utils/email/provider");
 vi.mock("@/utils/mcp/account-selection");
 vi.mock("@/utils/email/durable-email-send");
+vi.mock("@/env", async (importActual) => {
+  const actual = await importActual<typeof import("@/env")>();
+  return { env: { ...actual.env } };
+});
 const account = {
   id: "account",
   email: "owner@example.com",
@@ -36,6 +41,7 @@ describe("MCP mail client tools", () => {
     testTime += 61_000;
     vi.setSystemTime(testTime);
     vi.mocked(resolveMcpEmailAccount).mockResolvedValue(account);
+    env.NEXT_PUBLIC_EMAIL_SEND_ENABLED = true;
   });
   afterEach(() => vi.useRealTimers());
   it("never creates a provider when account ownership fails", async () => {
@@ -366,5 +372,21 @@ describe("MCP mail client tools", () => {
         }),
       }),
     );
+  });
+  it("rejects sending before touching the mailbox when sending is disabled", async () => {
+    env.NEXT_PUBLIC_EMAIL_SEND_ENABLED = false;
+    await expect(
+      sendMailForMcp(
+        "user",
+        {
+          ...editor,
+          mutationId: "12345678-1234-4234-8234-123456789012",
+          queuedAt: 123,
+        },
+        logger,
+      ),
+    ).rejects.toThrow("Email sending is disabled");
+    expect(resolveMcpEmailAccount).not.toHaveBeenCalled();
+    expect(executeDurableEmailSend).not.toHaveBeenCalled();
   });
 });

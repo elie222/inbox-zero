@@ -9,7 +9,7 @@ import { parsedMessageMetadata } from "@/utils/mail-api/observations";
 import { extractEmailAddress, splitRecipientList } from "@/utils/email";
 import { resolveMcpEmailAccount } from "@/utils/mcp/account-selection";
 import { textToHtmlParagraphs } from "@/utils/string";
-import { emailToContent } from "@/utils/mail";
+import { emailToContent, ensureEmailSendingEnabled } from "@/utils/mail";
 import type { Logger } from "@/utils/logger";
 import type { ParsedMessage } from "@/utils/types";
 
@@ -190,6 +190,7 @@ export async function sendMailForMcp(
   args: z.infer<typeof sendMailSchema>,
   logger: Logger,
 ) {
+  ensureEmailSendingEnabled();
   validateRecipients(args.to, args.cc);
   const { emailAccount, provider } = await mailbox(
     userId,

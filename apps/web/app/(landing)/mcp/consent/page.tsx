@@ -5,7 +5,7 @@ import { connection } from "next/server";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { auth, betterAuthConfig } from "@/utils/auth";
 import { getMcpServerAccess } from "@/utils/mcp/access";
-import { isMcpServerAvailable, MCP_SCOPES } from "@/utils/mcp/config";
+import { getMcpScopes, isMcpServerAvailable } from "@/utils/mcp/config";
 import { buildLoginRedirectUrl, buildRedirectUrl } from "@/utils/redirect";
 import { McpConsent } from "@/app/(landing)/mcp/consent/McpConsent";
 
@@ -28,8 +28,8 @@ export default async function McpConsentPage({
   )
     notFound();
   const scopes = params.scope.split(" ").filter(Boolean);
-  if (scopes.some((scope) => !MCP_SCOPES.some((allowed) => allowed === scope)))
-    notFound();
+  const allowedScopes: string[] = getMcpScopes();
+  if (scopes.some((scope) => !allowedScopes.includes(scope))) notFound();
   // Email code sessions are rejected by every authorization endpoint, so this
   // page cannot load the client or record a decision for them.
   if (session.session.emailOtp === true)
