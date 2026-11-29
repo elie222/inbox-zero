@@ -132,7 +132,7 @@ function permissionLabel(scope: string, mailboxTools: boolean) {
     case "mcp:write":
       return mailboxTools
         ? "Create drafts, organize mail, and manage rules"
-        : "Manage rules";
+        : "Manage rules, including rules that act on your mail";
     case "mcp:send":
       return "Send email";
     case "offline_access":
