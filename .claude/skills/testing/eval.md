@@ -79,7 +79,7 @@ test("draft quality", async () => {
 ## Running
 
 ```bash
-# Single model (default env-configured model)
+# Single model (default: claude-haiku-5.5)
 pnpm test-ai eval/your-feature
 
 # All preset models
