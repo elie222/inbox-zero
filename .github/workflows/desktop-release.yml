@@ -91,6 +91,37 @@ jobs:
           security list-keychains -d user -s "$keychain_path" "$HOME/Library/Keychains/login.keychain-db"
           echo "CSC_KEYCHAIN=$keychain_path" >> "$GITHUB_ENV"
 
+      - name: Stage the signed macOS menu bar helper
+        if: runner.os == 'macOS'
+        working-directory: apps/desktop
+        shell: bash
+        env:
+          MENUBAR_ARTIFACT_KEY: ${{ secrets.MENUBAR_ARTIFACT_KEY }}
+        run: |
+          set -euo pipefail
+          umask 077
+          : "${MENUBAR_ARTIFACT_KEY:?The desktop-release environment needs MENUBAR_ARTIFACT_KEY}"
+          if [[ ! "$APPLE_TEAM_ID" =~ ^[A-Z0-9]{10}$ ]]; then
+            echo "The Mac release signing team is missing or invalid" >&2
+            exit 1
+          fi
+          scratch="$(mktemp -d)"
+          trap 'rm -rf "$scratch"' EXIT
+          curl --fail --silent --show-error --location --retry 3 --max-time 120 \
+            "https://github.com/${GITHUB_REPOSITORY}/releases/download/desktop-updates/InboxZeroMenuBar-bundle-v1.zip.enc" \
+            --output "$scratch/helper.zip.enc"
+          printf '%s  %s\n' '2b1adfe8f0e3ed82984d6197c8de9fca131dc7897f99c6e924d6cf3a8bf9b894' "$scratch/helper.zip.enc" | shasum -a 256 --check
+          /usr/bin/openssl enc -d -aes-256-cbc -pbkdf2 -iter 200000 \
+            -pass env:MENUBAR_ARTIFACT_KEY -in "$scratch/helper.zip.enc" -out "$scratch/helper.zip"
+          ditto -x -k "$scratch/helper.zip" "$scratch/bundle"
+          helper="$scratch/bundle/InboxZeroMenuBar.app"
+          test -f "$helper/Contents/embedded.provisionprofile"
+          codesign --verify --strict \
+            "-R=anchor apple generic and identifier \"com.getinboxzero.desktop.menubar\" and certificate leaf[subject.OU] = \"$APPLE_TEAM_ID\" and certificate leaf[field.1.2.840.113635.100.6.1.13] exists" \
+            "$helper"
+          mkdir -p build/menubar
+          ditto "$helper" build/menubar/InboxZeroMenuBar.app
+
       - name: Log in to Azure for Windows signing
         if: runner.os == 'Windows'
         uses: azure/login@a641126d1b8aa4d1fa005f4f92df94a3a4c4c906 # v3.1.0
@@ -136,11 +167,29 @@ jobs:
         if: runner.os == 'macOS'
         working-directory: apps/desktop
         run: |
+          set -euo pipefail
           verify_app() {
             echo "Verifying $1"
             codesign --verify --deep --strict --verbose=2 "$1"
             codesign -dv --verbose=2 "$1"
             xcrun stapler validate "$1"
+          }
+          verify_menu_bar_helper() {
+            local app="$1" helper entitlements team arch
+            helper="$app/Contents/Library/LoginItems/InboxZeroMenuBar.app"
+            test -f "$helper/Contents/embedded.provisionprofile"
+            team=$(codesign --display --verbose=4 "$app" 2>&1 | sed -n 's/^TeamIdentifier=//p')
+            [[ "$team" =~ ^[A-Z0-9]{10}$ ]]
+            codesign --verify --strict \
+              "-R=anchor apple generic and identifier \"com.getinboxzero.desktop.menubar\" and certificate leaf[subject.OU] = \"$team\" and certificate leaf[field.1.2.840.113635.100.6.1.13] exists" \
+              "$helper"
+            entitlements="$(mktemp)"
+            for arch in arm64 x86_64; do
+              codesign --display --arch "$arch" --xml --entitlements - "$helper" > "$entitlements"
+              test "$(/usr/libexec/PlistBuddy -c 'Print :com.apple.developer.aps-environment' "$entitlements")" = production
+              test "$(/usr/libexec/PlistBuddy -c 'Print :keychain-access-groups:0' "$entitlements")" = "$team.com.getinboxzero.desktop.menubar"
+            done
+            rm -f "$entitlements"
           }
           mark_arch() {
             local binary archs
@@ -165,6 +214,7 @@ jobs:
           do
             if [ -d "$app" ]; then
               verify_app "$app"
+              verify_menu_bar_helper "$app"
               mark_arch "$app"
             fi
           done
