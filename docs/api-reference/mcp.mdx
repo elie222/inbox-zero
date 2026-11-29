@@ -23,7 +23,7 @@ The server follows the deployment's feature flags:
 
 - `NEXT_PUBLIC_EMAIL_SEND_ENABLED=false` removes the `mcp:send` scope from OAuth metadata, client registration, and consent, and the server rejects sending.
 - `NEXT_PUBLIC_MAIL_APP_ENABLED=false` removes the in-chat mail client tools.
-- `MCP_MAILBOX_TOOLS_ENABLED=false` limits the server to account, rule, and statistics tools. Mail search, reading, drafts, organizing, and sending are not registered, and `mcp:send` is not offered.
+- `MCP_MAILBOX_TOOLS_ENABLED=false` limits the server to account, rule, and statistics tools. Mail search, reading, drafts, organizing, and sending tools are not registered, and `mcp:send` is not offered. Rules created through MCP still run like rules made in the app, with the actions the deployment allows; turn off sending or auto-drafting to stop rules from sending, forwarding, replying, or drafting.
 
 ## Connect an assistant
 

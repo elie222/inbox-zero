@@ -1,7 +1,7 @@
 import { env } from "@/env";
 import { getLlmsTxt } from "@/utils/agent-markdown/content";
 import { BRAND_NAME, SUPPORT_EMAIL } from "@/utils/branding";
-import { isMcpServerAvailable } from "@/utils/mcp/config";
+import { isMcpSendAvailable, isMcpServerAvailable } from "@/utils/mcp/config";
 
 export function GET() {
   const body = getLlmsTxt(
@@ -12,7 +12,12 @@ export function GET() {
     },
     {
       externalApiEnabled: env.NEXT_PUBLIC_EXTERNAL_API_ENABLED,
-      mcpServerAvailable: isMcpServerAvailable(),
+      mcpServer: isMcpServerAvailable()
+        ? {
+            mailboxTools: env.MCP_MAILBOX_TOOLS_ENABLED,
+            send: isMcpSendAvailable(),
+          }
+        : null,
     },
   );
 

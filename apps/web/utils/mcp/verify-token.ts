@@ -1,7 +1,7 @@
 import { createLocalJWKSet, jwtVerify, type JSONWebKeySet } from "jose";
 import { env } from "@/env";
 import prisma from "@/utils/prisma";
-import { getMcpResourceUrl } from "@/utils/mcp/config";
+import { getMcpResourceUrl, getMcpScopes } from "@/utils/mcp/config";
 
 export async function verifyMcpToken(token: string, jwks: JSONWebKeySet) {
   const { payload } = await jwtVerify(token, createLocalJWKSet(jwks), {
@@ -41,12 +41,18 @@ export async function verifyMcpToken(token: string, jwks: JSONWebKeySet) {
     select: { scopes: true },
   });
   if (!grant) return null;
+  // Grants made before a scope was turned off for the deployment keep it in
+  // storage, so drop it here rather than trusting the token.
+  const deploymentScopes: string[] = getMcpScopes();
 
   return {
     userId: payload.sub,
     clientId: payload.azp,
     scopes: payload.scope
       .split(" ")
-      .filter((scope) => grant.scopes.includes(scope)),
+      .filter(
+        (scope) =>
+          grant.scopes.includes(scope) && deploymentScopes.includes(scope),
+      ),
   };
 }

@@ -3,6 +3,7 @@ import Link from "next/link";
 import { notFound, redirect } from "next/navigation";
 import { connection } from "next/server";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { env } from "@/env";
 import { auth, betterAuthConfig } from "@/utils/auth";
 import { getMcpServerAccess } from "@/utils/mcp/access";
 import { getMcpScopes, isMcpServerAvailable } from "@/utils/mcp/config";
@@ -66,6 +67,7 @@ export default async function McpConsentPage({
       clientName={client.client_name || "MCP application"}
       scopes={scopes}
       enabled={access.enabled}
+      mailboxTools={env.MCP_MAILBOX_TOOLS_ENABLED}
     />
   );
 }
