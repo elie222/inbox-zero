@@ -101,6 +101,10 @@ jobs:
           set -euo pipefail
           umask 077
           : "${MENUBAR_ARTIFACT_KEY:?The desktop-release environment needs MENUBAR_ARTIFACT_KEY}"
+          if [[ ! "$APPLE_TEAM_ID" =~ ^[A-Z0-9]{10}$ ]]; then
+            echo "The Mac release signing team is missing or invalid" >&2
+            exit 1
+          fi
           scratch="$(mktemp -d)"
           trap 'rm -rf "$scratch"' EXIT
           curl --fail --silent --show-error --location --retry 3 --max-time 120 \
@@ -113,7 +117,7 @@ jobs:
           helper="$scratch/bundle/InboxZeroMenuBar.app"
           test -f "$helper/Contents/embedded.provisionprofile"
           codesign --verify --strict \
-            '-R=anchor apple generic and identifier "com.getinboxzero.desktop.menubar" and certificate leaf[field.1.2.840.113635.100.6.1.13] exists' \
+            "-R=anchor apple generic and identifier \"com.getinboxzero.desktop.menubar\" and certificate leaf[subject.OU] = \"$APPLE_TEAM_ID\" and certificate leaf[field.1.2.840.113635.100.6.1.13] exists" \
             "$helper"
           mkdir -p build/menubar
           ditto "$helper" build/menubar/InboxZeroMenuBar.app
