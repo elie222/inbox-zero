@@ -26,33 +26,41 @@ export const createKnowledgeAction = actionClient
       ctx: { emailAccountId, userId },
       parsedInput: { title, content },
     }) => {
-      const knowledgeCount = await prisma.knowledge.count({
-        where: { emailAccountId },
-      });
+      // The limit check and the insert share one transaction behind a per-account lock, so two
+      // concurrent creates cannot both read "under the limit" and both insert.
+      await prisma.$transaction(async (tx) => {
+        await tx.$executeRaw`
+          SELECT pg_advisory_xact_lock(hashtext(${`knowledge:${emailAccountId}`}))
+        `;
 
-      // premium check
-      if (
-        knowledgeCount >= KNOWLEDGE_BASIC_MAX_ITEMS ||
-        content.length > KNOWLEDGE_BASIC_MAX_CHARS
-      ) {
-        const hasAccess = await checkHasAccess({
-          userId,
-          minimumTier: PremiumTier.PLUS_MONTHLY,
+        const knowledgeCount = await tx.knowledge.count({
+          where: { emailAccountId },
         });
 
-        if (!hasAccess) {
-          throw new SafeError(
-            `You can save up to ${KNOWLEDGE_BASIC_MAX_CHARS} characters and ${KNOWLEDGE_BASIC_MAX_ITEMS} item to your knowledge base. Upgrade to a higher tier to save unlimited content.`,
-          );
-        }
-      }
+        // premium check
+        if (
+          knowledgeCount >= KNOWLEDGE_BASIC_MAX_ITEMS ||
+          content.length > KNOWLEDGE_BASIC_MAX_CHARS
+        ) {
+          const hasAccess = await checkHasAccess({
+            userId,
+            minimumTier: PremiumTier.PLUS_MONTHLY,
+          });
 
-      await prisma.knowledge.create({
-        data: {
-          title,
-          content,
-          emailAccountId,
-        },
+          if (!hasAccess) {
+            throw new SafeError(
+              `You can save up to ${KNOWLEDGE_BASIC_MAX_CHARS} characters and ${KNOWLEDGE_BASIC_MAX_ITEMS} item to your knowledge base. Upgrade to a higher tier to save unlimited content.`,
+            );
+          }
+        }
+
+        await tx.knowledge.create({
+          data: {
+            title,
+            content,
+            emailAccountId,
+          },
+        });
       });
     },
   );
