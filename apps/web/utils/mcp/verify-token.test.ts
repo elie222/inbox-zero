@@ -4,9 +4,15 @@ import { verifyMcpToken } from "@/utils/mcp/verify-token";
 import prisma from "@/utils/__mocks__/prisma";
 
 vi.mock("@/utils/prisma");
-vi.mock("@/env", () => ({
-  env: { NEXT_PUBLIC_BASE_URL: "https://inbox.example.com" },
+const { env } = vi.hoisted(() => ({
+  env: {
+    NEXT_PUBLIC_BASE_URL: "https://inbox.example.com",
+    NEXT_PUBLIC_EMAIL_SEND_ENABLED: true,
+    NEXT_PUBLIC_MAIL_APP_ENABLED: true,
+    MCP_MAILBOX_TOOLS_ENABLED: true,
+  },
 }));
+vi.mock("@/env", () => ({ env }));
 let keys: Awaited<ReturnType<typeof generateKeyPair>>;
 let jwks: { keys: Awaited<ReturnType<typeof exportJWK>>[] };
 
@@ -20,6 +26,7 @@ beforeAll(async () => {
 });
 beforeEach(() => {
   vi.clearAllMocks();
+  env.NEXT_PUBLIC_EMAIL_SEND_ENABLED = true;
   prisma.oauthConsent.findFirst.mockResolvedValue({
     scopes: ["mcp:read"],
   } as never);
@@ -39,6 +46,19 @@ it("limits a token to the permissions still granted to its client", async () => 
   expect(
     await verifyMcpToken(await sign({ scope: "mcp:read mcp:write" }), jwks),
   ).toEqual({ userId: "owner", clientId: "client", scopes: ["mcp:read"] });
+});
+
+it("drops a send grant while the deployment cannot send", async () => {
+  prisma.oauthConsent.findFirst.mockResolvedValue({
+    scopes: ["mcp:read", "mcp:send"],
+  } as never);
+  const token = await sign({ scope: "mcp:read mcp:send" });
+  expect((await verifyMcpToken(token, jwks))?.scopes).toEqual([
+    "mcp:read",
+    "mcp:send",
+  ]);
+  env.NEXT_PUBLIC_EMAIL_SEND_ENABLED = false;
+  expect((await verifyMcpToken(token, jwks))?.scopes).toEqual(["mcp:read"]);
 });
 
 it("accepts a token after the login session is gone", async () => {

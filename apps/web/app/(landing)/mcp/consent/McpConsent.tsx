@@ -20,10 +20,12 @@ export function McpConsent({
   clientName,
   scopes,
   enabled,
+  mailboxTools,
 }: {
   clientName: string;
   scopes: string[];
   enabled: boolean;
+  mailboxTools: boolean;
 }) {
   const [selected, setSelected] = useState(() =>
     scopes.filter((scope) => scope !== "mcp:send"),
@@ -87,9 +89,9 @@ export function McpConsent({
                         : current.filter((value) => value !== scope),
                     )
                   }
-                  aria-label={permissionLabel(scope)}
+                  aria-label={permissionLabel(scope, mailboxTools)}
                 />
-                <span>{permissionLabel(scope)}</span>
+                <span>{permissionLabel(scope, mailboxTools)}</span>
               </label>
             ))}
           </fieldset>
@@ -121,12 +123,16 @@ export function McpConsent({
   );
 }
 
-function permissionLabel(scope: string) {
+function permissionLabel(scope: string, mailboxTools: boolean) {
   switch (scope) {
     case "mcp:read":
-      return "Read and search mail (required)";
+      return mailboxTools
+        ? "Read and search mail (required)"
+        : "View rules and statistics (required)";
     case "mcp:write":
-      return "Create drafts, organize mail, and manage rules";
+      return mailboxTools
+        ? "Create drafts, organize mail, and manage rules"
+        : "Manage rules, including rules that act on your mail";
     case "mcp:send":
       return "Send email";
     case "offline_access":

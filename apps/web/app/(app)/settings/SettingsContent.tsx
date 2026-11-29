@@ -176,7 +176,7 @@ export function SettingsContent() {
 
       <SettingsGroup icon={<UserIcon className="size-5" />} title={t`Account`}>
         <ItemCard>
-          {env.NEXT_PUBLIC_EXTERNAL_API_ENABLED && <McpSection />}
+          <McpSection />
           <EmailOtpSection hasMultipleAccounts={emailAccounts.length > 1} />
           <ItemSeparator />
           <AppearanceSection />

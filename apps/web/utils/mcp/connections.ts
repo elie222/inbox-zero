@@ -1,4 +1,5 @@
 import { SafeError } from "@/utils/error";
+import { getMcpScopes } from "@/utils/mcp/config";
 import prisma from "@/utils/prisma";
 import { isNotFoundError } from "@/utils/prisma-helpers";
 
@@ -15,10 +16,11 @@ export async function listMcpConnections(userId: string) {
     orderBy: { updatedAt: "desc" },
   });
 
+  const deploymentScopes: string[] = getMcpScopes();
   return consents.map((consent) => ({
     clientId: consent.clientId,
     name: consent.client.name || "MCP application",
-    scopes: consent.scopes,
+    scopes: consent.scopes.filter((scope) => deploymentScopes.includes(scope)),
     createdAt: consent.createdAt,
     updatedAt: consent.updatedAt,
   }));
