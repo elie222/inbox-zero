@@ -14,6 +14,7 @@ import {
   getPendingEmailHandledOpenText,
   buildPendingEmailSummary,
   ensureSlackTeamInstallation,
+  filterMessagesForCurrentAccount,
   hasUnsupportedMessagingAttachment,
   normalizeMessagingAssistantText,
   normalizeMessagingUserText,
@@ -831,3 +832,35 @@ function getPendingEmailCardFixture(
   };
   return { post, args };
 }
+
+describe("filterMessagesForCurrentAccount", () => {
+  const beforeSwitch = new Date("2026-09-15T19:19:58Z");
+  const atSwitch = new Date("2026-09-22T12:00:00Z");
+  const afterSwitch = new Date("2026-09-22T12:28:19Z");
+
+  it("returns all messages unchanged when the chat has never switched accounts", () => {
+    const messages = [{ createdAt: beforeSwitch }, { createdAt: afterSwitch }];
+
+    expect(filterMessagesForCurrentAccount(messages, null)).toEqual(messages);
+  });
+
+  it("drops messages created before the most recent /switch", () => {
+    const fromOldAccount = { createdAt: beforeSwitch };
+    const fromNewAccount = { createdAt: afterSwitch };
+
+    const result = filterMessagesForCurrentAccount(
+      [fromOldAccount, fromNewAccount],
+      atSwitch,
+    );
+
+    expect(result).toEqual([fromNewAccount]);
+  });
+
+  it("keeps a message created exactly at the switch boundary", () => {
+    const atBoundary = { createdAt: atSwitch };
+
+    expect(filterMessagesForCurrentAccount([atBoundary], atSwitch)).toEqual([
+      atBoundary,
+    ]);
+  });
+});
