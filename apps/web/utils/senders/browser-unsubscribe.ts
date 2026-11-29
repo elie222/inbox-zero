@@ -61,7 +61,6 @@ export async function browserUnsubscribe({
         unsubscribeUrl = url;
         recipientEmail = getUnsubscribeRecipient({
           headers: message.headers,
-          senderEmail,
           accountEmail: account.email,
         });
         break;
@@ -110,7 +109,10 @@ export async function browserUnsubscribe({
   }
 }
 
-async function withDeadline<T>(work: Promise<T>, ms: number): Promise<T> {
+export async function withDeadline<T>(
+  work: Promise<T>,
+  ms: number,
+): Promise<T> {
   let timer: ReturnType<typeof setTimeout>;
   const expired = new Promise<never>((_, reject) => {
     timer = setTimeout(() => reject(new Error("Mailbox lookup timed out")), ms);

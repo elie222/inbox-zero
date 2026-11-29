@@ -1166,6 +1166,10 @@ export function convertMessage(
         getInternetHeader(message, "list-unsubscribe") ?? undefined,
       "list-unsubscribe-post":
         getInternetHeader(message, "list-unsubscribe-post") ?? undefined,
+      "x-simplelogin-envelope-to": getInternetHeader(
+        message,
+        "x-simplelogin-envelope-to",
+      ),
     },
     subject: message.subject || "",
     date,

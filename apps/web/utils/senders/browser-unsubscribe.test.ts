@@ -81,6 +81,7 @@ describe("browser unsubscribe", () => {
             ...message.headers,
             from: "Sender <sender@example.com>",
             to: "shop.x7k2@alias.example",
+            "x-simplelogin-envelope-to": "shop.x7k2@alias.example",
             "list-unsubscribe": "<https://example.com/unsubscribe?token=owned>",
           },
         },

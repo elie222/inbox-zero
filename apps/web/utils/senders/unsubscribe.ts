@@ -5,7 +5,10 @@ import { NewsletterStatus } from "@/generated/prisma/enums";
 import { env } from "@/env";
 import { canonicalizeEmailAddress } from "@/utils/email";
 import { createEmailProvider } from "@/utils/email/provider";
-import { browserUnsubscribe } from "@/utils/senders/browser-unsubscribe";
+import {
+  browserUnsubscribe,
+  withDeadline,
+} from "@/utils/senders/browser-unsubscribe";
 import { getUnsubscribeRecipient } from "@/utils/senders/unsubscribe-recipient";
 import type { Logger } from "@/utils/logger";
 import type { EmailProvider } from "@/utils/email/types";
@@ -308,6 +311,7 @@ async function attemptAutomaticUnsubscribe({
     const classifierCanChangeOutcome =
       !!env.UNSUBSCRIBE_WORKER_URL ||
       !page.success ||
+      missingRecipient ||
       inspected.kind === "simple_form";
     const pageState =
       account && classifierCanChangeOutcome
@@ -650,35 +654,42 @@ async function findUnsubscribeRecipient({
   logger: Logger;
 }): Promise<string | undefined> {
   try {
-    const provider = await createEmailProvider({
-      emailAccountId,
-      provider: providerName,
-      logger,
-    });
-    const { messages } = await provider.getMessagesFromSender({
-      senderEmail,
-      maxResults: 5,
-    });
+    const { messages } = await withDeadline(
+      (async () => {
+        const provider = await createEmailProvider({
+          emailAccountId,
+          provider: providerName,
+          logger,
+        });
+        return provider.getMessagesFromSender({ senderEmail, maxResults: 5 });
+      })(),
+      UNSUBSCRIBE_REQUEST_TIMEOUT_MS,
+    );
     const fromSender = messages.filter(
       (message) =>
         canonicalizeEmailAddress(message.headers.from) === senderEmail,
     );
-    // Two aliases can be subscribed to the same sender, so prefer the message
-    // the link came from.
-    const message =
-      fromSender.find(
-        (message) =>
-          getHttpUnsubscribeLink({
-            listUnsubscribeHeader: message.headers["list-unsubscribe"],
-            unsubscribeLink: findUnsubscribeLink(message.textHtml),
-          }) === unsubscribeUrl,
-      ) ?? fromSender[0];
-    if (!message) return;
-    return getUnsubscribeRecipient({
-      headers: message.headers,
-      senderEmail,
-      accountEmail,
-    });
+    // Two aliases can be subscribed to the same sender, and a generic link can
+    // be in mail to both, so use the messages the link came from and answer
+    // only if they agree.
+    const linked = fromSender.filter(
+      (message) =>
+        getHttpUnsubscribeLink({
+          listUnsubscribeHeader: message.headers["list-unsubscribe"],
+          unsubscribeLink: findUnsubscribeLink(message.textHtml),
+        }) === unsubscribeUrl,
+    );
+    const recipients = new Set(
+      (linked.length ? linked : fromSender).map((message) =>
+        getUnsubscribeRecipient({ headers: message.headers, accountEmail }),
+      ),
+    );
+    if (recipients.size !== 1) return;
+    const [recipient] = recipients;
+    // Without the link's own message, an alias on other mail may not be the
+    // one this link is for, so only keep the old account-address behavior.
+    if (!linked.length && recipient !== accountEmail) return;
+    return recipient;
   } catch (error) {
     logger.warn("Could not look up the unsubscribe recipient", { error });
     return;

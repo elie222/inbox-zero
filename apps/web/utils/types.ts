@@ -113,6 +113,7 @@ export interface ParsedMessageHeaders {
   "reply-to"?: string;
   subject: string;
   to: string;
+  "x-simplelogin-envelope-to"?: string;
 }
 
 // Note: use `getEmailForLLM(message)` to convert a `ParsedMessage` to an `EmailForLLM`
