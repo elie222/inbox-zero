@@ -62,7 +62,16 @@ with a Developer ID provisioning profile for the helper. The script produces
 `apps/desktop/build/menubar/` before running the macOS packaging command. The
 packager places it in `Inbox Zero.app/Contents/Library/LoginItems/` and preserves
 the helper signature and entitlements so the outer app's notarization can cover both.
-The hosted Desktop Release workflow currently omits the helper because it does not stage the signed bundle.
+The hosted Desktop Release workflow stages an encrypted, checksum-pinned copy of
+the signed bundle. It uses the `MENUBAR_ARTIFACT_KEY` secret in the
+`desktop-release` environment to unpack it. To update the helper, archive the new
+signed app with `ditto -c -k --keepParent` and generate a new key with
+`/usr/bin/openssl rand -hex 32`. Encrypt the archive with
+`/usr/bin/openssl enc -aes-256-cbc -pbkdf2 -iter 200000 -salt` using that key.
+Upload the ciphertext under a new asset name to `desktop-updates` and save the key
+under a new secret name in the `desktop-release` environment. Update the asset name,
+SHA-256, and secret reference in the workflow together. Packaging checks the
+embedded signature and production entitlements on both Mac architectures.
 
 On startup or after sign-in, the Mac desktop app checks the helper's Keychain
 session and sends it a single-use PKCE code over stdin when it needs to reconnect.
