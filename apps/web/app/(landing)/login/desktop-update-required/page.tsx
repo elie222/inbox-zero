@@ -4,6 +4,10 @@ import { BasicLayout } from "@/components/layouts/BasicLayout";
 import { ErrorPage } from "@/components/ErrorPage";
 import { Button } from "@/components/ui/button";
 
+// The root layout reads the landing locale header, which would skip prerender.
+// This URL is English and has no request data.
+export const dynamic = "force-static";
+
 export const metadata: Metadata = {
   title: "Update Inbox Zero Desktop",
 };

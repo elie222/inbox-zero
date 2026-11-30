@@ -58,7 +58,7 @@ export const config = {
   // a client-supplied value cannot relabel another page. Static files and API
   // routes do not render the root layout.
   matcher: [
-    "/((?!api/|_next/static|_next/image|.*\\.(?:svg|png|jpg|jpeg|gif|webp|ico)$).*)",
+    "/((?!api/|_next/static|_next/image|ingest/|_proxy/|_vercel/|monitoring(?:/|$)|.*\\.(?:svg|png|jpg|jpeg|gif|webp|ico|txt|xml|json|webmanifest|woff|woff2|mp4)$).*)",
   ],
 };
 

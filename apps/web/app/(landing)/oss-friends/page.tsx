@@ -14,6 +14,10 @@ import { getBrandTitle } from "@/utils/branding";
 import { LinguiClientProvider } from "@/providers/LinguiClientProvider";
 import { getLandingMessages, initLandingLingui } from "@/utils/i18n/server";
 
+// The root layout reads the landing locale header, which would skip prerender.
+// This URL is English and has no request data.
+export const dynamic = "force-static";
+
 export const metadata: Metadata = {
   title: getBrandTitle("Open Source Friends"),
   description: "Some other great Open Source projects to follow",

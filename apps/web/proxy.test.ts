@@ -21,10 +21,16 @@ describe("proxy matcher", () => {
     }
   });
 
-  it("skips API routes and static files", () => {
+  it("skips API routes, static files, and proxy paths that do not render the document", () => {
     expect(matchesProxy("/api/v1/rules")).toBe(false);
     expect(matchesProxy("/icon.png")).toBe(false);
     expect(matchesProxy("/_next/static/chunk.js")).toBe(false);
+    expect(matchesProxy("/ingest/e")).toBe(false);
+    expect(matchesProxy("/_proxy/dub/script.js")).toBe(false);
+    expect(matchesProxy("/_vercel/insights/script.js")).toBe(false);
+    expect(matchesProxy("/monitoring")).toBe(false);
+    expect(matchesProxy("/llms.txt")).toBe(false);
+    expect(matchesProxy("/sitemap.xml")).toBe(false);
   });
 });
 
