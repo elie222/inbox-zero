@@ -1297,7 +1297,7 @@ docker compose --env-file ${envFileName} up -d ${continuation}
 `
       : "";
     const withConfig = configName
-      ? `pnpm exec dotenv run -q -f ${envFileName} -- `
+      ? `pnpm exec dotenv run -q --override -f ${envFileName} -- ${continuation}\n  `
       : "";
     const prepareStep = isDevMode
       ? `# Run database migrations:

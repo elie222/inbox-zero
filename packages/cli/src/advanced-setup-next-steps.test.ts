@@ -119,6 +119,7 @@ it.each([
     process.argv = [process.execPath, "inbox-zero", "setup"];
     if (config) process.argv.push("--name", config);
 
+    // Load main after resetting modules and registering this case's mocks.
     await import("./main");
     await vi.waitFor(() => {
       expect(p.outro).toHaveBeenCalled();
@@ -137,16 +138,18 @@ it.each([
     const commands = lines.filter(
       (line) => line.startsWith("pnpm ") && line !== "pnpm install",
     );
+    const continuation = process.platform === "win32" ? "`" : "\\";
     const withConfig = config
-      ? `pnpm exec dotenv run -q -f ${envName} -- `
+      ? `pnpm exec dotenv run -q --override -f ${envName} -- ${continuation}\n`
       : "";
-    expect(commands).toEqual(
-      mode === "development"
+    expect(commands.join("\n")).toBe(
+      (mode === "development"
         ? [
             `${withConfig}pnpm prisma migrate dev`,
             `${withConfig}pnpm dev --port 3001`,
           ]
-        : [`${withConfig}pnpm build`, `${withConfig}pnpm start --port 3001`],
+        : [`${withConfig}pnpm build`, `${withConfig}pnpm start --port 3001`]
+      ).join("\n"),
     );
 
     expect(lines).toContain("cd apps/web");
@@ -155,7 +158,6 @@ it.each([
       const composeLine = lines.findIndex((line) =>
         line.startsWith("docker compose "),
       );
-      const continuation = process.platform === "win32" ? "`" : "\\";
       expect(lines.slice(composeLine, composeLine + 2)).toEqual([
         `docker compose --env-file ${envName} up -d ${continuation}`,
         "db redis serverless-redis-http",
