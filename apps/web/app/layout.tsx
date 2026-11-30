@@ -25,6 +25,7 @@ import { isIndexingAllowed } from "@/utils/indexing";
 import { isMcpServerAvailable } from "@/utils/mcp/config";
 import { LANDING_LOCALE_HEADER } from "@/utils/i18n/landing";
 import { toLocale } from "@/utils/i18n/locales";
+import { SiteJsonLdLocale } from "@/components/SiteJsonLdLocale";
 import { buildSiteJsonLd, SITE_DESCRIPTION } from "@/utils/json-ld";
 
 const aeonikFont = localFont({
@@ -145,12 +146,14 @@ export default async function RootLayout({
           }}
         />
         <script
+          id="site-json-ld"
           type="application/ld+json"
           // biome-ignore lint/security/noDangerouslySetInnerHtml: JSON.stringify on controlled object is safe
           dangerouslySetInnerHTML={{
             __html: JSON.stringify(jsonLd),
           }}
         />
+        <SiteJsonLdLocale baseUrl={env.NEXT_PUBLIC_BASE_URL} />
         <PostHogProvider>
           <Suspense>
             <PostHogPageview />

@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { env } from "@/env";
 import { buildSiteJsonLd } from "@/utils/json-ld";
+import { applyLandingLocaleToSiteGraph } from "@/utils/json-ld-locale";
 
 describe("buildSiteJsonLd", () => {
   it("keeps the English graph on the company homepage", () => {
@@ -32,6 +33,22 @@ describe("buildSiteJsonLd", () => {
     expect(graph.WebSite.inLanguage).toBe(locale);
     expect(graph.SoftwareApplication.url).toBe(env.NEXT_PUBLIC_BASE_URL);
     expect(graph.SoftwareApplication.inLanguage).toBe(locale);
+  });
+
+  it("matches a client navigation that rewrites an existing graph", () => {
+    const baseUrl = env.NEXT_PUBLIC_BASE_URL;
+    const english = JSON.parse(JSON.stringify(buildSiteJsonLd("en")));
+    const german = JSON.parse(JSON.stringify(buildSiteJsonLd("de")));
+
+    expect(applyLandingLocaleToSiteGraph(english, "de", baseUrl)).toEqual(
+      german,
+    );
+    expect(applyLandingLocaleToSiteGraph(german, "fr", baseUrl)).toEqual(
+      JSON.parse(JSON.stringify(buildSiteJsonLd("fr"))),
+    );
+    expect(applyLandingLocaleToSiteGraph(german, "en", baseUrl)).toEqual(
+      english,
+    );
   });
 });
 
