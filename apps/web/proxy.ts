@@ -54,12 +54,11 @@ export function proxy(request: NextRequest) {
 }
 
 export const config = {
-  // Every request that can render the root layout, including a miss under
-  // /api, /_proxy, /ingest, /_vercel, or /monitoring. Those misses still
-  // render not-found inside the layout, so skipping the prefix would let a
-  // client-supplied locale header label the document. Only Next's asset
-  // pipelines are skipped.
-  matcher: ["/((?!_next/static(?:/|$)|_next/image(?:/|$)).*)"],
+  // Every request that can render the root layout. A miss such as
+  // /_next/image/photo.png or bare /_next/static still renders not-found
+  // inside that layout. Only the static-file prefix and the exact image
+  // optimizer path skip it.
+  matcher: ["/((?!_next/static/|_next/image$).*)"],
 };
 
 function withLandingLocale(request: NextRequest): Headers {

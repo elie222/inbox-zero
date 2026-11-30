@@ -21,10 +21,9 @@ describe("proxy matcher", () => {
     }
   });
 
-  it("skips only Next asset pipelines", () => {
+  it("skips only the static file prefix and the image optimizer path", () => {
     expect(matchesProxy("/_next/static/chunk.js")).toBe(false);
-    expect(matchesProxy("/_next/static")).toBe(false);
-    expect(matchesProxy("/_next/image/photo.png")).toBe(false);
+    expect(matchesProxy("/_next/static/missing.js")).toBe(false);
     expect(matchesProxy("/_next/image")).toBe(false);
   });
 
@@ -32,7 +31,9 @@ describe("proxy matcher", () => {
     expect(matchesProxy("/missing.txt")).toBe(true);
     expect(matchesProxy("/llms.txt")).toBe(true);
     expect(matchesProxy("/sitemap.xml")).toBe(true);
+    expect(matchesProxy("/_next/static")).toBe(true);
     expect(matchesProxy("/_next/static-missing.txt")).toBe(true);
+    expect(matchesProxy("/_next/image/photo.png")).toBe(true);
     expect(matchesProxy("/_next/image-missing.txt")).toBe(true);
     expect(matchesProxy("/api/definitely-not-a-route")).toBe(true);
     expect(matchesProxy("/api/v1/rules")).toBe(true);
