@@ -110,6 +110,18 @@ export function parseLandingPathname(pathname: string): {
   return { locale: DEFAULT_LOCALE, path: publicPathname || "/" };
 }
 
+// Proxy stamps this on the request. The root layout cannot see the [locale]
+// segment, which is nested under it, so the header is how the document lang
+// and JSON-LD learn the language without a second root layout.
+export const LANDING_LOCALE_HEADER = "x-landing-locale";
+
+/** Locale prefix of a landing URL, or null when the page is English. */
+export function landingLocaleHeaderValue(pathname: string): Locale | null {
+  const { locale } = parseLandingPathname(pathname);
+  if (locale === DEFAULT_LOCALE) return null;
+  return locale;
+}
+
 /** Canonical and hreflang alternates for a landing path in a language. */
 export function getLandingAlternates(
   path: string,

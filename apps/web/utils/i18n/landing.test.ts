@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 import {
   getLandingAlternates,
+  LANDING_LOCALES,
+  landingLocaleHeaderValue,
   localizeLandingHref,
   parseLandingPathname,
 } from "@/utils/i18n/landing";
@@ -39,6 +41,25 @@ describe("parseLandingPathname", () => {
       locale: "en",
       path: "/pricing",
     });
+  });
+});
+
+describe("landingLocaleHeaderValue", () => {
+  it("returns the locale for public and rewritten landing URLs", () => {
+    expect(landingLocaleHeaderValue("/de")).toBe("de");
+    expect(landingLocaleHeaderValue("/de/about")).toBe("de");
+    expect(landingLocaleHeaderValue("/pt-BR/pricing")).toBe("pt-BR");
+    expect(landingLocaleHeaderValue("/l/zh-CN/about")).toBe("zh-CN");
+    for (const locale of LANDING_LOCALES) {
+      expect(landingLocaleHeaderValue(`/${locale}`)).toBe(locale);
+    }
+  });
+
+  it("returns null for English and non-landing paths", () => {
+    expect(landingLocaleHeaderValue("/")).toBeNull();
+    expect(landingLocaleHeaderValue("/pricing")).toBeNull();
+    expect(landingLocaleHeaderValue("/about")).toBeNull();
+    expect(landingLocaleHeaderValue("/login")).toBeNull();
   });
 });
 

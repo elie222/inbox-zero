@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { unstable_doesMiddlewareMatch } from "next/experimental/testing/server";
 import { NextRequest } from "next/server";
+import { LANDING_LOCALES } from "@/utils/i18n/landing";
 import { config, proxy } from "./proxy";
 
 beforeEach(() => {
@@ -8,13 +9,22 @@ beforeEach(() => {
 });
 
 describe("proxy matcher", () => {
-  it("only runs for pages with a dedicated markdown representation", () => {
+  it("runs for document routes, including localized landing pages", () => {
     expect(matchesProxy("/")).toBe(true);
     expect(matchesProxy("/pricing")).toBe(true);
     expect(matchesProxy("/pricing/")).toBe(true);
-    expect(matchesProxy("/about")).toBe(false);
-    expect(matchesProxy("/missing-page")).toBe(false);
+    expect(matchesProxy("/about")).toBe(true);
+    expect(matchesProxy("/missing-page")).toBe(true);
+    for (const locale of LANDING_LOCALES) {
+      expect(matchesProxy(`/${locale}`)).toBe(true);
+      expect(matchesProxy(`/${locale}/about`)).toBe(true);
+    }
+  });
+
+  it("skips API routes and static files", () => {
     expect(matchesProxy("/api/v1/rules")).toBe(false);
+    expect(matchesProxy("/icon.png")).toBe(false);
+    expect(matchesProxy("/_next/static/chunk.js")).toBe(false);
   });
 });
 
@@ -43,6 +53,43 @@ describe("proxy content negotiation", () => {
 
     expect(response.headers.get("x-middleware-next")).toBe("1");
     expect(response.headers.get("vary")).toBe("Accept");
+  });
+
+  it("sets the landing locale from the URL and drops a spoofed header", () => {
+    const localized = proxy(
+      new NextRequest("https://www.getinboxzero.com/de/about", {
+        headers: { Accept: "text/html" },
+      }),
+    );
+    expect(localized.headers.get("x-middleware-next")).toBe("1");
+    expect(localized.headers.get("x-middleware-request-x-landing-locale")).toBe(
+      "de",
+    );
+
+    const regional = proxy(
+      new NextRequest("https://www.getinboxzero.com/pt-BR"),
+    );
+    expect(regional.headers.get("x-middleware-request-x-landing-locale")).toBe(
+      "pt-BR",
+    );
+
+    const spoofed = proxy(
+      new NextRequest("https://www.getinboxzero.com/pricing", {
+        headers: {
+          Accept: "text/html",
+          "x-landing-locale": "fr",
+        },
+      }),
+    );
+    // A header omitted from the override list is dropped from the forwarded
+    // request, so a client cannot stamp a locale onto an English URL.
+    expect(
+      spoofed.headers.get("x-middleware-override-headers")?.split(","),
+    ).not.toContain("x-landing-locale");
+    expect(spoofed.headers.get("x-middleware-request-x-landing-locale")).toBe(
+      null,
+    );
+    expect(spoofed.headers.get("vary")).toBe("Accept");
   });
 
   it("never replaces RSC responses with markdown", () => {
