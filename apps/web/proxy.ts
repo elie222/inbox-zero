@@ -54,13 +54,12 @@ export function proxy(request: NextRequest) {
 }
 
 export const config = {
-  // Every request that can render the root layout. A missing file such as
-  // /missing.txt still renders not-found inside that layout, so a file
-  // extension cannot be skipped or a client-supplied locale header would
-  // label that document. Rewrites and tunnels below never render it.
-  matcher: [
-    "/((?!api/|_next/static(?:/|$)|_next/image(?:/|$)|ingest/|_proxy/|_vercel/|monitoring(?:/|$)).*)",
-  ],
+  // Every request that can render the root layout, including a miss under
+  // /api, /_proxy, /ingest, /_vercel, or /monitoring. Those misses still
+  // render not-found inside the layout, so skipping the prefix would let a
+  // client-supplied locale header label the document. Only Next's asset
+  // pipelines are skipped.
+  matcher: ["/((?!_next/static(?:/|$)|_next/image(?:/|$)).*)"],
 };
 
 function withLandingLocale(request: NextRequest): Headers {

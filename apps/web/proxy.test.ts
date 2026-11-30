@@ -21,24 +21,25 @@ describe("proxy matcher", () => {
     }
   });
 
-  it("skips routes that never render the root layout", () => {
-    expect(matchesProxy("/api/v1/rules")).toBe(false);
+  it("skips only Next asset pipelines", () => {
     expect(matchesProxy("/_next/static/chunk.js")).toBe(false);
     expect(matchesProxy("/_next/static")).toBe(false);
     expect(matchesProxy("/_next/image/photo.png")).toBe(false);
     expect(matchesProxy("/_next/image")).toBe(false);
-    expect(matchesProxy("/ingest/e")).toBe(false);
-    expect(matchesProxy("/_proxy/dub/script.js")).toBe(false);
-    expect(matchesProxy("/_vercel/insights/script.js")).toBe(false);
-    expect(matchesProxy("/monitoring")).toBe(false);
   });
 
-  it("still runs for extension URLs that can render not-found", () => {
+  it("still runs for misses that render not-found inside the root layout", () => {
     expect(matchesProxy("/missing.txt")).toBe(true);
     expect(matchesProxy("/llms.txt")).toBe(true);
     expect(matchesProxy("/sitemap.xml")).toBe(true);
     expect(matchesProxy("/_next/static-missing.txt")).toBe(true);
     expect(matchesProxy("/_next/image-missing.txt")).toBe(true);
+    expect(matchesProxy("/api/definitely-not-a-route")).toBe(true);
+    expect(matchesProxy("/api/v1/rules")).toBe(true);
+    expect(matchesProxy("/_proxy/missing")).toBe(true);
+    expect(matchesProxy("/_vercel/insights/script.js")).toBe(true);
+    expect(matchesProxy("/ingest/e")).toBe(true);
+    expect(matchesProxy("/monitoring")).toBe(true);
   });
 });
 
