@@ -21,16 +21,20 @@ describe("proxy matcher", () => {
     }
   });
 
-  it("skips API routes, static files, and proxy paths that do not render the document", () => {
+  it("skips routes that never render the root layout", () => {
     expect(matchesProxy("/api/v1/rules")).toBe(false);
-    expect(matchesProxy("/icon.png")).toBe(false);
     expect(matchesProxy("/_next/static/chunk.js")).toBe(false);
+    expect(matchesProxy("/_next/image/photo.png")).toBe(false);
     expect(matchesProxy("/ingest/e")).toBe(false);
     expect(matchesProxy("/_proxy/dub/script.js")).toBe(false);
     expect(matchesProxy("/_vercel/insights/script.js")).toBe(false);
     expect(matchesProxy("/monitoring")).toBe(false);
-    expect(matchesProxy("/llms.txt")).toBe(false);
-    expect(matchesProxy("/sitemap.xml")).toBe(false);
+  });
+
+  it("still runs for extension URLs that can render not-found", () => {
+    expect(matchesProxy("/missing.txt")).toBe(true);
+    expect(matchesProxy("/llms.txt")).toBe(true);
+    expect(matchesProxy("/sitemap.xml")).toBe(true);
   });
 });
 
@@ -96,6 +100,15 @@ describe("proxy content negotiation", () => {
       null,
     );
     expect(spoofed.headers.get("vary")).toBe("Accept");
+
+    const missingFile = proxy(
+      new NextRequest("https://www.getinboxzero.com/missing.txt", {
+        headers: { "x-landing-locale": "de" },
+      }),
+    );
+    expect(
+      missingFile.headers.get("x-middleware-override-headers")?.split(","),
+    ).not.toContain("x-landing-locale");
   });
 
   it("never replaces RSC responses with markdown", () => {

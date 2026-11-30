@@ -54,11 +54,12 @@ export function proxy(request: NextRequest) {
 }
 
 export const config = {
-  // Every document request, so the locale header is derived from the URL and
-  // a client-supplied value cannot relabel another page. Static files and API
-  // routes do not render the root layout.
+  // Every request that can render the root layout. A missing file such as
+  // /missing.txt still renders not-found inside that layout, so a file
+  // extension cannot be skipped or a client-supplied locale header would
+  // label that document. Rewrites and tunnels below never render it.
   matcher: [
-    "/((?!api/|_next/static|_next/image|ingest/|_proxy/|_vercel/|monitoring(?:/|$)|.*\\.(?:svg|png|jpg|jpeg|gif|webp|ico|txt|xml|json|webmanifest|woff|woff2|mp4)$).*)",
+    "/((?!api/|_next/static|_next/image|ingest/|_proxy/|_vercel/|monitoring(?:/|$)).*)",
   ],
 };
 
