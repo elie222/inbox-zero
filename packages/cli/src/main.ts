@@ -1257,16 +1257,16 @@ Full guide: https://docs.getinboxzero.com/self-hosting/microsoft-oauth`,
   if (!useDockerInfra) {
     p.log.warn(
       "You selected external infrastructure.\n" +
-        "Please update DATABASE_URL and REDIS_HTTP_URL in your .env file.",
+        `Update DATABASE_URL and DIRECT_URL in ${envFileName}.\n` +
+        "Update REDIS_HTTP_URL and REDIS_HTTP_TOKEN in the same file.",
     );
   }
 
   // Build next steps based on configuration
   let nextSteps: string;
 
-  const composeCmd = getComposeCommand(envFile, composeFile);
-
   if (runWebInDocker) {
+    const composeCmd = getComposeCommand(envFile, composeFile);
     // Web app runs in Docker with database & Redis
     const baseUrlCommand =
       process.platform === "win32"
@@ -1281,20 +1281,41 @@ docker logs inbox-zero-services-web-1 -f
 # Then open:
 https://yourdomain.com`;
   } else {
-    // Web app runs on host (pnpm dev or pnpm start)
+    const checkoutStep = REPO_ROOT
+      ? "# From the repository root:"
+      : `git clone https://github.com/elie222/inbox-zero.git
+cd inbox-zero
+# Copy the file shown under Output to apps/web/${envFileName}.
+corepack enable
+pnpm install`;
+    const continuation = process.platform === "win32" ? "`" : "\\";
     const dockerStep = useDockerInfra
-      ? `# Start Docker services (database & Redis):\n${composeCmd} --profile local-db --profile local-redis up -d\n\n`
+      ? `# Start Docker services (database & Redis):
+docker compose --env-file ${envFileName} up -d ${continuation}
+  db redis serverless-redis-http
+
+`
       : "";
-    const migrateCmd = isDevMode
-      ? "pnpm prisma:migrate:dev"
-      : "pnpm prisma:migrate:deploy";
-    const startCmd = isDevMode ? "pnpm dev" : "pnpm build && pnpm start";
+    const withConfig = configName
+      ? `pnpm exec dotenv run -q -f ${envFileName} -- `
+      : "";
+    const prepareStep = isDevMode
+      ? `# Run database migrations:
+${withConfig}pnpm prisma migrate dev`
+      : `# Build the app (includes database migrations):
+${withConfig}pnpm build`;
+    const startLabel = isDevMode
+      ? "# Start the server:"
+      : "# After the build succeeds, start the server:";
+    const startScript = isDevMode ? "dev" : "start";
 
-    nextSteps = `${dockerStep}# Run database migrations:
-${migrateCmd}
+    nextSteps = `${checkoutStep}
+cd apps/web
 
-# Start the server:
-${startCmd}
+${dockerStep}${prepareStep}
+
+${startLabel}
+${withConfig}pnpm ${startScript} --port ${webPort}
 
 # Then open:
 http://localhost:${webPort}`;
