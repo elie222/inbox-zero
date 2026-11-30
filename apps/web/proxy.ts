@@ -59,7 +59,7 @@ export const config = {
   // extension cannot be skipped or a client-supplied locale header would
   // label that document. Rewrites and tunnels below never render it.
   matcher: [
-    "/((?!api/|_next/static|_next/image|ingest/|_proxy/|_vercel/|monitoring(?:/|$)).*)",
+    "/((?!api/|_next/static(?:/|$)|_next/image(?:/|$)|ingest/|_proxy/|_vercel/|monitoring(?:/|$)).*)",
   ],
 };
 
