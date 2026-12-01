@@ -185,16 +185,18 @@ test("archives from the keyboard with immediate feedback and supports undo", asy
   await expect(row).toBeVisible();
 
   await page.emulateMedia({ reducedMotion: "no-preference" });
-  const count = await conversations.getByRole("option").count();
-  await conversations.getByRole("option").nth(0).getByRole("checkbox").click();
-  await conversations.getByRole("option").nth(1).getByRole("checkbox").click();
+  const batch = ["Playwright Test Message", "Read Command Message"].map(
+    (subject) => conversationWithSubject(page, conversations, subject),
+  );
+  for (const conversation of batch)
+    await conversation.getByRole("checkbox").click();
   await page.getByRole("button", { name: "Archive", exact: true }).click();
   await expect(page.locator("[data-archive-exit]")).toHaveCount(0);
-  await expect(conversations.getByRole("option")).toHaveCount(count - 2);
+  for (const conversation of batch) await expect(conversation).toHaveCount(0);
   await expect(
     page.getByText("Archived 2 conversations", { exact: true }),
   ).toBeVisible();
   await page.getByRole("button", { name: /^Undo/ }).last().click();
-  await expect(conversations.getByRole("option")).toHaveCount(count);
+  for (const conversation of batch) await expect(conversation).toBeVisible();
   await capturePlaywrightCheckpoint(page, testInfo, "batch-archive-undone");
 });
