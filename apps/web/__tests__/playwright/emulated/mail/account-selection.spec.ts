@@ -17,6 +17,7 @@ test("chooses which accounts appear in All Accounts", async ({
     await page.reload();
     await page
       .getByRole("button", { name: /playwright-test\+/i })
+      .and(page.locator('[aria-haspopup="menu"]'))
       .last()
       .click();
     const chooseAccountsMenuItem = page.getByRole("menuitem", {
@@ -55,6 +56,7 @@ test("chooses which accounts appear in All Accounts", async ({
       }, userAgent);
       await page
         .getByRole("button", { name: /playwright-test\+/i })
+        .and(page.locator('[aria-haspopup="menu"]'))
         .last()
         .click();
       await expect(page.getByRole("menu").locator("kbd")).toHaveText([
@@ -116,6 +118,7 @@ test("reorders accounts by dragging them in the switcher", async ({
     const openSwitcher = () =>
       page
         .getByRole("button", { name: /playwright-test\+/i })
+        .and(page.locator('[aria-haspopup="menu"]'))
         .last()
         .click();
     await openSwitcher();

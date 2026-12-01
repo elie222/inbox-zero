@@ -330,6 +330,34 @@ html[data-mac-desktop] [data-desktop-mac-end] {
   margin-left: auto;
 }
 
+html:has(.mail-account-tabs) {
+  --mail-account-tabs-height: 2.25rem;
+}
+
+/* Keep the desktop drag strip above the centered account buttons. */
+html:has(.mail-account-tabs)::after {
+  height: 4px;
+}
+
+.mail-account-tabs {
+  padding-left: calc(0.25rem + var(--desktop-traffic-lights-width, 0px));
+}
+
+.mail-app {
+  padding-top: var(--mail-account-tabs-height, 0px);
+}
+
+html:has(.mail-account-tabs) .mail-window-sidebar {
+  top: var(--mail-account-tabs-height);
+  height: calc(100svh - var(--mail-account-tabs-height));
+}
+
+/* Move the pinned Mac controls down with the search toolbar. */
+html:has(.mail-account-tabs) [data-desktop-mac-titlebar-toggle],
+html:has(.mail-account-tabs) [data-desktop-mac-history] {
+  top: calc(12px + var(--mail-account-tabs-height));
+}
+
 /* Below lg, the mail rail is hidden and the toolbar starts at the window edge. */
 .mail-list-toolbar {
   padding-left: calc(0.75rem + var(--desktop-traffic-lights-width, 0px));

@@ -38,7 +38,7 @@ export function SidebarRight({
   return (
     <div
       className={cn(
-        "fixed right-0 top-0 z-50 h-dvh border-l bg-background transition-transform duration-200 ease-linear",
+        "fixed right-0 top-[var(--mail-account-tabs-height,0px)] z-50 h-[calc(100dvh-var(--mail-account-tabs-height,0px))] border-l bg-background transition-transform duration-200 ease-linear",
         "w-full lg:w-[--chat-sidebar-width]",
         isOpen ? "translate-x-0" : "translate-x-full",
         className,

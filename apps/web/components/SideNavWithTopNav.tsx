@@ -44,7 +44,7 @@ function ContentWrapper({ children }: { children: React.ReactNode }) {
           noTopPadding && "pt-0",
           // The mail page fills the viewport and scrolls its thread list
           // internally, so layout banners shrink it instead of overflowing
-          isMailRoute && "h-svh",
+          isMailRoute && "mail-app h-svh",
         )}
       >
         {children}

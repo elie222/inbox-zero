@@ -8,6 +8,10 @@
     "components/DesktopHistoryNav.tsx",
     "components/AppSidebarHeader.tsx"
   ],
+  "desktop-account-tabs.spec.ts": [
+    "app/(app)/[emailAccountId]/mail/MailAccountTabs.tsx",
+    "app/(app)/[emailAccountId]/mail/MailShellSidebar.tsx"
+  ],
   "mail-setup.spec.ts": [
     "app/(app)/[emailAccountId]/mail/MailSetupPanel.tsx",
     "app/(app)/[emailAccountId]/mail/SplitTabs.tsx",

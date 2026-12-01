@@ -403,7 +403,11 @@ export const MailShellSidebar = memo(function MailShellSidebar({
           } as CSSProperties
         }
       >
-        <Sidebar name="left-sidebar" collapsible="icon">
+        <Sidebar
+          name="left-sidebar"
+          collapsible="icon"
+          className="mail-window-sidebar"
+        >
           {renderMailSidebar({ collapsed: !isMailSidebarOpen, inSheet: false })}
           {isMailSidebarOpen ? (
             <PanelResizeHandle
