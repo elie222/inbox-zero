@@ -340,6 +340,7 @@ html:has(.mail-account-tabs)::after {
 }
 
 .mail-account-tabs {
+  -webkit-app-region: drag;
   padding-left: calc(0.25rem + var(--desktop-traffic-lights-width, 0px));
 }
 

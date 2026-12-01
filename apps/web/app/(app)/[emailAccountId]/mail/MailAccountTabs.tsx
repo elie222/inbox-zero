@@ -5,6 +5,7 @@ import { LayersIcon } from "lucide-react";
 import { memo, useEffect, useRef, type ReactNode } from "react";
 import type { GetEmailAccountsResponse } from "@/app/api/user/email-accounts/route";
 import { ProfileImage } from "@/components/ProfileImage";
+import { Button } from "@/components/ui/button";
 import { cn } from "@/utils";
 
 export const MailAccountTabs = memo(function MailAccountTabs({
@@ -25,7 +26,7 @@ export const MailAccountTabs = memo(function MailAccountTabs({
       aria-label={t`Accounts`}
       className="mail-account-tabs fixed inset-x-0 top-0 z-20 flex h-[--mail-account-tabs-height] items-center border-border border-b bg-sidebar pr-2"
     >
-      <div className="flex min-w-0 items-center gap-1 overflow-x-auto overscroll-x-contain px-0.5 [scrollbar-width:thin]">
+      <div className="flex min-w-0 items-center gap-1 overflow-x-auto overscroll-x-contain px-0.5 [-webkit-app-region:no-drag] [scrollbar-width:thin]">
         <AccountTab
           active={activeAccountId === null}
           label={t`All accounts`}
@@ -78,17 +79,18 @@ function AccountTab({
   }, [active]);
 
   return (
-    <button
+    <Button
       ref={tabRef}
-      type="button"
+      variant="ghostMuted"
+      size="xs"
       aria-current={active ? "page" : undefined}
       aria-label={shortLabel ? label : undefined}
       title={label}
       className={cn(
-        "flex h-6 max-w-64 shrink-0 items-center gap-1.5 rounded-md border px-2 font-medium text-xs focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
+        "max-w-64 shrink-0 gap-1.5 rounded-md border px-2 focus-visible:ring-inset",
         active
           ? "border-border bg-background text-foreground shadow-sm"
-          : "border-transparent text-muted-foreground hover:bg-accent hover:text-foreground",
+          : "border-transparent",
       )}
       onClick={active ? undefined : onSelect}
       onKeyDown={(event) => {
@@ -101,6 +103,6 @@ function AccountTab({
     >
       {icon}
       <span className="truncate">{shortLabel ?? label}</span>
-    </button>
+    </Button>
   );
 }
