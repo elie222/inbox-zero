@@ -185,16 +185,36 @@ test("archives from the keyboard with immediate feedback and supports undo", asy
   await expect(row).toBeVisible();
 
   await page.emulateMedia({ reducedMotion: "no-preference" });
-  const count = await conversations.getByRole("option").count();
-  await conversations.getByRole("option").nth(0).getByRole("checkbox").click();
-  await conversations.getByRole("option").nth(1).getByRole("checkbox").click();
+  const batch = ["Playwright Test Message", "Read Command Message"].map(
+    (subject) => conversationWithSubject(page, conversations, subject),
+  );
+  for (const conversation of batch)
+    await conversation.getByRole("checkbox").click();
+
+  // Mail sync can add rows during the operation, so track existing conversations.
+  const inboxRows = conversations.locator("[data-mail-thread-key]");
+  const readKeys = (rows = inboxRows) =>
+    rows.evaluateAll((elements) =>
+      elements.map((element) => element.getAttribute("data-mail-thread-key")),
+    );
+  const unselectedKeys = await readKeys(
+    inboxRows.filter({ has: page.getByRole("option", { selected: false }) }),
+  );
+  expect(unselectedKeys.length).toBeGreaterThan(0);
+
   await page.getByRole("button", { name: "Archive", exact: true }).click();
   await expect(page.locator("[data-archive-exit]")).toHaveCount(0);
-  await expect(conversations.getByRole("option")).toHaveCount(count - 2);
+  for (const conversation of batch) await expect(conversation).toHaveCount(0);
+  await expect
+    .poll(() => readKeys())
+    .toEqual(expect.arrayContaining(unselectedKeys));
   await expect(
     page.getByText("Archived 2 conversations", { exact: true }),
   ).toBeVisible();
   await page.getByRole("button", { name: /^Undo/ }).last().click();
-  await expect(conversations.getByRole("option")).toHaveCount(count);
+  for (const conversation of batch) await expect(conversation).toBeVisible();
+  await expect
+    .poll(() => readKeys())
+    .toEqual(expect.arrayContaining(unselectedKeys));
   await capturePlaywrightCheckpoint(page, testInfo, "batch-archive-undone");
 });

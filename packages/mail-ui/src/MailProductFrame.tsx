@@ -1,6 +1,7 @@
 import type { CSSProperties, ReactNode, Ref } from "react";
 
 export type MailProductFrameProps = {
+  header?: ReactNode;
   sidebar?: ReactNode;
   children: ReactNode;
   floating?: ReactNode;
@@ -15,6 +16,7 @@ export type MailProductFrameProps = {
 };
 
 export function MailProductFrame({
+  header,
   sidebar,
   children,
   floating,
@@ -29,6 +31,7 @@ export function MailProductFrame({
 }: MailProductFrameProps) {
   return (
     <div className={className} style={style}>
+      {header}
       <div className={bodyClassName} style={bodyStyle}>
         {sidebar ? (
           <div

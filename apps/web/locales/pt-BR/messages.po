@@ -1144,6 +1144,7 @@ msgstr "Opções da conta"
 msgid "Account reconnected successfully!"
 msgstr "Conta reconectada com sucesso!"
 
+#: app/(app)/[emailAccountId]/mail/MailAccountTabs.tsx
 #: app/(app)/accounts/page.tsx
 #: components/AccountCommandList.tsx
 #: components/AccountSwitcher.tsx
@@ -1553,6 +1554,7 @@ msgstr "todos"
 
 #: app/(app)/[emailAccountId]/bulk-unsubscribe/BulkUnsubscribeSection.tsx
 #: app/(app)/[emailAccountId]/bulk-unsubscribe/SenderPanel.tsx
+#: app/(app)/[emailAccountId]/mail/MailAccountTabs.tsx
 #: app/(app)/[emailAccountId]/mail/MailShell.tsx
 #: app/(app)/[emailAccountId]/onboarding/illustrations/SplitInboxIllustration.tsx
 #: components/DatePickerWithRange.tsx
@@ -1560,6 +1562,7 @@ msgid "All"
 msgstr "Todos"
 
 #: app/(app)/[emailAccountId]/mail/MailAccountSwitcher.tsx
+#: app/(app)/[emailAccountId]/mail/MailAccountTabs.tsx
 #: lib/shortcuts/registry.ts
 msgid "All accounts"
 msgstr "Todas as contas"

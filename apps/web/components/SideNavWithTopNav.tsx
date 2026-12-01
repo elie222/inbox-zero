@@ -24,10 +24,7 @@ function ContentWrapper({ children }: { children: React.ReactNode }) {
   const isRightSidebarOpen =
     !isAssistantRoute && state.includes("chat-sidebar");
 
-  // The padding only exists to clear the fixed MobileHeader, which neither of
-  // these routes renders — on mail it showed up as a blank strip above the
-  // screen's own sidebar and toolbar.
-  const noTopPadding = isAssistantRoute || isMailRoute;
+  const hasMobileHeader = !isAssistantRoute && !isMailRoute;
 
   return (
     <div
@@ -40,11 +37,11 @@ function ContentWrapper({ children }: { children: React.ReactNode }) {
         className={cn(
           // clip, not hidden: hidden makes this a scroll container, which
           // stops sticky descendants from sticking to the page scroll
-          "overflow-clip bg-background pt-9 max-w-full",
-          noTopPadding && "pt-0",
+          "overflow-clip bg-background max-w-full",
+          hasMobileHeader && "pt-9",
           // The mail page fills the viewport and scrolls its thread list
           // internally, so layout banners shrink it instead of overflowing
-          isMailRoute && "h-svh",
+          isMailRoute && "h-svh pt-[var(--mail-account-tabs-height,0px)]",
         )}
       >
         {children}

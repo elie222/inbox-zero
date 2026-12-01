@@ -1,0 +1,119 @@
+import { expect } from "@playwright/test";
+import { DESKTOP_WINDOW_DRAG_CSS } from "../../../../../desktop/src/desktop";
+import {
+  createSecondEmailAccount,
+  deleteSecondEmailAccount,
+} from "./account-test-helpers";
+import { openMail } from "./mail-test-helpers";
+import { capturePlaywrightCheckpoint } from "../playwright-evidence";
+import { test } from "../playwright-test";
+
+test("adds a thin account row above the desktop toolbar", async ({
+  page,
+}, testInfo) => {
+  await page.addInitScript(() => {
+    Object.defineProperty(navigator, "userAgent", {
+      value: "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)",
+    });
+    Object.assign(window, { inboxZeroDesktop: { startAuth: async () => {} } });
+  });
+  const { emailAccountId, conversations } = await openMail(page);
+  await page.addStyleTag({ content: DESKTOP_WINDOW_DRAG_CSS });
+  await page.evaluate(() => {
+    document.documentElement.dataset.macDesktop = "";
+  });
+  const accountTabs = page.getByRole("navigation", {
+    name: "Accounts",
+    exact: true,
+  });
+  const search = page.getByRole("search");
+  const sidebarToggle = page.getByRole("button", { name: "Toggle Sidebar" });
+  const forward = page.getByRole("button", { name: "Go forward", exact: true });
+  await expect(accountTabs).toHaveCount(0);
+  await sidebarToggle.click();
+  await expect(
+    page.getByRole("separator", { name: "Resize sidebar" }),
+  ).toHaveCount(0);
+  await expect(forward).toBeVisible();
+
+  await capturePlaywrightCheckpoint(page, testInfo, "single-inbox");
+  const toolbarPositions = () =>
+    Promise.all(
+      [search, sidebarToggle, forward].map((control) => control.boundingBox()),
+    );
+  const originalToolbar = await toolbarPositions();
+  const secondAccount = await createSecondEmailAccount(emailAccountId);
+
+  try {
+    await page.reload();
+    await page.addStyleTag({ content: DESKTOP_WINDOW_DRAG_CSS });
+    await page.evaluate(() => {
+      document.documentElement.dataset.macDesktop = "";
+    });
+    const primaryTab = accountTabs.getByRole("button", {
+      name: /playwright-test\+/i,
+    });
+    const secondaryTab = accountTabs.getByRole("button", {
+      name: secondAccount.email,
+      exact: true,
+    });
+    const allAccountsTab = accountTabs.getByRole("button", {
+      name: "All accounts",
+      exact: true,
+    });
+    await expect(allAccountsTab).toHaveText("All");
+    await expect(primaryTab).toHaveAttribute("aria-current", "page");
+    const tabs = await accountTabs.boundingBox();
+    if (!tabs) throw new Error("Expected the account tabs to be visible");
+    expect(tabs.height).toBeLessThanOrEqual(36);
+    const tab = await primaryTab.boundingBox();
+    if (!tab) throw new Error("Expected the selected account to be visible");
+    const topGap = tab.y - tabs.y;
+    const bottomGap = tabs.y + tabs.height - (tab.y + tab.height);
+    expect(Math.abs(topGap - bottomGap)).toBeLessThanOrEqual(1);
+    const dragHeight = await page.evaluate(() =>
+      Number.parseFloat(
+        getComputedStyle(document.documentElement, "::after").height,
+      ),
+    );
+    expect(topGap).toBeGreaterThan(dragHeight);
+    await expect
+      .poll(toolbarPositions)
+      .toEqual(
+        originalToolbar.map((box) => box && { ...box, y: box.y + tabs.height }),
+      );
+    expect(tabs.y).toBe(0);
+    await capturePlaywrightCheckpoint(page, testInfo, "account-tabs");
+
+    await conversations.getByRole("option").first().click();
+    await expect(page).toHaveURL(/thread-id=/);
+    await expect(page.getByTestId("thread-reader")).toBeVisible();
+    await expect(accountTabs).toBeVisible();
+    await secondaryTab.click();
+    await expect(page).toHaveURL(new RegExp(`/${secondAccount.id}/mail$`));
+    await expect(secondaryTab).toHaveAttribute("aria-current", "page");
+
+    await allAccountsTab.press("Enter");
+    await expect(page).toHaveURL(/accountScope=all/);
+    await expect(allAccountsTab).toHaveAttribute("aria-current", "page");
+    await page
+      .getByRole("button", { name: "All accounts", exact: true })
+      .and(page.locator('[aria-haspopup="menu"]'))
+      .click();
+    await page.getByRole("menuitem", { name: /playwright-test\+/i }).click();
+    await expect(page).toHaveURL(new RegExp(`/${emailAccountId}/mail$`));
+    await expect(primaryTab).toHaveAttribute("aria-current", "page");
+
+    await page.evaluate(() => {
+      document.documentElement.classList.replace("light", "dark");
+    });
+    await page.setViewportSize({ width: 900, height: 720 });
+    await expect(
+      page.getByRole("button", { name: "Open navigation" }),
+    ).toBeVisible();
+    await expect(accountTabs).toBeVisible();
+    await capturePlaywrightCheckpoint(page, testInfo, "account-tabs-narrow");
+  } finally {
+    await deleteSecondEmailAccount(secondAccount.accountId);
+  }
+});

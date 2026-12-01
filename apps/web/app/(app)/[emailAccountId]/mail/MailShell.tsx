@@ -34,6 +34,7 @@ import {
   MAILBOX_ITEMS,
 } from "@/app/(app)/[emailAccountId]/mail/MailSidebar";
 import { MailShellSidebar } from "@/app/(app)/[emailAccountId]/mail/MailShellSidebar";
+import { MailAccountTabs } from "@/app/(app)/[emailAccountId]/mail/MailAccountTabs";
 import { MailSplitTabs } from "@/app/(app)/[emailAccountId]/mail/MailSplitTabs";
 import { SelectAllCheckbox } from "@/app/(app)/[emailAccountId]/mail/SelectAllCheckbox";
 import { MailListPanel } from "@/app/(app)/[emailAccountId]/mail/MailListPanel";
@@ -2105,8 +2106,29 @@ export function MailShell() {
     />
   ) : null;
 
+  const accounts = accountsData?.emailAccounts;
+  const accountTabs = useMemo(() => {
+    if (!isDesktopApp || !accounts || accounts.length < 2) return null;
+    return (
+      <MailAccountTabs
+        accounts={accounts}
+        activeAccountId={isAllAccounts ? null : emailAccountId}
+        onSelectAccount={selectAccount}
+        onSelectAll={selectAllAccounts}
+      />
+    );
+  }, [
+    accounts,
+    emailAccountId,
+    isAllAccounts,
+    isDesktopApp,
+    selectAccount,
+    selectAllAccounts,
+  ]);
+
   return (
     <MailProductFrame
+      header={accountTabs}
       floating={senderCommandsPanel}
       dialogs={
         <>
