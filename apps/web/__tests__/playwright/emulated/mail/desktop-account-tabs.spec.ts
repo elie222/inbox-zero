@@ -1,5 +1,8 @@
 import { expect } from "@playwright/test";
-import { DESKTOP_WINDOW_DRAG_CSS } from "../../../../../desktop/src/desktop";
+import {
+  DESKTOP_MAC_TITLEBAR_HEIGHT,
+  DESKTOP_WINDOW_DRAG_CSS,
+} from "../../../../../desktop/src/desktop";
 import {
   createSecondEmailAccount,
   deleteSecondEmailAccount,
@@ -28,20 +31,28 @@ test("adds a thin account row above the desktop toolbar", async ({
   });
   const search = page.getByRole("search");
   const sidebarToggle = page.getByRole("button", { name: "Toggle Sidebar" });
+  const back = page.getByRole("button", { name: "Go back", exact: true });
   const forward = page.getByRole("button", { name: "Go forward", exact: true });
+  const sidebarResize = page.getByRole("separator", { name: "Resize sidebar" });
   await expect(accountTabs).toHaveCount(0);
+  await expect(sidebarResize).toBeVisible();
+  await capturePlaywrightCheckpoint(
+    page,
+    testInfo,
+    "single-inbox-sidebar-open",
+  );
   await sidebarToggle.click();
-  await expect(
-    page.getByRole("separator", { name: "Resize sidebar" }),
-  ).toHaveCount(0);
+  await expect(sidebarResize).toHaveCount(0);
   await expect(forward).toBeVisible();
 
   await capturePlaywrightCheckpoint(page, testInfo, "single-inbox");
-  const toolbarPositions = () =>
+  const titlebarPositions = () =>
     Promise.all(
-      [search, sidebarToggle, forward].map((control) => control.boundingBox()),
+      [sidebarToggle, back, forward].map((control) => control.boundingBox()),
     );
-  const originalToolbar = await toolbarPositions();
+  const originalTitlebar = await titlebarPositions();
+  const originalSearch = await search.boundingBox();
+  if (!originalSearch) throw new Error("Expected Search to be visible");
   const secondAccount = await createSecondEmailAccount(emailAccountId);
 
   try {
@@ -65,7 +76,7 @@ test("adds a thin account row above the desktop toolbar", async ({
     await expect(primaryTab).toHaveAttribute("aria-current", "page");
     const tabs = await accountTabs.boundingBox();
     if (!tabs) throw new Error("Expected the account tabs to be visible");
-    expect(tabs.height).toBeLessThanOrEqual(36);
+    expect(tabs.height).toBe(DESKTOP_MAC_TITLEBAR_HEIGHT);
     const tab = await primaryTab.boundingBox();
     if (!tab) throw new Error("Expected the selected account to be visible");
     const topGap = tab.y - tabs.y;
@@ -77,13 +88,33 @@ test("adds a thin account row above the desktop toolbar", async ({
       ),
     );
     expect(topGap).toBeGreaterThan(dragHeight);
+    await expect.poll(titlebarPositions).toEqual(originalTitlebar);
     await expect
-      .poll(toolbarPositions)
-      .toEqual(
-        originalToolbar.map((box) => box && { ...box, y: box.y + tabs.height }),
-      );
+      .poll(async () => {
+        const firstTab = await allAccountsTab.boundingBox();
+        const lastControl = await forward.boundingBox();
+        return firstTab && lastControl
+          ? firstTab.x - (lastControl.x + lastControl.width)
+          : 0;
+      })
+      .toBeGreaterThan(0);
+    const movedSearch = await search.boundingBox();
+    if (!movedSearch) throw new Error("Expected Search below the account tabs");
+    expect(movedSearch.y).toBeGreaterThan(tabs.y + tabs.height);
+    expect(movedSearch.x).toBeLessThan(originalSearch.x);
     expect(tabs.y).toBe(0);
     await capturePlaywrightCheckpoint(page, testInfo, "account-tabs");
+
+    await sidebarToggle.click();
+    await expect(sidebarResize).toBeVisible();
+    await expect.poll(titlebarPositions).toEqual(originalTitlebar);
+    await capturePlaywrightCheckpoint(
+      page,
+      testInfo,
+      "account-tabs-sidebar-open",
+    );
+    await sidebarToggle.click();
+    await expect(sidebarResize).toHaveCount(0);
 
     await conversations.getByRole("option").first().click();
     await expect(page).toHaveURL(/thread-id=/);

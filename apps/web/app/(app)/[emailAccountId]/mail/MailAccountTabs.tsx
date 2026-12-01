@@ -38,7 +38,7 @@ export const MailAccountTabs = memo(function MailAccountTabs({
   return (
     <nav
       aria-label={t`Accounts`}
-      className="mail-account-tabs fixed inset-x-0 top-0 z-20 flex h-[--mail-account-tabs-height] items-center border-border border-b bg-sidebar pr-2"
+      className="mail-account-tabs fixed inset-x-0 top-0 flex h-[--mail-account-tabs-height] items-center border-border border-b bg-sidebar pr-2"
     >
       <div
         ref={tabsRef}

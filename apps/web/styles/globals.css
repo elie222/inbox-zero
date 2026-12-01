@@ -331,7 +331,7 @@ html[data-mac-desktop] [data-desktop-mac-end] {
 }
 
 html:has(.mail-account-tabs) {
-  --mail-account-tabs-height: 2.25rem;
+  --mail-account-tabs-height: var(--desktop-traffic-lights-height, 2.25rem);
 }
 
 /* Keep the desktop drag strip above the centered account buttons. */
@@ -341,18 +341,21 @@ html:has(.mail-account-tabs)::after {
 
 .mail-account-tabs {
   -webkit-app-region: drag;
+  /* The sidebar's fixed title bar controls need to paint above this strip. */
+  z-index: 9;
   padding-left: calc(0.25rem + var(--desktop-traffic-lights-width, 0px));
 }
 
 html:has(.mail-account-tabs) .mail-window-sidebar {
+  /* The title bar already provides clearance above the sidebar header. */
+  --desktop-traffic-lights-height: 0px;
   top: var(--mail-account-tabs-height);
   height: calc(100svh - var(--mail-account-tabs-height));
 }
 
-/* Move the pinned Mac controls down with the search toolbar. */
 html:has(.mail-account-tabs) [data-desktop-mac-titlebar-toggle],
 html:has(.mail-account-tabs) [data-desktop-mac-history] {
-  top: calc(12px + var(--mail-account-tabs-height));
+  -webkit-app-region: no-drag;
 }
 
 /* Below lg, the mail rail is hidden and the toolbar starts at the window edge. */
@@ -361,6 +364,15 @@ html:has(.mail-account-tabs) [data-desktop-mac-history] {
 }
 
 @screen lg {
+  .mail-account-tabs {
+    /* The sidebar's fixed controls share the title bar with the account tabs. */
+    padding-left: calc(
+      0.25rem +
+      var(--desktop-traffic-lights-width, 0px) +
+      var(--desktop-titlebar-controls-width, 0px)
+    );
+  }
+
   .mail-list-toolbar {
     padding-left: 0.75rem;
   }
@@ -376,6 +388,10 @@ html:has(.mail-account-tabs) [data-desktop-mac-history] {
       var(--sidebar-width-icon)
     );
   }
+}
+
+html:has(.mail-account-tabs) .mail-list-toolbar {
+  padding-left: 0.75rem;
 }
 
 /* While a panel edge is being dragged, keep the resize cursor under the pointer
