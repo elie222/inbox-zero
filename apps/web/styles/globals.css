@@ -366,10 +366,14 @@ html:has(.mail-account-tabs) [data-desktop-mac-history] {
 @screen lg {
   .mail-account-tabs {
     /* The sidebar's fixed controls share the title bar with the account tabs. */
+    /* Older Mac shells only pin the toggle and supply the traffic-light inset. */
     padding-left: calc(
       0.25rem +
       var(--desktop-traffic-lights-width, 0px) +
-      var(--desktop-titlebar-controls-width, 0px)
+      var(
+        --desktop-titlebar-controls-width,
+        min(2rem, var(--desktop-traffic-lights-width, 0px))
+      )
     );
   }
 

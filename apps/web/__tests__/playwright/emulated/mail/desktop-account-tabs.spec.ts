@@ -116,6 +116,32 @@ test("adds a thin account row above the desktop toolbar", async ({
     await sidebarToggle.click();
     await expect(sidebarResize).toHaveCount(0);
 
+    // Older Mac shells provide the traffic-light inset and pin only the toggle.
+    const legacyShellOverride = await page.addStyleTag({
+      content: `
+        :root { --desktop-titlebar-controls-width: initial !important; }
+        [data-desktop-mac-history] { display: none !important; }
+      `,
+    });
+    await page.evaluate(() => {
+      document.documentElement.removeAttribute("data-mac-desktop");
+    });
+    await expect(forward).toBeHidden();
+    const legacyToggle = await sidebarToggle.boundingBox();
+    const legacyFirstTab = await allAccountsTab.boundingBox();
+    if (!legacyToggle || !legacyFirstTab)
+      throw new Error(
+        "Expected the sidebar toggle and first tab in the title bar",
+      );
+    expect(legacyFirstTab.x).toBeGreaterThan(
+      legacyToggle.x + legacyToggle.width,
+    );
+    await capturePlaywrightCheckpoint(page, testInfo, "legacy-shell-tabs");
+    await legacyShellOverride.evaluate((style) => {
+      style.remove();
+      document.documentElement.dataset.macDesktop = "";
+    });
+
     await conversations.getByRole("option").first().click();
     await expect(page).toHaveURL(/thread-id=/);
     await expect(page.getByTestId("thread-reader")).toBeVisible();
