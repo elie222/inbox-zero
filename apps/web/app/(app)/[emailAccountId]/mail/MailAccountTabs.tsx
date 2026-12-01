@@ -95,7 +95,7 @@ function AccountTab({
       aria-label={shortLabel ? label : undefined}
       title={label}
       className={cn(
-        "max-w-64 shrink-0 gap-1.5 rounded-md border px-2 focus-visible:ring-inset",
+        "max-w-64 shrink-0 gap-1.5 rounded-md border px-2 focus-visible:ring-inset focus-visible:ring-offset-0",
         active
           ? "border-border bg-background text-foreground shadow-sm"
           : "border-transparent",
