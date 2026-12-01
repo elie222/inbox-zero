@@ -110,11 +110,24 @@ test("chooses which accounts appear in All Accounts", async ({
 test("reorders accounts by dragging them in the switcher", async ({
   page,
 }, testInfo) => {
+  await page.addInitScript(() => {
+    Object.assign(window, { inboxZeroDesktop: { startAuth: async () => {} } });
+  });
   const { emailAccountId } = await openMail(page);
   const secondAccount = await createSecondEmailAccount(emailAccountId);
 
   try {
     await page.reload();
+    const activeTab = page
+      .getByRole("navigation", { name: "Accounts", exact: true })
+      .getByRole("button", { name: /playwright-test\+/i });
+    await expect(activeTab).toHaveAttribute("aria-current", "page");
+    const tabScroller = activeTab.locator("..");
+    await tabScroller.evaluate((element) => {
+      element.style.maxWidth = "330px";
+    });
+    await expect(activeTab).toBeInViewport({ ratio: 0.99 });
+
     const openSwitcher = () =>
       page
         .getByRole("button", { name: /playwright-test\+/i })
@@ -153,6 +166,11 @@ test("reorders accounts by dragging them in the switcher", async ({
     // Dropping an account reorders it without switching to it.
     await expect(page.getByRole("menu")).toBeVisible();
     await expect(page).toHaveURL(new RegExp(emailAccountId));
+    await page.keyboard.press("Escape");
+    await expect
+      .poll(() => tabScroller.evaluate((el) => el.scrollLeft))
+      .toBeGreaterThan(0);
+    await expect(activeTab).toBeInViewport({ ratio: 0.99 });
 
     await expect
       .poll(async () => {

@@ -344,10 +344,6 @@ html:has(.mail-account-tabs)::after {
   padding-left: calc(0.25rem + var(--desktop-traffic-lights-width, 0px));
 }
 
-.mail-app {
-  padding-top: var(--mail-account-tabs-height, 0px);
-}
-
 html:has(.mail-account-tabs) .mail-window-sidebar {
   top: var(--mail-account-tabs-height);
   height: calc(100svh - var(--mail-account-tabs-height));

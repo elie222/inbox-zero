@@ -20,13 +20,30 @@ export const MailAccountTabs = memo(function MailAccountTabs({
   onSelectAll: () => void;
 }) {
   const { t } = useLingui();
+  const tabsRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    const activeIndex =
+      activeAccountId === null
+        ? 0
+        : accounts.findIndex((account) => account.id === activeAccountId) + 1;
+    if (activeIndex === 0 && activeAccountId !== null) return;
+
+    tabsRef.current?.children[activeIndex]?.scrollIntoView({
+      block: "nearest",
+      inline: "nearest",
+    });
+  }, [accounts, activeAccountId]);
 
   return (
     <nav
       aria-label={t`Accounts`}
       className="mail-account-tabs fixed inset-x-0 top-0 z-20 flex h-[--mail-account-tabs-height] items-center border-border border-b bg-sidebar pr-2"
     >
-      <div className="flex min-w-0 items-center gap-1 overflow-x-auto overscroll-x-contain px-0.5 [-webkit-app-region:no-drag] [scrollbar-width:thin]">
+      <div
+        ref={tabsRef}
+        className="flex min-w-0 items-center gap-1 overflow-x-auto overscroll-x-contain px-0.5 [-webkit-app-region:no-drag] [scrollbar-width:thin]"
+      >
         <AccountTab
           active={activeAccountId === null}
           label={t`All accounts`}
@@ -70,17 +87,8 @@ function AccountTab({
   icon: ReactNode;
   onSelect: () => void;
 }) {
-  const tabRef = useRef<HTMLButtonElement>(null);
-
-  useEffect(() => {
-    if (active) {
-      tabRef.current?.scrollIntoView({ block: "nearest", inline: "nearest" });
-    }
-  }, [active]);
-
   return (
     <Button
-      ref={tabRef}
       variant="ghostMuted"
       size="xs"
       aria-current={active ? "page" : undefined}
