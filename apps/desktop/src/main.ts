@@ -685,6 +685,7 @@ function switchInbox(
   const targetIsCombined = target.searchParams.get("accountScope") === "all";
   // A tab click with an explicit search or filter still opens that view.
   target.searchParams.delete("accountScope");
+  target.searchParams.sort();
   const canRestoreView = !target.search && !target.hash;
   const matchesTargetInbox = (tabUrl: string) => {
     const current = URL.parse(tabUrl);
@@ -702,11 +703,27 @@ function switchInbox(
     (tab) =>
       !tab.contents.isDestroyed() && matchesTargetInbox(tab.contents.getURL()),
   );
+  const matchesTargetView = (tabUrl: string) => {
+    const current = new URL(tabUrl);
+    current.searchParams.delete("accountScope");
+    if (!target.searchParams.has("thread-id")) {
+      current.searchParams.delete("thread-id");
+      current.searchParams.delete("thread-account-id");
+    }
+    current.searchParams.sort();
+    return current.search === target.search && current.hash === target.hash;
+  };
   if (
     sameInbox?.inboxReady &&
     !sameInbox.contents.isCrashed() &&
-    (canRestoreView || sameInbox.contents.getURL() === url)
+    (canRestoreView || matchesTargetView(sameInbox.contents.getURL()))
   ) {
+    if (targetIsCombined) {
+      sameInbox.contents.send(
+        "desktop:reset-combined-inbox",
+        target.searchParams.get("split"),
+      );
+    }
     activateInbox(appWindow, sameInbox);
     return "reused";
   }

@@ -1468,6 +1468,36 @@ export function MailShell() {
     });
   }, []);
 
+  const resetAllView = useCallback(
+    (splitId: string | null) => {
+      setSearchDraft(undefined);
+      selection.clear();
+      setFocusedIndex(0);
+      setOpenThread(null);
+      setScopeType(null);
+      setScopeLabelId(null);
+      setScopeFolderId(null);
+      setSearchParam(null);
+      setActiveSplitId(splitId);
+      setAccountScope("all");
+    },
+    [
+      selection.clear,
+      setAccountScope,
+      setActiveSplitId,
+      setOpenThread,
+      setScopeFolderId,
+      setScopeLabelId,
+      setScopeType,
+      setSearchParam,
+    ],
+  );
+
+  useEffect(() => {
+    if (isAllAccounts)
+      return getInboxZeroDesktopApp()?.onResetCombinedInbox?.(resetAllView);
+  }, [isAllAccounts, resetAllView]);
+
   const selectAllAccounts = useCallback(() => {
     const keepSplit =
       settings?.splits.some(
@@ -1491,36 +1521,11 @@ export function MailShell() {
     if (!keepSplit) url.searchParams.delete("split");
     url.searchParams.set("accountScope", "all");
 
-    const resetAllView = () => {
-      setSearchDraft(undefined);
-      selection.clear();
-      setFocusedIndex(0);
-      setOpenThread(null);
-      setScopeType(null);
-      setScopeLabelId(null);
-      setScopeFolderId(null);
-      setSearchParam(null);
-      if (!keepSplit) setActiveSplitId(null);
-      setAccountScope("all");
-    };
-    switchDesktopInbox(
-      `${url.pathname}${url.search}${url.hash}`,
-      resetAllView,
-      { onCurrent: resetAllView },
-    );
-  }, [
-    activeSplitId,
-    settings?.splits,
-    combinedLabelSplits,
-    selection.clear,
-    setAccountScope,
-    setActiveSplitId,
-    setOpenThread,
-    setScopeFolderId,
-    setScopeLabelId,
-    setScopeType,
-    setSearchParam,
-  ]);
+    const reset = () => resetAllView(keepSplit ? activeSplitId : null);
+    switchDesktopInbox(`${url.pathname}${url.search}${url.hash}`, reset, {
+      onCurrent: reset,
+    });
+  }, [activeSplitId, settings?.splits, combinedLabelSplits, resetAllView]);
 
   // The field can be rendered but inert while the list is held during an open,
   // so the request stays pending until focus actually lands.

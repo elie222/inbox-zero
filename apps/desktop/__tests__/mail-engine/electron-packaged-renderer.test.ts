@@ -1,10 +1,10 @@
 import { spawn, spawnSync } from "node:child_process";
 import { existsSync } from "node:fs";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { beforeAll, describe, expect, it, vi } from "vitest";
 import {
   electronBinaryPath,
@@ -48,7 +48,8 @@ describe.skipIf(!hasElectronBinary())(
     it("waits for the target inbox and reuses the original view on return", async () => {
       const proof = await launchInboxSwitchSmoke();
       expect(proof).toEqual({
-        heldUntilReady: true,
+        visibleBeforeReady: ["/first/mail"],
+        visibleAfterReady: ["/second/mail"],
         current: "current",
         reused: "reused",
         focusedExistingInbox: "current",
@@ -74,8 +75,9 @@ describe.skipIf(!hasElectronBinary())(
 
 async function launchInboxSwitchSmoke() {
   const userData = await mkdtemp(join(tmpdir(), "electron-inbox-switch-"));
+  const visibilityFile = join(userData, "visibility.json");
+  const smokeMain = join(userData, "smoke-main.mjs");
   const proof = Promise.withResolvers<{
-    heldUntilReady: boolean;
     current: string | null;
     reused: string | null;
     focusedExistingInbox: string | null;
@@ -87,7 +89,6 @@ async function launchInboxSwitchSmoke() {
     if (url.pathname === "/proof") {
       response.end("ok");
       proof.resolve({
-        heldUntilReady: url.searchParams.get("heldUntilReady") === "true",
         current: url.searchParams.get("current"),
         reused: url.searchParams.get("reused"),
         focusedExistingInbox: url.searchParams.get("focusedExistingInbox"),
@@ -103,7 +104,7 @@ async function launchInboxSwitchSmoke() {
         const desktop = window.inboxZeroDesktop;
         desktop.signalReady();
         desktop.signalInboxReady("first");
-        history.replaceState(null, "", "/first/mail?thread-id=open-thread&split=unread");
+        history.replaceState(null, "", "/first/mail?type=inbox&thread-id=open-thread");
         await desktop.switchInbox("/second/mail");
       </script>`);
     } else if (url.pathname === "/second/mail") {
@@ -111,13 +112,12 @@ async function launchInboxSwitchSmoke() {
         const desktop = window.inboxZeroDesktop;
         desktop.signalReady();
         desktop.signalInboxReady("first");
-        const heldUntilReady = (await desktop.switchInbox("/second/mail")) === false;
         desktop.signalInboxReady("second");
         const current = await desktop.switchInbox("/second/mail");
-        const reused = await desktop.switchInbox("/first/mail");
+        const reused = await desktop.switchInbox("/first/mail?type=inbox");
         await desktop.openWindow("/second/mail");
         const focusedExistingInbox = await desktop.switchInbox("/second/mail");
-        await fetch("/proof?" + new URLSearchParams({ heldUntilReady, current, reused, focusedExistingInbox }));
+        await fetch("/proof?" + new URLSearchParams({ current, reused, focusedExistingInbox }));
       </script>`);
     } else {
       response.writeHead(404).end();
@@ -137,11 +137,31 @@ async function launchInboxSwitchSmoke() {
       join(userData, "windows.json"),
       JSON.stringify([{ url: `${origin}/first/mail` }]),
     );
+    await writeFile(
+      smokeMain,
+      `import ${JSON.stringify(pathToFileURL(join(desktopRoot, "dist/main.js")).href)};
+      import { BaseWindow, WebContentsView, ipcMain } from "electron";
+      import { writeFileSync } from "node:fs";
+      const visibility = {};
+      ipcMain.on("desktop:inbox-ready", (event, accountId) => {
+        if (new URL(event.sender.getURL()).pathname !== "/second/mail") return;
+        const visiblePaths = BaseWindow.getAllWindows()
+          .filter(window => window.isVisible())
+          .flatMap(window => window.contentView.children)
+          .filter(view => view instanceof WebContentsView && view.getVisible())
+          .map(view => new URL(view.webContents.getURL()).pathname);
+        if (accountId === "first") visibility.visibleBeforeReady = visiblePaths;
+        if (accountId === "second") {
+          visibility.visibleAfterReady = visiblePaths;
+          writeFileSync(${JSON.stringify(visibilityFile)}, JSON.stringify(visibility));
+        }
+      });`,
+    );
     child = spawn(
       ...electronCommand(electronBinaryPath, [
         `--user-data-dir=${userData}`,
         "--no-sandbox",
-        "dist/main.js",
+        smokeMain,
       ]),
       {
         cwd: desktopRoot,
@@ -169,7 +189,9 @@ async function launchInboxSwitchSmoke() {
         reject(new Error("Desktop inbox test did not report")),
       );
     });
-    return await Promise.race([proof.promise, exited, timedOut]);
+    const result = await Promise.race([proof.promise, exited, timedOut]);
+    const visibility = JSON.parse(await readFile(visibilityFile, "utf8"));
+    return { ...result, ...visibility };
   } finally {
     server.closeAllConnections();
     server.close();

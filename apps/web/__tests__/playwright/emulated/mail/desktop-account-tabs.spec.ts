@@ -18,7 +18,17 @@ test("adds a thin account row above the desktop toolbar", async ({
     Object.defineProperty(navigator, "userAgent", {
       value: "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)",
     });
-    Object.assign(window, { inboxZeroDesktop: { startAuth: async () => {} } });
+    Object.assign(window, {
+      inboxZeroDesktop: {
+        startAuth: async () => {},
+        onResetCombinedInbox: (listener: (splitId: string | null) => void) => {
+          const reset = () => listener(null);
+          window.addEventListener("reset-combined-inbox", reset);
+          return () =>
+            window.removeEventListener("reset-combined-inbox", reset);
+        },
+      },
+    });
   });
   const { emailAccountId, conversations } = await openMail(page);
   await page.addStyleTag({ content: DESKTOP_WINDOW_DRAG_CSS });
@@ -164,6 +174,11 @@ test("adds a thin account row above the desktop toolbar", async ({
     await searchInput.fill("An unsubmitted search");
     await accountMenu.click();
     await page.getByRole("menuitem", { name: "All accounts" }).click();
+    await expect(searchInput).toHaveValue("");
+    await searchInput.fill("A draft in the retained All view");
+    await page.evaluate(() => {
+      window.dispatchEvent(new Event("reset-combined-inbox"));
+    });
     await expect(searchInput).toHaveValue("");
     await page.evaluate(() => {
       if (window.inboxZeroDesktop)

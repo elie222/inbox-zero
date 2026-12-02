@@ -18,6 +18,14 @@ contextBridge.exposeInMainWorld("inboxZeroDesktop", {
     ipcRenderer.invoke("desktop:switch-inbox", path),
   signalInboxReady: (accountId: string) =>
     ipcRenderer.send("desktop:inbox-ready", accountId),
+  onResetCombinedInbox: (listener: (splitId: string | null) => void) => {
+    const handler = (_event: unknown, splitId: string | null) =>
+      listener(splitId);
+    ipcRenderer.on("desktop:reset-combined-inbox", handler);
+    return () => {
+      ipcRenderer.removeListener("desktop:reset-combined-inbox", handler);
+    };
+  },
   startAuth: (provider: string, options?: { callbackPath?: string }) =>
     ipcRenderer.invoke("desktop-auth:start", provider, options),
   readAttachment: (payload: unknown) =>

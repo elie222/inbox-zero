@@ -14,6 +14,9 @@ export type InboxZeroDesktopApi = {
    */
   switchInbox?: (path: string) => Promise<boolean | "current" | "reused">;
   signalInboxReady?: (accountId: string) => void;
+  onResetCombinedInbox?: (
+    listener: (splitId: string | null) => void,
+  ) => () => void;
   startAuth: (
     provider: DesktopAuthProvider,
     options?: { callbackPath?: string },
