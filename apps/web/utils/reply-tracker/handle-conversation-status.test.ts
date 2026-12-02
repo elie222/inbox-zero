@@ -197,4 +197,58 @@ describe("determineConversationStatus", () => {
 
     expect(result.rule?.id).toBe("rule-to-reply");
   });
+
+  it("skips a status whose rule has a static condition the message fails", async () => {
+    provider.getThreadMessages.mockResolvedValue([inbound]);
+    vi.mocked(aiDetermineThreadStatus).mockResolvedValue({
+      status: SystemType.TO_REPLY,
+      rationale: "Asks a question",
+    });
+
+    const result = await determineConversationStatus({
+      conversationRules: [
+        {
+          id: "rule-to-reply",
+          systemType: SystemType.TO_REPLY,
+          enabled: true,
+          instructions: "Emails I need to respond to",
+          from: "@other.example",
+          conditionalOperator: "AND",
+        },
+      ] as any,
+      message: inbound as any,
+      emailAccount,
+      provider: provider as any,
+      modelType: "default",
+    });
+
+    expect(result.rule).toBeNull();
+  });
+
+  it("keeps a status whose rule has a static condition the message meets", async () => {
+    provider.getThreadMessages.mockResolvedValue([inbound]);
+    vi.mocked(aiDetermineThreadStatus).mockResolvedValue({
+      status: SystemType.TO_REPLY,
+      rationale: "Asks a question",
+    });
+
+    const result = await determineConversationStatus({
+      conversationRules: [
+        {
+          id: "rule-to-reply",
+          systemType: SystemType.TO_REPLY,
+          enabled: true,
+          instructions: "Emails I need to respond to",
+          from: "@example.com",
+          conditionalOperator: "AND",
+        },
+      ] as any,
+      message: inbound as any,
+      emailAccount,
+      provider: provider as any,
+      modelType: "default",
+    });
+
+    expect(result.rule?.id).toBe("rule-to-reply");
+  });
 });

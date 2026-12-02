@@ -10,6 +10,8 @@ import { sortByInternalDate } from "@/utils/date";
 import { getSendAsEmails, isSentByUser } from "@/utils/email/send-as";
 import { withPrismaRetry } from "@/utils/prisma-retry";
 import { findExcludingGroupItem } from "@/utils/group/find-matching-group";
+import { evaluateRuleConditions } from "@/utils/ai/choose-rule/match-rules";
+import { getConditionTypes } from "@/utils/condition";
 import {
   buildThreadStatusMessagesForLLM,
   excludeAssistantMessages,
@@ -116,16 +118,22 @@ export async function determineConversationStatus({
     };
   }
 
-  // Status rules are matched together through one meta rule, so a sender
-  // excluded from one status (e.g. To Reply) is enforced here, once that
-  // status is known.
-  if (await isSenderExcludedFromRule(rule, message)) {
-    logger.info("Sender is excluded from the determined status rule", {
-      status,
-    });
+  // Status rules are matched together through one meta rule, so each status
+  // rule's own static conditions and sender exclusions are enforced here,
+  // once the status is known.
+  if (
+    failsStaticConditions(rule, message) ||
+    (await isSenderExcludedFromRule(rule, message))
+  ) {
+    logger.info(
+      "Message does not meet the determined status rule's conditions",
+      {
+        status,
+      },
+    );
     return {
       rule: null,
-      reason: `Conversation status determined as ${status}, but the sender is excluded from that rule`,
+      reason: `Conversation status determined as ${status}, but the message does not meet that rule's conditions`,
     };
   }
 
@@ -213,4 +221,15 @@ async function isSenderExcludedFromRule(
   });
 
   return !!findExcludingGroupItem(message.headers, groupItems);
+}
+
+function failsStaticConditions(rule: RuleWithActions, message: ParsedMessage) {
+  if (!getConditionTypes(rule).STATIC) return false;
+
+  const { matched, potentialAiMatch } = evaluateRuleConditions({
+    rule,
+    message,
+    logger,
+  });
+  return !matched && !potentialAiMatch;
 }
