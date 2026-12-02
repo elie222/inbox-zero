@@ -50,6 +50,7 @@ describe.skipIf(!hasElectronBinary())(
       expect(proof).toEqual({
         visibleBeforeReady: ["/first/mail?accountScope=all"],
         visibleAfterReady: ["/second/mail"],
+        windowCountAfterOpen: 2,
         current: "current",
         reused: "reused",
         focusedExistingInbox: "current",
@@ -86,6 +87,7 @@ async function launchInboxSwitchSmoke() {
     primaryLoads: number;
   }>();
   let primaryLoads = 0;
+  let secondaryLoads = 0;
   const server = createServer((request, response) => {
     const url = new URL(request.url ?? "/", "http://localhost");
     if (url.pathname === "/proof") {
@@ -123,6 +125,10 @@ async function launchInboxSwitchSmoke() {
     } else if (url.pathname === "/second/mail" && combined) {
       response.end("Combined inbox for second");
     } else if (url.pathname === "/second/mail") {
+      if (++secondaryLoads > 1) {
+        response.end("Second inbox in a separate window");
+        return;
+      }
       response.end(`<script type="module">
         const desktop = window.inboxZeroDesktop;
         desktop.signalReady();
@@ -130,9 +136,12 @@ async function launchInboxSwitchSmoke() {
         desktop.signalInboxReady("second");
         const current = await desktop.switchInbox("/second/mail");
         const reused = await desktop.switchInbox("/first/mail?type=inbox");
-        await desktop.openWindow("/second/mail");
+        window.open("/second/mail");
         const focusedExistingInbox = await desktop.switchInbox("/second/mail");
         const combinedFromSecond = await desktop.switchInbox("/second/mail?accountScope=all");
+        await desktop.switchInbox("/first/mail?type=inbox");
+        await desktop.openWindow("/second/mail");
+        desktop.signalInboxReady("separate-window-check");
         await fetch("/proof?" + new URLSearchParams({ current, reused, focusedExistingInbox, combinedFromSecond }));
       </script>`);
     } else {
@@ -161,6 +170,11 @@ async function launchInboxSwitchSmoke() {
       const visibility = {};
       ipcMain.on("desktop:inbox-ready", (event, accountId) => {
         if (new URL(event.sender.getURL()).pathname !== "/second/mail") return;
+        if (accountId === "separate-window-check") {
+          visibility.windowCountAfterOpen = BaseWindow.getAllWindows().length;
+          writeFileSync(${JSON.stringify(visibilityFile)}, JSON.stringify(visibility));
+          return;
+        }
         const visiblePaths = BaseWindow.getAllWindows()
           .filter(window => window.isVisible())
           .flatMap(window => window.contentView.children)
@@ -170,10 +184,7 @@ async function launchInboxSwitchSmoke() {
             return url.pathname + url.search;
           });
         if (accountId === "first") visibility.visibleBeforeReady = visiblePaths;
-        if (accountId === "second") {
-          visibility.visibleAfterReady = visiblePaths;
-          writeFileSync(${JSON.stringify(visibilityFile)}, JSON.stringify(visibility));
-        }
+        if (accountId === "second") visibility.visibleAfterReady = visiblePaths;
       });`,
     );
     child = spawn(
@@ -209,7 +220,9 @@ async function launchInboxSwitchSmoke() {
       );
     });
     const result = await Promise.race([proof.promise, exited, timedOut]);
-    const visibility = JSON.parse(await readFile(visibilityFile, "utf8"));
+    const visibility = await vi.waitFor(async () =>
+      JSON.parse(await readFile(visibilityFile, "utf8")),
+    );
     return { ...result, ...visibility };
   } finally {
     server.closeAllConnections();

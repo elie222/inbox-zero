@@ -184,7 +184,9 @@ function startDesktopApp() {
     const url = new URL(callbackPath, appOrigin).toString();
     if (!isAllowedDesktopNavigation(url, appOrigin, localMailRendererFile))
       return;
-    openAppWindow(url, { navigate: true });
+    // The account switcher's modifier-click opens a separate visible window
+    // when this account is only cached in the current one.
+    openAppWindow(url, { navigate: true, reuseCachedInbox: false });
   });
   ipcMain.handle("desktop:switch-inbox", (event, path: unknown) => {
     if (!isTrustedDesktopEvent(event)) return false;
@@ -686,7 +688,13 @@ function switchInbox(
   // A tab click with an explicit search or filter still opens that view.
   target.searchParams.delete("accountScope");
   target.searchParams.sort();
-  const canRestoreView = !target.search && !target.hash;
+  // The combined view can apply the requested split while it clears search.
+  const hasReusableCombinedSplit =
+    targetIsCombined &&
+    target.searchParams.size === 1 &&
+    target.searchParams.has("split");
+  const canRestoreView =
+    !target.hash && (!target.search || hasReusableCombinedSplit);
   // The combined inbox still uses the route account as the default sender.
   const matchesTargetInbox = (tabUrl: string) => {
     const current = URL.parse(tabUrl);
@@ -959,7 +967,10 @@ function guardNavigation(event: { preventDefault: () => void }, url: string) {
   openExternal(url).catch(showSignInError);
 }
 
-function openAppWindow(url: string, options?: { navigate?: boolean }) {
+function openAppWindow(
+  url: string,
+  options?: { navigate?: boolean; reuseCachedInbox?: boolean },
+) {
   const accountId = getDesktopMailAccountId(url, appOrigin);
   if (!accountId) return createAppWindow({ url });
 
@@ -977,6 +988,7 @@ function openAppWindow(url: string, options?: { navigate?: boolean }) {
     ) ??
     findTab(
       (tab, appWindow) =>
+        options?.reuseCachedInbox !== false &&
         appWindow.activeTab !== tab &&
         tab.inboxReady &&
         !tab.contents.isDestroyed() &&
