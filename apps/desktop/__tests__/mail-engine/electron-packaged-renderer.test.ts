@@ -50,6 +50,7 @@ describe.skipIf(!hasElectronBinary())(
       expect(proof).toEqual({
         visibleBeforeReady: ["/first/mail?accountScope=all"],
         visibleAfterReady: ["/second/mail"],
+        canceledPendingSwitch: true,
         windowCountAfterOpen: 2,
         current: "current",
         reused: "reused",
@@ -123,7 +124,9 @@ async function launchInboxSwitchSmoke() {
         await desktop.switchInbox("/first/mail?accountScope=all");
       </script>`);
     } else if (url.pathname === "/second/mail" && combined) {
-      response.end("Combined inbox for second");
+      response.end(`<script>
+        localStorage.setItem("combined-page-loaded", "true");
+      </script>`);
     } else if (url.pathname === "/second/mail") {
       if (++secondaryLoads > 1) {
         response.end("Second inbox in a separate window");
@@ -138,7 +141,15 @@ async function launchInboxSwitchSmoke() {
         const reused = await desktop.switchInbox("/first/mail?type=inbox");
         window.open("/second/mail");
         const focusedExistingInbox = await desktop.switchInbox("/second/mail");
+        const combinedLoaded = new Promise(resolve => {
+          window.addEventListener("storage", event => {
+            if (event.key === "combined-page-loaded") resolve();
+          });
+        });
         const combinedFromSecond = await desktop.switchInbox("/second/mail?accountScope=all");
+        await combinedLoaded;
+        await desktop.openWindow("/second/mail");
+        desktop.signalInboxReady("pending-switch-check");
         await desktop.switchInbox("/first/mail?type=inbox");
         await desktop.openWindow("/second/mail");
         desktop.signalInboxReady("separate-window-check");
@@ -165,11 +176,17 @@ async function launchInboxSwitchSmoke() {
     await writeFile(
       smokeMain,
       `import ${JSON.stringify(pathToFileURL(join(desktopRoot, "dist/main.js")).href)};
-      import { BaseWindow, WebContentsView, ipcMain } from "electron";
+      import { BaseWindow, WebContentsView, ipcMain, webContents } from "electron";
       import { writeFileSync } from "node:fs";
       const visibility = {};
       ipcMain.on("desktop:inbox-ready", (event, accountId) => {
         if (new URL(event.sender.getURL()).pathname !== "/second/mail") return;
+        if (accountId === "pending-switch-check") {
+          const combinedUrl = new URL("/second/mail?accountScope=all", event.sender.getURL()).href;
+          visibility.canceledPendingSwitch = !webContents.getAllWebContents()
+            .some(contents => contents.getURL() === combinedUrl);
+          return;
+        }
         if (accountId === "separate-window-check") {
           visibility.windowCountAfterOpen = BaseWindow.getAllWindows().length;
           writeFileSync(${JSON.stringify(visibilityFile)}, JSON.stringify(visibility));

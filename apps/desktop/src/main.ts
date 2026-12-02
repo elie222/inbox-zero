@@ -990,7 +990,7 @@ function openAppWindow(
       (tab, appWindow) =>
         options?.reuseCachedInbox !== false &&
         appWindow.activeTab !== tab &&
-        tab.inboxReady &&
+        tab.inboxReady === true &&
         !tab.contents.isDestroyed() &&
         !tab.contents.isCrashed() &&
         getDesktopMailAccountId(tab.contents.getURL(), appOrigin) ===
@@ -1004,11 +1004,9 @@ function openAppWindow(
   if (!existing) return createAppWindow({ url });
 
   const { appWindow, tab } = existing;
-  if (tab !== appWindow.activeTab) {
-    if (appWindow.pendingInbox)
-      removeInactiveInbox(appWindow, appWindow.pendingInbox.tab);
-    activateInbox(appWindow, tab);
-  }
+  if (appWindow.pendingInbox)
+    removeInactiveInbox(appWindow, appWindow.pendingInbox.tab);
+  if (tab !== appWindow.activeTab) activateInbox(appWindow, tab);
   if (options?.navigate) {
     const current = tab.restoreUrl ?? tab.contents.getURL();
     if (current !== url) tab.contents.loadURL(url).catch(() => {});
