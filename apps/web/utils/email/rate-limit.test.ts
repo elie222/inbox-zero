@@ -208,6 +208,62 @@ describe("email provider rate-limit state", () => {
     );
   });
 
+  it("records Gmail per-user quota errors reported as 403", async () => {
+    const quotaError = Object.assign(
+      new Error(
+        "Quota exceeded for quota metric 'Queries' per minute per user",
+      ),
+      {
+        status: 403,
+        errors: [{ reason: "userRateLimitExceeded" }],
+      },
+    );
+    vi.mocked(redis.get).mockResolvedValueOnce(null);
+
+    await expect(
+      withRateLimitRecording(
+        {
+          emailAccountId: "account-1",
+          provider: "google",
+          source: "gmail-provider/get-message",
+          logger,
+        },
+        async () => {
+          throw quotaError;
+        },
+      ),
+    ).rejects.toBe(quotaError);
+
+    expect(redis.set).toHaveBeenCalledWith(
+      "email-provider-rate-limit:account-1",
+      expect.any(String),
+      expect.objectContaining({ ex: expect.any(Number) }),
+    );
+  });
+
+  it("does not record an unrelated Gmail authorization 403", async () => {
+    const authorizationError = Object.assign(new Error("Not authorized"), {
+      status: 403,
+    });
+
+    await expect(
+      withRateLimitRecording(
+        {
+          emailAccountId: "account-1",
+          provider: "google",
+          source: "gmail-provider/get-message",
+          logger,
+        },
+        async () => {
+          throw authorizationError;
+        },
+      ),
+    ).rejects.toBe(authorizationError);
+
+    expect(redis.get).not.toHaveBeenCalled();
+    expect(redis.set).not.toHaveBeenCalled();
+  });
+
   it("rethrows original error when recording state fails", async () => {
     const rateLimitError = {
       cause: {

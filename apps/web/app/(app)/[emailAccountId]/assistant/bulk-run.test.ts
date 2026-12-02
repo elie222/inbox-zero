@@ -18,6 +18,7 @@ const i18n = setupI18n({ locale: "en", messages: { en: {} } });
 
 beforeEach(() => {
   vi.clearAllMocks();
+  vi.mocked(runAiRules).mockReset();
   vi.mocked(fetchWithAccount).mockResolvedValue(Response.json({ threads: [] }));
 });
 
@@ -83,6 +84,7 @@ describe("bulk processing", () => {
     const query = new URL(request.url, "https://example.com").searchParams;
     const after = query.get("after");
     const before = query.get("before");
+    expect(query.get("view")).toBe("list");
     expect(after).toBeTruthy();
     expect(before).toBeTruthy();
     if (!after || !before) throw new Error("Expected both date bounds");
@@ -127,6 +129,89 @@ describe("bulk processing", () => {
       skipDraftReplies: true,
       runWithRetry: expect.any(Function),
     });
+  });
+
+  it("queues a bulk page as slim threads and processes each email once at a time", async () => {
+    const threads = [
+      thread("thread-1"),
+      thread("thread-2"),
+      thread("thread-3"),
+    ];
+    vi.mocked(fetchWithAccount).mockResolvedValueOnce(
+      Response.json({ threads }),
+    );
+    let activeRuns = 0;
+    let maxActiveRuns = 0;
+    const processedThreadIds: string[] = [];
+    vi.mocked(runAiRules).mockImplementation(async (_accountId, batch) => {
+      activeRuns += 1;
+      maxActiveRuns = Math.max(maxActiveRuns, activeRuns);
+      processedThreadIds.push(...batch.map((item) => item?.id ?? ""));
+      await Promise.resolve();
+      activeRuns -= 1;
+      return [];
+    });
+    const onThreadsQueued = vi.fn();
+    const onComplete = vi.fn();
+
+    await onRun(
+      "account-id",
+      { i18n, startDate: new Date(2025, 3, 1) },
+      onThreadsQueued,
+      onComplete,
+    );
+    await vi.waitFor(() =>
+      expect(onComplete).toHaveBeenCalledWith("success", 3),
+    );
+
+    expect(onThreadsQueued).toHaveBeenCalledWith(threads);
+    expect(processedThreadIds).toEqual(["thread-1", "thread-2", "thread-3"]);
+    expect(maxActiveRuns).toBe(1);
+    expect(
+      vi.mocked(runAiRules).mock.calls.map(([, batch]) => batch.length),
+    ).toEqual([1, 1, 1]);
+  });
+
+  it("reports completed emails when stopped during the next email", async () => {
+    vi.mocked(fetchWithAccount).mockResolvedValueOnce(
+      Response.json({
+        threads: [thread("thread-1"), thread("thread-2"), thread("thread-3")],
+      }),
+    );
+    vi.mocked(runAiRules).mockImplementation(
+      async (_accountId, batch, _rerun, options) => {
+        if (batch[0]?.id === "thread-2") {
+          return new Promise<Awaited<ReturnType<typeof runAiRules>>>(
+            (_, reject) => {
+              options?.signal?.addEventListener(
+                "abort",
+                () => reject(options?.signal?.reason),
+                { once: true },
+              );
+            },
+          );
+        }
+
+        const signal = options?.signal ?? new AbortController().signal;
+        await options?.runWithRetry?.(async () => undefined, signal);
+        return [];
+      },
+    );
+    const onComplete = vi.fn();
+
+    const abort = await onRun(
+      "account-id",
+      { i18n, startDate: new Date(2025, 3, 1) },
+      vi.fn(),
+      onComplete,
+    );
+    await vi.waitFor(() => expect(runAiRules).toHaveBeenCalledTimes(2));
+    abort();
+
+    await vi.waitFor(() =>
+      expect(onComplete).toHaveBeenCalledWith("cancelled", 1),
+    );
+    expect(runAiRules).toHaveBeenCalledTimes(2);
   });
 });
 

@@ -4,6 +4,7 @@ import type { EmailThread } from "@/utils/email/types";
 import type { ParsedMessage } from "@/utils/types";
 import { GmailLabel } from "@/utils/gmail/label";
 import * as gmailLabelModule from "@/utils/gmail/label";
+import * as gmailMessageModule from "@/utils/gmail/message";
 import * as gmailThreadModule from "@/utils/gmail/thread";
 import { DraftNotFoundError } from "@/utils/error";
 import { GmailProvider } from "./google";
@@ -14,6 +15,7 @@ const {
   gmailDraftMock,
   gmailSignatureMock,
   bulkActionTrackingMock,
+  rateLimitMock,
 } = vi.hoisted(() => ({
   envMock: {
     NEXT_PUBLIC_AUTO_DRAFT_DISABLED: false,
@@ -39,6 +41,12 @@ const {
     publishBulkActionToTinybird: vi.fn().mockResolvedValue(undefined),
     updateEmailMessagesForSender: vi.fn().mockResolvedValue(undefined),
   },
+  rateLimitMock: {
+    withRateLimitRecording: vi.fn(
+      async (_context: unknown, operation: () => Promise<unknown>) =>
+        operation(),
+    ),
+  },
 }));
 
 vi.mock("@/env", () => ({
@@ -54,6 +62,7 @@ vi.mock("@/utils/gmail/draft", () => gmailDraftMock);
 
 vi.mock("@/utils/gmail/signature-settings", () => gmailSignatureMock);
 vi.mock("@/utils/email/bulk-action-tracking", () => bulkActionTrackingMock);
+vi.mock("@/utils/email/rate-limit", () => rateLimitMock);
 vi.mock("@/utils/gmail/oauth", () => ({
   isGoogleOauthEmulationEnabled: vi.fn(() => false),
   getGoogleGmailApiRootUrl: vi.fn(() => "https://gmail.googleapis.com/"),
@@ -100,6 +109,39 @@ describe("GmailProvider.countMessages", () => {
     await expect(
       provider.countMessages({ labelId: "label-1" }),
     ).rejects.toThrow("exact message count");
+  });
+});
+
+describe("GmailProvider.getMessage", () => {
+  it("wraps Gmail quota errors with account-scoped rate-limit context", async () => {
+    const error = Object.assign(
+      new Error(
+        "Quota exceeded for quota metric 'Queries' per minute per user",
+      ),
+      {
+        status: 403,
+        errors: [{ reason: "userRateLimitExceeded" }],
+      },
+    );
+    const getMessage = vi
+      .spyOn(gmailMessageModule, "getMessage")
+      .mockRejectedValue(error);
+    const provider = new GmailProvider({} as any, undefined, "account-id");
+
+    try {
+      await expect(provider.getMessage("message-id")).rejects.toBe(error);
+
+      expect(rateLimitMock.withRateLimitRecording).toHaveBeenCalledWith(
+        expect.objectContaining({
+          emailAccountId: "account-id",
+          provider: "google",
+          source: "gmail-provider/get-message",
+        }),
+        expect.any(Function),
+      );
+    } finally {
+      getMessage.mockRestore();
+    }
   });
 });
 
