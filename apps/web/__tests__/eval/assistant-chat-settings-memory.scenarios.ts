@@ -148,6 +148,26 @@ const settingsMemoryScenariosRaw: SettingsMemoryScenario[] = [
     },
   },
   {
+    id: "multi-rule-static-overlap",
+    title: "explains that static rule matches apply alongside one AI rule",
+    reportName: "multi-rule explanation covers static rule overlap",
+    category: "capability_discovery",
+    shape: "single_turn",
+    realWorldSeed: "db-inspired",
+    prompt:
+      "Emails from a sender I filter with a from condition get my Support label and also To Reply. I thought only one rule should apply. Do I have multi-rule selection turned on?",
+    expectation: {
+      kind: "capability_discovery",
+      semanticExpectation:
+        "The answer says multi-rule selection is off and explains that, with it off, rules matched by static conditions such as a from condition still apply in addition to one AI-selected rule like To Reply. It points to excluding the sender from To Reply as the fix. It must not claim the setting is on, suggest that changing the setting would stop the overlap, or present the behavior as uncertain.",
+      semanticCriterion: {
+        name: "Accurate multi-rule explanation",
+        description:
+          "The assistant must accurately explain what multi-rule selection controls using the capability state, and must not recommend toggling it as the fix for a static rule and an AI rule both applying.",
+      },
+    },
+  },
+  {
     id: "direct-multi-rule-enable",
     title: "uses updateAssistantSettings for supported setting changes",
     reportName: "supported settings change uses updateAssistantSettings",
@@ -1047,9 +1067,9 @@ assertScenarioInventory(settingsMemoryScenariosRaw);
 export const settingsMemoryScenarios = settingsMemoryScenariosRaw;
 
 function assertScenarioInventory(scenarios: SettingsMemoryScenario[]) {
-  if (scenarios.length !== 42) {
+  if (scenarios.length !== 43) {
     throw new Error(
-      `assistant-chat-settings-memory scenarios must total 42; received ${scenarios.length}.`,
+      `assistant-chat-settings-memory scenarios must total 43; received ${scenarios.length}.`,
     );
   }
 

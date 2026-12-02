@@ -950,6 +950,43 @@ describe("runRules selection metadata", () => {
   });
 });
 
+describe("runRules conversation meta rule", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+
+  it("does not inherit a status rule's sender patterns or static conditions", async () => {
+    vi.mocked(findMatchingRules).mockResolvedValue({
+      matches: [],
+      reasoning: "No rules matched",
+    } as any);
+
+    await runRulesWithDefaults({
+      rules: [
+        {
+          ...createRule("to-reply-rule", SystemType.TO_REPLY),
+          groupId: "to-reply-group",
+          from: "@example.com",
+        },
+        createRule("fyi-rule", SystemType.FYI),
+      ],
+      isTest: true,
+    });
+
+    const { rules } = vi.mocked(findMatchingRules).mock.calls[0][0];
+    const metaRule = rules.find(
+      (rule) => rule.id === CONVERSATION_TRACKING_META_RULE_ID,
+    );
+    expect(metaRule).toMatchObject({
+      groupId: null,
+      from: null,
+      to: null,
+      subject: null,
+      body: null,
+    });
+  });
+});
+
 describe("limitDraftEmailActions", () => {
   it("returns original matches when there are no draft actions", () => {
     const matches = [

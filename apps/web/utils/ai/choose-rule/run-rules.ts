@@ -286,11 +286,18 @@ function prepareRulesWithMetaRule(rules: RuleWithActions[]): {
   if (conversationRules.some((r) => r.enabled)) {
     const template = conversationRules[0];
 
+    // Each status rule's own sender patterns are checked once its status is
+    // known, so the meta rule must not inherit them from the template.
     const metaRule = {
       ...template,
       id: CONVERSATION_TRACKING_META_RULE_ID,
       name: "Conversations",
       instructions: CONVERSATION_TRACKING_INSTRUCTIONS,
+      groupId: null,
+      from: null,
+      to: null,
+      subject: null,
+      body: null,
       enabled: true,
       runOnThreads: true,
       systemType: null,

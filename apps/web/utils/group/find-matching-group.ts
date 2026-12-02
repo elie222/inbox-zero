@@ -91,6 +91,14 @@ export function findMatchingGroupItem<
   return matchingItem?.exclude ? null : matchingItem;
 }
 
+export function findExcludingGroupItem<
+  T extends Pick<GroupItem, "type" | "value" | "exclude"> &
+    Partial<Pick<GroupItem, "source" | "updatedAt">>,
+>(headers: { from: string; subject: string }, groupItems: T[]) {
+  const matchingItem = findBestMatchingItem(headers, groupItems);
+  return matchingItem?.exclude ? matchingItem : null;
+}
+
 function findBestMatchingItem<
   T extends Pick<GroupItem, "type" | "value" | "exclude"> &
     Partial<Pick<GroupItem, "source" | "updatedAt">>,
