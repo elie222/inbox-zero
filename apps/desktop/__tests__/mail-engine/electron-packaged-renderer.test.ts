@@ -48,11 +48,12 @@ describe.skipIf(!hasElectronBinary())(
     it("waits for the target inbox and reuses the original view on return", async () => {
       const proof = await launchInboxSwitchSmoke();
       expect(proof).toEqual({
-        visibleBeforeReady: ["/first/mail"],
+        visibleBeforeReady: ["/first/mail?accountScope=all"],
         visibleAfterReady: ["/second/mail"],
         current: "current",
         reused: "reused",
         focusedExistingInbox: "current",
+        combinedFromSecond: "true",
         primaryLoads: 1,
       });
     }, 30_000);
@@ -81,6 +82,7 @@ async function launchInboxSwitchSmoke() {
     current: string | null;
     reused: string | null;
     focusedExistingInbox: string | null;
+    combinedFromSecond: string | null;
     primaryLoads: number;
   }>();
   let primaryLoads = 0;
@@ -92,21 +94,34 @@ async function launchInboxSwitchSmoke() {
         current: url.searchParams.get("current"),
         reused: url.searchParams.get("reused"),
         focusedExistingInbox: url.searchParams.get("focusedExistingInbox"),
+        combinedFromSecond: url.searchParams.get("combinedFromSecond"),
         primaryLoads,
       });
       return;
     }
 
     response.setHeader("Content-Type", "text/html");
+    const combined = url.searchParams.get("accountScope") === "all";
     if (url.pathname === "/first/mail") {
+      if (combined) {
+        response.end(`<script type="module">
+          const desktop = window.inboxZeroDesktop;
+          desktop.signalReady();
+          desktop.signalInboxReady("first");
+          await desktop.switchInbox("/second/mail");
+        </script>`);
+        return;
+      }
       primaryLoads++;
       response.end(`<script type="module">
         const desktop = window.inboxZeroDesktop;
         desktop.signalReady();
         desktop.signalInboxReady("first");
         history.replaceState(null, "", "/first/mail?type=inbox&thread-id=open-thread");
-        await desktop.switchInbox("/second/mail");
+        await desktop.switchInbox("/first/mail?accountScope=all");
       </script>`);
+    } else if (url.pathname === "/second/mail" && combined) {
+      response.end("Combined inbox for second");
     } else if (url.pathname === "/second/mail") {
       response.end(`<script type="module">
         const desktop = window.inboxZeroDesktop;
@@ -117,7 +132,8 @@ async function launchInboxSwitchSmoke() {
         const reused = await desktop.switchInbox("/first/mail?type=inbox");
         await desktop.openWindow("/second/mail");
         const focusedExistingInbox = await desktop.switchInbox("/second/mail");
-        await fetch("/proof?" + new URLSearchParams({ current, reused, focusedExistingInbox }));
+        const combinedFromSecond = await desktop.switchInbox("/second/mail?accountScope=all");
+        await fetch("/proof?" + new URLSearchParams({ current, reused, focusedExistingInbox, combinedFromSecond }));
       </script>`);
     } else {
       response.writeHead(404).end();
@@ -149,7 +165,10 @@ async function launchInboxSwitchSmoke() {
           .filter(window => window.isVisible())
           .flatMap(window => window.contentView.children)
           .filter(view => view instanceof WebContentsView && view.getVisible())
-          .map(view => new URL(view.webContents.getURL()).pathname);
+          .map(view => {
+            const url = new URL(view.webContents.getURL());
+            return url.pathname + url.search;
+          });
         if (accountId === "first") visibility.visibleBeforeReady = visiblePaths;
         if (accountId === "second") {
           visibility.visibleAfterReady = visiblePaths;

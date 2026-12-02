@@ -687,15 +687,13 @@ function switchInbox(
   target.searchParams.delete("accountScope");
   target.searchParams.sort();
   const canRestoreView = !target.search && !target.hash;
+  // The combined inbox still uses the route account as the default sender.
   const matchesTargetInbox = (tabUrl: string) => {
     const current = URL.parse(tabUrl);
     return (
       current?.origin === target.origin &&
-      (current.searchParams.get("accountScope") === "all") ===
-        targetIsCombined &&
-      (targetIsCombined
-        ? Boolean(getDesktopMailAccountId(tabUrl, appOrigin))
-        : current.pathname === target.pathname)
+      current.pathname === target.pathname &&
+      (current.searchParams.get("accountScope") === "all") === targetIsCombined
     );
   };
   if (matchesTargetInbox(activeUrl)) return false;
