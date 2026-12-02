@@ -45,7 +45,7 @@ overrides:
   # fixed alongside 8.12.4 (TLS validation bypass, cache poisoning, DoS).
   "undici@>=6.0.0 <7.0.0": "6.29.1"
   "undici@>=7.0.0 <8.0.0": "7.30.2"
-  vite: "7.3.7"
+  vite: "7.3.8"
   # These parents pin vulnerable releases exactly; patched versions are
   # semver-compatible drop-ins.
   "glob@13.0.6": "13.0.7"
