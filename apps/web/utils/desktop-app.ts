@@ -7,6 +7,11 @@ export type InboxZeroDesktopApi = {
   signalReady?: () => void;
   setUnreadCount?: (count: number) => void;
   openWindow?: (path: string) => Promise<void>;
+  /**
+   * False delegates navigation to the renderer. True means the shell is loading
+   * the inbox. "current" leaves the existing view in place, and "reused" shows
+   * an already-loaded view.
+   */
   switchInbox?: (path: string) => Promise<boolean | "current" | "reused">;
   signalInboxReady?: (accountId: string) => void;
   startAuth: (

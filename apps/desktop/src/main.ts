@@ -682,7 +682,7 @@ function switchInbox(
   if (activeUrl === url) return "current";
 
   const target = new URL(url);
-  const targetScope = target.searchParams.get("accountScope");
+  const targetIsCombined = target.searchParams.get("accountScope") === "all";
   // A tab click with an explicit search or filter still opens that view.
   target.searchParams.delete("accountScope");
   const canRestoreView = !target.search && !target.hash;
@@ -690,8 +690,11 @@ function switchInbox(
     const current = URL.parse(tabUrl);
     return (
       current?.origin === target.origin &&
-      current.pathname === target.pathname &&
-      current.searchParams.get("accountScope") === targetScope
+      (current.searchParams.get("accountScope") === "all") ===
+        targetIsCombined &&
+      (targetIsCombined
+        ? Boolean(getDesktopMailAccountId(tabUrl, appOrigin))
+        : current.pathname === target.pathname)
     );
   };
   if (matchesTargetInbox(activeUrl)) return false;
@@ -943,22 +946,48 @@ function guardNavigation(event: { preventDefault: () => void }, url: string) {
 
 function openAppWindow(url: string, options?: { navigate?: boolean }) {
   const accountId = getDesktopMailAccountId(url, appOrigin);
-  const existing = accountId
-    ? findTab(
-        (tab, appWindow) =>
-          appWindow.activeTab === tab && tabAccountId(tab) === accountId,
-      )
-    : undefined;
-  if (existing) {
-    const { appWindow, tab } = existing;
-    if (options?.navigate) {
-      const current = tab.restoreUrl ?? tab.contents.getURL();
-      if (current !== url) tab.contents.loadURL(url).catch(() => {});
-    }
-    showWindow(appWindow);
-    return appWindow;
+  if (!accountId) return createAppWindow({ url });
+
+  const targetIsCombined =
+    new URL(url).searchParams.get("accountScope") === "all";
+  const matchesScope = (tabUrl: string) =>
+    (URL.parse(tabUrl)?.searchParams.get("accountScope") === "all") ===
+    targetIsCombined;
+  const existing =
+    findTab(
+      (tab, appWindow) =>
+        appWindow.activeTab === tab &&
+        tabAccountId(tab) === accountId &&
+        matchesScope(tab.restoreUrl ?? tab.contents.getURL()),
+    ) ??
+    findTab(
+      (tab, appWindow) =>
+        appWindow.activeTab !== tab &&
+        tab.inboxReady &&
+        !tab.contents.isDestroyed() &&
+        !tab.contents.isCrashed() &&
+        getDesktopMailAccountId(tab.contents.getURL(), appOrigin) ===
+          accountId &&
+        matchesScope(tab.contents.getURL()),
+    ) ??
+    findTab(
+      (tab, appWindow) =>
+        appWindow.activeTab === tab && tabAccountId(tab) === accountId,
+    );
+  if (!existing) return createAppWindow({ url });
+
+  const { appWindow, tab } = existing;
+  if (tab !== appWindow.activeTab) {
+    if (appWindow.pendingInbox)
+      removeInactiveInbox(appWindow, appWindow.pendingInbox.tab);
+    activateInbox(appWindow, tab);
   }
-  return createAppWindow({ url });
+  if (options?.navigate) {
+    const current = tab.restoreUrl ?? tab.contents.getURL();
+    if (current !== url) tab.contents.loadURL(url).catch(() => {});
+  }
+  showWindow(appWindow);
+  return appWindow;
 }
 
 function findTab(predicate: (tab: AppTab, appWindow: AppWindow) => boolean) {

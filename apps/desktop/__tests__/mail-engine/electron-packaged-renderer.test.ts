@@ -5,7 +5,7 @@ import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { beforeAll, describe, expect, it } from "vitest";
+import { beforeAll, describe, expect, it, vi } from "vitest";
 import {
   electronBinaryPath,
   electronCommand,
@@ -51,6 +51,7 @@ describe.skipIf(!hasElectronBinary())(
         heldUntilReady: true,
         current: "current",
         reused: "reused",
+        focusedExistingInbox: "current",
         primaryLoads: 1,
       });
     }, 30_000);
@@ -77,6 +78,7 @@ async function launchInboxSwitchSmoke() {
     heldUntilReady: boolean;
     current: string | null;
     reused: string | null;
+    focusedExistingInbox: string | null;
     primaryLoads: number;
   }>();
   let primaryLoads = 0;
@@ -88,6 +90,7 @@ async function launchInboxSwitchSmoke() {
         heldUntilReady: url.searchParams.get("heldUntilReady") === "true",
         current: url.searchParams.get("current"),
         reused: url.searchParams.get("reused"),
+        focusedExistingInbox: url.searchParams.get("focusedExistingInbox"),
         primaryLoads,
       });
       return;
@@ -112,7 +115,9 @@ async function launchInboxSwitchSmoke() {
         desktop.signalInboxReady("second");
         const current = await desktop.switchInbox("/second/mail");
         const reused = await desktop.switchInbox("/first/mail");
-        await fetch("/proof?" + new URLSearchParams({ heldUntilReady, current, reused }));
+        await desktop.openWindow("/second/mail");
+        const focusedExistingInbox = await desktop.switchInbox("/second/mail");
+        await fetch("/proof?" + new URLSearchParams({ heldUntilReady, current, reused, focusedExistingInbox }));
       </script>`);
     } else {
       response.writeHead(404).end();
@@ -140,6 +145,7 @@ async function launchInboxSwitchSmoke() {
       ]),
       {
         cwd: desktopRoot,
+        detached: process.platform === "linux",
         env: {
           ...process.env,
           INBOX_ZERO_APP_URL: origin,
@@ -165,10 +171,47 @@ async function launchInboxSwitchSmoke() {
     });
     return await Promise.race([proof.promise, exited, timedOut]);
   } finally {
-    child?.kill();
     server.closeAllConnections();
     server.close();
+    if (child) await stopInboxSwitchSmoke(child);
     await rm(userData, { recursive: true, force: true, maxRetries: 10 });
+  }
+}
+
+async function stopInboxSwitchSmoke(child: ReturnType<typeof spawn>) {
+  if (!child.pid) return;
+  const pid = child.pid;
+  const isGroup = process.platform === "linux";
+  if (!isGroup && (child.exitCode !== null || child.signalCode !== null))
+    return;
+  const signal = (name: NodeJS.Signals | 0) => {
+    try {
+      return process.kill(isGroup ? -pid : pid, name);
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === "ESRCH") return false;
+      throw error;
+    }
+  };
+  const waitForExit = () =>
+    vi.waitFor(
+      () => {
+        if (
+          isGroup
+            ? signal(0)
+            : child.exitCode === null && child.signalCode === null
+        ) {
+          throw new Error("Desktop inbox test process is still running");
+        }
+      },
+      { timeout: 2000 },
+    );
+  // Killing the xvfb-run wrapper alone leaves Chromium helpers on Linux.
+  signal("SIGTERM");
+  try {
+    await waitForExit();
+  } catch {
+    signal("SIGKILL");
+    await waitForExit();
   }
 }
 

@@ -187,11 +187,7 @@ export function MailShell() {
   const { userLabels } = useEmailLabels();
   const { userLabels: allLabels } = useLabels();
   const { folders } = useFolders(provider);
-  const {
-    data: settings,
-    isLoading: areSettingsLoading,
-    mutate: mutateSettings,
-  } = useMailSettings();
+  const { data: settings, mutate: mutateSettings } = useMailSettings();
   const { toggleSidebar, state: sidebarState } = useSidebar();
   const isPaletteOpen = useAtomValue(commandPaletteOpenAtom);
   const isHelpOpen = useAtomValue(shortcutsDialogOpenAtom);
@@ -591,10 +587,11 @@ export function MailShell() {
   ]);
   const orderedIds = useStableOrderedIds(threads);
   const hasAccounts = Boolean(accountsData);
+  const hasSettings = Boolean(settings);
   useEffect(() => {
     if (
       !hasAccounts ||
-      areSettingsLoading ||
+      !hasSettings ||
       !searchSettled ||
       (!threads.length && (isLoading || isSyncing))
     ) {
@@ -602,9 +599,9 @@ export function MailShell() {
     }
     getInboxZeroDesktopApp()?.signalInboxReady?.(emailAccountId);
   }, [
-    areSettingsLoading,
     emailAccountId,
     hasAccounts,
+    hasSettings,
     isLoading,
     isSyncing,
     searchSettled,
