@@ -1,10 +1,11 @@
 import { spawn, spawnSync } from "node:child_process";
 import { existsSync } from "node:fs";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { fileURLToPath } from "node:url";
-import { beforeAll, describe, expect, it } from "vitest";
+import { fileURLToPath, pathToFileURL } from "node:url";
+import { beforeAll, describe, expect, it, vi } from "vitest";
 import {
   electronBinaryPath,
   electronCommand,
@@ -44,6 +45,21 @@ describe.skipIf(!hasElectronBinary())(
       expect(payload.engine).toBe(true);
     }, 90_000);
 
+    it("waits for the target inbox and reuses the original view on return", async () => {
+      const proof = await launchInboxSwitchSmoke();
+      expect(proof).toEqual({
+        visibleBeforeReady: ["/first/mail?accountScope=all"],
+        visibleAfterReady: ["/second/mail"],
+        canceledPendingSwitch: true,
+        windowCountAfterOpen: 2,
+        current: "current",
+        reused: "reused",
+        focusedExistingInbox: "current",
+        combinedFromSecond: "true",
+        primaryLoads: 1,
+      });
+    }, 30_000);
+
     it.skipIf(!existsSync(packagedBin))(
       "launches the linux-unpacked product binary without hosted Next",
       async () => {
@@ -59,6 +75,242 @@ describe.skipIf(!hasElectronBinary())(
     );
   },
 );
+
+async function launchInboxSwitchSmoke() {
+  const userData = await mkdtemp(join(tmpdir(), "electron-inbox-switch-"));
+  const visibilityFile = join(userData, "visibility.json");
+  const smokeMain = join(userData, "smoke-main.mjs");
+  const proof = Promise.withResolvers<{
+    canceledPendingSwitch: boolean;
+    current: string | null;
+    reused: string | null;
+    focusedExistingInbox: string | null;
+    combinedFromSecond: string | null;
+    primaryLoads: number;
+  }>();
+  const pendingSwitchCheck = Promise.withResolvers<boolean>();
+  let primaryLoads = 0;
+  let secondaryLoads = 0;
+  const server = createServer((request, response) => {
+    const url = new URL(request.url ?? "/", "http://localhost");
+    if (url.pathname === "/pending-switch-check") {
+      if (request.method === "POST") {
+        pendingSwitchCheck.resolve(url.searchParams.get("canceled") === "true");
+        response.end();
+      } else {
+        pendingSwitchCheck.promise
+          .then((canceled) => response.end(String(canceled)))
+          .catch(() => response.destroy());
+      }
+      return;
+    }
+    if (url.pathname === "/proof") {
+      response.end("ok");
+      proof.resolve({
+        canceledPendingSwitch:
+          url.searchParams.get("canceledPendingSwitch") === "true",
+        current: url.searchParams.get("current"),
+        reused: url.searchParams.get("reused"),
+        focusedExistingInbox: url.searchParams.get("focusedExistingInbox"),
+        combinedFromSecond: url.searchParams.get("combinedFromSecond"),
+        primaryLoads,
+      });
+      return;
+    }
+
+    response.setHeader("Content-Type", "text/html");
+    const combined = url.searchParams.get("accountScope") === "all";
+    if (url.pathname === "/first/mail") {
+      if (combined) {
+        response.end(`<script type="module">
+          const desktop = window.inboxZeroDesktop;
+          desktop.signalReady();
+          desktop.signalInboxReady("first");
+          await desktop.switchInbox("/second/mail");
+        </script>`);
+        return;
+      }
+      primaryLoads++;
+      response.end(`<script type="module">
+        const desktop = window.inboxZeroDesktop;
+        desktop.signalReady();
+        desktop.signalInboxReady("first");
+        history.replaceState(null, "", "/first/mail?type=inbox&thread-id=open-thread");
+        await desktop.switchInbox("/first/mail?accountScope=all");
+      </script>`);
+    } else if (url.pathname === "/second/mail" && combined) {
+      response.end(`<script>
+        localStorage.setItem("combined-page-loaded", "true");
+      </script>`);
+    } else if (url.pathname === "/second/mail") {
+      if (++secondaryLoads > 1) {
+        response.end("Second inbox in a separate window");
+        return;
+      }
+      response.end(`<script type="module">
+        const desktop = window.inboxZeroDesktop;
+        desktop.signalReady();
+        desktop.signalInboxReady("first");
+        desktop.signalInboxReady("second");
+        const current = await desktop.switchInbox("/second/mail");
+        const reused = await desktop.switchInbox("/first/mail?type=inbox");
+        window.open("/second/mail");
+        const focusedExistingInbox = await desktop.switchInbox("/second/mail");
+        const combinedLoaded = new Promise(resolve => {
+          window.addEventListener("storage", event => {
+            if (event.key === "combined-page-loaded") resolve();
+          });
+        });
+        const combinedFromSecond = await desktop.switchInbox("/second/mail?accountScope=all");
+        await combinedLoaded;
+        await desktop.openWindow("/second/mail");
+        desktop.signalInboxReady("pending-switch-check");
+        const canceledPendingSwitch = await fetch("/pending-switch-check").then(response => response.text());
+        await desktop.switchInbox("/first/mail?type=inbox");
+        await desktop.openWindow("/second/mail");
+        desktop.signalInboxReady("separate-window-check");
+        await fetch("/proof?" + new URLSearchParams({ current, reused, focusedExistingInbox, combinedFromSecond, canceledPendingSwitch }));
+      </script>`);
+    } else {
+      response.writeHead(404).end();
+    }
+  });
+  let child: ReturnType<typeof spawn> | undefined;
+  try {
+    await new Promise<void>((resolve, reject) => {
+      server.once("error", reject);
+      server.listen(0, "127.0.0.1", resolve);
+    });
+    const address = server.address();
+    if (!address || typeof address === "string")
+      throw new Error("Missing inbox test server address");
+    const origin = `http://127.0.0.1:${address.port}`;
+    await writeFile(
+      join(userData, "windows.json"),
+      JSON.stringify([{ url: `${origin}/first/mail` }]),
+    );
+    await writeFile(
+      smokeMain,
+      `import ${JSON.stringify(pathToFileURL(join(desktopRoot, "dist/main.js")).href)};
+      import { BaseWindow, WebContentsView, ipcMain, webContents } from "electron";
+      import { once } from "node:events";
+      import { writeFileSync } from "node:fs";
+      const visibility = {};
+      ipcMain.on("desktop:inbox-ready", (event, accountId) => {
+        if (new URL(event.sender.getURL()).pathname !== "/second/mail") return;
+        if (accountId === "pending-switch-check") {
+          const senderUrl = event.sender.getURL();
+          const combinedUrl = new URL("/second/mail?accountScope=all", senderUrl).href;
+          const combined = webContents.getAllWebContents()
+            .find(contents => !contents.isDestroyed() && contents.getURL() === combinedUrl);
+          const canceled = combined
+            ? once(combined, "destroyed", { signal: AbortSignal.timeout(1000) }).then(() => true, () => false)
+            : Promise.resolve(true);
+          void canceled.then(result => {
+            const checkUrl = new URL("/pending-switch-check", senderUrl);
+            checkUrl.searchParams.set("canceled", String(result));
+            return fetch(checkUrl, { method: "POST" });
+          }).catch(() => {});
+          return;
+        }
+        if (accountId === "separate-window-check") {
+          visibility.windowCountAfterOpen = BaseWindow.getAllWindows().length;
+          writeFileSync(${JSON.stringify(visibilityFile)}, JSON.stringify(visibility));
+          return;
+        }
+        const visiblePaths = BaseWindow.getAllWindows()
+          .filter(window => window.isVisible())
+          .flatMap(window => window.contentView.children)
+          .filter(view => view instanceof WebContentsView && view.getVisible())
+          .map(view => {
+            const url = new URL(view.webContents.getURL());
+            return url.pathname + url.search;
+          });
+        if (accountId === "first") visibility.visibleBeforeReady = visiblePaths;
+        if (accountId === "second") visibility.visibleAfterReady = visiblePaths;
+      });`,
+    );
+    child = spawn(
+      ...electronCommand(electronBinaryPath, [
+        `--user-data-dir=${userData}`,
+        "--no-sandbox",
+        smokeMain,
+      ]),
+      {
+        cwd: desktopRoot,
+        detached: process.platform === "linux",
+        env: {
+          ...process.env,
+          INBOX_ZERO_APP_URL: origin,
+          INBOX_ZERO_LOCAL_MAIL: "0",
+          INBOX_ZERO_LOCAL_MAIL_SMOKE: "0",
+        },
+        stdio: "ignore",
+      },
+    );
+    const exited = new Promise<never>((_resolve, reject) => {
+      child?.once("error", reject);
+      child?.once("exit", (code) =>
+        reject(
+          new Error(`Desktop inbox test exited before reporting: ${code}`),
+        ),
+      );
+    });
+    const timeout = AbortSignal.timeout(15_000);
+    const timedOut = new Promise<never>((_resolve, reject) => {
+      timeout.addEventListener("abort", () =>
+        reject(new Error("Desktop inbox test did not report")),
+      );
+    });
+    const result = await Promise.race([proof.promise, exited, timedOut]);
+    const visibility = await vi.waitFor(async () =>
+      JSON.parse(await readFile(visibilityFile, "utf8")),
+    );
+    return { ...result, ...visibility };
+  } finally {
+    server.closeAllConnections();
+    server.close();
+    if (child) await stopInboxSwitchSmoke(child);
+    await rm(userData, { recursive: true, force: true, maxRetries: 10 });
+  }
+}
+
+async function stopInboxSwitchSmoke(child: ReturnType<typeof spawn>) {
+  if (!child.pid) return;
+  const pid = child.pid;
+  const isGroup = process.platform === "linux";
+  if (!isGroup && (child.exitCode !== null || child.signalCode !== null))
+    return;
+  const signal = (name: NodeJS.Signals | 0) => {
+    try {
+      return process.kill(isGroup ? -pid : pid, name);
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === "ESRCH") return false;
+      throw error;
+    }
+  };
+  const waitForExit = () =>
+    vi.waitFor(
+      () => {
+        if (
+          isGroup
+            ? signal(0)
+            : child.exitCode === null && child.signalCode === null
+        ) {
+          throw new Error("Desktop inbox test process is still running");
+        }
+      },
+      { timeout: 2000 },
+    );
+  // Killing the xvfb-run wrapper alone leaves Chromium helpers on Linux.
+  signal("SIGTERM");
+  try {
+    await waitForExit();
+  } catch {
+    signal("SIGKILL");
+    await waitForExit();
+  }
+}
 
 async function launchLocalMailSmoke(binary: string, extraArgs: string[]) {
   const userData = await mkdtemp(join(tmpdir(), "electron-local-mail-user-"));

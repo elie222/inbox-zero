@@ -165,6 +165,7 @@ import type { ThreadsQuery } from "@/utils/threads/validation";
 import { getConversationSubject } from "@/utils/email/subject";
 import { printMessages } from "@/app/(app)/[emailAccountId]/mail/print-messages";
 import { copyMessages } from "@/app/(app)/[emailAccountId]/mail/copy-messages";
+import { setLastEmailAccountAction } from "@/utils/actions/email-account-cookie";
 
 // Module-level so an "empty" reader doesn't hand children a new array each render.
 const NO_MESSAGES: ThreadMessage[] = [];
@@ -585,6 +586,27 @@ export function MailShell() {
     searchQuery,
   ]);
   const orderedIds = useStableOrderedIds(threads);
+  const hasAccounts = Boolean(accountsData);
+  const hasSettings = Boolean(settings);
+  useEffect(() => {
+    if (
+      !hasAccounts ||
+      !hasSettings ||
+      !searchSettled ||
+      (!threads.length && (isLoading || isSyncing))
+    ) {
+      return;
+    }
+    getInboxZeroDesktopApp()?.signalInboxReady?.(emailAccountId);
+  }, [
+    emailAccountId,
+    hasAccounts,
+    hasSettings,
+    isLoading,
+    isSyncing,
+    searchSettled,
+    threads.length,
+  ]);
   const previousSearchFocus = useRef<
     ReturnType<typeof getSearchFocus> | undefined
   >(undefined);
@@ -1437,44 +1459,73 @@ export function MailShell() {
     (isMenuOpen && Boolean(openThreadId));
 
   const selectAccount = useCallback((accountId: string) => {
-    redirectToSafeUrl(getMailAccountUrl(accountId, window.location.search));
+    const path = getMailAccountUrl(accountId, window.location.search);
+    switchDesktopInbox(path, () => redirectToSafeUrl(path), {
+      onReuse: () =>
+        setLastEmailAccountAction({ emailAccountId: accountId }).catch(
+          () => {},
+        ),
+    });
   }, []);
 
+  const resetAllView = useCallback(
+    (splitId: string | null) => {
+      setSearchDraft(undefined);
+      selection.clear();
+      setFocusedIndex(0);
+      setOpenThread(null);
+      setScopeType(null);
+      setScopeLabelId(null);
+      setScopeFolderId(null);
+      setSearchParam(null);
+      setActiveSplitId(splitId);
+      setAccountScope("all");
+    },
+    [
+      selection.clear,
+      setAccountScope,
+      setActiveSplitId,
+      setOpenThread,
+      setScopeFolderId,
+      setScopeLabelId,
+      setScopeType,
+      setSearchParam,
+    ],
+  );
+
+  useEffect(() => {
+    if (isAllAccounts)
+      return getInboxZeroDesktopApp()?.onResetCombinedInbox?.(resetAllView);
+  }, [isAllAccounts, resetAllView]);
+
   const selectAllAccounts = useCallback(() => {
-    setSearchDraft(undefined);
-    selection.clear();
-    setFocusedIndex(0);
-    setOpenThread(null);
-    setScopeType(null);
-    setScopeLabelId(null);
-    setScopeFolderId(null);
-    setSearchParam(null);
-    if (
-      !settings?.splits.some(
+    const keepSplit =
+      settings?.splits.some(
         (split) =>
           split.id === activeSplitId &&
           split.filters.every(
             (filter) => filter.kind === MailSplitFilterKind.UNREAD,
           ),
-      ) &&
-      !combinedLabelSplits.some((split) => split.id === activeSplitId)
-    ) {
-      setActiveSplitId(null);
+      ) || combinedLabelSplits.some((split) => split.id === activeSplitId);
+    const url = new URL(window.location.href);
+    for (const key of [
+      "thread-id",
+      "thread-account-id",
+      "type",
+      "labelId",
+      "folderId",
+      "q",
+    ]) {
+      url.searchParams.delete(key);
     }
-    setAccountScope("all");
-  }, [
-    activeSplitId,
-    settings?.splits,
-    combinedLabelSplits,
-    selection.clear,
-    setAccountScope,
-    setActiveSplitId,
-    setOpenThread,
-    setScopeFolderId,
-    setScopeLabelId,
-    setScopeType,
-    setSearchParam,
-  ]);
+    if (!keepSplit) url.searchParams.delete("split");
+    url.searchParams.set("accountScope", "all");
+
+    const reset = () => resetAllView(keepSplit ? activeSplitId : null);
+    switchDesktopInbox(`${url.pathname}${url.search}${url.hash}`, reset, {
+      onCurrent: reset,
+    });
+  }, [activeSplitId, settings?.splits, combinedLabelSplits, resetAllView]);
 
   // The field can be rendered but inert while the list is held during an open,
   // so the request stays pending until focus actually lands.
@@ -2530,6 +2581,25 @@ function useStableOrderedIds(threads: ListThread[]) {
     if (!unchanged) previous.current = ids;
     return previous.current;
   }, [threads]);
+}
+
+function switchDesktopInbox(
+  path: string,
+  fallback: () => void,
+  options?: { onReuse?: () => void; onCurrent?: () => void },
+) {
+  const switchInbox = getInboxZeroDesktopApp()?.switchInbox;
+  if (!switchInbox) {
+    fallback();
+    return;
+  }
+  switchInbox(path)
+    .catch(() => false)
+    .then((handled) => {
+      if (handled === "current") options?.onCurrent?.();
+      if (handled === "reused") options?.onReuse?.();
+      if (!handled) fallback();
+    });
 }
 
 const EMPTY_SEARCH_THREADS: ListThread[] = [];
