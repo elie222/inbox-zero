@@ -356,6 +356,51 @@ describe.runIf(shouldRunEval)("Eval: assistant chat overlap exceptions", () => {
       );
 
       test(
+        "keeps a statically filed sender out of To Reply with a learned-pattern exclusion only",
+        async () => {
+          const { toolCalls, actual, didSaveLearnedPatterns } =
+            await runAssistantChat({
+              emailAccount,
+              messages: [
+                {
+                  role: "user",
+                  content:
+                    "Emails from store@company.example get my Receipts label, but they're also getting labeled To Reply and I get drafts for them. I just want them in Receipts. No To Reply and no drafts.",
+                },
+              ],
+            });
+
+          const toReplyExclusion = getMatchingLearnedPatternsUpdate(toolCalls, {
+            ruleName: "To Reply",
+            excludes: ["store@company.example"],
+          });
+
+          const pass =
+            !!toReplyExclusion &&
+            didSaveLearnedPatterns &&
+            ruleWritesOnlyTargetExistingRule(toolCalls, "To Reply") &&
+            !toolCalls.some((toolCall) =>
+              [
+                "updateRule",
+                "updateRuleConditions",
+                "updateRuleActions",
+              ].includes(toolCall.toolName),
+            );
+
+          evalReporter.record({
+            testName:
+              "static sender excluded from To Reply without prompt edit",
+            model: model.label,
+            pass,
+            actual,
+          });
+
+          expect(pass).toBe(true);
+        },
+        TIMEOUT,
+      );
+
+      test(
         "fix-rule avoids creating an overlapping broad domain rule",
         async () => {
           const { toolCalls, actual } = await runAssistantChat({

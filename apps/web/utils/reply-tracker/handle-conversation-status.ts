@@ -9,6 +9,9 @@ import prisma from "@/utils/prisma";
 import { sortByInternalDate } from "@/utils/date";
 import { getSendAsEmails, isSentByUser } from "@/utils/email/send-as";
 import { withPrismaRetry } from "@/utils/prisma-retry";
+import { findExcludingGroupItem } from "@/utils/group/find-matching-group";
+import { evaluateRuleConditions } from "@/utils/ai/choose-rule/match-rules";
+import { getConditionTypes } from "@/utils/condition";
 import {
   buildThreadStatusMessagesForLLM,
   excludeAssistantMessages,
@@ -115,6 +118,25 @@ export async function determineConversationStatus({
     };
   }
 
+  // Status rules are matched together through one meta rule, so each status
+  // rule's own static conditions and sender exclusions are enforced here,
+  // once the status is known.
+  if (
+    failsStaticConditions(rule, message) ||
+    (await isSenderExcludedFromRule(rule, message))
+  ) {
+    logger.info(
+      "Message does not meet the determined status rule's conditions",
+      {
+        status,
+      },
+    );
+    return {
+      rule: null,
+      reason: `Conversation status determined as ${status}, but the message does not meet that rule's conditions`,
+    };
+  }
+
   return {
     rule,
     reason: rationale,
@@ -179,4 +201,35 @@ export async function updateThreadTrackers({
       },
     });
   }
+}
+
+async function isSenderExcludedFromRule(
+  rule: RuleWithActions,
+  message: ParsedMessage,
+) {
+  if (!rule.groupId) return false;
+
+  const groupItems = await prisma.groupItem.findMany({
+    where: { groupId: rule.groupId },
+    select: {
+      type: true,
+      value: true,
+      exclude: true,
+      source: true,
+      updatedAt: true,
+    },
+  });
+
+  return !!findExcludingGroupItem(message.headers, groupItems);
+}
+
+function failsStaticConditions(rule: RuleWithActions, message: ParsedMessage) {
+  if (!getConditionTypes(rule).STATIC) return false;
+
+  const { matched, potentialAiMatch } = evaluateRuleConditions({
+    rule,
+    message,
+    logger,
+  });
+  return !matched && !potentialAiMatch;
 }

@@ -828,6 +828,8 @@ export function getWritableCapabilities(snapshot: AccountSettingsSnapshot) {
     {
       path: "assistant.multiRuleSelection.enabled",
       title: "Multi-rule selection",
+      description:
+        "When off, the AI picks at most one of the rules that need AI judgment. Rules matched by static conditions (from, to, subject) still apply in addition, so an email can get a static rule and an AI rule with this off. To keep a sender out of a specific rule, add a learned-pattern exclusion to that rule instead of changing this setting.",
       canRead: true,
       canWrite: true,
       value: snapshot.multiRuleSelectionEnabled,
