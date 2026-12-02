@@ -5,6 +5,7 @@ import { createTestLogger } from "@/__tests__/helpers";
 import {
   assertProviderNotRateLimited,
   getEmailProviderRateLimitState,
+  getProviderRateLimitDelayMs,
   getProviderRateLimitRetryAfterSeconds,
   recordRateLimitFromApiError,
   recordProviderRateLimitFromError,
@@ -209,36 +210,51 @@ describe("email provider rate-limit state", () => {
   });
 
   it("records Gmail per-user quota errors reported as 403", async () => {
-    const quotaError = Object.assign(
-      new Error(
-        "Quota exceeded for quota metric 'Queries' per minute per user",
-      ),
-      {
-        status: 403,
-        errors: [{ reason: "userRateLimitExceeded" }],
-      },
-    );
+    const quotaError = Object.assign(new Error("Forbidden"), {
+      status: 403,
+      errors: [{ reason: "userRateLimitExceeded" }],
+    });
+    const now = Date.now();
     vi.mocked(redis.get).mockResolvedValueOnce(null);
 
-    await expect(
-      withRateLimitRecording(
-        {
-          emailAccountId: "account-1",
-          provider: "google",
-          source: "gmail-provider/get-message",
-          logger,
-        },
-        async () => {
-          throw quotaError;
-        },
-      ),
-    ).rejects.toBe(quotaError);
+    const state = await recordProviderRateLimitFromError({
+      error: quotaError,
+      emailAccountId: "account-1",
+      provider: "google",
+      source: "gmail-provider/get-message",
+      logger,
+    });
 
+    expect(state).not.toBeNull();
+    expect(state!.retryAt.getTime()).toBeGreaterThanOrEqual(now + 59_000);
+    expect(state!.retryAt.getTime()).toBeLessThanOrEqual(Date.now() + 60_000);
     expect(redis.set).toHaveBeenCalledWith(
       "email-provider-rate-limit:account-1",
       expect.any(String),
       expect.objectContaining({ ex: expect.any(Number) }),
     );
+  });
+
+  it("honors Gmail Retry-After when recording rate-limit mode", async () => {
+    const quotaError = Object.assign(new Error("Forbidden"), {
+      status: 403,
+      errors: [{ reason: "userRateLimitExceeded" }],
+      headers: { "retry-after": "23" },
+    });
+    const now = Date.now();
+    vi.mocked(redis.get).mockResolvedValueOnce(null);
+
+    const state = await recordProviderRateLimitFromError({
+      error: quotaError,
+      emailAccountId: "account-1",
+      provider: "google",
+      source: "gmail-provider/get-message",
+      logger,
+    });
+
+    expect(state).not.toBeNull();
+    expect(state!.retryAt.getTime()).toBeGreaterThanOrEqual(now + 22_000);
+    expect(state!.retryAt.getTime()).toBeLessThanOrEqual(Date.now() + 23_000);
   });
 
   it("does not record an unrelated Gmail authorization 403", async () => {
@@ -493,5 +509,20 @@ describe("getProviderRateLimitRetryAfterSeconds", () => {
         provider: "google",
       }),
     ).toBeUndefined();
+  });
+});
+
+describe("getProviderRateLimitDelayMs", () => {
+  it("preserves Gmail's existing in-request retry fallback", () => {
+    const delayMs = getProviderRateLimitDelayMs({
+      error: Object.assign(new Error("Forbidden"), {
+        status: 403,
+        errors: [{ reason: "userRateLimitExceeded" }],
+      }),
+      provider: "google",
+      attemptNumber: 1,
+    });
+
+    expect(delayMs).toBe(1000);
   });
 });

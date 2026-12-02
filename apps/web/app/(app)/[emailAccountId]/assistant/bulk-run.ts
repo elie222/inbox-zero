@@ -5,7 +5,6 @@ import { plural, t } from "@lingui/core/macro";
 import type { ThreadsResponse } from "@/app/api/threads/route";
 import type { ThreadsQuery } from "@/utils/threads/validation";
 import { runAiRules } from "@/utils/queue/email-actions";
-import { pushToAiQueueAtom, removeFromAiQueueAtom } from "@/store/ai-queue";
 import {
   resetAiQueueConcurrency,
   slowDownAiQueue,
@@ -30,6 +29,7 @@ export async function onRun(
     startDate,
     endDate,
     includeRead,
+    provider,
     generateDraftReplies = false,
     rerun,
     maxEmails,
@@ -38,6 +38,7 @@ export async function onRun(
     startDate: Date;
     endDate?: Date;
     includeRead?: boolean;
+    provider?: string;
     generateDraftReplies?: boolean;
     rerun?: boolean;
     maxEmails?: number;
@@ -79,7 +80,7 @@ export async function onRun(
     };
 
     const searchParams = createSearchParams(query);
-    searchParams.set("view", "list");
+    if (provider === "google") searchParams.set("view", "list");
 
     const response = await fetchWithAccount({
       url: `/api/threads?${searchParams.toString()}`,
@@ -152,28 +153,15 @@ export async function onRun(
       if (completeIfCancelled()) return;
 
       onThreadsQueued(threadsToQueue);
-      pushToAiQueueAtom(threadsToQueue.map((thread) => thread.id));
-      try {
-        for (const thread of threadsToQueue) {
-          if (completeIfCancelled()) return;
-
-          // Keep the bulk run itself serial without lowering the shared
-          // queue's concurrency for sender categorization.
-          await runAiRules(emailAccountId, [thread], !!rerun, {
-            signal: abortController.signal,
-            skipDraftReplies: !generateDraftReplies,
-            runWithRetry: async (operation, signal) => {
-              const result = await retrier.run(operation, signal);
-              completedInBatch += 1;
-              return result;
-            },
-          });
-        }
-      } finally {
-        for (const thread of threadsToQueue) {
-          removeFromAiQueueAtom(thread.id);
-        }
-      }
+      await runAiRules(emailAccountId, threadsToQueue, !!rerun, {
+        signal: abortController.signal,
+        skipDraftReplies: !generateDraftReplies,
+        runWithRetry: async (operation, signal) => {
+          const result = await retrier.run(operation, signal);
+          completedInBatch += 1;
+          return result;
+        },
+      });
       totalProcessed += threadsToQueue.length;
       completedInBatch = 0;
 

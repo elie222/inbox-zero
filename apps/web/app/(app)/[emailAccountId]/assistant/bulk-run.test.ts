@@ -44,6 +44,7 @@ describe("bulk processing", () => {
       {
         i18n,
         startDate: new Date(2025, 3, 1),
+        provider: "google",
         rerun: true,
         generateDraftReplies,
       },
@@ -72,7 +73,7 @@ describe("bulk processing", () => {
 
     await onRun(
       "account-id",
-      { i18n, startDate: date, endDate: date },
+      { i18n, startDate: date, endDate: date, provider: "google" },
       vi.fn(),
       complete,
     );
@@ -91,6 +92,29 @@ describe("bulk processing", () => {
     expect(new Date(after)).toEqual(date);
     expect(new Date(before)).toEqual(new Date(2025, 3, 11));
     expect(date).toEqual(new Date(2025, 3, 10));
+  });
+
+  it("preserves full thread retrieval for Outlook bulk processing", async () => {
+    const complete = vi.fn();
+
+    await onRun(
+      "account-id",
+      {
+        i18n,
+        startDate: new Date(2025, 3, 1),
+        provider: "microsoft",
+      },
+      vi.fn(),
+      complete,
+    );
+    await vi.waitFor(() => expect(complete).toHaveBeenCalledWith("success", 0));
+
+    const request = vi.mocked(fetchWithAccount).mock.calls.at(0)?.at(0);
+    expect(request).toBeDefined();
+    if (!request) throw new Error("Expected a thread request");
+    expect(
+      new URL(request.url, "https://example.com").searchParams.get("view"),
+    ).toBeNull();
   });
 
   it.each([
@@ -131,7 +155,7 @@ describe("bulk processing", () => {
     });
   });
 
-  it("queues a bulk page as slim threads and processes each email once at a time", async () => {
+  it("passes the full page to the shared bounded AI queue", async () => {
     const threads = [
       thread("thread-1"),
       thread("thread-2"),
@@ -140,17 +164,6 @@ describe("bulk processing", () => {
     vi.mocked(fetchWithAccount).mockResolvedValueOnce(
       Response.json({ threads }),
     );
-    let activeRuns = 0;
-    let maxActiveRuns = 0;
-    const processedThreadIds: string[] = [];
-    vi.mocked(runAiRules).mockImplementation(async (_accountId, batch) => {
-      activeRuns += 1;
-      maxActiveRuns = Math.max(maxActiveRuns, activeRuns);
-      processedThreadIds.push(...batch.map((item) => item?.id ?? ""));
-      await Promise.resolve();
-      activeRuns -= 1;
-      return [];
-    });
     const onThreadsQueued = vi.fn();
     const onComplete = vi.fn();
 
@@ -165,11 +178,8 @@ describe("bulk processing", () => {
     );
 
     expect(onThreadsQueued).toHaveBeenCalledWith(threads);
-    expect(processedThreadIds).toEqual(["thread-1", "thread-2", "thread-3"]);
-    expect(maxActiveRuns).toBe(1);
-    expect(
-      vi.mocked(runAiRules).mock.calls.map(([, batch]) => batch.length),
-    ).toEqual([1, 1, 1]);
+    expect(runAiRules).toHaveBeenCalledTimes(1);
+    expect(vi.mocked(runAiRules).mock.calls[0]?.[1]).toEqual(threads);
   });
 
   it("reports completed emails when stopped during the next email", async () => {
@@ -180,20 +190,17 @@ describe("bulk processing", () => {
     );
     vi.mocked(runAiRules).mockImplementation(
       async (_accountId, batch, _rerun, options) => {
-        if (batch[0]?.id === "thread-2") {
+        const signal = options?.signal ?? new AbortController().signal;
+        await options?.runWithRetry?.(async () => undefined, signal);
+        if (batch.length > 1) {
           return new Promise<Awaited<ReturnType<typeof runAiRules>>>(
             (_, reject) => {
-              options?.signal?.addEventListener(
-                "abort",
-                () => reject(options?.signal?.reason),
-                { once: true },
-              );
+              signal.addEventListener("abort", () => reject(signal.reason), {
+                once: true,
+              });
             },
           );
         }
-
-        const signal = options?.signal ?? new AbortController().signal;
-        await options?.runWithRetry?.(async () => undefined, signal);
         return [];
       },
     );
@@ -205,13 +212,13 @@ describe("bulk processing", () => {
       vi.fn(),
       onComplete,
     );
-    await vi.waitFor(() => expect(runAiRules).toHaveBeenCalledTimes(2));
+    await vi.waitFor(() => expect(runAiRules).toHaveBeenCalledTimes(1));
     abort();
 
     await vi.waitFor(() =>
       expect(onComplete).toHaveBeenCalledWith("cancelled", 1),
     );
-    expect(runAiRules).toHaveBeenCalledTimes(2);
+    expect(runAiRules).toHaveBeenCalledTimes(1);
   });
 });
 

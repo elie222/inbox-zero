@@ -114,15 +114,10 @@ describe("GmailProvider.countMessages", () => {
 
 describe("GmailProvider.getMessage", () => {
   it("wraps Gmail quota errors with account-scoped rate-limit context", async () => {
-    const error = Object.assign(
-      new Error(
-        "Quota exceeded for quota metric 'Queries' per minute per user",
-      ),
-      {
-        status: 403,
-        errors: [{ reason: "userRateLimitExceeded" }],
-      },
-    );
+    const error = Object.assign(new Error("Forbidden"), {
+      status: 403,
+      errors: [{ reason: "userRateLimitExceeded" }],
+    });
     const getMessage = vi
       .spyOn(gmailMessageModule, "getMessage")
       .mockRejectedValue(error);
