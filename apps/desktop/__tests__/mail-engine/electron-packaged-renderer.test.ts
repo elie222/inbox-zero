@@ -81,19 +81,34 @@ async function launchInboxSwitchSmoke() {
   const visibilityFile = join(userData, "visibility.json");
   const smokeMain = join(userData, "smoke-main.mjs");
   const proof = Promise.withResolvers<{
+    canceledPendingSwitch: boolean;
     current: string | null;
     reused: string | null;
     focusedExistingInbox: string | null;
     combinedFromSecond: string | null;
     primaryLoads: number;
   }>();
+  const pendingSwitchCheck = Promise.withResolvers<boolean>();
   let primaryLoads = 0;
   let secondaryLoads = 0;
   const server = createServer((request, response) => {
     const url = new URL(request.url ?? "/", "http://localhost");
+    if (url.pathname === "/pending-switch-check") {
+      if (request.method === "POST") {
+        pendingSwitchCheck.resolve(url.searchParams.get("canceled") === "true");
+        response.end();
+      } else {
+        pendingSwitchCheck.promise
+          .then((canceled) => response.end(String(canceled)))
+          .catch(() => response.destroy());
+      }
+      return;
+    }
     if (url.pathname === "/proof") {
       response.end("ok");
       proof.resolve({
+        canceledPendingSwitch:
+          url.searchParams.get("canceledPendingSwitch") === "true",
         current: url.searchParams.get("current"),
         reused: url.searchParams.get("reused"),
         focusedExistingInbox: url.searchParams.get("focusedExistingInbox"),
@@ -150,10 +165,11 @@ async function launchInboxSwitchSmoke() {
         await combinedLoaded;
         await desktop.openWindow("/second/mail");
         desktop.signalInboxReady("pending-switch-check");
+        const canceledPendingSwitch = await fetch("/pending-switch-check").then(response => response.text());
         await desktop.switchInbox("/first/mail?type=inbox");
         await desktop.openWindow("/second/mail");
         desktop.signalInboxReady("separate-window-check");
-        await fetch("/proof?" + new URLSearchParams({ current, reused, focusedExistingInbox, combinedFromSecond }));
+        await fetch("/proof?" + new URLSearchParams({ current, reused, focusedExistingInbox, combinedFromSecond, canceledPendingSwitch }));
       </script>`);
     } else {
       response.writeHead(404).end();
@@ -177,14 +193,24 @@ async function launchInboxSwitchSmoke() {
       smokeMain,
       `import ${JSON.stringify(pathToFileURL(join(desktopRoot, "dist/main.js")).href)};
       import { BaseWindow, WebContentsView, ipcMain, webContents } from "electron";
+      import { once } from "node:events";
       import { writeFileSync } from "node:fs";
       const visibility = {};
       ipcMain.on("desktop:inbox-ready", (event, accountId) => {
         if (new URL(event.sender.getURL()).pathname !== "/second/mail") return;
         if (accountId === "pending-switch-check") {
-          const combinedUrl = new URL("/second/mail?accountScope=all", event.sender.getURL()).href;
-          visibility.canceledPendingSwitch = !webContents.getAllWebContents()
-            .some(contents => contents.getURL() === combinedUrl);
+          const senderUrl = event.sender.getURL();
+          const combinedUrl = new URL("/second/mail?accountScope=all", senderUrl).href;
+          const combined = webContents.getAllWebContents()
+            .find(contents => !contents.isDestroyed() && contents.getURL() === combinedUrl);
+          const canceled = combined
+            ? once(combined, "destroyed", { signal: AbortSignal.timeout(1000) }).then(() => true, () => false)
+            : Promise.resolve(true);
+          void canceled.then(result => {
+            const checkUrl = new URL("/pending-switch-check", senderUrl);
+            checkUrl.searchParams.set("canceled", String(result));
+            return fetch(checkUrl, { method: "POST" });
+          }).catch(() => {});
           return;
         }
         if (accountId === "separate-window-check") {

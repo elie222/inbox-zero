@@ -606,6 +606,7 @@ function createAppWindow(options?: {
     const index = appWindows.indexOf(appWindow);
     if (index !== -1) appWindows.splice(index, 1);
     clearTimeout(appWindow.pendingInbox?.timeout);
+    appWindow.pendingInbox = undefined;
     for (const tab of appWindow.tabs) destroyAppTab(tab);
     if (lastFocused === appWindow) lastFocused = appWindows.at(-1) ?? null;
     applyUnreadBadge();
