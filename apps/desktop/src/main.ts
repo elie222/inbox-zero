@@ -99,7 +99,7 @@ const INBOX_SWITCH_TIMEOUT_MS = 4000;
 type AppTab = {
   view: WebContentsView;
   contents: WebContents;
-  readyMailUrl?: string;
+  inboxReady?: boolean;
   // Last URL worth restoring on the next launch; unset on the login page.
   restoreUrl?: string;
 };
@@ -213,7 +213,7 @@ function startDesktopApp() {
     ) {
       return;
     }
-    tab.readyMailUrl = url;
+    tab.inboxReady = true;
     if (appWindow.pendingInbox?.tab === tab) activateInbox(appWindow, tab);
   });
   ipcMain.handle("mail-engine", (event, payload: unknown) => {
@@ -640,7 +640,7 @@ function createAppTab(startUrl: string): AppTab {
     },
   });
   contents.on("did-navigate", (_event, url) => {
-    tab.readyMailUrl = undefined;
+    tab.inboxReady = false;
     const match = findTab((candidate) => candidate === tab);
     if (match?.appWindow.activeTab === tab)
       closeInactiveInboxes(match.appWindow);
@@ -669,23 +669,45 @@ function destroyAppTab(tab: AppTab) {
   if (!tab.contents.isDestroyed()) tab.contents.close();
 }
 
-function switchInbox(appWindow: AppWindow, url: string): true | "reused" {
+function switchInbox(
+  appWindow: AppWindow,
+  url: string,
+): boolean | "current" | "reused" {
   if (appWindow.pendingInbox?.url === url) return true;
   if (appWindow.pendingInbox) {
     removeInactiveInbox(appWindow, appWindow.pendingInbox.tab);
   }
-  if (appWindow.activeTab.contents.getURL() === url) return true;
-  const warm = appWindow.tabs.find(
+  const activeTab = appWindow.activeTab;
+  const activeUrl = activeTab.contents.getURL();
+  if (activeUrl === url) return "current";
+
+  const target = new URL(url);
+  const targetScope = target.searchParams.get("accountScope");
+  // A tab click with an explicit search or filter still opens that view.
+  target.searchParams.delete("accountScope");
+  const canRestoreView = !target.search && !target.hash;
+  const matchesTargetInbox = (tabUrl: string) => {
+    const current = URL.parse(tabUrl);
+    return (
+      current?.origin === target.origin &&
+      current.pathname === target.pathname &&
+      current.searchParams.get("accountScope") === targetScope
+    );
+  };
+  if (matchesTargetInbox(activeUrl)) return false;
+  const sameInbox = appWindow.tabs.find(
     (tab) =>
-      tab.readyMailUrl === url &&
-      !tab.contents.isDestroyed() &&
-      !tab.contents.isCrashed() &&
-      tab.contents.getURL() === url,
+      !tab.contents.isDestroyed() && matchesTargetInbox(tab.contents.getURL()),
   );
-  if (warm) {
-    activateInbox(appWindow, warm);
+  if (
+    sameInbox?.inboxReady &&
+    !sameInbox.contents.isCrashed() &&
+    (canRestoreView || sameInbox.contents.getURL() === url)
+  ) {
+    activateInbox(appWindow, sameInbox);
     return "reused";
   }
+  if (sameInbox) removeInactiveInbox(appWindow, sameInbox);
 
   const tab = createAppTab(url);
   appWindow.tabs.push(tab);

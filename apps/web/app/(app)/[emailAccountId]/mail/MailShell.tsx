@@ -1463,14 +1463,12 @@ export function MailShell() {
 
   const selectAccount = useCallback((accountId: string) => {
     const path = getMailAccountUrl(accountId, window.location.search);
-    switchDesktopInbox(
-      path,
-      () => redirectToSafeUrl(path),
-      () =>
+    switchDesktopInbox(path, () => redirectToSafeUrl(path), {
+      onReuse: () =>
         setLastEmailAccountAction({ emailAccountId: accountId }).catch(
           () => {},
         ),
-    );
+    });
   }, []);
 
   const selectAllAccounts = useCallback(() => {
@@ -1496,7 +1494,7 @@ export function MailShell() {
     if (!keepSplit) url.searchParams.delete("split");
     url.searchParams.set("accountScope", "all");
 
-    switchDesktopInbox(`${url.pathname}${url.search}${url.hash}`, () => {
+    const resetAllView = () => {
       setSearchDraft(undefined);
       selection.clear();
       setFocusedIndex(0);
@@ -1507,7 +1505,12 @@ export function MailShell() {
       setSearchParam(null);
       if (!keepSplit) setActiveSplitId(null);
       setAccountScope("all");
-    });
+    };
+    switchDesktopInbox(
+      `${url.pathname}${url.search}${url.hash}`,
+      resetAllView,
+      { onCurrent: resetAllView },
+    );
   }, [
     activeSplitId,
     settings?.splits,
@@ -2581,7 +2584,7 @@ function useStableOrderedIds(threads: ListThread[]) {
 function switchDesktopInbox(
   path: string,
   fallback: () => void,
-  onReuse?: () => void,
+  options?: { onReuse?: () => void; onCurrent?: () => void },
 ) {
   const switchInbox = getInboxZeroDesktopApp()?.switchInbox;
   if (!switchInbox) {
@@ -2591,7 +2594,8 @@ function switchDesktopInbox(
   switchInbox(path)
     .catch(() => false)
     .then((handled) => {
-      if (handled === "reused") onReuse?.();
+      if (handled === "current") options?.onCurrent?.();
+      if (handled === "reused") options?.onReuse?.();
       if (!handled) fallback();
     });
 }

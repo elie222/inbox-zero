@@ -49,6 +49,7 @@ describe.skipIf(!hasElectronBinary())(
       const proof = await launchInboxSwitchSmoke();
       expect(proof).toEqual({
         heldUntilReady: true,
+        current: "current",
         reused: "reused",
         primaryLoads: 1,
       });
@@ -74,6 +75,7 @@ async function launchInboxSwitchSmoke() {
   const userData = await mkdtemp(join(tmpdir(), "electron-inbox-switch-"));
   const proof = Promise.withResolvers<{
     heldUntilReady: boolean;
+    current: string | null;
     reused: string | null;
     primaryLoads: number;
   }>();
@@ -84,6 +86,7 @@ async function launchInboxSwitchSmoke() {
       response.end("ok");
       proof.resolve({
         heldUntilReady: url.searchParams.get("heldUntilReady") === "true",
+        current: url.searchParams.get("current"),
         reused: url.searchParams.get("reused"),
         primaryLoads,
       });
@@ -97,6 +100,7 @@ async function launchInboxSwitchSmoke() {
         const desktop = window.inboxZeroDesktop;
         desktop.signalReady();
         desktop.signalInboxReady("first");
+        history.replaceState(null, "", "/first/mail?thread-id=open-thread&split=unread");
         await desktop.switchInbox("/second/mail");
       </script>`);
     } else if (url.pathname === "/second/mail") {
@@ -106,8 +110,9 @@ async function launchInboxSwitchSmoke() {
         desktop.signalInboxReady("first");
         const heldUntilReady = (await desktop.switchInbox("/second/mail")) === false;
         desktop.signalInboxReady("second");
+        const current = await desktop.switchInbox("/second/mail");
         const reused = await desktop.switchInbox("/first/mail");
-        await fetch("/proof?" + new URLSearchParams({ heldUntilReady, reused }));
+        await fetch("/proof?" + new URLSearchParams({ heldUntilReady, current, reused }));
       </script>`);
     } else {
       response.writeHead(404).end();

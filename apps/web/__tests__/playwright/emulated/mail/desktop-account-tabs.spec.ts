@@ -153,10 +153,23 @@ test("adds a thin account row above the desktop toolbar", async ({
     await allAccountsTab.press("Enter");
     await expect(page).toHaveURL(/accountScope=all/);
     await expect(allAccountsTab).toHaveAttribute("aria-current", "page");
-    await page
+    const accountMenu = page
       .getByRole("button", { name: "All accounts", exact: true })
-      .and(page.locator('[aria-haspopup="menu"]'))
-      .click();
+      .and(page.locator('[aria-haspopup="menu"]'));
+    await page.evaluate(() => {
+      if (window.inboxZeroDesktop)
+        window.inboxZeroDesktop.switchInbox = async () => "current";
+    });
+    const searchInput = page.getByPlaceholder("Search mail");
+    await searchInput.fill("An unsubmitted search");
+    await accountMenu.click();
+    await page.getByRole("menuitem", { name: "All accounts" }).click();
+    await expect(searchInput).toHaveValue("");
+    await page.evaluate(() => {
+      if (window.inboxZeroDesktop)
+        window.inboxZeroDesktop.switchInbox = undefined;
+    });
+    await accountMenu.click();
     await page.getByRole("menuitem", { name: /playwright-test\+/i }).click();
     await expect(page).toHaveURL(new RegExp(`/${emailAccountId}/mail$`));
     await expect(primaryTab).toHaveAttribute("aria-current", "page");
