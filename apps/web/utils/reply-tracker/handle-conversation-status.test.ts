@@ -163,6 +163,9 @@ describe("determineConversationStatus", () => {
       modelType: "default",
     });
 
+    expect(prisma.groupItem.findMany).toHaveBeenCalledWith(
+      expect.objectContaining({ where: { groupId: "group-to-reply" } }),
+    );
     expect(result.rule).toBeNull();
   });
 

@@ -379,7 +379,13 @@ describe.runIf(shouldRunEval)("Eval: assistant chat overlap exceptions", () => {
             !!toReplyExclusion &&
             didSaveLearnedPatterns &&
             ruleWritesOnlyTargetExistingRule(toolCalls, "To Reply") &&
-            !toolCalls.some((toolCall) => toolCall.toolName === "updateRule");
+            !toolCalls.some((toolCall) =>
+              [
+                "updateRule",
+                "updateRuleConditions",
+                "updateRuleActions",
+              ].includes(toolCall.toolName),
+            );
 
           evalReporter.record({
             testName:
