@@ -14,6 +14,10 @@ contextBridge.exposeInMainWorld("inboxZeroDesktop", {
     ipcRenderer.send("desktop:unread-count", count),
   signalReady: () => ipcRenderer.send("desktop:ready"),
   openWindow: (path: string) => ipcRenderer.invoke("desktop:open-window", path),
+  switchInbox: (path: string) =>
+    ipcRenderer.invoke("desktop:switch-inbox", path),
+  signalInboxReady: (accountId: string) =>
+    ipcRenderer.send("desktop:inbox-ready", accountId),
   startAuth: (provider: string, options?: { callbackPath?: string }) =>
     ipcRenderer.invoke("desktop-auth:start", provider, options),
   readAttachment: (payload: unknown) =>

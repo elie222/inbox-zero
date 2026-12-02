@@ -7,6 +7,8 @@ export type InboxZeroDesktopApi = {
   signalReady?: () => void;
   setUnreadCount?: (count: number) => void;
   openWindow?: (path: string) => Promise<void>;
+  switchInbox?: (path: string) => Promise<boolean | "reused">;
+  signalInboxReady?: (accountId: string) => void;
   startAuth: (
     provider: DesktopAuthProvider,
     options?: { callbackPath?: string },

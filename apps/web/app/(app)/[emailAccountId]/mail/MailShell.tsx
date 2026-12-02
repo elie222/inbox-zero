@@ -165,6 +165,7 @@ import type { ThreadsQuery } from "@/utils/threads/validation";
 import { getConversationSubject } from "@/utils/email/subject";
 import { printMessages } from "@/app/(app)/[emailAccountId]/mail/print-messages";
 import { copyMessages } from "@/app/(app)/[emailAccountId]/mail/copy-messages";
+import { setLastEmailAccountAction } from "@/utils/actions/email-account-cookie";
 
 // Module-level so an "empty" reader doesn't hand children a new array each render.
 const NO_MESSAGES: ThreadMessage[] = [];
@@ -186,7 +187,11 @@ export function MailShell() {
   const { userLabels } = useEmailLabels();
   const { userLabels: allLabels } = useLabels();
   const { folders } = useFolders(provider);
-  const { data: settings, mutate: mutateSettings } = useMailSettings();
+  const {
+    data: settings,
+    isLoading: areSettingsLoading,
+    mutate: mutateSettings,
+  } = useMailSettings();
   const { toggleSidebar, state: sidebarState } = useSidebar();
   const isPaletteOpen = useAtomValue(commandPaletteOpenAtom);
   const isHelpOpen = useAtomValue(shortcutsDialogOpenAtom);
@@ -585,6 +590,26 @@ export function MailShell() {
     searchQuery,
   ]);
   const orderedIds = useStableOrderedIds(threads);
+  const hasAccounts = Boolean(accountsData);
+  useEffect(() => {
+    if (
+      !hasAccounts ||
+      areSettingsLoading ||
+      !searchSettled ||
+      (!threads.length && (isLoading || isSyncing))
+    ) {
+      return;
+    }
+    getInboxZeroDesktopApp()?.signalInboxReady?.(emailAccountId);
+  }, [
+    areSettingsLoading,
+    emailAccountId,
+    hasAccounts,
+    isLoading,
+    isSyncing,
+    searchSettled,
+    threads.length,
+  ]);
   const previousSearchFocus = useRef<
     ReturnType<typeof getSearchFocus> | undefined
   >(undefined);
@@ -1437,31 +1462,52 @@ export function MailShell() {
     (isMenuOpen && Boolean(openThreadId));
 
   const selectAccount = useCallback((accountId: string) => {
-    redirectToSafeUrl(getMailAccountUrl(accountId, window.location.search));
+    const path = getMailAccountUrl(accountId, window.location.search);
+    switchDesktopInbox(
+      path,
+      () => redirectToSafeUrl(path),
+      () =>
+        setLastEmailAccountAction({ emailAccountId: accountId }).catch(
+          () => {},
+        ),
+    );
   }, []);
 
   const selectAllAccounts = useCallback(() => {
-    setSearchDraft(undefined);
-    selection.clear();
-    setFocusedIndex(0);
-    setOpenThread(null);
-    setScopeType(null);
-    setScopeLabelId(null);
-    setScopeFolderId(null);
-    setSearchParam(null);
-    if (
-      !settings?.splits.some(
+    const keepSplit =
+      settings?.splits.some(
         (split) =>
           split.id === activeSplitId &&
           split.filters.every(
             (filter) => filter.kind === MailSplitFilterKind.UNREAD,
           ),
-      ) &&
-      !combinedLabelSplits.some((split) => split.id === activeSplitId)
-    ) {
-      setActiveSplitId(null);
+      ) || combinedLabelSplits.some((split) => split.id === activeSplitId);
+    const url = new URL(window.location.href);
+    for (const key of [
+      "thread-id",
+      "thread-account-id",
+      "type",
+      "labelId",
+      "folderId",
+      "q",
+    ]) {
+      url.searchParams.delete(key);
     }
-    setAccountScope("all");
+    if (!keepSplit) url.searchParams.delete("split");
+    url.searchParams.set("accountScope", "all");
+
+    switchDesktopInbox(`${url.pathname}${url.search}${url.hash}`, () => {
+      setSearchDraft(undefined);
+      selection.clear();
+      setFocusedIndex(0);
+      setOpenThread(null);
+      setScopeType(null);
+      setScopeLabelId(null);
+      setScopeFolderId(null);
+      setSearchParam(null);
+      if (!keepSplit) setActiveSplitId(null);
+      setAccountScope("all");
+    });
   }, [
     activeSplitId,
     settings?.splits,
@@ -2530,6 +2576,24 @@ function useStableOrderedIds(threads: ListThread[]) {
     if (!unchanged) previous.current = ids;
     return previous.current;
   }, [threads]);
+}
+
+function switchDesktopInbox(
+  path: string,
+  fallback: () => void,
+  onReuse?: () => void,
+) {
+  const switchInbox = getInboxZeroDesktopApp()?.switchInbox;
+  if (!switchInbox) {
+    fallback();
+    return;
+  }
+  switchInbox(path)
+    .catch(() => false)
+    .then((handled) => {
+      if (handled === "reused") onReuse?.();
+      if (!handled) fallback();
+    });
 }
 
 const EMPTY_SEARCH_THREADS: ListThread[] = [];

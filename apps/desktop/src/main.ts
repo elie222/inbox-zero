@@ -93,15 +93,22 @@ const DESKTOP_AUTH_PROOF_TTL_MS = 5 * 60 * 1000;
 const PENDING_CALLBACK_PATH_FILE = "pending-auth-callback-path";
 const LAST_APP_URL_FILE = "last-app-url";
 const WINDOWS_STATE_FILE = "windows.json";
+const MAX_INBOX_TABS_PER_WINDOW = 3;
+const INBOX_SWITCH_TIMEOUT_MS = 4000;
 
-// A tab owns one page. Every window currently holds exactly one tab.
 type AppTab = {
   view: WebContentsView;
   contents: WebContents;
+  readyMailUrl?: string;
   // Last URL worth restoring on the next launch; unset on the login page.
   restoreUrl?: string;
 };
-type AppWindow = { window: BaseWindow; tabs: AppTab[]; activeTab: AppTab };
+type AppWindow = {
+  window: BaseWindow;
+  tabs: AppTab[];
+  activeTab: AppTab;
+  pendingInbox?: { tab: AppTab; url: string; timeout: NodeJS.Timeout };
+};
 
 const appWindows: AppWindow[] = [];
 const unreadByContents = new Map<number, number>();
@@ -179,6 +186,36 @@ function startDesktopApp() {
       return;
     openAppWindow(url, { navigate: true });
   });
+  ipcMain.handle("desktop:switch-inbox", (event, path: unknown) => {
+    if (!isTrustedDesktopEvent(event)) return false;
+    const source = findTab((tab) => tab.contents === event.sender);
+    const callbackPath = normalizeDesktopCallbackPath(path);
+    if (!source || source.appWindow.activeTab !== source.tab || !callbackPath)
+      return false;
+    const url = new URL(callbackPath, appOrigin).toString();
+    if (
+      !getDesktopMailAccountId(url, appOrigin) ||
+      !getDesktopMailAccountId(source.tab.contents.getURL(), appOrigin)
+    ) {
+      return false;
+    }
+    return switchInbox(source.appWindow, url);
+  });
+  ipcMain.on("desktop:inbox-ready", (event, accountId: unknown) => {
+    if (!isTrustedDesktopEvent(event)) return;
+    const match = findTab((tab) => tab.contents === event.sender);
+    if (!match) return;
+    const { appWindow, tab } = match;
+    const url = tab.contents.getURL();
+    if (
+      typeof accountId !== "string" ||
+      getDesktopMailAccountId(url, appOrigin) !== accountId
+    ) {
+      return;
+    }
+    tab.readyMailUrl = url;
+    if (appWindow.pendingInbox?.tab === tab) activateInbox(appWindow, tab);
+  });
   ipcMain.handle("mail-engine", (event, payload: unknown) => {
     if (!isTrustedDesktopEvent(event)) return { status: "invalid" };
     return getDesktopMailOwner().handleIpc(payload);
@@ -200,6 +237,7 @@ function startDesktopApp() {
   });
   ipcMain.handle("mail-engine-wipe", async (event) => {
     if (!isTrustedDesktopEvent(event)) return { status: "invalid" };
+    for (const appWindow of appWindows) closeInactiveInboxes(appWindow);
     await wipeDesktopMailOwner();
     return { status: "ok" };
   });
@@ -526,10 +564,10 @@ function createAppWindow(options?: {
   appWindows.push(appWindow);
   lastFocused = appWindow;
   window.contentView.addChildView(tab.view);
-  layoutActiveTab(appWindow);
+  layoutTabs(appWindow);
   applyUnreadBadge();
 
-  window.on("resize", () => layoutActiveTab(appWindow));
+  window.on("resize", () => layoutTabs(appWindow));
   installDesktopWindowFocus(
     window,
     () => appWindow.activeTab.contents,
@@ -565,6 +603,7 @@ function createAppWindow(options?: {
   window.on("closed", () => {
     const index = appWindows.indexOf(appWindow);
     if (index !== -1) appWindows.splice(index, 1);
+    clearTimeout(appWindow.pendingInbox?.timeout);
     for (const tab of appWindow.tabs) destroyAppTab(tab);
     if (lastFocused === appWindow) lastFocused = appWindows.at(-1) ?? null;
     applyUnreadBadge();
@@ -601,6 +640,10 @@ function createAppTab(startUrl: string): AppTab {
     },
   });
   contents.on("did-navigate", (_event, url) => {
+    tab.readyMailUrl = undefined;
+    const match = findTab((candidate) => candidate === tab);
+    if (match?.appWindow.activeTab === tab)
+      closeInactiveInboxes(match.appWindow);
     rememberTabUrl(tab, url);
   });
   contents.on("did-navigate-in-page", (_event, url, isMainFrame) => {
@@ -626,9 +669,88 @@ function destroyAppTab(tab: AppTab) {
   if (!tab.contents.isDestroyed()) tab.contents.close();
 }
 
-function layoutActiveTab({ window, activeTab }: AppWindow) {
+function switchInbox(appWindow: AppWindow, url: string): true | "reused" {
+  if (appWindow.pendingInbox?.url === url) return true;
+  if (appWindow.pendingInbox) {
+    removeInactiveInbox(appWindow, appWindow.pendingInbox.tab);
+  }
+  if (appWindow.activeTab.contents.getURL() === url) return true;
+  const warm = appWindow.tabs.find(
+    (tab) =>
+      tab.readyMailUrl === url &&
+      !tab.contents.isDestroyed() &&
+      !tab.contents.isCrashed() &&
+      tab.contents.getURL() === url,
+  );
+  if (warm) {
+    activateInbox(appWindow, warm);
+    return "reused";
+  }
+
+  const tab = createAppTab(url);
+  appWindow.tabs.push(tab);
+  layoutTabs(appWindow);
+  // Old web deployments and accounts that are still syncing may not report
+  // readiness. Show their normal loading or error state after a bounded wait.
+  const timeout = setTimeout(
+    () => activateInbox(appWindow, tab),
+    INBOX_SWITCH_TIMEOUT_MS,
+  );
+  appWindow.pendingInbox = { tab, url, timeout };
+  tab.contents.loadURL(url).then(
+    () => {
+      if (
+        appWindow.pendingInbox?.tab === tab &&
+        tab.contents.getURL() !== url
+      ) {
+        activateInbox(appWindow, tab);
+      }
+    },
+    () => {
+      if (appWindow.pendingInbox?.tab !== tab) return;
+      removeInactiveInbox(appWindow, tab);
+      appWindow.activeTab.contents.loadURL(url).catch(() => {});
+    },
+  );
+  return true;
+}
+
+function activateInbox(appWindow: AppWindow, tab: AppTab) {
+  const { window, activeTab } = appWindow;
+  if (window.isDestroyed() || tab.contents.isDestroyed()) return;
+  clearTimeout(appWindow.pendingInbox?.timeout);
+  appWindow.pendingInbox = undefined;
+  appWindow.activeTab = tab;
+  appWindow.tabs = [tab, ...appWindow.tabs.filter((entry) => entry !== tab)];
+  window.contentView.addChildView(tab.view);
+  window.contentView.removeChildView(activeTab.view);
+  if (window.isFocused()) tab.contents.focus();
+  for (const older of appWindow.tabs.slice(MAX_INBOX_TABS_PER_WINDOW)) {
+    removeInactiveInbox(appWindow, older);
+  }
+  applyUnreadBadge();
+  syncUpdateProgressBar();
+  schedulePersistWindows();
+}
+
+function closeInactiveInboxes(appWindow: AppWindow) {
+  for (const tab of appWindow.tabs) {
+    if (tab !== appWindow.activeTab) removeInactiveInbox(appWindow, tab);
+  }
+}
+
+function removeInactiveInbox(appWindow: AppWindow, tab: AppTab) {
+  if (appWindow.pendingInbox?.tab === tab) {
+    clearTimeout(appWindow.pendingInbox.timeout);
+    appWindow.pendingInbox = undefined;
+  }
+  appWindow.tabs = appWindow.tabs.filter((entry) => entry !== tab);
+  destroyAppTab(tab);
+}
+
+function layoutTabs({ window, tabs }: AppWindow) {
   const [width, height] = window.getContentSize();
-  activeTab.view.setBounds({ x: 0, y: 0, width, height });
+  for (const tab of tabs) tab.view.setBounds({ x: 0, y: 0, width, height });
 }
 
 function reportBootFailure(failure: DesktopBootFailure) {
@@ -800,7 +922,10 @@ function guardNavigation(event: { preventDefault: () => void }, url: string) {
 function openAppWindow(url: string, options?: { navigate?: boolean }) {
   const accountId = getDesktopMailAccountId(url, appOrigin);
   const existing = accountId
-    ? findTab((tab) => tabAccountId(tab) === accountId)
+    ? findTab(
+        (tab, appWindow) =>
+          appWindow.activeTab === tab && tabAccountId(tab) === accountId,
+      )
     : undefined;
   if (existing) {
     const { appWindow, tab } = existing;
@@ -814,9 +939,9 @@ function openAppWindow(url: string, options?: { navigate?: boolean }) {
   return createAppWindow({ url });
 }
 
-function findTab(predicate: (tab: AppTab) => boolean) {
+function findTab(predicate: (tab: AppTab, appWindow: AppWindow) => boolean) {
   for (const appWindow of appWindows) {
-    const tab = appWindow.tabs.find(predicate);
+    const tab = appWindow.tabs.find((tab) => predicate(tab, appWindow));
     if (tab) return { appWindow, tab };
   }
 }

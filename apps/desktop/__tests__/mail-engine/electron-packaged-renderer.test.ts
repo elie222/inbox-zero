@@ -1,6 +1,7 @@
 import { spawn, spawnSync } from "node:child_process";
 import { existsSync } from "node:fs";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -44,6 +45,15 @@ describe.skipIf(!hasElectronBinary())(
       expect(payload.engine).toBe(true);
     }, 90_000);
 
+    it("waits for the target inbox and reuses the original view on return", async () => {
+      const proof = await launchInboxSwitchSmoke();
+      expect(proof).toEqual({
+        heldUntilReady: true,
+        reused: "reused",
+        primaryLoads: 1,
+      });
+    }, 30_000);
+
     it.skipIf(!existsSync(packagedBin))(
       "launches the linux-unpacked product binary without hosted Next",
       async () => {
@@ -59,6 +69,103 @@ describe.skipIf(!hasElectronBinary())(
     );
   },
 );
+
+async function launchInboxSwitchSmoke() {
+  const userData = await mkdtemp(join(tmpdir(), "electron-inbox-switch-"));
+  const proof = Promise.withResolvers<{
+    heldUntilReady: boolean;
+    reused: string | null;
+    primaryLoads: number;
+  }>();
+  let primaryLoads = 0;
+  const server = createServer((request, response) => {
+    const url = new URL(request.url ?? "/", "http://localhost");
+    if (url.pathname === "/proof") {
+      response.end("ok");
+      proof.resolve({
+        heldUntilReady: url.searchParams.get("heldUntilReady") === "true",
+        reused: url.searchParams.get("reused"),
+        primaryLoads,
+      });
+      return;
+    }
+
+    response.setHeader("Content-Type", "text/html");
+    if (url.pathname === "/first/mail") {
+      primaryLoads++;
+      response.end(`<script type="module">
+        const desktop = window.inboxZeroDesktop;
+        desktop.signalReady();
+        desktop.signalInboxReady("first");
+        await desktop.switchInbox("/second/mail");
+      </script>`);
+    } else if (url.pathname === "/second/mail") {
+      response.end(`<script type="module">
+        const desktop = window.inboxZeroDesktop;
+        desktop.signalReady();
+        desktop.signalInboxReady("first");
+        const heldUntilReady = (await desktop.switchInbox("/second/mail")) === false;
+        desktop.signalInboxReady("second");
+        const reused = await desktop.switchInbox("/first/mail");
+        await fetch("/proof?" + new URLSearchParams({ heldUntilReady, reused }));
+      </script>`);
+    } else {
+      response.writeHead(404).end();
+    }
+  });
+  let child: ReturnType<typeof spawn> | undefined;
+  try {
+    await new Promise<void>((resolve, reject) => {
+      server.once("error", reject);
+      server.listen(0, "127.0.0.1", resolve);
+    });
+    const address = server.address();
+    if (!address || typeof address === "string")
+      throw new Error("Missing inbox test server address");
+    const origin = `http://127.0.0.1:${address.port}`;
+    await writeFile(
+      join(userData, "windows.json"),
+      JSON.stringify([{ url: `${origin}/first/mail` }]),
+    );
+    child = spawn(
+      ...electronCommand(electronBinaryPath, [
+        `--user-data-dir=${userData}`,
+        "--no-sandbox",
+        "dist/main.js",
+      ]),
+      {
+        cwd: desktopRoot,
+        env: {
+          ...process.env,
+          INBOX_ZERO_APP_URL: origin,
+          INBOX_ZERO_LOCAL_MAIL: "0",
+          INBOX_ZERO_LOCAL_MAIL_SMOKE: "0",
+        },
+        stdio: "ignore",
+      },
+    );
+    const exited = new Promise<never>((_resolve, reject) => {
+      child?.once("error", reject);
+      child?.once("exit", (code) =>
+        reject(
+          new Error(`Desktop inbox test exited before reporting: ${code}`),
+        ),
+      );
+    });
+    const timeout = AbortSignal.timeout(15_000);
+    const timedOut = new Promise<never>((_resolve, reject) => {
+      timeout.addEventListener("abort", () =>
+        reject(new Error("Desktop inbox test did not report")),
+      );
+    });
+    return await Promise.race([proof.promise, exited, timedOut]);
+  } finally {
+    child?.kill();
+    server.closeAllConnections();
+    server.close();
+    await rm(userData, { recursive: true, force: true, maxRetries: 10 });
+  }
+}
 
 async function launchLocalMailSmoke(binary: string, extraArgs: string[]) {
   const userData = await mkdtemp(join(tmpdir(), "electron-local-mail-user-"));
