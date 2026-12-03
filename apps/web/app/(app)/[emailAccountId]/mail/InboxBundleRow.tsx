@@ -1,17 +1,22 @@
 "use client";
 
 import { memo, useMemo, type Ref } from "react";
+import uniqBy from "lodash/uniqBy";
 import { ChevronDownIcon, LayersIcon } from "lucide-react";
 import { Trans, useLingui } from "@lingui/react/macro";
 import { MailThreadRow } from "@inboxzero/mail-ui/MailThreadRow";
 import type { InboxBundle } from "@/app/(app)/[emailAccountId]/mail/inbox-bundles";
+import { MailLabelChip } from "@/app/(app)/[emailAccountId]/mail/MailLabelChip";
 import { isThreadUnread } from "@/app/(app)/[emailAccountId]/mail/read-state";
 import { getMailRowCheckboxClassName } from "@/app/(app)/[emailAccountId]/mail/SelectAllCheckbox";
 import { getThreadParticipantNames } from "@/app/(app)/[emailAccountId]/mail/thread-participants";
 import type { MailLayoutMode } from "@/app/(app)/[emailAccountId]/mail/types";
+import { getEmailThreadLabels } from "@/components/EmailMessageCellLabels";
 import { Checkbox } from "@/components/ui/checkbox";
+import type { EmailLabels } from "@/providers/email-label-types";
 import { formatShortDate } from "@/utils/date";
 import { getConversationSubject } from "@/utils/email/subject";
+import { compareLabelsByName } from "@/utils/label/compare-labels";
 import { getThreadTimestamp } from "@/utils/threads/sort";
 
 /** One collapsed row standing in for every inbox thread in a bundle. */
@@ -20,6 +25,8 @@ export const InboxBundleRow = memo(function InboxBundleRow({
   index,
   layout,
   userEmail,
+  userLabels,
+  labelsByAccount,
   isFocused,
   isSelected,
   hasAnySelection,
@@ -35,6 +42,8 @@ export const InboxBundleRow = memo(function InboxBundleRow({
   index: number;
   layout: MailLayoutMode;
   userEmail: string;
+  userLabels: EmailLabels;
+  labelsByAccount?: Record<string, EmailLabels>;
   isFocused: boolean;
   isSelected: boolean;
   hasAnySelection: boolean;
@@ -73,6 +82,24 @@ export const InboxBundleRow = memo(function InboxBundleRow({
       preview: getConversationSubject(bundle.threads[0]?.messages ?? []),
     };
   }, [bundle.kind, bundle.threads, userEmail, t]);
+  // Every label inside the bundle, so collapsing never hides how mail is filed.
+  // Deduplicated by name since accounts in a combined inbox share label names.
+  const labels = useMemo(
+    () =>
+      uniqBy(
+        bundle.threads.flatMap((thread) =>
+          getEmailThreadLabels({
+            messages: thread.messages,
+            userLabels:
+              "account" in thread
+                ? (labelsByAccount?.[thread.account.id] ?? {})
+                : userLabels,
+          }),
+        ),
+        (label) => label.name.toLowerCase(),
+      ).sort(compareLabelsByName),
+    [bundle.threads, userLabels, labelsByAccount],
+  );
   const newest = bundle.threads[0];
   if (!newest) return null;
   // Zero means no message had a readable date.
@@ -107,6 +134,15 @@ export const InboxBundleRow = memo(function InboxBundleRow({
       isUnread={bundle.threads.some((thread) =>
         isThreadUnread(thread.messages),
       )}
+      labels={labels
+        .slice(0, layout === "list" && !compact ? 3 : 2)
+        .map((label) => (
+          <MailLabelChip
+            color={label.color}
+            key={label.name.toLowerCase()}
+            name={label.name}
+          />
+        ))}
       layout={layout}
       messageCount={bundle.threads.length}
       onOpen={onOpen}
