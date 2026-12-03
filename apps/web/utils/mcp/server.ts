@@ -32,6 +32,7 @@ import {
   searchInboxForMcp,
   searchInboxInputShape,
 } from "@/utils/mcp/email-tools";
+import { sendDraftForMcp, sendDraftInputShape } from "@/utils/mcp/send-draft";
 
 const logger = createScopedLogger("mcp-server");
 type ToolResultData = Record<string, unknown>;
@@ -83,7 +84,7 @@ export async function handleMcpServerRequest(
     { name: `${BRAND_NAME} MCP`, version: "1.0.0" },
     {
       instructions: env.MCP_MAILBOX_TOOLS_ENABLED
-        ? "Use list_email_accounts when targeting a specific inbox. Search and read tools return mail; create_draft saves a mailbox draft and never sends. Rule and stats tools accept emailAccountId or emailAddress and default to the first linked account."
+        ? "Use list_email_accounts when targeting a specific inbox. Search and read tools return mail; create_draft saves a mailbox draft and never sends; send_draft (requires send permission) sends an existing draft after the recipient is confirmed. Rule and stats tools accept emailAccountId or emailAddress and default to the first linked account."
         : "Use list_email_accounts when targeting a specific inbox. Rule and stats tools accept emailAccountId or emailAddress and default to the first linked account.",
     },
   );
@@ -207,6 +208,33 @@ export async function handleMcpServerRequest(
             typeof args.emailAddress === "string"
               ? args.emailAddress
               : undefined,
+          logger: toolLogger,
+        }),
+      ),
+    );
+  }
+
+  if (env.MCP_MAILBOX_TOOLS_ENABLED && env.NEXT_PUBLIC_EMAIL_SEND_ENABLED) {
+    server.registerTool(
+      "send_draft",
+      {
+        title: "Send draft",
+        description:
+          "Send an existing mailbox draft (from create_draft). Requires the send permission and confirmTo matching the draft's To address. This sends real email.",
+        inputSchema: sendDraftInputShape,
+        annotations: {
+          readOnlyHint: false,
+          destructiveHint: true,
+          openWorldHint: true,
+          title: "Send draft",
+        },
+      },
+      runTool("send_draft", "mcp:send", async (args) =>
+        sendDraftForMcp({
+          userId,
+          draftId: String(args.draftId),
+          confirmTo: String(args.confirmTo),
+          ...accountSelector(args),
           logger: toolLogger,
         }),
       ),
