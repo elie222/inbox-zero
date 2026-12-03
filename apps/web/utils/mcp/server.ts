@@ -32,6 +32,7 @@ import {
   searchInboxForMcp,
   searchInboxInputShape,
 } from "@/utils/mcp/email-tools";
+import { isMcpSendAvailable } from "@/utils/mcp/config";
 import { sendDraftForMcp, sendDraftInputShape } from "@/utils/mcp/send-draft";
 
 const logger = createScopedLogger("mcp-server");
@@ -214,13 +215,13 @@ export async function handleMcpServerRequest(
     );
   }
 
-  if (env.MCP_MAILBOX_TOOLS_ENABLED && env.NEXT_PUBLIC_EMAIL_SEND_ENABLED) {
+  if (isMcpSendAvailable()) {
     server.registerTool(
       "send_draft",
       {
         title: "Send draft",
         description:
-          "Send an existing mailbox draft (from create_draft). Requires the send permission and confirmTo matching the draft's To address. This sends real email.",
+          "Send an existing mailbox draft (from create_draft). Requires the send permission and confirmRecipients listing every recipient of the draft. This sends real email.",
         inputSchema: sendDraftInputShape,
         annotations: {
           readOnlyHint: false,
@@ -233,7 +234,11 @@ export async function handleMcpServerRequest(
         sendDraftForMcp({
           userId,
           draftId: String(args.draftId),
-          confirmTo: String(args.confirmTo),
+          confirmRecipients: String(args.confirmRecipients),
+          mutationId:
+            typeof args.mutationId === "string" ? args.mutationId : undefined,
+          queuedAt:
+            typeof args.queuedAt === "number" ? args.queuedAt : undefined,
           ...accountSelector(args),
           logger: toolLogger,
         }),
