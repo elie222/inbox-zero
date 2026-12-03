@@ -644,6 +644,7 @@ async function processMessagingAssistantMessage({
       select: {
         id: true,
         lastSeenRulesRevision: true,
+        accountSwitchedAt: true,
         messages: {
           orderBy: { createdAt: "desc" },
           take: MAX_CHAT_CONTEXT_MESSAGES,
@@ -656,7 +657,12 @@ async function processMessagingAssistantMessage({
       },
     });
 
-    const existingMessages: UIMessage[] = [...chat.messages]
+    const messagesForCurrentAccount = filterMessagesForCurrentAccount(
+      chat.messages,
+      chat.accountSwitchedAt,
+    );
+
+    const existingMessages: UIMessage[] = [...messagesForCurrentAccount]
       .reverse()
       .map((chatMessage) => ({
         id: chatMessage.id,
@@ -841,6 +847,18 @@ async function processMessagingAssistantMessage({
       await clearProcessingReaction();
     }
   }
+}
+
+// Messaging threads (Telegram/Teams) reuse one Chat row across /switch calls.
+// Messages created before the most recent switch belong to a different
+// emailAccountId's context - replaying them as history risks the model
+// grounding a new answer in another account's retrieved email content.
+export function filterMessagesForCurrentAccount<T extends { createdAt: Date }>(
+  messages: T[],
+  accountSwitchedAt: Date | null,
+): T[] {
+  if (!accountSwitchedAt) return messages;
+  return messages.filter((message) => message.createdAt >= accountSwitchedAt);
 }
 
 async function handlePendingEmailConfirmAction({
@@ -1977,7 +1995,10 @@ async function handleSwitchCommand({
     if (only.emailAccountId !== existingChat?.emailAccountId) {
       await prisma.chat.upsert({
         where: { id: chatId },
-        update: { emailAccountId: only.emailAccountId },
+        update: {
+          emailAccountId: only.emailAccountId,
+          accountSwitchedAt: new Date(),
+        },
         create: { id: chatId, emailAccountId: only.emailAccountId },
       });
     }
@@ -2017,7 +2038,10 @@ async function handleSwitchCommand({
 
   await prisma.chat.upsert({
     where: { id: chatId },
-    update: { emailAccountId: selected.emailAccountId },
+    update: {
+      emailAccountId: selected.emailAccountId,
+      accountSwitchedAt: new Date(),
+    },
     create: { id: chatId, emailAccountId: selected.emailAccountId },
   });
 

@@ -1553,6 +1553,11 @@ model Chat {
   lastSeenRulesRevision Int?
   activeStreamId        String?
   activeStreamStartedAt DateTime?
+  // Messaging threads (Telegram/Teams) reuse one Chat row across /switch calls.
+  // Messages created before the most recent switch belong to a different
+  // emailAccountId's context and must be excluded when loading history for the
+  // model, or answers can leak retrieved content across accounts.
+  accountSwitchedAt     DateTime?
 
   messages            ChatMessage[]
   compactions         ChatCompaction[]
