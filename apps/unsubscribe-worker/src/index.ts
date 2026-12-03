@@ -48,7 +48,7 @@ const service = new UnsubscribeService({
 const server = createServer({
   key: readFileSync(config.UNSUBSCRIBE_TLS_KEY_FILE),
   cert: readFileSync(config.UNSUBSCRIBE_TLS_CERT_FILE),
-  minVersion: "TLSv1.2",
+  minVersion: "TLSv1.3",
   maxHeaderSize: 8192,
 });
 attachServer(server, {
