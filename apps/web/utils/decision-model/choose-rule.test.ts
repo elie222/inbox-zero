@@ -87,7 +87,7 @@ describe("decisionModelChooseRule", () => {
   });
 
   it("falls back when the choice confidence is too low", async () => {
-    mockAnswer("Receipts", { confidence: 0.29 });
+    mockAnswer("Receipts", { confidence: 0.32 });
     await expect(chooseRule()).rejects.toThrow("confidence is too low");
   });
 
@@ -191,6 +191,22 @@ describe("decisionModelChooseRule", () => {
       ).rejects.toThrow("confidence is too low");
     });
 
+    it("falls back when neither Conversations nor content is a majority", async () => {
+      mockAnswer("Conversations", {
+        confidence: 0.45,
+        probabilities: {
+          Conversations: 0.45,
+          Newsletter: 0.2,
+          Marketing: 0.1,
+          None: 0.25,
+        },
+      });
+
+      await expect(chooseRule({ rules: contentRules })).rejects.toThrow(
+        "confidence is too low",
+      );
+    });
+
     it("keeps Conversations when it outweighs content together", async () => {
       mockAnswer("Conversations", {
         confidence: 0.6,
@@ -242,12 +258,12 @@ describe("decisionModelChooseRule", () => {
     it("leaves a custom rule that wins on its own alone", async () => {
       const customRule = { id: "c1", name: "Invoices", instructions: "Mine" };
       mockAnswer("Invoices", {
-        confidence: 0.4,
+        confidence: 0.55,
         probabilities: {
-          Invoices: 0.4,
-          Conversations: 0.3,
+          Invoices: 0.55,
+          Conversations: 0.2,
           Newsletter: 0.15,
-          Marketing: 0.15,
+          Marketing: 0.1,
         },
       });
       expect(
@@ -255,7 +271,7 @@ describe("decisionModelChooseRule", () => {
       ).toEqual({
         type: "rules",
         rules: [{ rule: customRule, isPrimary: true }],
-        reason: 'Decision model chose "Invoices" (confidence 0.40)',
+        reason: 'Decision model chose "Invoices" (confidence 0.55)',
       });
     });
 

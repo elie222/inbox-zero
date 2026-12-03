@@ -24,7 +24,12 @@ const QUESTION =
 // Rule names become question keys, so the choice lives under a key no rule
 // name can take.
 const CHOICE_QUESTION_KEY = "__rule_choice__";
-const MIN_CHOICE_CONFIDENCE = 0.3;
+// A chosen rule can send email on the user's behalf, so a weak choice goes to
+// the LLM instead of acting.
+const MIN_CHOICE_CONFIDENCE = 0.5;
+// A content rule that wins on its group's total still needs some support of
+// its own.
+const MIN_GROUP_WINNER_CONFIDENCE = 0.3;
 const EMAIL_CONTENT_MAX_LENGTH = 2000;
 
 const DEAD_HEAT_MARGIN = 0.1;
@@ -99,14 +104,21 @@ export async function decisionModelChooseRule<T extends RuleCandidate>({
   if (answer?.type !== "choice") {
     throw new Error("Decision model response is missing the rule choice");
   }
-  const { choice, probability, margin } = resolveChoice({ answer, rulesByKey });
-  if (probability < MIN_CHOICE_CONFIDENCE) {
+  const { choice, probability, support, margin } = resolveChoice({
+    answer,
+    rulesByKey,
+  });
+  if (
+    support < MIN_CHOICE_CONFIDENCE ||
+    probability < MIN_GROUP_WINNER_CONFIDENCE
+  ) {
     throw new Error("Decision model confidence is too low for rule selection");
   }
   logger.info("Decision model chose rule", {
     choice,
     topChoice: answer.choice,
     confidence: probability,
+    support,
     margin,
     // An array, not a record: each key of a logged object becomes a permanent
     // Axiom field, and these keys are user-named rules.
@@ -156,11 +168,17 @@ function resolveChoice<T extends RuleCandidate>({
     probabilities: Record<string, number>;
   };
   rulesByKey: Map<string, T>;
-}): { choice: string; probability: number; margin: number | null } {
+}): {
+  choice: string;
+  probability: number;
+  support: number;
+  margin: number | null;
+} {
   const probabilityOf = (key: string) => answer.probabilities[key] ?? 0;
   const unaggregated = {
     choice: answer.choice,
     probability: answer.confidence,
+    support: answer.confidence,
     margin: null,
   };
 
@@ -192,6 +210,7 @@ function resolveChoice<T extends RuleCandidate>({
   return {
     choice,
     probability: probabilityOf(choice),
+    support: choice === conversationKey ? conversation : content,
     margin: Math.min(
       Math.abs(conversation - content),
       choice === conversationKey ? Number.POSITIVE_INFINITY : contentMargin,
