@@ -309,8 +309,10 @@ export class GmailProvider implements EmailProvider {
     messageId: string,
     options?: { includeCalendarContent?: boolean },
   ): Promise<ParsedMessage> {
-    const message = await getMessage(messageId, this.client, "full");
-    return parseMessage(message, options);
+    return this.withRateLimitTracking("get-message", async () => {
+      const message = await getMessage(messageId, this.client, "full");
+      return parseMessage(message, options);
+    });
   }
 
   async getMessageSource(messageId: string): Promise<Buffer> {

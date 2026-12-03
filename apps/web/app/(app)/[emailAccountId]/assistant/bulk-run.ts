@@ -29,6 +29,7 @@ export async function onRun(
     startDate,
     endDate,
     includeRead,
+    provider,
     generateDraftReplies = false,
     rerun,
     maxEmails,
@@ -37,6 +38,7 @@ export async function onRun(
     startDate: Date;
     endDate?: Date;
     includeRead?: boolean;
+    provider?: string;
     generateDraftReplies?: boolean;
     rerun?: boolean;
     maxEmails?: number;
@@ -77,8 +79,11 @@ export async function onRun(
       ...(nextPageToken ? { nextPageToken } : {}),
     };
 
+    const searchParams = createSearchParams(query);
+    if (provider === "google") searchParams.set("view", "list");
+
     const response = await fetchWithAccount({
-      url: `/api/threads?${createSearchParams(query).toString()}`,
+      url: `/api/threads?${searchParams.toString()}`,
       emailAccountId,
       init: { signal: abortController.signal },
     });
@@ -173,7 +178,7 @@ export async function onRun(
 
   function completeIfCancelled() {
     if (!aborted) return false;
-    onComplete("cancelled", totalProcessed);
+    onComplete("cancelled", totalProcessed + completedInBatch);
     return true;
   }
 
