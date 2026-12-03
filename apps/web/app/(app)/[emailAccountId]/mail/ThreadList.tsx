@@ -211,6 +211,8 @@ export const ThreadList = memo(function ThreadList({
                 rowRef={row.rowRef}
                 selectionEnabled={row.selectionEnabled}
                 userEmail={userEmail}
+                userLabels={userLabels}
+                labelsByAccount={labelsByAccount}
               />
             </div>
           );
