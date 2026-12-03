@@ -15,6 +15,14 @@ import {
 } from "@/utils/i18n/landing";
 
 export function proxy(request: NextRequest) {
+  const response = negotiate(request);
+  if (request.method === "POST" && request.headers.has("next-action")) {
+    stampDeploymentId(response);
+  }
+  return response;
+}
+
+function negotiate(request: NextRequest) {
   const requestHeaders = withLandingLocale(request);
 
   if (!isMarkdownPath(request.nextUrl.pathname)) {
@@ -84,6 +92,18 @@ function isNextInternalRequest(request: NextRequest): boolean {
     request.headers.has("next-router-prefetch") ||
     request.headers.has("next-router-segment-prefetch")
   );
+}
+
+// Next sets this header on navigation responses but not on Server Action
+// responses. A client loaded from an older deployment then applies the page a
+// newer deployment rendered into an action response, mixing the two builds'
+// chunks and crashing. With the header, the client sees the mismatch and
+// discards that render. Vercel provides the id at runtime when skew protection
+// is on, and the client compares it with the id its page loaded with.
+function stampDeploymentId(response: Response) {
+  const deploymentId = process.env.NEXT_DEPLOYMENT_ID;
+  if (deploymentId)
+    response.headers.set("x-nextjs-deployment-id", deploymentId);
 }
 
 function withVaryAccept(response: NextResponse): NextResponse {

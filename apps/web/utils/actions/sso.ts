@@ -3,7 +3,6 @@
 import { env } from "@/env";
 import { ssoRegistrationBody } from "@/utils/actions/sso.validation";
 import { adminActionClient } from "@/utils/actions/safe-action";
-import { auth } from "@/utils/auth";
 import { SafeError } from "@/utils/error";
 import { extractSSOProviderConfigFromXML } from "@/utils/sso/extract-sso-provider-config-from-xml";
 import prisma from "@/utils/prisma";
@@ -17,6 +16,7 @@ export const registerSSOProviderAction = adminActionClient
   .inputSchema(ssoRegistrationBody)
   .action(
     async ({
+      ctx: { session },
       parsedInput: {
         organizationName,
         organizationId,
@@ -25,10 +25,7 @@ export const registerSSOProviderAction = adminActionClient
         providerId,
       },
     }) => {
-      const session = await auth();
-      const userId = session?.user?.id;
-
-      if (!userId) throw new SafeError("Unauthorized");
+      const userId = session.user.id;
 
       if (!validateIdpMetadata(idpMetadata))
         throw new SafeError("Invalid IDP metadata XML.");
