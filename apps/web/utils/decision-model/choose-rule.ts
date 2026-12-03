@@ -118,6 +118,7 @@ export async function decisionModelChooseRule<T extends RuleCandidate>({
     choice,
     topChoice: answer.choice,
     confidence: probability,
+    support,
     margin,
     // An array, not a record: each key of a logged object becomes a permanent
     // Axiom field, and these keys are user-named rules.
