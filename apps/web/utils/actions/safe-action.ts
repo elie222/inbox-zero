@@ -138,7 +138,7 @@ const baseClient = createSafeActionClient({
 export const actionClient = baseClient
   .bindArgsSchemas<[emailAccountId: z.ZodString]>([z.string()])
   .use(async ({ next, metadata, bindArgsClientInputs, ctx }) => {
-    const session = await auth();
+    const session = await auth(undefined, { writeCookies: false });
 
     if (!session?.user) throw new SafeError("Unauthorized");
     const userEmail = session.user.email;
@@ -204,7 +204,7 @@ export const actionClient = baseClient
 // doesn't bind to a specific email
 export const actionClientUser = baseClient.use(
   async ({ next, metadata, ctx }) => {
-    const session = await auth();
+    const session = await auth(undefined, { writeCookies: false });
 
     if (!session?.user) {
       // expected when the session has expired or the user logged out
@@ -231,7 +231,7 @@ export const actionClientUser = baseClient.use(
 
 export const adminActionClient = baseClient.use(
   async ({ next, metadata, ctx }) => {
-    const session = await auth();
+    const session = await auth(undefined, { writeCookies: false });
     if (!session?.user) throw new SafeError("Unauthorized");
     if (!isAdmin({ email: session.user.email }))
       throw new SafeError("Unauthorized");

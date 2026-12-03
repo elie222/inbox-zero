@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { unstable_doesMiddlewareMatch } from "next/experimental/testing/server";
 import { NextRequest } from "next/server";
 import { LANDING_LOCALES } from "@/utils/i18n/landing";
@@ -128,6 +128,52 @@ describe("proxy content negotiation", () => {
     expect(response.headers.get("vary")).toBe("Accept");
   });
 });
+
+describe("proxy server action deployment id", () => {
+  afterEach(() => {
+    vi.unstubAllEnvs();
+  });
+
+  it("stamps the deployment id on Server Action responses", () => {
+    vi.stubEnv("NEXT_DEPLOYMENT_ID", "dpl_current");
+
+    const response = proxy(serverActionRequest("/account-id/mail"));
+
+    expect(response.headers.get("x-middleware-next")).toBe("1");
+    expect(response.headers.get("x-nextjs-deployment-id")).toBe("dpl_current");
+  });
+
+  it("stamps Server Actions posted to a markdown-negotiated path", () => {
+    vi.stubEnv("NEXT_DEPLOYMENT_ID", "dpl_current");
+
+    const response = proxy(serverActionRequest("/"));
+
+    expect(response.headers.get("x-nextjs-deployment-id")).toBe("dpl_current");
+  });
+
+  it("leaves other requests and unset deployments alone", () => {
+    vi.stubEnv("NEXT_DEPLOYMENT_ID", "dpl_current");
+    expect(
+      proxy(
+        new NextRequest("https://www.getinboxzero.com/account-id/mail"),
+      ).headers.get("x-nextjs-deployment-id"),
+    ).toBeNull();
+
+    vi.stubEnv("NEXT_DEPLOYMENT_ID", "");
+    expect(
+      proxy(serverActionRequest("/account-id/mail")).headers.get(
+        "x-nextjs-deployment-id",
+      ),
+    ).toBeNull();
+  });
+});
+
+function serverActionRequest(path: string) {
+  return new NextRequest(`https://www.getinboxzero.com${path}`, {
+    method: "POST",
+    headers: { "next-action": "action-id", Accept: "text/x-component" },
+  });
+}
 
 function matchesProxy(url: string) {
   return unstable_doesMiddlewareMatch({ config, nextConfig: {}, url });

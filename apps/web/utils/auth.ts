@@ -900,12 +900,23 @@ export async function handleLinkAccount(
   }
 }
 
+// Server Actions pass `writeCookies: false`. A cookie written during an action
+// makes Next re-render the whole page into the action response, and the client
+// then navigates to apply it. The session cookie cache expires every few
+// minutes, so routine actions such as draft autosave would keep doing that, and
+// a tab left open across a deploy would reload mid-draft. Reading the session
+// straight from the database writes no cookies; route handlers and page loads
+// keep refreshing them.
 export const auth = async (
   requestHeaders?: Headers | Awaited<ReturnType<typeof headers>>,
+  { writeCookies = true }: { writeCookies?: boolean } = {},
 ) => {
   try {
     return await betterAuthConfig.api.getSession({
       headers: requestHeaders ?? (await headers()),
+      query: writeCookies
+        ? undefined
+        : { disableCookieCache: true, disableRefresh: true },
     });
   } catch (error) {
     if (error instanceof APIError && error.statusCode === 401) return null;
