@@ -12,6 +12,10 @@ import { BlurFade } from "@/components/new-landing/common/BlurFade";
 import { StoreBadges } from "@/app/(landing)/app/StoreBadges";
 import { BRAND_NAME, getBrandTitle } from "@/utils/branding";
 
+// The root layout reads the landing locale header, which would skip prerender.
+// This URL is English and has no request data.
+export const dynamic = "force-static";
+
 export const metadata: Metadata = {
   title: getBrandTitle("Get the app"),
   description: `${BRAND_NAME} on iPhone and Android. Organize your inbox, draft replies, and reach inbox zero from anywhere.`,

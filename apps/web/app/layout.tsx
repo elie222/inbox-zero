@@ -1,5 +1,6 @@
 import { Suspense } from "react";
 import type { Metadata } from "next";
+import { headers } from "next/headers";
 
 import { Analytics } from "@vercel/analytics/react";
 import { SpeedInsights } from "@vercel/speed-insights/next";
@@ -8,15 +9,7 @@ import { GoogleTagManager } from "@next/third-parties/google";
 import { Analytics as DubAnalytics } from "@dub/analytics/react";
 import { Geist } from "next/font/google";
 import localFont from "next/font/local";
-import type {
-  Graph,
-  Offer,
-  Organization,
-  SoftwareApplication,
-  WebSite,
-} from "schema-dts";
 import "../styles/globals.css";
-import { tiers } from "@/app/(app)/premium/config";
 import { PostHogPageview, PostHogProvider } from "@/providers/PostHogProvider";
 import { env } from "@/env";
 import { GlobalProviders } from "@/providers/GlobalProviders";
@@ -27,14 +20,13 @@ import {
   CookieConsentBanner,
   WithCookieConsent,
 } from "@/components/CookieConsent";
-import {
-  BRAND_ICON_URL,
-  BRAND_NAME,
-  SUPPORT_EMAIL,
-  toAbsoluteUrl,
-} from "@/utils/branding";
+import { BRAND_NAME } from "@/utils/branding";
 import { isIndexingAllowed } from "@/utils/indexing";
 import { isMcpServerAvailable } from "@/utils/mcp/config";
+import { LANDING_LOCALE_HEADER } from "@/utils/i18n/landing";
+import { toLocale } from "@/utils/i18n/locales";
+import { SiteJsonLdLocale } from "@/components/SiteJsonLdLocale";
+import { buildSiteJsonLd, SITE_DESCRIPTION } from "@/utils/json-ld";
 
 const aeonikFont = localFont({
   src: "../styles/aeonik-medium.woff",
@@ -49,78 +41,9 @@ const geist = Geist({
 });
 
 const title = `${BRAND_NAME} | Automate and clean your inbox`;
-const description =
-  "Your AI executive assistant to reach inbox zero fast. Automate emails, bulk unsubscribe, block cold emails, and analytics. Open-source";
+const description = SITE_DESCRIPTION;
 
 const indexingAllowed = isIndexingAllowed(env.NEXT_PUBLIC_BASE_URL);
-
-const organizationId = toAbsoluteUrl("/#organization");
-const websiteId = toAbsoluteUrl("/#website");
-
-const organization: Organization = {
-  "@type": "Organization",
-  "@id": organizationId,
-  name: BRAND_NAME,
-  url: env.NEXT_PUBLIC_BASE_URL,
-  logo: {
-    "@type": "ImageObject",
-    url: toAbsoluteUrl(BRAND_ICON_URL),
-  },
-  sameAs: [
-    "https://x.com/inboxzero_ai",
-    "https://github.com/elie222/inbox-zero",
-  ],
-  ...(SUPPORT_EMAIL
-    ? {
-        contactPoint: {
-          "@type": "ContactPoint" as const,
-          email: SUPPORT_EMAIL,
-          contactType: "customer support",
-        },
-      }
-    : {}),
-  address: {
-    "@type": "PostalAddress",
-    streetAddress: "131 Continental Dr, Suite 305",
-    addressLocality: "Newark",
-    addressRegion: "DE",
-    postalCode: "19713",
-    addressCountry: "US",
-  },
-};
-
-const website: WebSite = {
-  "@type": "WebSite",
-  "@id": websiteId,
-  name: BRAND_NAME,
-  alternateName: ["InboxZero", "getinboxzero"],
-  url: env.NEXT_PUBLIC_BASE_URL,
-  publisher: { "@id": organizationId },
-};
-
-const softwareApplication: SoftwareApplication = {
-  "@type": "SoftwareApplication",
-  name: BRAND_NAME,
-  description,
-  applicationCategory: "BusinessApplication",
-  operatingSystem: "Web",
-  url: env.NEXT_PUBLIC_BASE_URL,
-  featureList: [
-    "AI Email Assistant",
-    "Email Automation",
-    "Bulk Unsubscribe",
-    "Cold Email Blocking",
-    "Email Analytics",
-    "Newsletter Management",
-  ],
-  offers: subscriptionOffers(),
-  publisher: { "@id": organizationId },
-};
-
-const jsonLd: Graph = {
-  "@context": "https://schema.org",
-  "@graph": [organization, website, softwareApplication],
-};
 
 export const metadata: Metadata = {
   title,
@@ -175,9 +98,13 @@ export default async function RootLayout({
   // Vercel only serves the /_vercel/* analytics scripts on its own platform;
   // elsewhere they 404 and are blocked by strict MIME checking.
   const isVercel = process.env.VERCEL === "1";
+  // /de is rewritten to /l/de below this layout, so the locale arrives as a
+  // request header instead of a root param. English pages omit the header.
+  const locale = toLocale((await headers()).get(LANDING_LOCALE_HEADER));
+  const jsonLd = buildSiteJsonLd(locale);
 
   return (
-    <html lang="en" className="h-full" suppressHydrationWarning>
+    <html lang={locale} className="h-full" suppressHydrationWarning>
       <head>
         <link
           rel="alternate"
@@ -219,12 +146,14 @@ export default async function RootLayout({
           }}
         />
         <script
+          id="site-json-ld"
           type="application/ld+json"
           // biome-ignore lint/security/noDangerouslySetInnerHtml: JSON.stringify on controlled object is safe
           dangerouslySetInnerHTML={{
             __html: JSON.stringify(jsonLd),
           }}
         />
+        <SiteJsonLdLocale baseUrl={env.NEXT_PUBLIC_BASE_URL} />
         <PostHogProvider>
           <Suspense>
             <PostHogPageview />
@@ -254,43 +183,4 @@ export default async function RootLayout({
       </body>
     </html>
   );
-}
-
-function subscriptionOffers(): Offer[] {
-  return tiers.flatMap((tier) => [
-    subscriptionOffer({
-      name: tier.name,
-      price: tier.price.monthly,
-      billingDuration: "P1M",
-    }),
-    subscriptionOffer({
-      name: `${tier.name} annual`,
-      price: tier.price.annually * 12,
-      billingDuration: "P1Y",
-    }),
-  ]);
-}
-
-function subscriptionOffer({
-  name,
-  price,
-  billingDuration,
-}: {
-  name: string;
-  price: number;
-  billingDuration: string;
-}): Offer {
-  return {
-    "@type": "Offer",
-    name,
-    price: price.toFixed(2),
-    priceCurrency: "USD",
-    availability: "https://schema.org/InStock",
-    priceSpecification: {
-      "@type": "UnitPriceSpecification",
-      price,
-      priceCurrency: "USD",
-      billingDuration,
-    },
-  };
 }

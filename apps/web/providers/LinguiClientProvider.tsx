@@ -23,8 +23,9 @@ export function LinguiClientProvider({
     [locale],
   );
 
-  // The root layout is static and always renders lang="en". Restore it on
-  // unmount so pages outside the app aren't left marked as another language.
+  // Localized landing URLs set lang in the root layout. This still updates it
+  // on client navigations and for the app locale cookie, and restores English
+  // when the provider unmounts.
   useEffect(() => {
     document.documentElement.lang = locale;
     return () => {

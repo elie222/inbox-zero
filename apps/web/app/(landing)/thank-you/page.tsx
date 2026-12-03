@@ -3,6 +3,10 @@ import { PageHeading, TypographyP } from "@/components/Typography";
 import { BasicLayout } from "@/components/layouts/BasicLayout";
 import { CardBasic } from "@/components/ui/card";
 
+// The root layout reads the landing locale header, which would skip prerender.
+// This URL is English and has no request data.
+export const dynamic = "force-static";
+
 // same component as not-found
 export default function ThankYouPage() {
   return (
