@@ -149,6 +149,21 @@ describe("proxy server action deployment id", () => {
     const response = proxy(serverActionRequest("/"));
 
     expect(response.headers.get("x-nextjs-deployment-id")).toBe("dpl_current");
+    expect(response.headers.get("vary")).toBe("Accept");
+  });
+
+  it("keeps markdown negotiation for a GET carrying a forged action header", async () => {
+    vi.stubEnv("NEXT_DEPLOYMENT_ID", "dpl_current");
+
+    const response = proxy(
+      new NextRequest("https://www.getinboxzero.com/", {
+        headers: { Accept: "text/markdown", "next-action": "forged" },
+      }),
+    );
+
+    expect(response.headers.get("vary")).toBe("Accept");
+    expect(response.headers.get("x-nextjs-deployment-id")).toBeNull();
+    await expect(response.text()).resolves.toContain("# Inbox Zero");
   });
 
   it("leaves other requests and unset deployments alone", () => {
