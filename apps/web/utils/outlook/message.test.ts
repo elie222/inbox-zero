@@ -201,6 +201,23 @@ describe("convertMessage", () => {
     });
   });
 
+  it("maps the SimpleLogin envelope recipient", () => {
+    const result = convertMessage(
+      {
+        id: "msg-123",
+        conversationId: "thread-456",
+        internetMessageHeaders: [
+          { name: "X-SimpleLogin-Envelope-To", value: "shop@alias.example" },
+        ],
+      },
+      {},
+    );
+
+    expect(result.headers["x-simplelogin-envelope-to"]).toBe(
+      "shop@alias.example",
+    );
+  });
+
   it("normalizes null reply headers", () => {
     const result = convertMessage(
       {

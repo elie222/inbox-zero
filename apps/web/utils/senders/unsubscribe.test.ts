@@ -2,16 +2,31 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { NewsletterStatus } from "@/generated/prisma/enums";
 import prisma from "@/utils/__mocks__/prisma";
 import { createTestLogger } from "@/__tests__/helpers";
+import { getMockParsedMessage } from "@/__tests__/mocks/email-provider.mock";
 
 vi.mock("@/utils/prisma");
 vi.mock("@/env", () => ({
   env: envMock,
 }));
-vi.mock("@/utils/senders/browser-unsubscribe", () => ({
+vi.mock("@/utils/senders/browser-unsubscribe", async (importOriginal) => ({
+  ...(await importOriginal<
+    typeof import("@/utils/senders/browser-unsubscribe")
+  >()),
   browserUnsubscribe: browserUnsubscribeMock,
 }));
 vi.mock("@/utils/ai/senders/unsubscribe-page", () => ({
   aiCheckUnsubscribePageState: checkUnsubscribePageStateMock,
+}));
+vi.mock("@/utils/email/provider", () => ({
+  createEmailProvider: vi.fn(async () => ({
+    getMessagesFromSender,
+    getSendAsAddresses: async () =>
+      [
+        "shop.x7k2@alias.example",
+        "first@alias.example",
+        "second@alias.example",
+      ].map((email) => ({ email })),
+  })),
 }));
 
 const {
@@ -20,12 +35,14 @@ const {
   envMock,
   browserUnsubscribeMock,
   checkUnsubscribePageStateMock,
+  getMessagesFromSender,
 } = vi.hoisted(() => ({
   dnsLookupMock: vi.fn(),
   httpsRequestMock: vi.fn(),
   envMock: { UNSUBSCRIBE_WORKER_URL: undefined as string | undefined },
   browserUnsubscribeMock: vi.fn(),
   checkUnsubscribePageStateMock: vi.fn(),
+  getMessagesFromSender: vi.fn(),
 }));
 
 vi.mock("node:dns/promises", () => ({
@@ -237,8 +254,21 @@ describe("sender-unsubscribe", () => {
       id: "email-account-1",
       userId: "user-1",
       email: "owner@example.com",
+      account: { provider: "google" },
       user: { aiProvider: null, aiModel: null, aiApiKey: null },
     } as any);
+    getMessagesFromSender.mockResolvedValue({
+      messages: [
+        getMockParsedMessage({
+          headers: {
+            ...getMockParsedMessage().headers,
+            from: "Sender <sender@example.com>",
+            to: "owner@example.com",
+            "list-unsubscribe": "<https://example.com/unsubscribe>",
+          },
+        }),
+      ],
+    });
     checkUnsubscribePageStateMock.mockResolvedValue("not_confirmed");
   });
 
@@ -458,6 +488,7 @@ describe("sender-unsubscribe", () => {
     expect(httpsRequestMock.mock.calls[2]?.[1]).toEqual(
       expect.objectContaining({ method: "POST" }),
     );
+    expect(submittedFormBody()).toContain("email=owner%40example.com");
     expect(result.unsubscribe).toEqual(
       expect.objectContaining({
         attempted: true,
@@ -466,6 +497,243 @@ describe("sender-unsubscribe", () => {
         statusCode: 200,
       }),
     );
+  });
+
+  it("fills a form's email field with the alias the mail was delivered to", async () => {
+    getMessagesFromSender.mockResolvedValue({
+      messages: [
+        getMockParsedMessage({
+          headers: {
+            ...getMockParsedMessage().headers,
+            from: "Sender <sender@example.com>",
+            to: "shop.x7k2@alias.example",
+            "x-simplelogin-envelope-to": "shop.x7k2@alias.example",
+            "list-unsubscribe": "<https://example.com/unsubscribe>",
+          },
+        }),
+      ],
+    });
+    dnsLookupMock.mockResolvedValue([{ address: "93.184.216.34", family: 4 }]);
+    queueHttpsResponse({ statusCode: 404 });
+    queueHttpsResponse({ statusCode: 200, body: EMAIL_FORM_PAGE });
+    queueHttpsResponse({ statusCode: 200, body: "<p>Unsubscribed.</p>" });
+    checkUnsubscribePageStateMock
+      .mockResolvedValueOnce("not_confirmed")
+      .mockResolvedValueOnce("confirmed");
+
+    const result = await unsubscribeSenderAndMark({
+      emailAccountId: "email-account-1",
+      senderEmail: "sender@example.com",
+      unsubscribeLink: "https://example.com/unsubscribe",
+      logger,
+    });
+
+    expect(submittedFormBody()).toContain("email=shop.x7k2%40alias.example");
+    expect(submittedFormBody()).not.toContain("owner");
+    expect(result.unsubscribe).toEqual(
+      expect.objectContaining({ success: true, method: "form" }),
+    );
+  });
+
+  it("fills the alias from the message the link came from", async () => {
+    getMessagesFromSender.mockResolvedValue({
+      messages: TWO_ALIAS_MESSAGES,
+    });
+    dnsLookupMock.mockResolvedValue([{ address: "93.184.216.34", family: 4 }]);
+    queueHttpsResponse({ statusCode: 404 });
+    queueHttpsResponse({ statusCode: 200, body: EMAIL_FORM_PAGE });
+    queueHttpsResponse({ statusCode: 200, body: "<p>Unsubscribed.</p>" });
+
+    await unsubscribeSenderAndMark({
+      emailAccountId: "email-account-1",
+      senderEmail: "sender@example.com",
+      unsubscribeLink: "https://example.com/unsubscribe?u=2",
+      logger,
+    });
+
+    expect(submittedFormBody()).toContain("email=second%40alias.example");
+  });
+
+  it("does not guess between aliases when no message has the link", async () => {
+    getMessagesFromSender.mockResolvedValue({
+      messages: TWO_ALIAS_MESSAGES,
+    });
+    dnsLookupMock.mockResolvedValue([{ address: "93.184.216.34", family: 4 }]);
+    queueHttpsResponse({ statusCode: 404 });
+    queueHttpsResponse({ statusCode: 200, body: EMAIL_FORM_PAGE });
+
+    const result = await unsubscribeSenderAndMark({
+      emailAccountId: "email-account-1",
+      senderEmail: "sender@example.com",
+      unsubscribeLink: "https://example.com/unsubscribe?u=3",
+      logger,
+    });
+
+    expect(httpsRequestMock).toHaveBeenCalledTimes(2);
+    expect(result.unsubscribe.success).toBe(false);
+  });
+
+  it("does not guess between aliases that got the same link", async () => {
+    getMessagesFromSender.mockResolvedValue({
+      messages: TWO_ALIAS_MESSAGES.map((message) => ({
+        ...message,
+        headers: {
+          ...message.headers,
+          "list-unsubscribe": "<https://example.com/unsubscribe>",
+        },
+      })),
+    });
+    dnsLookupMock.mockResolvedValue([{ address: "93.184.216.34", family: 4 }]);
+    queueHttpsResponse({ statusCode: 404 });
+    queueHttpsResponse({ statusCode: 200, body: EMAIL_FORM_PAGE });
+
+    const result = await unsubscribeSenderAndMark({
+      emailAccountId: "email-account-1",
+      senderEmail: "sender@example.com",
+      unsubscribeLink: "https://example.com/unsubscribe",
+      logger,
+    });
+
+    expect(httpsRequestMock).toHaveBeenCalledTimes(2);
+    expect(result.unsubscribe.success).toBe(false);
+  });
+
+  it("does not submit the account address from a different link", async () => {
+    dnsLookupMock.mockResolvedValue([{ address: "93.184.216.34", family: 4 }]);
+    queueHttpsResponse({ statusCode: 404 });
+    queueHttpsResponse({ statusCode: 200, body: EMAIL_FORM_PAGE });
+    const result = await unsubscribeSenderAndMark({
+      emailAccountId: "email-account-1",
+      senderEmail: "sender@example.com",
+      unsubscribeLink: "https://example.com/other",
+      logger,
+    });
+    expect(httpsRequestMock).toHaveBeenCalledTimes(2);
+    expect(result.status).toBeNull();
+  });
+
+  it("does not use an alias from mail without the link", async () => {
+    getMessagesFromSender.mockResolvedValue({
+      messages: TWO_ALIAS_MESSAGES.slice(0, 1),
+    });
+    dnsLookupMock.mockResolvedValue([{ address: "93.184.216.34", family: 4 }]);
+    queueHttpsResponse({ statusCode: 404 });
+    queueHttpsResponse({ statusCode: 200, body: EMAIL_FORM_PAGE });
+
+    const result = await unsubscribeSenderAndMark({
+      emailAccountId: "email-account-1",
+      senderEmail: "sender@example.com",
+      unsubscribeLink: "https://example.com/unsubscribe?u=3",
+      logger,
+    });
+
+    expect(httpsRequestMock).toHaveBeenCalledTimes(2);
+    expect(result.unsubscribe.success).toBe(false);
+  });
+
+  it("does not submit when the recipient lookup times out", async () => {
+    vi.useFakeTimers();
+    try {
+      getMessagesFromSender.mockImplementation(() => new Promise(() => {}));
+      dnsLookupMock.mockResolvedValue([
+        { address: "93.184.216.34", family: 4 },
+      ]);
+      queueHttpsResponse({ statusCode: 404 });
+      queueHttpsResponse({ statusCode: 200, body: EMAIL_FORM_PAGE });
+
+      const pending = unsubscribeSenderAndMark({
+        emailAccountId: "email-account-1",
+        senderEmail: "sender@example.com",
+        unsubscribeLink: "https://example.com/unsubscribe",
+        logger,
+      });
+      await vi.advanceTimersByTimeAsync(10_000);
+      const result = await pending;
+
+      expect(httpsRequestMock).toHaveBeenCalledTimes(2);
+      expect(result.unsubscribe.success).toBe(false);
+      expect(prisma.newsletter.upsert).not.toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("does not submit or mark unsubscribed when the recipient lookup fails", async () => {
+    getMessagesFromSender.mockRejectedValue(new Error("provider down"));
+    dnsLookupMock.mockResolvedValue([{ address: "93.184.216.34", family: 4 }]);
+    queueHttpsResponse({ statusCode: 404 });
+    queueHttpsResponse({ statusCode: 200, body: EMAIL_FORM_PAGE });
+
+    const result = await unsubscribeSenderAndMark({
+      emailAccountId: "email-account-1",
+      senderEmail: "sender@example.com",
+      unsubscribeLink: "https://example.com/unsubscribe",
+      logger,
+    });
+
+    expect(httpsRequestMock).toHaveBeenCalledTimes(2);
+    expect(result.unsubscribe.success).toBe(false);
+    expect(result.status).toBeNull();
+    expect(prisma.newsletter.upsert).not.toHaveBeenCalled();
+  });
+
+  it("does not submit when none of the sender's mail can be found", async () => {
+    getMessagesFromSender.mockResolvedValue({ messages: [] });
+    dnsLookupMock.mockResolvedValue([{ address: "93.184.216.34", family: 4 }]);
+    queueHttpsResponse({ statusCode: 404 });
+    queueHttpsResponse({ statusCode: 200, body: EMAIL_FORM_PAGE });
+
+    const result = await unsubscribeSenderAndMark({
+      emailAccountId: "email-account-1",
+      senderEmail: "sender@example.com",
+      unsubscribeLink: "https://example.com/unsubscribe",
+      logger,
+    });
+
+    expect(httpsRequestMock).toHaveBeenCalledTimes(2);
+    expect(result.unsubscribe.success).toBe(false);
+  });
+
+  it("still accepts a page that confirms the unsubscribe without the recipient", async () => {
+    getMessagesFromSender.mockResolvedValue({ messages: [] });
+    dnsLookupMock.mockResolvedValue([{ address: "93.184.216.34", family: 4 }]);
+    queueHttpsResponse({ statusCode: 404 });
+    queueHttpsResponse({ statusCode: 200, body: EMAIL_FORM_PAGE });
+    checkUnsubscribePageStateMock.mockResolvedValue("confirmed");
+
+    const result = await unsubscribeSenderAndMark({
+      emailAccountId: "email-account-1",
+      senderEmail: "sender@example.com",
+      unsubscribeLink: "https://example.com/unsubscribe",
+      logger,
+    });
+
+    expect(httpsRequestMock).toHaveBeenCalledTimes(2);
+    expect(result.unsubscribe).toEqual(
+      expect.objectContaining({ success: true, method: "get" }),
+    );
+  });
+
+  it("does not look up the recipient for a form that does not ask for one", async () => {
+    dnsLookupMock.mockResolvedValue([{ address: "93.184.216.34", family: 4 }]);
+    queueHttpsResponse({ statusCode: 404 });
+    queueHttpsResponse({
+      statusCode: 200,
+      body: `<form action="https://example.com/done" method="post">
+        <input type="hidden" name="token" value="abc">
+        <button type="submit">Unsubscribe</button>
+      </form>`,
+    });
+    queueHttpsResponse({ statusCode: 200, body: "<p>Unsubscribed.</p>" });
+
+    await unsubscribeSenderAndMark({
+      emailAccountId: "email-account-1",
+      senderEmail: "sender@example.com",
+      unsubscribeLink: "https://example.com/unsubscribe",
+      logger,
+    });
+
+    expect(getMessagesFromSender).not.toHaveBeenCalled();
   });
 
   it("does not pay for classification a successful GET already decides", async () => {
@@ -589,6 +857,29 @@ describe("sender-unsubscribe", () => {
     );
   });
 });
+
+const EMAIL_FORM_PAGE = `<form action="https://example.com/done" method="post">
+  <input type="hidden" name="token" value="abc">
+  <label>Email <input type="email" name="email"></label>
+  <button type="submit">Unsubscribe</button>
+</form>`;
+
+const TWO_ALIAS_MESSAGES = ["first", "second"].map((alias, i) =>
+  getMockParsedMessage({
+    headers: {
+      ...getMockParsedMessage().headers,
+      from: "Sender <sender@example.com>",
+      to: `${alias}@alias.example`,
+      "x-simplelogin-envelope-to": `${alias}@alias.example`,
+      "list-unsubscribe": `<https://example.com/unsubscribe?u=${i + 1}>`,
+    },
+  }),
+);
+
+function submittedFormBody(): string {
+  const formRequest = httpsRequestMock.mock.results[2]?.value;
+  return formRequest?.write.mock.calls[0]?.[0] ?? "";
+}
 
 function queueHttpsResponse({
   statusCode,
