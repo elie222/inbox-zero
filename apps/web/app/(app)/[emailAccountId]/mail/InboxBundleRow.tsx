@@ -137,7 +137,11 @@ export const InboxBundleRow = memo(function InboxBundleRow({
       labels={labels
         .slice(0, layout === "list" && !compact ? 3 : 2)
         .map((label) => (
-          <MailLabelChip color={label.color} key={label.id} name={label.name} />
+          <MailLabelChip
+            color={label.color}
+            key={label.name.toLowerCase()}
+            name={label.name}
+          />
         ))}
       layout={layout}
       messageCount={bundle.threads.length}
