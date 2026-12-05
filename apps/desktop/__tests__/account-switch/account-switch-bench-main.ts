@@ -45,12 +45,9 @@ const accounts = JSON.parse(requiredEnv("BENCH_ACCOUNTS")) as BenchAccount[];
 const warmUpTimeoutMs = Number(process.env.BENCH_WARM_UP_TIMEOUT_MS ?? 60_000);
 const networkDelayMs = Number(process.env.BENCH_NETWORK_DELAY_MS ?? 0);
 const userData = requiredEnv("ELECTRON_USER_DATA");
-// Memory is read once the app has idled after switching, as a user would
-// leave it.
-const MEMORY_SETTLE_MS = 5000;
-// The desktop main loads after the cookies are in, once the app is ready, too
-// late to set its renderer process model itself.
-app.commandLine.appendSwitch("process-per-site");
+// After switching, the app idles as a user would leave it while the visible
+// inbox's main thread is watched; memory is read after that.
+const IDLE_WATCH_MS = 10_000;
 app.setPath("userData", userData);
 
 const readyContents = new Set<number>();
@@ -84,6 +81,9 @@ async function run() {
   await app.whenReady();
   await injectAppCookies(requiredEnv("ELECTRON_STORAGE_STATE"));
   await import(pathToFileURL(requiredEnv("DESKTOP_MAIN")).href);
+  // Compares against one renderer process per inbox.
+  if (process.env.BENCH_PROCESS_PER_SITE === "0")
+    app.commandLine.removeSwitch("process-per-site");
 
   const window = await waitFor(
     () => BaseWindow.getAllWindows()[0],
@@ -100,6 +100,8 @@ async function run() {
     "the first inbox never reported ready",
   );
   const firstInboxMs = Date.now() - launchedAt;
+  // The other inboxes load while this one is on screen.
+  const warmUpMainThread = watchMainThread(activeContents(window));
 
   const targets = [
     { label: ALL_ACCOUNTS_LABEL, matches: isCombinedUrl },
@@ -134,6 +136,7 @@ async function run() {
     ),
   ).length;
   await delay(1000);
+  const warmUpVisibleMainThread = await warmUpMainThread;
 
   if (networkDelayMs > 0) {
     // Any switch that waits on the app server now takes at least this long,
@@ -167,7 +170,7 @@ async function run() {
     .slice(loadsBefore)
     .map((load) => new URL(load.url).pathname + new URL(load.url).search);
 
-  await delay(MEMORY_SETTLE_MS);
+  const visibleMainThread = await watchMainThread(activeContents(window));
   const memory = await measureMemory();
   const summary = {
     electron: process.versions.electron,
@@ -178,6 +181,8 @@ async function run() {
     expectedInboxes: targets.length,
     switches,
     pageLoadsDuringSwitching,
+    warmUpVisibleMainThread,
+    visibleMainThread,
     memory,
   };
   process.stderr.write(
@@ -274,6 +279,37 @@ async function switchTo(
     rows: shown.rows,
     pageLoads: pageLoads.length - loadsBefore,
   };
+}
+
+// Work in hidden inboxes that share the visible one's renderer shows up here
+// as long tasks and as timers that fire late.
+async function watchMainThread(contents: WebContents | undefined) {
+  if (!contents) return null;
+  return (await contents.executeJavaScript(`new Promise((resolve) => {
+    const longTasks = [];
+    const observer = new PerformanceObserver((list) => {
+      for (const entry of list.getEntries()) longTasks.push(entry.duration);
+    });
+    observer.observe({ type: "longtask" });
+    let maxTimerDelay = 0;
+    let expected = performance.now() + 50;
+    const timer = setInterval(() => {
+      const now = performance.now();
+      maxTimerDelay = Math.max(maxTimerDelay, now - expected);
+      expected = now + 50;
+    }, 50);
+    setTimeout(() => {
+      observer.disconnect();
+      clearInterval(timer);
+      resolve({
+        windowMs: ${IDLE_WATCH_MS},
+        longTasks: longTasks.length,
+        longTaskMs: Math.round(longTasks.reduce((a, b) => a + b, 0)),
+        maxLongTaskMs: Math.round(Math.max(0, ...longTasks)),
+        maxTimerDelayMs: Math.round(maxTimerDelay),
+      });
+    }, ${IDLE_WATCH_MS});
+  })`)) as Record<string, number>;
 }
 
 function activeContents(window: BaseWindow): WebContents | undefined {

@@ -23,6 +23,21 @@ const MEDIAN_SWITCH_BUDGET_MS = 100;
 
 requireElectron();
 
+const extras: Awaited<ReturnType<typeof createSecondEmailAccount>>[] = [];
+
+test.afterEach(async () => {
+  const cleanup = await Promise.allSettled(
+    extras.map((extra) => deleteSecondEmailAccount(extra.accountId)),
+  );
+  extras.length = 0;
+  const failed = cleanup.filter((result) => result.status === "rejected");
+  if (failed.length > 0)
+    throw new AggregateError(
+      failed.map((result) => result.reason),
+      "failed to delete test accounts",
+    );
+});
+
 test("switches between desktop account tabs without loading a page", async ({
   page,
   baseURL,
@@ -33,37 +48,32 @@ test("switches between desktop account tabs without loading a page", async ({
   if (!authFile) throw new Error("PLAYWRIGHT_AUTH_FILE is missing");
 
   const primary = await getEmailAccount(page);
-  const extras: Awaited<ReturnType<typeof createSecondEmailAccount>>[] = [];
-  try {
-    for (let index = 0; index < EXTRA_ACCOUNTS; index++)
-      extras.push(await createSecondEmailAccount(primary.id));
+  for (let index = 0; index < EXTRA_ACCOUNTS; index++)
+    extras.push(await createSecondEmailAccount(primary.id));
 
-    const result = await runAccountSwitchBench({
-      appUrl: baseURL,
-      storageState: authFile,
-      accounts: [primary, ...extras],
-    });
-    await testInfo.attach("account-switch-bench.json", {
-      body: JSON.stringify(result, null, 2),
-      contentType: "application/json",
-    });
+  const result = await runAccountSwitchBench({
+    appUrl: baseURL,
+    storageState: authFile,
+    accounts: [primary, ...extras],
+  });
+  await testInfo.attach("account-switch-bench.json", {
+    body: JSON.stringify(result, null, 2),
+    contentType: "application/json",
+  });
 
-    expect(result.warmedInboxes).toBe(result.expectedInboxes);
-    expect(result.pageLoadsDuringSwitching).toEqual([]);
-    for (const step of result.switches) {
-      expect(step, step.target).toMatchObject({ selected: true, pageLoads: 0 });
-      expect(step.rows, step.target).toBeGreaterThan(0);
-      expect(step.ms, step.target).toBeLessThanOrEqual(LOCAL_BUDGET_MS);
-    }
-    const durations = result.switches
-      .map((step) => step.ms)
-      .sort((a, b) => a - b);
-    expect(durations[Math.floor(durations.length / 2)]).toBeLessThanOrEqual(
-      MEDIAN_SWITCH_BUDGET_MS,
-    );
-  } finally {
-    for (const extra of extras) await deleteSecondEmailAccount(extra.accountId);
+  expect(result.warmedInboxes).toBe(result.expectedInboxes);
+  expect(result.pageLoadsDuringSwitching).toEqual([]);
+  for (const step of result.switches) {
+    expect(step, step.target).toMatchObject({ selected: true, pageLoads: 0 });
+    expect(step.rows, step.target).toBeGreaterThan(0);
+    expect(step.ms, step.target).toBeLessThanOrEqual(LOCAL_BUDGET_MS);
   }
+  const durations = result.switches
+    .map((step) => step.ms)
+    .sort((a, b) => a - b);
+  expect(durations[Math.floor(durations.length / 2)]).toBeLessThanOrEqual(
+    MEDIAN_SWITCH_BUDGET_MS,
+  );
 });
 
 type AccountSwitchBenchResult = {

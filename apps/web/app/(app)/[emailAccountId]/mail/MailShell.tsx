@@ -631,11 +631,14 @@ export function MailShell() {
     () =>
       getInboxZeroDesktopApp()?.onInboxShown?.(({ requestedAt, warm }) => {
         setPendingAccountId(undefined);
-        if (!isMailPerformanceSampled()) return;
+        // Without a request time the inbox came on screen another way.
+        if (requestedAt === undefined || !isMailPerformanceSampled()) return;
         // The frame after the one that shows the inbox has painted it.
         requestAnimationFrame(() =>
           requestAnimationFrame(() =>
-            recordAccountSwitchLatency(Date.now() - requestedAt, { warm }),
+            recordAccountSwitchLatency(Date.now() - requestedAt, {
+              warm: Boolean(warm),
+            }),
           ),
         );
       }),
@@ -1503,7 +1506,7 @@ export function MailShell() {
       // does not re-render this page on the way out. The mark clears when this
       // page is shown again.
       onSettled: (handled) =>
-        setPendingAccountId(handled === true ? accountId : undefined),
+        setPendingAccountId(isPendingSwitch(handled) ? accountId : undefined),
     });
   }, []);
 
@@ -1580,7 +1583,7 @@ export function MailShell() {
     switchDesktopInbox(`${url.pathname}${url.search}${url.hash}`, reset, {
       onCurrent: reset,
       onSettled: (handled) =>
-        setPendingAccountId(handled === true ? null : undefined),
+        setPendingAccountId(isPendingSwitch(handled) ? null : undefined),
     });
   }, [activeSplitId, settings?.splits, combinedLabelSplits, resetAllView]);
 
@@ -2664,6 +2667,12 @@ function switchDesktopInbox(
       if (handled === "reused") options?.onReuse?.();
       if (!handled) fallback();
     });
+}
+
+// The tab picked is marked while its inbox loads, as long as the desktop app
+// tells this page when the switch settles. Older desktop builds do not.
+function isPendingSwitch(handled: boolean | "current" | "reused") {
+  return handled === true && Boolean(getInboxZeroDesktopApp()?.onInboxShown);
 }
 
 const EMPTY_SEARCH_THREADS: ListThread[] = [];

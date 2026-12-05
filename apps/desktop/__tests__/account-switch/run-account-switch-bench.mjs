@@ -13,6 +13,7 @@ const here = dirname(fileURLToPath(import.meta.url));
 const desktopRoot = join(here, "../..");
 const electronBin = createRequire(import.meta.url)("electron");
 const RUN_TIMEOUT_MS = 300_000;
+const BUILD_TIMEOUT_MS = 120_000;
 
 // DESKTOP_MAIN points at another build, e.g. a baseline to compare against.
 const desktopMain =
@@ -21,10 +22,11 @@ if (!process.env.DESKTOP_MAIN) {
   const build = spawnSync(process.execPath, ["esbuild.config.mjs"], {
     cwd: desktopRoot,
     encoding: "utf8",
+    timeout: BUILD_TIMEOUT_MS,
   });
   if (build.status !== 0) {
     process.stderr.write(
-      `desktop build failed\n${build.stdout}${build.stderr}`,
+      `desktop build failed${build.error ? `: ${build.error.message}` : ""}\n${build.stdout}${build.stderr}`,
     );
     process.exit(1);
   }

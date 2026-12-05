@@ -20,7 +20,7 @@ export type InboxZeroDesktopApi = {
   onApplyInboxView?: (listener: (search: string) => void) => () => void;
   /** This page's inbox was brought to the front; `requestedAt` is epoch ms. */
   onInboxShown?: (
-    listener: (shown: { requestedAt: number; warm: boolean }) => void,
+    listener: (shown: { requestedAt?: number; warm?: boolean }) => void,
   ) => () => void;
   onResetCombinedInbox?: (
     listener: (splitId: string | null) => void,

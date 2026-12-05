@@ -326,6 +326,8 @@ async function launchInboxWarmSmoke() {
     { page: "all", signOut: true, key: "afterSignOut" },
   ];
   let loadsBeforeSignOut: Record<string, number> = {};
+  // Pages that have told the shell they are ready, so switches can reuse them.
+  const shellReady = new Set<string>();
   let step = 0;
   const waitingTurns = new Map<string, (path: unknown) => void>();
   const proof = Promise.withResolvers<{
@@ -337,7 +339,8 @@ async function launchInboxWarmSmoke() {
   const advance = () => {
     if (
       loadTimes.size < 4 ||
-      [...loadTimes.values()].some((load) => !load.readyAt)
+      [...loadTimes.values()].some((load) => !load.readyAt) ||
+      shellReady.size < 4
     )
       return;
     const next = plan[step];
@@ -373,6 +376,12 @@ async function launchInboxWarmSmoke() {
     if (url.pathname === "/ready") {
       const load = loadTimes.get(page);
       if (load) load.readyAt ??= Date.now();
+      response.end();
+      advance();
+      return;
+    }
+    if (url.pathname === "/shell-ready") {
+      shellReady.add(page);
       response.end();
       advance();
       return;
@@ -442,6 +451,7 @@ async function launchInboxWarmSmoke() {
       // reach this server ahead of the report.
       await fetch("/ready?" + new URLSearchParams({ page }));
       desktop.signalInboxReady(${JSON.stringify(account)});
+      await fetch("/shell-ready?" + new URLSearchParams({ page }));
       ${warm}
       const name = ${JSON.stringify(path.includes("accountScope") ? "all" : account)};
       const turn = await fetch("/turn?" + new URLSearchParams({ page: name })).then((response) => response.json());

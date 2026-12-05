@@ -29,11 +29,11 @@ contextBridge.exposeInMainWorld("inboxZeroDesktop", {
     };
   },
   onInboxShown: (
-    listener: (shown: { requestedAt: number; warm: boolean }) => void,
+    listener: (shown: { requestedAt?: number; warm?: boolean }) => void,
   ) => {
     const handler = (
       _event: unknown,
-      shown: { requestedAt: number; warm: boolean },
+      shown: { requestedAt?: number; warm?: boolean },
     ) => listener(shown);
     ipcRenderer.on("desktop:inbox-shown", handler);
     return () => {
