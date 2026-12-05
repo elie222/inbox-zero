@@ -963,6 +963,9 @@ function activateInbox(
   window.contentView.addChildView(tab.view);
   window.contentView.removeChildView(activeTab.view);
   if (window.isFocused()) tab.contents.focus();
+  // An inbox that came on screen on another page, e.g. sign-in after its
+  // session ended, takes the window off the inboxes like a navigation would.
+  if (!inboxKey(tabUrl(tab))) closeInactiveInboxes(appWindow);
   // Also settles a switch this page started, however it came on screen.
   tab.contents.send("desktop:inbox-shown", { ...shown, fromAccountId });
   for (const older of appWindow.tabs.slice(MAX_INBOX_TABS_PER_WINDOW)) {

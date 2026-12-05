@@ -48,7 +48,7 @@
 - Do not duplicate substantial logic or correctness-sensitive rules. If copied code must stay in sync to avoid bugs, extract or centralize it early.
 - Extract helpers when they make surrounding code clearer, name a meaningful domain concept, or keep shared behavior consistent across flows.
 - Don't extract helpers that just rename and forward parameters; that's a layer without meaning.
-- No implicit state machines. When something moves through states (loading, pending, ready, etc.), model it as an explicit discriminated union whose states carry their own data and timers, changed through one transition function, not as booleans and optional fields that must be kept in sync.
+- No implicit state machines. When something moves through several states (e.g. loading, pending, ready, failed), model it as a discriminated union whose states carry their own data and timers, changed through one transition function, not as booleans and optional fields that must be kept in sync. A single independent flag is fine.
 - Avoid large/nested ternaries. Prefer straightforward control flow, a small helper, or a lookup table when it improves readability.
 - No barrel files. Import directly from source files.
 - Colocate page components next to their `page.tsx`. No nested `components/` subfolders in route directories.

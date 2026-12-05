@@ -60,8 +60,13 @@ describe.skipIf(!hasElectronBinary())(
       });
     }, 30_000);
 
-    it("loads every account in the background so switching never loads a page", async () => {
-      const proof = await launchInboxWarmSmoke();
+    it.each([
+      // The page leaves the inboxes, e.g. to sign out.
+      "navigation",
+      // A switch lands on sign-in because the session ended.
+      "switch",
+    ] as const)("loads every account in the background so switching never loads a page, signing out by %s", async (signOutBy) => {
+      const proof = await launchInboxWarmSmoke(signOutBy);
       expect(proof).toEqual({
         results: {
           toSecond: "reused",
@@ -311,7 +316,7 @@ const WARM_INBOX_PATHS = [
 // An account whose inbox redirects to sign-in, queued before the others.
 const SIGNED_OUT_INBOX_PATH = "/signed-out/mail";
 
-async function launchInboxWarmSmoke() {
+async function launchInboxWarmSmoke(signOutBy: "navigation" | "switch") {
   const userData = await mkdtemp(join(tmpdir(), "electron-inbox-warm-"));
   const smokeMain = join(userData, "smoke-main.mjs");
   const loads: Record<string, number> = {};
@@ -330,6 +335,7 @@ async function launchInboxWarmSmoke() {
     { page: "all", signOut: true, key: "afterSignOut" },
   ];
   let loadsBeforeSignOut: Record<string, number> = {};
+  let signedOut = false;
   // Pages that have told the shell they are ready, so switches can reuse them.
   const shellReady = new Set<string>();
   let step = 0;
@@ -354,7 +360,10 @@ async function launchInboxWarmSmoke() {
       if (!respond) return;
       waitingTurns.delete(next.page);
       step++;
-      if ("signOut" in next) loadsBeforeSignOut = { ...loads };
+      if ("signOut" in next) {
+        loadsBeforeSignOut = { ...loads };
+        signedOut = true;
+      }
       respond(next);
       return;
     }
@@ -435,7 +444,12 @@ async function launchInboxWarmSmoke() {
     }
     if (url.pathname === "/login") {
       response.setHeader("Content-Type", "text/html");
-      response.end("<p>Sign in</p>");
+      // After sign-out, the next account signs in to its inbox.
+      response.end(
+        signedOut
+          ? `<script>location.assign("/next-user/mail");</script>`
+          : "<p>Sign in</p>",
+      );
       return;
     }
     // Only the inboxes the shell was asked to keep loaded are served, so the
@@ -472,7 +486,11 @@ async function launchInboxWarmSmoke() {
       const name = ${JSON.stringify(path.includes("accountScope") ? "all" : account)};
       const turn = await fetch("/turn?" + new URLSearchParams({ page: name })).then((response) => response.json());
       if (turn.signOut) {
-        location.assign("/");
+        ${
+          signOutBy === "navigation"
+            ? `location.assign("/");`
+            : `desktop.switchInbox(${JSON.stringify(SIGNED_OUT_INBOX_PATH)});`
+        }
       } else {
         const result = await desktop.switchInbox(turn.path);
         await fetch("/report?" + new URLSearchParams({ key: turn.key, value: String(result) }));
