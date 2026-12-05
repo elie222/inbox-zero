@@ -819,6 +819,11 @@ function switchInbox(
     return true;
   }
   if (sameInbox) removeInactiveInbox(appWindow, sameInbox);
+  // Superseded clicks keep their inboxes loading, so the cap holds here too,
+  // closing the least recently shown inboxes first.
+  for (const older of appWindow.tabs.slice(MAX_INBOX_TABS_PER_WINDOW - 1)) {
+    if (older !== appWindow.activeTab) removeInactiveInbox(appWindow, older);
+  }
 
   const tab = createAppTab(url);
   appWindow.tabs.push(tab);
