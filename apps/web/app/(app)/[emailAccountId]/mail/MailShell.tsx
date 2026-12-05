@@ -243,7 +243,7 @@ export function MailShell() {
   const pendingSearchFocusRef = useRef(false);
   const [pendingListFocus, setPendingListFocus] = useState<{
     key: string;
-    searchQuery: string | null;
+    viewIdentity: string;
   } | null>(null);
   const clearPendingListFocus = useCallback(
     () => setPendingListFocus(null),
@@ -398,10 +398,6 @@ export function MailShell() {
       ? searchDraft.value
       : searchParam) ?? "";
   const searchQuery = searchValue.trim() || null;
-  if (pendingListFocus && pendingListFocus.searchQuery !== searchQuery)
-    setPendingListFocus(null);
-  const pendingListFocusKey =
-    pendingListFocus?.searchQuery === searchQuery ? pendingListFocus.key : null;
   // Scheduled sends live in our own database, so this view has no thread
   // list to fetch.
   const isScheduledView =
@@ -428,9 +424,12 @@ export function MailShell() {
     },
     [searchEditIdentity],
   );
-  // Picking the view that's already open leaves the URL unchanged, so an
-  // unsubmitted search would otherwise keep filtering the list.
-  const discardSearchDraft = useCallback(() => setSearchDraft(undefined), []);
+  // Picking the view that's already open leaves the URL unchanged, so clear
+  // both an unsubmitted search draft and any delayed reader-close focus.
+  const handleSidebarNavigate = useCallback(() => {
+    setSearchDraft(undefined);
+    setPendingListFocus(null);
+  }, []);
 
   const combinedLabelSplits = useMemo(
     () => getPortableLabelSplits(settings?.splits ?? [], userLabels),
@@ -506,6 +505,24 @@ export function MailShell() {
     splits.find((split) => split.id === settings?.defaultSplitId) ??
     splits[0];
   const displayedActiveSplitId = activeSplit?.id ?? null;
+  const listFocusViewIdentity = JSON.stringify([
+    emailAccountId,
+    isAllAccounts,
+    scopeType,
+    scopeLabelId,
+    scopeFolderId,
+    isScoped || searchQuery ? null : displayedActiveSplitId,
+    searchQuery,
+  ]);
+  if (
+    pendingListFocus &&
+    pendingListFocus.viewIdentity !== listFocusViewIdentity
+  )
+    setPendingListFocus(null);
+  const pendingListFocusKey =
+    pendingListFocus?.viewIdentity === listFocusViewIdentity
+      ? pendingListFocus.key
+      : null;
   const activeCombinedLabelNames = combinedLabelSplits.find(
     (split) => split.id === displayedActiveSplitId,
   )?.labelNames;
@@ -1568,7 +1585,10 @@ export function MailShell() {
     if (layout === "list" && openThreadKey) {
       const index = orderedIds.indexOf(openThreadKey);
       if (index >= 0) setFocusedIndex(index);
-      setPendingListFocus({ key: openThreadKey, searchQuery });
+      setPendingListFocus({
+        key: openThreadKey,
+        viewIdentity: listFocusViewIdentity,
+      });
     }
     setOpenThread(null);
   });
@@ -2265,7 +2285,7 @@ export function MailShell() {
         onSelectAccount={selectAccount}
         onSelectAllAccounts={selectAllAccounts}
         onMailboxItemDeleted={onMailboxItemDeleted}
-        onNavigate={discardSearchDraft}
+        onNavigate={handleSidebarNavigate}
         isMobileNavOpen={isMailNavOpen}
         onMobileNavOpenChange={setIsMailNavOpen}
       />

@@ -10,7 +10,12 @@ import {
 import React from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { MailboxThreadList } from "@inboxzero/mail-ui/MailboxSurface";
-import { MailLayout, MailSetupState } from "@/generated/prisma/enums";
+import {
+  MailLayout,
+  MailSetupState,
+  MailSplitFilterKind,
+} from "@/generated/prisma/enums";
+import type { MailSplit } from "@/utils/split-inbox/split-query";
 import { MailShell } from "./MailShell";
 
 (globalThis as { React?: typeof React }).React = React;
@@ -22,6 +27,7 @@ const mockState = vi.hoisted(() => ({
   searchParam: null as string | null,
   forceMenuOpen: false,
   isLoadingThreads: false,
+  splits: [] as MailSplit[],
   threads: [] as Array<{
     id: string;
     messages: Array<{
@@ -57,7 +63,7 @@ vi.mock("@/hooks/useMailSettings", () => ({
       bundleInbox: false,
       setup: MailSetupState.DONE,
       defaultSplitId: "all",
-      splits: [],
+      splits: mockState.splits,
     },
     mutate: vi.fn(),
   }),
@@ -310,11 +316,36 @@ vi.mock("@/components/ui/dropdown-menu", async (importOriginal) => {
 });
 
 vi.mock("@/app/(app)/[emailAccountId]/mail/MailShellSidebar", () => ({
-  MailShellSidebar: () => <div data-testid="mail-sidebar" />,
+  MailShellSidebar: ({ onNavigate }: { onNavigate?: () => void }) => (
+    <div data-testid="mail-sidebar">
+      <button type="button" onClick={onNavigate}>
+        Navigate sidebar
+      </button>
+    </div>
+  ),
 }));
 
 vi.mock("@/app/(app)/[emailAccountId]/mail/MailSplitTabs", () => ({
-  MailSplitTabs: () => null,
+  MailSplitTabs: ({
+    splits,
+    onSelectSplit,
+  }: {
+    splits?: Array<{ id: string; name: string }>;
+    onSelectSplit?: (id: string) => void;
+  }) =>
+    splits?.length ? (
+      <div data-testid="mail-split-tabs">
+        {splits.map((split) => (
+          <button
+            type="button"
+            key={split.id}
+            onClick={() => onSelectSplit?.(split.id)}
+          >
+            {split.name}
+          </button>
+        ))}
+      </div>
+    ) : null,
 }));
 
 vi.mock("@/app/(app)/[emailAccountId]/mail/MailSetupPanel", () => ({
@@ -444,6 +475,7 @@ describe("MailShell mobile layout", () => {
     mockState.searchParam = null;
     mockState.forceMenuOpen = false;
     mockState.isLoadingThreads = false;
+    mockState.splits = [];
     mockState.threads = [
       createMockThread("thread-1"),
       createMockThread("thread-2"),
@@ -751,6 +783,96 @@ describe("MailShell mobile layout", () => {
       mockState.shortcutHandlers.open?.();
     });
     expect(screen.getByText("Reading thread-2")).toBeTruthy();
+  });
+
+  it("clears pending list focus when the sidebar navigates while the list is loading", () => {
+    mockState.isMobile = true;
+    const { rerender } = render(<MailShell />);
+
+    act(() => {
+      fireEvent.click(screen.getByRole("option", { name: "Open thread-2" }));
+    });
+    expect(screen.getByText("Reading thread-2")).toBeTruthy();
+
+    mockState.threads = [];
+    mockState.isLoadingThreads = true;
+    rerender(<MailShell />);
+
+    act(() => {
+      fireEvent.click(screen.getByRole("button", { name: "Back" }));
+    });
+    expect(screen.queryByTestId("mail-reader")).toBeNull();
+    expect(screen.queryByTestId("thread-list")).toBeNull();
+
+    const sidebarButton = screen.getByRole("button", {
+      name: "Navigate sidebar",
+    });
+    sidebarButton.focus();
+    act(() => {
+      fireEvent.click(sidebarButton);
+    });
+
+    mockState.isLoadingThreads = false;
+    mockState.threads = [
+      createMockThread("thread-1"),
+      createMockThread("thread-2"),
+    ];
+    rerender(<MailShell />);
+
+    expect(screen.getByTestId("thread-list")).toBeTruthy();
+    expect(document.activeElement).toBe(sidebarButton);
+  });
+
+  it("clears pending list focus when the active split changes while the list is loading", () => {
+    mockState.isMobile = true;
+    mockState.splits = [
+      {
+        id: "all",
+        name: "All",
+        filters: [],
+        matchAll: true,
+        hideFromAll: false,
+      },
+      {
+        id: "unread",
+        name: "Unread",
+        filters: [{ kind: MailSplitFilterKind.UNREAD, value: null }],
+        matchAll: false,
+        hideFromAll: false,
+      },
+    ];
+    const { rerender } = render(<MailShell />);
+
+    act(() => {
+      fireEvent.click(screen.getByRole("option", { name: "Open thread-2" }));
+    });
+    expect(screen.getByText("Reading thread-2")).toBeTruthy();
+
+    mockState.threads = [];
+    mockState.isLoadingThreads = true;
+    rerender(<MailShell />);
+
+    act(() => {
+      fireEvent.click(screen.getByRole("button", { name: "Back" }));
+    });
+    expect(screen.queryByTestId("mail-reader")).toBeNull();
+    expect(screen.queryByTestId("thread-list")).toBeNull();
+
+    const unreadSplitButton = screen.getByRole("button", { name: "Unread" });
+    unreadSplitButton.focus();
+    act(() => {
+      fireEvent.click(unreadSplitButton);
+    });
+
+    mockState.isLoadingThreads = false;
+    mockState.threads = [
+      createMockThread("thread-1"),
+      createMockThread("thread-2"),
+    ];
+    rerender(<MailShell />);
+
+    expect(screen.getByTestId("thread-list")).toBeTruthy();
+    expect(document.activeElement).toBe(unreadSplitButton);
   });
 });
 
