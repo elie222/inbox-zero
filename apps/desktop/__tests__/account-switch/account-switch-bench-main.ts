@@ -1,3 +1,4 @@
+import { execFileSync } from "node:child_process";
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -27,6 +28,11 @@ type StorageCookie = {
 };
 
 const PARTITION = "persist:inbox-zero";
+const SAME_SITE = {
+  Strict: "strict",
+  Lax: "lax",
+  None: "no_restriction",
+} as const;
 const ALL_ACCOUNTS_LABEL = "All accounts";
 const READY_TIMEOUT_MS = 120_000;
 const SWITCH_TIMEOUT_MS = 20_000;
@@ -39,6 +45,12 @@ const accounts = JSON.parse(requiredEnv("BENCH_ACCOUNTS")) as BenchAccount[];
 const warmUpTimeoutMs = Number(process.env.BENCH_WARM_UP_TIMEOUT_MS ?? 60_000);
 const networkDelayMs = Number(process.env.BENCH_NETWORK_DELAY_MS ?? 0);
 const userData = requiredEnv("ELECTRON_USER_DATA");
+// Memory is read once the app has idled after switching, as a user would
+// leave it.
+const MEMORY_SETTLE_MS = 5000;
+// The desktop main loads after the cookies are in, once the app is ready, too
+// late to set its renderer process model itself.
+app.commandLine.appendSwitch("process-per-site");
 app.setPath("userData", userData);
 
 const readyContents = new Set<number>();
@@ -155,9 +167,8 @@ async function run() {
     .slice(loadsBefore)
     .map((load) => new URL(load.url).pathname + new URL(load.url).search);
 
-  const metrics = app.getAppMetrics();
-  const renderers = metrics.filter((metric) => metric.type === "Tab");
-  const toMb = (kb: number) => Math.round(kb / 1024);
+  await delay(MEMORY_SETTLE_MS);
+  const memory = await measureMemory();
   const summary = {
     electron: process.versions.electron,
     accounts: accounts.length,
@@ -167,18 +178,7 @@ async function run() {
     expectedInboxes: targets.length,
     switches,
     pageLoadsDuringSwitching,
-    memory: {
-      renderers: renderers.length,
-      rendererMb: toMb(
-        renderers.reduce(
-          (sum, metric) => sum + metric.memory.workingSetSize,
-          0,
-        ),
-      ),
-      totalMb: toMb(
-        metrics.reduce((sum, metric) => sum + metric.memory.workingSetSize, 0),
-      ),
-    },
+    memory,
   };
   process.stderr.write(
     `ACCOUNT_SWITCH_SUMMARY ${JSON.stringify({ ...summary, switches: undefined })}\n`,
@@ -283,6 +283,77 @@ function activeContents(window: BaseWindow): WebContents | undefined {
   return views.at(-1)?.webContents;
 }
 
+// Each process's own memory, which is what Activity Monitor and the OS count:
+// summing working sets would count the memory processes share once per process.
+async function measureMemory() {
+  const metrics = app.getAppMetrics();
+  const footprints = new Map(
+    metrics.map((metric) => [
+      metric.pid,
+      processMemoryMb(metric.pid) ??
+        Math.round(metric.memory.workingSetSize / 1024),
+    ]),
+  );
+  const byType: Record<string, number> = {};
+  for (const metric of metrics) {
+    byType[metric.type] =
+      (byType[metric.type] ?? 0) + (footprints.get(metric.pid) ?? 0);
+  }
+  const views = await Promise.all(
+    loadedContents()
+      .filter((contents) => accountIdOf(contents.getURL()))
+      .map(async (contents) => {
+        const url = contents.getURL();
+        const index = accounts.findIndex(
+          (account) => account.id === accountIdOf(url),
+        );
+        const jsHeapBytes = (await contents
+          .executeJavaScript(
+            "performance.memory ? performance.memory.usedJSHeapSize : 0",
+          )
+          .catch(() => 0)) as number;
+        const pid = contents.getOSProcessId();
+        return {
+          inbox: isCombinedUrl(url) ? "all" : `account-${index + 1}`,
+          pid,
+          processMb: footprints.get(pid) ?? null,
+          jsHeapMb: Math.round(jsHeapBytes / 1024 / 1024),
+        };
+      }),
+  );
+  const sum = (values: number[]) =>
+    values.reduce((total, value) => total + value, 0);
+  return {
+    renderers: metrics.filter((metric) => metric.type === "Tab").length,
+    totalMb: sum([...footprints.values()]),
+    byTypeMb: byType,
+    views,
+  };
+}
+
+function processMemoryMb(pid: number) {
+  try {
+    if (process.platform === "darwin") {
+      const output = execFileSync("footprint", ["-p", String(pid)], {
+        encoding: "utf8",
+      });
+      const match = /Footprint: ([\d.]+) (KB|MB|GB)/.exec(output);
+      if (!match) return null;
+      const scale = { KB: 1 / 1024, MB: 1, GB: 1024 }[match[2] as "KB"];
+      return Math.round(Number(match[1]) * scale);
+    }
+    if (process.platform === "linux") {
+      // Proportional set size splits shared pages between the processes.
+      const rollup = readFileSync(`/proc/${pid}/smaps_rollup`, "utf8");
+      const match = /^Pss:\s+(\d+) kB/m.exec(rollup);
+      return match ? Math.round(Number(match[1]) / 1024) : null;
+    }
+  } catch {
+    // The process may have exited, or the tool may be unavailable.
+  }
+  return null;
+}
+
 // Inactive inboxes are not attached to the window, so read every page.
 function loadedContents() {
   return webContents
@@ -316,12 +387,7 @@ async function injectAppCookies(storageStatePath: string) {
       path: cookie.path || "/",
       httpOnly: cookie.httpOnly,
       secure: cookie.secure,
-      sameSite:
-        cookie.sameSite === "Strict"
-          ? "strict"
-          : cookie.sameSite === "None"
-            ? "no_restriction"
-            : "lax",
+      sameSite: SAME_SITE[cookie.sameSite ?? "Lax"],
       ...(cookie.expires > 0 ? { expirationDate: cookie.expires } : {}),
     });
   }

@@ -70,6 +70,8 @@ describe.skipIf(!hasElectronBinary())(
           "/first/mail?accountScope=all": 1,
           "/second/mail": 1,
           "/third/mail": 1,
+          // Signed out: dropped without holding up the others or reloading.
+          [SIGNED_OUT_INBOX_PATH]: 1,
         },
         loadedOneAtATime: true,
       });
@@ -291,6 +293,16 @@ async function launchInboxSwitchSmoke() {
   }
 }
 
+const WARM_INBOX_PATHS = [
+  "/first/mail?accountScope=all",
+  "/first/mail",
+  "/second/mail",
+  "/third/mail",
+];
+
+// An account whose inbox redirects to sign-in, queued before the others.
+const SIGNED_OUT_INBOX_PATH = "/signed-out/mail";
+
 async function launchInboxWarmSmoke() {
   const userData = await mkdtemp(join(tmpdir(), "electron-inbox-warm-"));
   const smokeMain = join(userData, "smoke-main.mjs");
@@ -370,17 +382,30 @@ async function launchInboxWarmSmoke() {
       advance();
       return;
     }
-    const path = url.pathname + url.search;
-    const account = /^\/([^/]+)\/mail$/.exec(url.pathname)?.[1];
-    if (!account) {
+    const requested = url.pathname + url.search;
+    if (/^\/[^/]+\/mail$/.test(url.pathname))
+      loads[requested] = (loads[requested] ?? 0) + 1;
+    if (url.pathname === SIGNED_OUT_INBOX_PATH) {
+      response.writeHead(302, { Location: "/login" }).end();
+      return;
+    }
+    if (url.pathname === "/login") {
+      response.setHeader("Content-Type", "text/html");
+      response.end("<p>Sign in</p>");
+      return;
+    }
+    // Only the inboxes the shell was asked to keep loaded are served, so the
+    // page never echoes a request back.
+    const path = WARM_INBOX_PATHS[WARM_INBOX_PATHS.indexOf(requested)];
+    if (!path) {
       response.writeHead(404).end();
       return;
     }
-    loads[path] = (loads[path] ?? 0) + 1;
     loadTimes.set(path, { requestedAt: Date.now() });
+    const account = path.split("/")[1];
     const warm =
       path === "/first/mail"
-        ? `desktop.warmInboxes(["/first/mail?accountScope=all", "/first/mail", "/second/mail", "/third/mail"]);`
+        ? `desktop.warmInboxes(${JSON.stringify([WARM_INBOX_PATHS[0], SIGNED_OUT_INBOX_PATH, ...WARM_INBOX_PATHS.slice(1)])});`
         : "";
     response.setHeader("Content-Type", "text/html");
     response.end(`<script type="module">
@@ -395,7 +420,7 @@ async function launchInboxWarmSmoke() {
       await fetch("/ready?" + new URLSearchParams({ page }));
       desktop.signalInboxReady(${JSON.stringify(account)});
       ${warm}
-      const name = ${JSON.stringify(url.searchParams.has("accountScope") ? "all" : account)};
+      const name = ${JSON.stringify(path.includes("accountScope") ? "all" : account)};
       const turn = await fetch("/turn?" + new URLSearchParams({ page: name })).then((response) => response.json());
       const result = await desktop.switchInbox(turn.path);
       await fetch("/report?" + new URLSearchParams({ key: turn.key, value: String(result) }));

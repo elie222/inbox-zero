@@ -120,7 +120,7 @@ type AppWindow = {
   };
   // Inboxes the user can switch to, loaded in the background one at a time.
   warmUrls: string[];
-  warming?: { tab: AppTab; timeout: NodeJS.Timeout };
+  warming?: { tab: AppTab; url: string; timeout: NodeJS.Timeout };
 };
 
 const appWindows: AppWindow[] = [];
@@ -165,6 +165,11 @@ const updateStatusSubscribers = new Map<WebContents, () => void>();
 let mailEngineOpening = false;
 const mailEngineOpeningSubscribers = new Set<WebContents>();
 let refreshDesktopMenu: (() => void) | undefined;
+
+// Every inbox view stays loaded, and one renderer process per view costs about
+// 80 MB each. Pages of the app share a renderer instead; hidden inboxes sit
+// idle, so they do not slow the one on screen.
+app.commandLine.appendSwitch("process-per-site");
 
 const gotTheLock = app.requestSingleInstanceLock();
 if (!gotTheLock) {
@@ -692,6 +697,14 @@ function createAppTab(startUrl: string): AppTab {
     const match = findTab((candidate) => candidate === tab);
     if (match?.appWindow.activeTab === tab)
       dropInboxesAfterNavigation(match.appWindow, url);
+    else if (
+      match &&
+      match.appWindow.pendingInbox?.tab !== tab &&
+      !inboxKey(url)
+    )
+      // A background inbox that redirected away, e.g. to sign in, or that
+      // failed to an error page, has nothing to switch to.
+      setImmediate(() => dropBackgroundInbox(match.appWindow, tab));
     rememberTabUrl(tab, url);
   });
   contents.on("did-navigate-in-page", (_event, url, isMainFrame) => {
@@ -723,9 +736,10 @@ function switchInbox(
   requestedAt: number,
 ): boolean | "current" | "reused" {
   if (appWindow.pendingInbox?.url === url) return true;
-  if (appWindow.pendingInbox) {
-    removeInactiveInbox(appWindow, appWindow.pendingInbox.tab);
-  }
+  // A newer click supersedes the pending one. Its inbox keeps loading in the
+  // background, ready for the next switch to it.
+  clearTimeout(appWindow.pendingInbox?.timeout);
+  appWindow.pendingInbox = undefined;
   const activeTab = appWindow.activeTab;
   const activeUrl = activeTab.contents.getURL();
   if (activeUrl === url) return "current";
@@ -802,22 +816,34 @@ function switchInbox(
   appWindow.tabs.push(tab);
   layoutTabs(appWindow);
   awaitPendingInbox(appWindow, tab, url, requestedAt);
+  loadInbox(appWindow, tab, url);
+  return true;
+}
+
+function loadInbox(appWindow: AppWindow, tab: AppTab, url: string) {
   tab.contents.loadURL(url).then(
     () => {
-      if (
-        appWindow.pendingInbox?.tab === tab &&
-        tab.contents.getURL() !== url
-      ) {
-        activateInbox(appWindow, tab, { requestedAt, warm: false });
+      const pending = appWindow.pendingInbox;
+      // A page that redirected away from the inbox never reports ready.
+      if (pending?.tab === tab && tab.contents.getURL() !== url) {
+        activateInbox(appWindow, tab, {
+          requestedAt: pending.requestedAt,
+          warm: false,
+        });
       }
     },
     () => {
-      if (appWindow.pendingInbox?.tab !== tab) return;
-      removeInactiveInbox(appWindow, tab);
-      appWindow.activeTab.contents.loadURL(url).catch(() => {});
+      if (tab.contents.isDestroyed()) return;
+      const pendingUrl =
+        appWindow.pendingInbox?.tab === tab
+          ? appWindow.pendingInbox.url
+          : undefined;
+      dropBackgroundInbox(appWindow, tab);
+      // The open inbox takes over a click whose own page failed to load.
+      if (pendingUrl)
+        appWindow.activeTab.contents.loadURL(pendingUrl).catch(() => {});
     },
   );
-  return true;
 }
 
 function awaitPendingInbox(
@@ -902,12 +928,28 @@ function warmNextInbox(appWindow: AppWindow) {
   layoutTabs(appWindow);
   appWindow.warming = {
     tab,
+    url,
+    // A slow inbox stays loaded but no longer holds up the others.
     timeout: setTimeout(
       () => finishWarming(appWindow, tab),
       INBOX_WARM_TIMEOUT_MS,
     ),
   };
-  tab.contents.loadURL(url).catch(() => finishWarming(appWindow, tab));
+  loadInbox(appWindow, tab, url);
+}
+
+// Closes an inbox that failed to load. One that failed while warming is not
+// tried again until the page asks for its inboxes anew.
+function dropBackgroundInbox(appWindow: AppWindow, tab: AppTab) {
+  if (appWindow.activeTab === tab || !appWindow.tabs.includes(tab)) return;
+  if (appWindow.warming?.tab === tab) {
+    const failedKey = inboxKey(appWindow.warming.url);
+    appWindow.warmUrls = appWindow.warmUrls.filter(
+      (url) => inboxKey(url) !== failedKey,
+    );
+  }
+  removeInactiveInbox(appWindow, tab);
+  warmNextInbox(appWindow);
 }
 
 function finishWarming(appWindow: AppWindow, tab: AppTab) {

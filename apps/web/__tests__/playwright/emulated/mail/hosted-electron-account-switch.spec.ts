@@ -80,7 +80,7 @@ type AccountSwitchBenchResult = {
     pageLoads: number;
   }[];
   pageLoadsDuringSwitching: string[];
-  memory: { renderers: number; rendererMb: number; totalMb: number };
+  memory: Record<string, unknown>;
 };
 
 function runAccountSwitchBench(input: {
