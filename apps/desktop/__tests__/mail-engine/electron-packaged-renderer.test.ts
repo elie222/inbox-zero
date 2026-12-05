@@ -72,17 +72,21 @@ describe.skipIf(!hasElectronBinary())(
           toSecond: "reused",
           toThirdSent: "reused",
           toAll: "reused",
+          takeBack: "current",
           afterSignOut: "true",
         },
         applied: "?type=sent",
         // The reused All inbox, opened from the first account, writes new
         // mail from the account the user came from.
         allShownFrom: "third",
+        // Taking back a click that is still loading tells it again.
+        allShownFromAgain: "third",
         loads: {
           "/first/mail": 1,
           "/first/mail?accountScope=all": 1,
           "/second/mail": 1,
           "/third/mail": 1,
+          [SLOW_INBOX_PATH]: 1,
           // Signed out: dropped without holding up the others or reloading.
           [SIGNED_OUT_INBOX_PATH]: 1,
         },
@@ -315,6 +319,7 @@ const WARM_INBOX_PATHS = [
 
 // An account whose inbox redirects to sign-in, queued before the others.
 const SIGNED_OUT_INBOX_PATH = "/signed-out/mail";
+const SLOW_INBOX_PATH = "/slow/mail";
 
 async function launchInboxWarmSmoke(signOutBy: "navigation" | "switch") {
   const userData = await mkdtemp(join(tmpdir(), "electron-inbox-warm-"));
@@ -327,10 +332,13 @@ async function launchInboxWarmSmoke(signOutBy: "navigation" | "switch") {
   const results: Record<string, string> = {};
   let applied: string | null = null;
   let allShownFrom: string | null = null;
+  let allShownFromAgain: string | null = null;
   const plan = [
     { page: "first", path: "/second/mail", key: "toSecond" },
     { page: "second", path: "/third/mail?type=sent", key: "toThirdSent" },
     { page: "third", path: "/second/mail?accountScope=all", key: "toAll" },
+    // The All page clicks an inbox that never loads, then clicks All again.
+    { page: "all", takeBack: true, key: "takeBack" },
     // The All page signs out, and the next sign-in's first switch loads anew.
     { page: "all", signOut: true, key: "afterSignOut" },
   ];
@@ -344,6 +352,7 @@ async function launchInboxWarmSmoke(signOutBy: "navigation" | "switch") {
     results: Record<string, string>;
     applied: string | null;
     allShownFrom: string | null;
+    allShownFromAgain: string | null;
     loads: Record<string, number>;
     loadedOneAtATime: boolean;
   }>();
@@ -371,7 +380,8 @@ async function launchInboxWarmSmoke(signOutBy: "navigation" | "switch") {
       !next &&
       Object.keys(results).length === plan.length &&
       applied &&
-      allShownFrom
+      allShownFrom &&
+      allShownFromAgain
     ) {
       // Background loads start in request order, each after the last is ready.
       const warmed = [...loadTimes.entries()]
@@ -382,6 +392,7 @@ async function launchInboxWarmSmoke(signOutBy: "navigation" | "switch") {
         results,
         applied,
         allShownFrom,
+        allShownFromAgain,
         loads: loadsBeforeSignOut,
         loadedOneAtATime: warmed.every(
           (load, index) =>
@@ -415,8 +426,10 @@ async function launchInboxWarmSmoke(signOutBy: "navigation" | "switch") {
       const key = url.searchParams.get("key") ?? "";
       const value = url.searchParams.get("value") ?? "";
       if (key === "applied") applied = value;
-      else if (key === "allShownFrom") allShownFrom = value;
-      else results[key] = value;
+      else if (key === "allShownFrom") {
+        if (allShownFrom === null) allShownFrom = value;
+        else allShownFromAgain = value;
+      } else results[key] = value;
       response.end();
       advance();
       return;
@@ -424,6 +437,8 @@ async function launchInboxWarmSmoke(signOutBy: "navigation" | "switch") {
     const requested = url.pathname + url.search;
     if (/^\/[^/]+\/mail$/.test(url.pathname))
       loads[requested] = (loads[requested] ?? 0) + 1;
+    // Never answers, so a switch to it stays pending.
+    if (url.pathname === SLOW_INBOX_PATH) return;
     if (url.pathname === SIGNED_OUT_INBOX_PATH) {
       response.writeHead(302, { Location: "/login" }).end();
       return;
@@ -484,16 +499,24 @@ async function launchInboxWarmSmoke(signOutBy: "navigation" | "switch") {
       await fetch("/shell-ready?" + new URLSearchParams({ page }));
       ${warm}
       const name = ${JSON.stringify(path.includes("accountScope") ? "all" : account)};
-      const turn = await fetch("/turn?" + new URLSearchParams({ page: name })).then((response) => response.json());
-      if (turn.signOut) {
-        ${
-          signOutBy === "navigation"
-            ? `location.assign("/");`
-            : `desktop.switchInbox(${JSON.stringify(SIGNED_OUT_INBOX_PATH)});`
+      for (;;) {
+        const turn = await fetch("/turn?" + new URLSearchParams({ page: name })).then((response) => response.json());
+        if (turn.signOut) {
+          ${
+            signOutBy === "navigation"
+              ? `location.assign("/");`
+              : `desktop.switchInbox(${JSON.stringify(SIGNED_OUT_INBOX_PATH)});`
+          }
+          break;
         }
-      } else {
-        const result = await desktop.switchInbox(turn.path);
-        await fetch("/report?" + new URLSearchParams({ key: turn.key, value: String(result) }));
+        if (turn.takeBack) {
+          await desktop.switchInbox(${JSON.stringify(SLOW_INBOX_PATH)});
+          const result = await desktop.switchInbox(page);
+          await fetch("/report?" + new URLSearchParams({ key: turn.key, value: String(result) }));
+        } else {
+          const result = await desktop.switchInbox(turn.path);
+          await fetch("/report?" + new URLSearchParams({ key: turn.key, value: String(result) }));
+        }
       }
     </script>`);
   });
@@ -544,7 +567,7 @@ async function launchInboxWarmSmoke(signOutBy: "navigation" | "switch") {
       timeout.addEventListener("abort", () =>
         reject(
           new Error(
-            `Desktop warm test did not report: ${JSON.stringify({ loads, results, applied, allShownFrom, step })}`,
+            `Desktop warm test did not report: ${JSON.stringify({ loads, results, applied, allShownFrom, allShownFromAgain, step })}`,
           ),
         ),
       );

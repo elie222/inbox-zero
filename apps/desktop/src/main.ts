@@ -294,15 +294,10 @@ function startDesktopApp() {
       });
     } else if (role.kind === "warming") {
       finishWarming(appWindow, tab);
-    } else if (
-      role.kind === "shown" &&
-      role.fromAccountId &&
-      !tabWithRole(appWindow, "awaited")
-    ) {
+    } else if (role.kind === "shown" && !tabWithRole(appWindow, "awaited")) {
       // A page shown before it loaded missed the account it was shown from.
-      tab.contents.send("desktop:inbox-shown", {
-        fromAccountId: role.fromAccountId,
-      });
+      // While its own switch waits, that switch's end resends it instead.
+      resendInboxShown(appWindow);
     }
   });
   ipcMain.handle("mail-engine", (event, payload: unknown) => {
@@ -803,6 +798,7 @@ function switchInbox(
   if (awaited) setTabRole(appWindow, awaited, HIDDEN);
   const activeUrl = shownTab(appWindow).contents.getURL();
   if (activeUrl === url) {
+    if (awaited) resendInboxShown(appWindow);
     warmNextInbox(appWindow);
     return "current";
   }
@@ -823,6 +819,7 @@ function switchInbox(
   // A plain tab click on the open inbox, e.g. to take back a click on another
   // tab that is still loading, keeps it as it is.
   if (inboxKey(activeUrl) === targetKey) {
+    if (awaited) resendInboxShown(appWindow);
     // Background loads held for a superseded click carry on.
     warmNextInbox(appWindow);
     return canRestoreView && !targetIsCombined ? "current" : false;
@@ -1098,10 +1095,7 @@ function closeInactiveInboxes(appWindow: AppWindow) {
 function removeInactiveInbox(appWindow: AppWindow, tab: AppTab) {
   const wasAwaited = tab.role.kind === "awaited";
   setTabRole(appWindow, tab, HIDDEN);
-  // The open inbox stops marking the abandoned switch as on its way.
-  const shown = shownTab(appWindow);
-  if (wasAwaited && !shown.contents.isDestroyed())
-    shown.contents.send("desktop:inbox-shown", {});
+  if (wasAwaited) resendInboxShown(appWindow);
   appWindow.tabs = appWindow.tabs.filter((entry) => entry !== tab);
   destroyAppTab(tab);
 }
@@ -1140,6 +1134,16 @@ function shownTab(appWindow: AppWindow) {
   const tab = tabWithRole(appWindow, "shown");
   if (!tab) throw new Error("Desktop window has no shown tab");
   return tab;
+}
+
+// Tells the open inbox it is still the one shown, ending the mark of a
+// switch it started and repeating the account it was shown from.
+function resendInboxShown(appWindow: AppWindow) {
+  const shown = tabWithRole(appWindow, "shown");
+  if (!shown || shown.contents.isDestroyed()) return;
+  shown.contents.send("desktop:inbox-shown", {
+    fromAccountId: shown.role.fromAccountId,
+  });
 }
 
 function layoutTabs({ window, tabs }: AppWindow) {
