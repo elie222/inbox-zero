@@ -926,8 +926,13 @@ function activateInbox(
   window.contentView.addChildView(tab.view);
   window.contentView.removeChildView(activeTab.view);
   if (window.isFocused()) tab.contents.focus();
+  // A reused All inbox keeps the route it was first opened from, so it learns
+  // which account the user came from to write new mail from it.
+  const previousKey = inboxKey(tabUrl(activeTab));
+  const fromAccountId =
+    previousKey && previousKey !== COMBINED_INBOX_KEY ? previousKey : undefined;
   // Also settles a switch this page started, however it came on screen.
-  tab.contents.send("desktop:inbox-shown", shown);
+  tab.contents.send("desktop:inbox-shown", { ...shown, fromAccountId });
   for (const older of appWindow.tabs.slice(MAX_INBOX_TABS_PER_WINDOW)) {
     removeInactiveInbox(appWindow, older);
   }

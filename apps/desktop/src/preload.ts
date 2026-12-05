@@ -28,13 +28,8 @@ contextBridge.exposeInMainWorld("inboxZeroDesktop", {
       ipcRenderer.removeListener("desktop:apply-inbox-view", handler);
     };
   },
-  onInboxShown: (
-    listener: (shown: { requestedAt?: number; warm?: boolean }) => void,
-  ) => {
-    const handler = (
-      _event: unknown,
-      shown: { requestedAt?: number; warm?: boolean },
-    ) => listener(shown);
+  onInboxShown: (listener: (shown: InboxShown) => void) => {
+    const handler = (_event: unknown, shown: InboxShown) => listener(shown);
     ipcRenderer.on("desktop:inbox-shown", handler);
     return () => {
       ipcRenderer.removeListener("desktop:inbox-shown", handler);
@@ -104,3 +99,9 @@ contextBridge.exposeInMainWorld("inboxZeroDesktop", {
   wipeMailbox: () => ipcRenderer.invoke("mail-engine-wipe"),
   getDesktopHealth: () => ipcRenderer.invoke("desktop:health"),
 });
+
+type InboxShown = {
+  requestedAt?: number;
+  warm?: boolean;
+  fromAccountId?: string;
+};

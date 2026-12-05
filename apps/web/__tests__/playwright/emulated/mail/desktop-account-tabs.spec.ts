@@ -27,6 +27,14 @@ test("adds a thin account row above the desktop toolbar", async ({
           return () =>
             window.removeEventListener("reset-combined-inbox", reset);
         },
+        onInboxShown: (
+          listener: (shown: { fromAccountId?: string }) => void,
+        ) => {
+          const shown = (event: Event) =>
+            listener({ fromAccountId: (event as CustomEvent<string>).detail });
+          window.addEventListener("inbox-shown", shown);
+          return () => window.removeEventListener("inbox-shown", shown);
+        },
       },
     });
   });
@@ -163,6 +171,20 @@ test("adds a thin account row above the desktop toolbar", async ({
     await allAccountsTab.press("Enter");
     await expect(page).toHaveURL(/accountScope=all/);
     await expect(allAccountsTab).toHaveAttribute("aria-current", "page");
+    // The shell reuses an All inbox opened from another account, and tells it
+    // which account the user came from.
+    await page.evaluate((fromAccountId) => {
+      window.dispatchEvent(
+        new CustomEvent("inbox-shown", { detail: fromAccountId }),
+      );
+    }, emailAccountId);
+    await page.getByRole("button", { name: /^Compose/ }).click();
+    const compose = page.getByRole("dialog", { name: "New Message" });
+    await expect(compose.getByRole("combobox", { name: "From" })).toContainText(
+      /playwright-test\+/i,
+    );
+    await compose.getByRole("button", { name: "Close compose" }).click();
+    await expect(compose).toHaveCount(0);
     const accountMenu = page
       .getByRole("button", { name: "All accounts", exact: true })
       .and(page.locator('[aria-haspopup="menu"]'));

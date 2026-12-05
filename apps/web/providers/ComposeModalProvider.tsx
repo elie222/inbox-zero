@@ -23,6 +23,7 @@ import type { GetSendAsResponse } from "@/app/api/user/send-as/route";
 import { getAccountScopedKey } from "@/utils/swr";
 import type { ReplyingToEmail } from "@/app/(app)/[emailAccountId]/compose/ComposeEmailForm";
 import { useAccount } from "@/providers/EmailAccountProvider";
+import { getInboxZeroDesktopApp } from "@/utils/desktop-app";
 import { getActiveMailClient } from "@/utils/mail-engine/active-client";
 import {
   DISCARD_DRAFT_FAILED_MESSAGE,
@@ -88,6 +89,20 @@ export function ComposeModalProvider(props: { children: React.ReactNode }) {
   const isAllAccountsMailView =
     isMailView && searchParams.get("accountScope") === "all";
   const { data: accountsData } = useAccounts(isAllAccountsMailView);
+  // The desktop app reuses one All inbox for every account, so new mail is
+  // written from the account the user came from, not the one in the route.
+  const [cameFromAccountId, setCameFromAccountId] = useState<string>();
+  useEffect(() => {
+    if (!isAllAccountsMailView) return;
+    return getInboxZeroDesktopApp()?.onInboxShown?.(({ fromAccountId }) => {
+      if (fromAccountId) setCameFromAccountId(fromAccountId);
+    });
+  }, [isAllAccountsMailView]);
+  const newMailAccountId = accountsData?.emailAccounts.some(
+    (account) => account.id === cameFromAccountId,
+  )
+    ? cameFromAccountId
+    : undefined;
   // The composer waits for its code, signature and send-as addresses, so they
   // are fetched while mail is open (and kept across reloads by the SWR
   // snapshot) and a shortcut opens it at once.
@@ -285,6 +300,7 @@ export function ComposeModalProvider(props: { children: React.ReactNode }) {
                   key={composerKey}
                   draftSessionId="compose:new-message"
                   fromAccounts={accountsData?.emailAccounts}
+                  initialFromAccountId={newMailAccountId}
                   layout="window"
                   onClose={closeCompose}
                   onDiscard={() => {

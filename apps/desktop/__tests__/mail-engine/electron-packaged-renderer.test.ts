@@ -70,6 +70,9 @@ describe.skipIf(!hasElectronBinary())(
           afterSignOut: "true",
         },
         applied: "?type=sent",
+        // The reused All inbox, opened from the first account, writes new
+        // mail from the account the user came from.
+        allShownFrom: "third",
         loads: {
           "/first/mail": 1,
           "/first/mail?accountScope=all": 1,
@@ -318,6 +321,7 @@ async function launchInboxWarmSmoke() {
   >();
   const results: Record<string, string> = {};
   let applied: string | null = null;
+  let allShownFrom: string | null = null;
   const plan = [
     { page: "first", path: "/second/mail", key: "toSecond" },
     { page: "second", path: "/third/mail?type=sent", key: "toThirdSent" },
@@ -333,6 +337,7 @@ async function launchInboxWarmSmoke() {
   const proof = Promise.withResolvers<{
     results: Record<string, string>;
     applied: string | null;
+    allShownFrom: string | null;
     loads: Record<string, number>;
     loadedOneAtATime: boolean;
   }>();
@@ -353,7 +358,12 @@ async function launchInboxWarmSmoke() {
       respond(next);
       return;
     }
-    if (!next && Object.keys(results).length === plan.length && applied) {
+    if (
+      !next &&
+      Object.keys(results).length === plan.length &&
+      applied &&
+      allShownFrom
+    ) {
       // Background loads start in request order, each after the last is ready.
       const warmed = [...loadTimes.entries()]
         .filter(([path]) => path !== "/first/mail")
@@ -362,6 +372,7 @@ async function launchInboxWarmSmoke() {
       proof.resolve({
         results,
         applied,
+        allShownFrom,
         loads: loadsBeforeSignOut,
         loadedOneAtATime: warmed.every(
           (load, index) =>
@@ -395,6 +406,7 @@ async function launchInboxWarmSmoke() {
       const key = url.searchParams.get("key") ?? "";
       const value = url.searchParams.get("value") ?? "";
       if (key === "applied") applied = value;
+      else if (key === "allShownFrom") allShownFrom = value;
       else results[key] = value;
       response.end();
       advance();
@@ -445,6 +457,10 @@ async function launchInboxWarmSmoke() {
       const page = ${JSON.stringify(path)};
       desktop.signalReady();
       desktop.onApplyInboxView((search) => fetch("/report?" + new URLSearchParams({ key: "applied", value: search })));
+      desktop.onInboxShown(({ fromAccountId }) => {
+        if (page.includes("accountScope") && fromAccountId)
+          fetch("/report?" + new URLSearchParams({ key: "allShownFrom", value: fromAccountId }));
+      });
       // Background pages take a moment to load, like a real inbox.
       await new Promise((resolve) => setTimeout(resolve, 150));
       // Reported before the shell hears it, so the next background load can't
@@ -510,7 +526,7 @@ async function launchInboxWarmSmoke() {
       timeout.addEventListener("abort", () =>
         reject(
           new Error(
-            `Desktop warm test did not report: ${JSON.stringify({ loads, results, applied, step })}`,
+            `Desktop warm test did not report: ${JSON.stringify({ loads, results, applied, allShownFrom, step })}`,
           ),
         ),
       );

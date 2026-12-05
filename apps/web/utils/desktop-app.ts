@@ -18,9 +18,16 @@ export type InboxZeroDesktopApi = {
   warmInboxes?: (paths: string[]) => void;
   /** Asks a reused inbox to show another view of itself, given as a search. */
   onApplyInboxView?: (listener: (search: string) => void) => () => void;
-  /** This page's inbox was brought to the front; `requestedAt` is epoch ms. */
+  /**
+   * This page's inbox was brought to the front; `requestedAt` is epoch ms and
+   * `fromAccountId` is the account inbox that was on screen before it.
+   */
   onInboxShown?: (
-    listener: (shown: { requestedAt?: number; warm?: boolean }) => void,
+    listener: (shown: {
+      requestedAt?: number;
+      warm?: boolean;
+      fromAccountId?: string;
+    }) => void,
   ) => () => void;
   onResetCombinedInbox?: (
     listener: (splitId: string | null) => void,

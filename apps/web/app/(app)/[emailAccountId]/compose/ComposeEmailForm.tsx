@@ -118,6 +118,8 @@ export type ReplyingToEmail = {
 
 type ComposeEmailFormProps = {
   fromAccounts?: GetEmailAccountsResponse["emailAccounts"];
+  /** One of `fromAccounts` to write from at first instead of the route's. */
+  initialFromAccountId?: string;
   layout?: "default" | "window";
   providerDraftMessageId?: string;
   draftKeyMessageId?: string;
@@ -154,8 +156,9 @@ export function ComposeEmailForm(props: ComposeEmailFormProps) {
 
 function ComposeEmailFormWithEngine(props: ComposeEmailFormProps) {
   const { emailAccountId, provider, userEmail } = useAccount();
-  const [selectedEmailAccountId, setSelectedEmailAccountId] =
-    useState(emailAccountId);
+  const [selectedEmailAccountId, setSelectedEmailAccountId] = useState(
+    props.initialFromAccountId ?? emailAccountId,
+  );
   const selectedAccountOverride =
     selectedEmailAccountId === emailAccountId
       ? undefined
