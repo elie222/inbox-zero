@@ -800,8 +800,18 @@ function switchInbox(
     current.searchParams.sort();
     return current.search === target.search && current.hash === target.hash;
   };
+  // Splits belong to an account, so an All inbox opened from another account
+  // cannot show the requested one.
+  const splitFromOtherAccount =
+    sameInbox &&
+    targetIsCombined &&
+    target.searchParams.has("split") &&
+    getDesktopMailAccountId(tabUrl(sameInbox), appOrigin) !==
+      getDesktopMailAccountId(url, appOrigin);
   const showsTargetView =
-    sameInbox && (canRestoreView || matchesTargetView(tabUrl(sameInbox)));
+    sameInbox &&
+    !splitFromOtherAccount &&
+    (canRestoreView || matchesTargetView(tabUrl(sameInbox)));
   const appliesTargetView =
     sameInbox?.appliesInboxView && !targetIsCombined && !target.hash;
   if (
