@@ -113,7 +113,8 @@ type AppTab = {
 // What a tab is doing in its window. A window shows exactly one tab, waits on
 // at most one and warms at most one; setTabRole keeps that true.
 type TabRole =
-  | { kind: "shown" }
+  // `fromAccountId` is the account inbox on screen before this one.
+  | { kind: "shown"; fromAccountId?: string }
   // The user clicked this inbox and sees it once it is ready.
   | { kind: "awaited"; url: string; requestedAt: number; timeout: Timeout }
   // Loading in the background, holding up the next background load.
@@ -293,6 +294,15 @@ function startDesktopApp() {
       });
     } else if (role.kind === "warming") {
       finishWarming(appWindow, tab);
+    } else if (
+      role.kind === "shown" &&
+      role.fromAccountId &&
+      !tabWithRole(appWindow, "awaited")
+    ) {
+      // A page shown before it loaded missed the account it was shown from.
+      tab.contents.send("desktop:inbox-shown", {
+        fromAccountId: role.fromAccountId,
+      });
     }
   });
   ipcMain.handle("mail-engine", (event, payload: unknown) => {
@@ -943,16 +953,16 @@ function activateInbox(
   // Bringing any inbox on screen settles a click still waiting on another.
   const awaited = tabWithRole(appWindow, "awaited");
   if (awaited && awaited !== tab) setTabRole(appWindow, awaited, HIDDEN);
-  setTabRole(appWindow, tab, { kind: "shown" });
-  appWindow.tabs = [tab, ...appWindow.tabs.filter((entry) => entry !== tab)];
-  window.contentView.addChildView(tab.view);
-  window.contentView.removeChildView(activeTab.view);
-  if (window.isFocused()) tab.contents.focus();
   // A reused All inbox keeps the route it was first opened from, so it learns
   // which account the user came from to write new mail from it.
   const previousKey = inboxKey(tabUrl(activeTab));
   const fromAccountId =
     previousKey && previousKey !== COMBINED_INBOX_KEY ? previousKey : undefined;
+  setTabRole(appWindow, tab, { kind: "shown", fromAccountId });
+  appWindow.tabs = [tab, ...appWindow.tabs.filter((entry) => entry !== tab)];
+  window.contentView.addChildView(tab.view);
+  window.contentView.removeChildView(activeTab.view);
+  if (window.isFocused()) tab.contents.focus();
   // Also settles a switch this page started, however it came on screen.
   tab.contents.send("desktop:inbox-shown", { ...shown, fromAccountId });
   for (const older of appWindow.tabs.slice(MAX_INBOX_TABS_PER_WINDOW)) {

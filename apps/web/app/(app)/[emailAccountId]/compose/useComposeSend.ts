@@ -113,7 +113,7 @@ export function useComposeSend({
   onSubmitting?: (operationId: string) => () => void;
   /** Given the send's operation id when the email was queued to the outbox. */
   onClose?: (queuedOperationId?: string) => void;
-  onRestore?: () => void;
+  onRestore?: (emailAccountId: string) => void;
 }) {
   const { t, i18n } = useLingui();
   const { emailAccountId } = useAccount();
@@ -298,7 +298,7 @@ export function useComposeSend({
         setSubmissionError(description);
         if (!schedulesAtOnce) return;
         toastError({ description });
-        onRestore?.();
+        onRestore?.(selectedEmailAccountId);
       };
       if (!replacesSavingDraft) await draftSaveSettled;
       let deliveryAccepted = false;
@@ -515,7 +515,7 @@ export function useComposeSend({
             operationId: outcome.mutationId,
             emailAccountId: selectedEmailAccountId,
             holdUntil: outcome.holdUntil,
-            restoreComposer: () => onRestore?.(),
+            restoreComposer: () => onRestore?.(selectedEmailAccountId),
           });
           waitForReaderEmailSettlement({
             client,

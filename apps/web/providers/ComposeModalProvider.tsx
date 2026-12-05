@@ -92,10 +92,11 @@ export function ComposeModalProvider(props: { children: React.ReactNode }) {
   // The desktop app reuses one All inbox for every account, so new mail is
   // written from the account the user came from, not the one in the route.
   const [cameFromAccountId, setCameFromAccountId] = useState<string>();
+  const [restoredFromAccountId, setRestoredFromAccountId] = useState<string>();
   useEffect(() => {
     if (!isAllAccountsMailView) return;
     return getInboxZeroDesktopApp()?.onInboxShown?.(({ fromAccountId }) => {
-      if (fromAccountId) setCameFromAccountId(fromAccountId);
+      setCameFromAccountId(fromAccountId);
     });
   }, [isAllAccountsMailView]);
   const newMailAccountId = accountsData?.emailAccounts.some(
@@ -129,8 +130,18 @@ export function ComposeModalProvider(props: { children: React.ReactNode }) {
     returnOpenReply();
     setIsExpanded(false);
     setPoppedOutReply(undefined);
+    setRestoredFromAccountId(undefined);
     openModal();
   }, [openModal, returnOpenReply]);
+  // Undo send reopens the message from the account it was written from.
+  const restoreNewMessage = useCallback(
+    (fromAccountId: string) => {
+      openCompose();
+      setRestoredFromAccountId(fromAccountId);
+      setComposerKey((key) => key + 1);
+    },
+    [openCompose],
+  );
   const popOutReply = useCallback(
     (nextReply: PoppedOutReply) => {
       returnOpenReply();
@@ -300,17 +311,16 @@ export function ComposeModalProvider(props: { children: React.ReactNode }) {
                   key={composerKey}
                   draftSessionId="compose:new-message"
                   fromAccounts={accountsData?.emailAccounts}
-                  initialFromAccountId={newMailAccountId}
+                  defaultFromAccountId={
+                    restoredFromAccountId ?? newMailAccountId
+                  }
                   layout="window"
                   onClose={closeCompose}
                   onDiscard={() => {
                     closeCompose();
                     return true;
                   }}
-                  onRestore={() => {
-                    setComposerKey((key) => key + 1);
-                    openCompose();
-                  }}
+                  onRestore={restoreNewMessage}
                   onSuccess={closeCompose}
                 />
               )}

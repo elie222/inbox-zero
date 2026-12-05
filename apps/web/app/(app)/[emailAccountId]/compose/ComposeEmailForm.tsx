@@ -118,8 +118,8 @@ export type ReplyingToEmail = {
 
 type ComposeEmailFormProps = {
   fromAccounts?: GetEmailAccountsResponse["emailAccounts"];
-  /** One of `fromAccounts` to write from at first instead of the route's. */
-  initialFromAccountId?: string;
+  /** One of `fromAccounts` to write from until the user picks a sender. */
+  defaultFromAccountId?: string;
   layout?: "default" | "window";
   providerDraftMessageId?: string;
   draftKeyMessageId?: string;
@@ -132,7 +132,8 @@ type ComposeEmailFormProps = {
   /** Given the send's operation id just before it is queued to the outbox. */
   onSubmitting?: (operationId: string) => () => void;
   onClose?: (queuedOperationId?: string) => void;
-  onRestore?: () => void;
+  /** Given the account the restored message was written from. */
+  onRestore?: (emailAccountId: string) => void;
   onDiscard?: (draftId?: string) => boolean | Promise<boolean>;
   onPopOut?: () => void;
   /** Text to quote into the body; cleared through `onQuoteInserted`. */
@@ -156,9 +157,11 @@ export function ComposeEmailForm(props: ComposeEmailFormProps) {
 
 function ComposeEmailFormWithEngine(props: ComposeEmailFormProps) {
   const { emailAccountId, provider, userEmail } = useAccount();
-  const [selectedEmailAccountId, setSelectedEmailAccountId] = useState(
-    props.initialFromAccountId ?? emailAccountId,
-  );
+  // The default can arrive after the form opens, so it applies until the
+  // user picks a sender.
+  const [pickedEmailAccountId, setPickedEmailAccountId] = useState<string>();
+  const selectedEmailAccountId =
+    pickedEmailAccountId ?? props.defaultFromAccountId ?? emailAccountId;
   const selectedAccountOverride =
     selectedEmailAccountId === emailAccountId
       ? undefined
@@ -257,7 +260,7 @@ function ComposeEmailFormWithEngine(props: ComposeEmailFormProps) {
             sentWithFooterHtml={composeSignature?.footerHtml ?? ""}
             signatures={composeSignature?.signatures ?? []}
             key={composeSessionKey}
-            onSelectEmailAccount={setSelectedEmailAccountId}
+            onSelectEmailAccount={setPickedEmailAccountId}
             selectedEmailAccountId={selectedEmailAccountId}
           />
         </ShortcutsProvider>
