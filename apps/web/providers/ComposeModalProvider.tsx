@@ -14,6 +14,7 @@ import { usePathname, useSearchParams } from "next/navigation";
 import useSWR from "swr";
 import { useModal } from "@/hooks/useModal";
 import { useAccounts } from "@/hooks/useAccounts";
+import { LoadingContent } from "@/components/LoadingContent";
 import {
   ComposeEmailFormLazy,
   preloadComposeEmailForm,
@@ -89,7 +90,9 @@ export function ComposeModalProvider(props: { children: React.ReactNode }) {
   const isMailView = pathname.endsWith("/mail");
   const isAllAccountsMailView =
     isMailView && searchParams.get("accountScope") === "all";
-  const { data: accountsData } = useAccounts(isAllAccountsMailView);
+  const { data: accountsData, error: accountsError } = useAccounts(
+    isAllAccountsMailView,
+  );
   // The desktop app reuses one All inbox for every account, so new mail is
   // written from the account the user came from, not the one in the route.
   const [cameFromAccountId, setCameFromAccountId] = useState<string>();
@@ -319,23 +322,31 @@ export function ComposeModalProvider(props: { children: React.ReactNode }) {
                   replyingToEmail={reply.replyingToEmail}
                 />
               ) : (
-                <ComposeEmailFormLazy
-                  key={composerKey}
-                  draftSessionId="compose:new-message"
-                  fromAccounts={accountsData?.emailAccounts}
-                  defaultFromAccountId={newMailAccountId}
-                  layout="window"
-                  // The composer closes itself only once the message has left
-                  // it: sent, scheduled or queued.
-                  onClose={endNewMessage}
-                  onDiscard={() => {
-                    endNewMessage();
-                    return true;
-                  }}
-                  onRestore={restoreNewMessage}
-                  onSenderFixed={setDraftAccountId}
-                  onSuccess={endNewMessage}
-                />
+                // In All, the sender comes from the account list, so writing
+                // waits for it rather than starting from the route's account.
+                <LoadingContent
+                  loading={
+                    isAllAccountsMailView && !accountsData && !accountsError
+                  }
+                >
+                  <ComposeEmailFormLazy
+                    key={composerKey}
+                    draftSessionId="compose:new-message"
+                    fromAccounts={accountsData?.emailAccounts}
+                    defaultFromAccountId={newMailAccountId}
+                    layout="window"
+                    // The composer closes itself only once the message has left
+                    // it: sent, scheduled or queued.
+                    onClose={endNewMessage}
+                    onDiscard={() => {
+                      endNewMessage();
+                      return true;
+                    }}
+                    onRestore={restoreNewMessage}
+                    onSenderFixed={setDraftAccountId}
+                    onSuccess={endNewMessage}
+                  />
+                </LoadingContent>
               )}
             </div>
           </main>
