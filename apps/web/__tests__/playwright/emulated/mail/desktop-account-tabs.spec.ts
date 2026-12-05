@@ -217,7 +217,7 @@ test("adds a thin account row above the desktop toolbar", async ({
       window.dispatchEvent(
         new CustomEvent("inbox-shown", { detail: fromAccountId }),
       );
-    }, secondAccount.id);
+    }, emailAccountId);
     await page.getByRole("button", { name: /^Compose/ }).click();
     await expect(subject).toHaveValue("Written before the default changed");
     await expect(from).toContainText(/playwright-test\+/i);
