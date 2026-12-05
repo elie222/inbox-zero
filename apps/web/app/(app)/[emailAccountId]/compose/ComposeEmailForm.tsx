@@ -120,6 +120,8 @@ type ComposeEmailFormProps = {
   fromAccounts?: GetEmailAccountsResponse["emailAccounts"];
   /** One of `fromAccounts` to write from until the user picks a sender. */
   defaultFromAccountId?: string;
+  /** Given the sender once the user picks one or starts writing. */
+  onSenderFixed?: (emailAccountId: string) => void;
   layout?: "default" | "window";
   providerDraftMessageId?: string;
   draftKeyMessageId?: string;
@@ -162,6 +164,10 @@ function ComposeEmailFormWithEngine(props: ComposeEmailFormProps) {
   const [fixedEmailAccountId, setFixedEmailAccountId] = useState<string>();
   const selectedEmailAccountId =
     fixedEmailAccountId ?? props.defaultFromAccountId ?? emailAccountId;
+  const fixSender = (accountId: string) => {
+    setFixedEmailAccountId(accountId);
+    props.onSenderFixed?.(accountId);
+  };
   const selectedAccountOverride =
     selectedEmailAccountId === emailAccountId
       ? undefined
@@ -260,10 +266,10 @@ function ComposeEmailFormWithEngine(props: ComposeEmailFormProps) {
             sentWithFooterHtml={composeSignature?.footerHtml ?? ""}
             signatures={composeSignature?.signatures ?? []}
             key={composeSessionKey}
-            onSelectEmailAccount={setFixedEmailAccountId}
-            onWrite={() =>
-              setFixedEmailAccountId((fixed) => fixed ?? selectedEmailAccountId)
-            }
+            onSelectEmailAccount={fixSender}
+            onWrite={() => {
+              if (!fixedEmailAccountId) fixSender(selectedEmailAccountId);
+            }}
             selectedEmailAccountId={selectedEmailAccountId}
           />
         </ShortcutsProvider>

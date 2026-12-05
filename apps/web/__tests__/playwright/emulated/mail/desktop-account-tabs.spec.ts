@@ -194,6 +194,18 @@ test("adds a thin account row above the desktop toolbar", async ({
     await expect(from).toContainText(/playwright-test\+/i);
     await compose.getByRole("button", { name: "Close compose" }).click();
     await expect(compose).toHaveCount(0);
+    // Reopened, the closed draft keeps its sender even after the user came
+    // back from another account.
+    await page.evaluate((fromAccountId) => {
+      window.dispatchEvent(
+        new CustomEvent("inbox-shown", { detail: fromAccountId }),
+      );
+    }, secondAccount.id);
+    await page.getByRole("button", { name: /^Compose/ }).click();
+    await expect(subject).toHaveValue("Written before the default changed");
+    await expect(from).toContainText(/playwright-test\+/i);
+    await compose.getByRole("button", { name: "Close compose" }).click();
+    await expect(compose).toHaveCount(0);
     const accountMenu = page
       .getByRole("button", { name: "All accounts", exact: true })
       .and(page.locator('[aria-haspopup="menu"]'));

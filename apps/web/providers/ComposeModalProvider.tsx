@@ -92,18 +92,22 @@ export function ComposeModalProvider(props: { children: React.ReactNode }) {
   // The desktop app reuses one All inbox for every account, so new mail is
   // written from the account the user came from, not the one in the route.
   const [cameFromAccountId, setCameFromAccountId] = useState<string>();
-  const [restoredFromAccountId, setRestoredFromAccountId] = useState<string>();
+  // The account the new message being written, or reopened by undo send,
+  // belongs to, so reopening it shows that draft until it is sent or dropped.
+  const [draftAccountId, setDraftAccountId] = useState<string>();
   useEffect(() => {
     if (!isAllAccountsMailView) return;
     return getInboxZeroDesktopApp()?.onInboxShown?.(({ fromAccountId }) => {
       setCameFromAccountId(fromAccountId);
     });
   }, [isAllAccountsMailView]);
-  const newMailAccountId = accountsData?.emailAccounts.some(
-    (account) => account.id === cameFromAccountId,
-  )
-    ? cameFromAccountId
-    : undefined;
+  const isUserAccount = (accountId?: string) =>
+    accountsData?.emailAccounts.some((account) => account.id === accountId);
+  const newMailAccountId = isUserAccount(draftAccountId)
+    ? draftAccountId
+    : isUserAccount(cameFromAccountId)
+      ? cameFromAccountId
+      : undefined;
   // The composer waits for its code, signature and send-as addresses, so they
   // are fetched while mail is open (and kept across reloads by the SWR
   // snapshot) and a shortcut opens it at once.
@@ -130,14 +134,13 @@ export function ComposeModalProvider(props: { children: React.ReactNode }) {
     returnOpenReply();
     setIsExpanded(false);
     setPoppedOutReply(undefined);
-    setRestoredFromAccountId(undefined);
     openModal();
   }, [openModal, returnOpenReply]);
   // Undo send reopens the message from the account it was written from.
   const restoreNewMessage = useCallback(
     (fromAccountId: string) => {
       openCompose();
-      setRestoredFromAccountId(fromAccountId);
+      setDraftAccountId(fromAccountId);
       setComposerKey((key) => key + 1);
     },
     [openCompose],
@@ -311,17 +314,20 @@ export function ComposeModalProvider(props: { children: React.ReactNode }) {
                   key={composerKey}
                   draftSessionId="compose:new-message"
                   fromAccounts={accountsData?.emailAccounts}
-                  defaultFromAccountId={
-                    restoredFromAccountId ?? newMailAccountId
-                  }
+                  defaultFromAccountId={newMailAccountId}
                   layout="window"
                   onClose={closeCompose}
                   onDiscard={() => {
+                    setDraftAccountId(undefined);
                     closeCompose();
                     return true;
                   }}
                   onRestore={restoreNewMessage}
-                  onSuccess={closeCompose}
+                  onSenderFixed={setDraftAccountId}
+                  onSuccess={() => {
+                    setDraftAccountId(undefined);
+                    closeCompose();
+                  }}
                 />
               )}
             </div>
