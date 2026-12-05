@@ -297,5 +297,9 @@
     "hooks/useThread.ts",
     "utils/mail-engine/conversation-thread.ts",
     "components/email-list/EmailContents.tsx"
+  ],
+  "hosted-electron-account-switch.spec.ts": [
+    "app/(app)/[emailAccountId]/mail/MailAccountTabs.tsx",
+    "utils/desktop-app.ts"
   ]
 }
