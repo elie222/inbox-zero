@@ -111,6 +111,7 @@ type AppTab = {
   // A loading All inbox shows the split it was picked with once it is ready,
   // even if a slow load came on screen first.
   combinedSplitOnReady?: string | null;
+  committed?: boolean;
   // Last URL worth restoring on the next launch; unset on the login page.
   restoreUrl?: string;
 };
@@ -713,6 +714,9 @@ function createAppTab(startUrl: string): AppTab {
   contents.on("did-navigate", (_event, url) => {
     tab.inboxReady = false;
     tab.appliesInboxView = false;
+    // A split picked during the first load is not for a later page.
+    if (tab.committed) tab.combinedSplitOnReady = undefined;
+    tab.committed = true;
     const match = findTab((candidate) => candidate === tab);
     if (match?.appWindow.activeTab === tab)
       dropInboxesAfterNavigation(match.appWindow, url);
@@ -727,7 +731,12 @@ function createAppTab(startUrl: string): AppTab {
     rememberTabUrl(tab, url);
   });
   contents.on("did-navigate-in-page", (_event, url, isMainFrame) => {
-    if (isMainFrame) rememberTabUrl(tab, url);
+    if (!isMainFrame) return;
+    // On screen, a view change is the user's, newer than a split picked
+    // while the inbox was loading.
+    if (findTab((candidate) => candidate === tab)?.appWindow.activeTab === tab)
+      tab.combinedSplitOnReady = undefined;
+    rememberTabUrl(tab, url);
   });
   loadRecoveryByContents.set(
     contents.id,
