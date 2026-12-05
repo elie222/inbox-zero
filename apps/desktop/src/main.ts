@@ -108,6 +108,9 @@ type AppTab = {
   inboxReady?: boolean;
   // The page can switch a reused inbox to another view without reloading.
   appliesInboxView?: boolean;
+  // A loading All inbox shows the split it was picked with once it is ready,
+  // even if a slow load came on screen first.
+  combinedSplitOnReady?: string | null;
   // Last URL worth restoring on the next launch; unset on the login page.
   restoreUrl?: string;
 };
@@ -120,8 +123,6 @@ type AppWindow = {
     url: string;
     timeout: NodeJS.Timeout;
     requestedAt: number;
-    // A loading All inbox shows the requested split once it is ready.
-    combinedSplit?: string | null;
   };
   // Inboxes the user can switch to, loaded in the background one at a time.
   warmUrls: string[];
@@ -261,13 +262,14 @@ function startDesktopApp() {
       return;
     }
     tab.inboxReady = true;
+    if (tab.combinedSplitOnReady !== undefined) {
+      tab.contents.send(
+        "desktop:reset-combined-inbox",
+        tab.combinedSplitOnReady,
+      );
+      tab.combinedSplitOnReady = undefined;
+    }
     if (appWindow.pendingInbox?.tab === tab) {
-      if (appWindow.pendingInbox.combinedSplit !== undefined) {
-        tab.contents.send(
-          "desktop:reset-combined-inbox",
-          appWindow.pendingInbox.combinedSplit,
-        );
-      }
       activateInbox(appWindow, tab, {
         requestedAt: appWindow.pendingInbox.requestedAt,
         warm: false,
@@ -836,13 +838,9 @@ function switchInbox(
       clearTimeout(appWindow.warming.timeout);
       appWindow.warming = undefined;
     }
-    awaitPendingInbox(
-      appWindow,
-      sameInbox,
-      url,
-      requestedAt,
-      targetIsCombined ? target.searchParams.get("split") : undefined,
-    );
+    if (targetIsCombined)
+      sameInbox.combinedSplitOnReady = target.searchParams.get("split");
+    awaitPendingInbox(appWindow, sameInbox, url, requestedAt);
     return true;
   }
   if (sameInbox) removeInactiveInbox(appWindow, sameInbox);
@@ -891,7 +889,6 @@ function awaitPendingInbox(
   tab: AppTab,
   url: string,
   requestedAt: number,
-  combinedSplit?: string | null,
 ) {
   // Old web deployments and accounts that are still syncing may not report
   // readiness. Show their normal loading or error state after a bounded wait.
@@ -899,7 +896,7 @@ function awaitPendingInbox(
     () => activateInbox(appWindow, tab, { requestedAt, warm: false }),
     INBOX_SWITCH_TIMEOUT_MS,
   );
-  appWindow.pendingInbox = { tab, url, timeout, requestedAt, combinedSplit };
+  appWindow.pendingInbox = { tab, url, timeout, requestedAt };
 }
 
 function activateInbox(
