@@ -22,6 +22,7 @@ import type { GetSignatureResponse } from "@/app/api/user/signature/route";
 import type { GetSendAsResponse } from "@/app/api/user/send-as/route";
 import { getAccountScopedKey } from "@/utils/swr";
 import type { ReplyingToEmail } from "@/app/(app)/[emailAccountId]/compose/ComposeEmailForm";
+import { useSessionStorage } from "usehooks-ts";
 import { useAccount } from "@/providers/EmailAccountProvider";
 import { getInboxZeroDesktopApp } from "@/utils/desktop-app";
 import { getActiveMailClient } from "@/utils/mail-engine/active-client";
@@ -93,18 +94,22 @@ export function ComposeModalProvider(props: { children: React.ReactNode }) {
   // written from the account the user came from, not the one in the route.
   const [cameFromAccountId, setCameFromAccountId] = useState<string>();
   // The account the new message being written, or reopened by undo send,
-  // belongs to, so reopening it shows that draft until it is sent or dropped.
-  const [draftAccountId, setDraftAccountId] = useState<string>();
+  // belongs to, so reopening it, even after a reload, shows that draft until
+  // it is sent or dropped.
+  const [draftAccountId, setDraftAccountId] = useSessionStorage<string | null>(
+    "compose:new-message-account",
+    null,
+  );
   useEffect(() => {
     if (!isAllAccountsMailView) return;
     return getInboxZeroDesktopApp()?.onInboxShown?.(({ fromAccountId }) => {
       setCameFromAccountId(fromAccountId);
     });
   }, [isAllAccountsMailView]);
-  const isUserAccount = (accountId?: string) =>
+  const isUserAccount = (accountId?: string | null) =>
     accountsData?.emailAccounts.some((account) => account.id === accountId);
   const newMailAccountId = isUserAccount(draftAccountId)
-    ? draftAccountId
+    ? (draftAccountId ?? undefined)
     : isUserAccount(cameFromAccountId)
       ? cameFromAccountId
       : undefined;
@@ -143,7 +148,7 @@ export function ComposeModalProvider(props: { children: React.ReactNode }) {
       setDraftAccountId(fromAccountId);
       setComposerKey((key) => key + 1);
     },
-    [openCompose],
+    [openCompose, setDraftAccountId],
   );
   const popOutReply = useCallback(
     (nextReply: PoppedOutReply) => {
@@ -159,6 +164,10 @@ export function ComposeModalProvider(props: { children: React.ReactNode }) {
     setIsExpanded(false);
     closeModal();
   }, [closeModal]);
+  const endNewMessage = useCallback(() => {
+    setDraftAccountId(null);
+    closeCompose();
+  }, [closeCompose, setDraftAccountId]);
   const restoreCompose = useCallback(() => {
     setComposerKey((key) => key + 1);
     openModal();
@@ -316,18 +325,16 @@ export function ComposeModalProvider(props: { children: React.ReactNode }) {
                   fromAccounts={accountsData?.emailAccounts}
                   defaultFromAccountId={newMailAccountId}
                   layout="window"
-                  onClose={closeCompose}
+                  // The composer closes itself only once the message has left
+                  // it: sent, scheduled or queued.
+                  onClose={endNewMessage}
                   onDiscard={() => {
-                    setDraftAccountId(undefined);
-                    closeCompose();
+                    endNewMessage();
                     return true;
                   }}
                   onRestore={restoreNewMessage}
                   onSenderFixed={setDraftAccountId}
-                  onSuccess={() => {
-                    setDraftAccountId(undefined);
-                    closeCompose();
-                  }}
+                  onSuccess={endNewMessage}
                 />
               )}
             </div>

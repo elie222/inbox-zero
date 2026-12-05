@@ -206,6 +206,23 @@ test("adds a thin account row above the desktop toolbar", async ({
     await expect(from).toContainText(/playwright-test\+/i);
     await compose.getByRole("button", { name: "Close compose" }).click();
     await expect(compose).toHaveCount(0);
+    // And after a reload, which the shell follows with the account it came from.
+    await page.reload();
+    await page.addStyleTag({ content: DESKTOP_WINDOW_DRAG_CSS });
+    await page.evaluate(() => {
+      document.documentElement.dataset.macDesktop = "";
+    });
+    await expect(allAccountsTab).toHaveAttribute("aria-current", "page");
+    await page.evaluate((fromAccountId) => {
+      window.dispatchEvent(
+        new CustomEvent("inbox-shown", { detail: fromAccountId }),
+      );
+    }, secondAccount.id);
+    await page.getByRole("button", { name: /^Compose/ }).click();
+    await expect(subject).toHaveValue("Written before the default changed");
+    await expect(from).toContainText(/playwright-test\+/i);
+    await compose.getByRole("button", { name: "Close compose" }).click();
+    await expect(compose).toHaveCount(0);
     const accountMenu = page
       .getByRole("button", { name: "All accounts", exact: true })
       .and(page.locator('[aria-haspopup="menu"]'));
