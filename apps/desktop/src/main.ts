@@ -98,6 +98,7 @@ const WINDOWS_STATE_FILE = "windows.json";
 const MAX_INBOX_TABS_PER_WINDOW = 8;
 const INBOX_SWITCH_TIMEOUT_MS = 4000;
 const INBOX_WARM_TIMEOUT_MS = 20_000;
+const MAX_WARM_INBOX_PATHS = 100;
 
 type AppTab = {
   view: WebContentsView;
@@ -231,7 +232,9 @@ function startDesktopApp() {
       const url = new URL(callbackPath, appOrigin).toString();
       return inboxKey(url) ? [url] : [];
     });
-    warmInboxes(source.appWindow, urls.slice(0, MAX_INBOX_TABS_PER_WINDOW));
+    // The whole list, so an account beyond the view cap is not taken for one
+    // that was removed. Loading still stops at the cap.
+    warmInboxes(source.appWindow, urls.slice(0, MAX_WARM_INBOX_PATHS));
   });
   ipcMain.on("desktop:applies-inbox-view", (event) => {
     if (!isTrustedDesktopEvent(event)) return;
@@ -742,7 +745,10 @@ function switchInbox(
   appWindow.pendingInbox = undefined;
   const activeTab = appWindow.activeTab;
   const activeUrl = activeTab.contents.getURL();
-  if (activeUrl === url) return "current";
+  if (activeUrl === url) {
+    warmNextInbox(appWindow);
+    return "current";
+  }
 
   const target = new URL(url);
   const targetKey = inboxKey(url);
@@ -760,6 +766,8 @@ function switchInbox(
   // A plain tab click on the open inbox, e.g. to take back a click on another
   // tab that is still loading, keeps it as it is.
   if (inboxKey(activeUrl) === targetKey) {
+    // Background loads held for a superseded click carry on.
+    warmNextInbox(appWindow);
     return canRestoreView && !targetIsCombined ? "current" : false;
   }
   // Any loaded All inbox serves the combined view, whichever account's route
