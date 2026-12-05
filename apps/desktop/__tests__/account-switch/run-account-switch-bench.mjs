@@ -66,7 +66,8 @@ function runElectron(script, extraEnv) {
     const child = spawn(
       useXvfb ? "xvfb-run" : electronBin,
       useXvfb ? ["-a", electronBin, script, "--no-sandbox"] : [script],
-      { env: { ...process.env, ...extraEnv } },
+      // Its own process group, so a timeout also stops what xvfb-run started.
+      { env: { ...process.env, ...extraEnv }, detached: useXvfb },
     );
     let stdout = "";
     let stderr = "";
@@ -81,7 +82,8 @@ function runElectron(script, extraEnv) {
       }
     });
     const timer = setTimeout(() => {
-      child.kill("SIGKILL");
+      if (useXvfb) process.kill(-child.pid, "SIGKILL");
+      else child.kill("SIGKILL");
       reject(new Error(`account switch bench timed out\n${stdout}\n${stderr}`));
     }, RUN_TIMEOUT_MS);
     child.on("error", (error) => {
