@@ -93,13 +93,18 @@ const DESKTOP_AUTH_PROOF_TTL_MS = 5 * 60 * 1000;
 const PENDING_CALLBACK_PATH_FILE = "pending-auth-callback-path";
 const LAST_APP_URL_FILE = "last-app-url";
 const WINDOWS_STATE_FILE = "windows.json";
-const MAX_INBOX_TABS_PER_WINDOW = 3;
+// Every account tab plus All stays loaded, so a switch only swaps views.
+// Beyond this, the least recently shown inbox is closed.
+const MAX_INBOX_TABS_PER_WINDOW = 8;
 const INBOX_SWITCH_TIMEOUT_MS = 4000;
+const INBOX_WARM_TIMEOUT_MS = 20_000;
 
 type AppTab = {
   view: WebContentsView;
   contents: WebContents;
   inboxReady?: boolean;
+  // The page can switch a reused inbox to another view without reloading.
+  appliesInboxView?: boolean;
   // Last URL worth restoring on the next launch; unset on the login page.
   restoreUrl?: string;
 };
@@ -107,7 +112,15 @@ type AppWindow = {
   window: BaseWindow;
   tabs: AppTab[];
   activeTab: AppTab;
-  pendingInbox?: { tab: AppTab; url: string; timeout: NodeJS.Timeout };
+  pendingInbox?: {
+    tab: AppTab;
+    url: string;
+    timeout: NodeJS.Timeout;
+    requestedAt: number;
+  };
+  // Inboxes the user can switch to, loaded in the background one at a time.
+  warmUrls: string[];
+  warming?: { tab: AppTab; timeout: NodeJS.Timeout };
 };
 
 const appWindows: AppWindow[] = [];
@@ -201,7 +214,24 @@ function startDesktopApp() {
     ) {
       return false;
     }
-    return switchInbox(source.appWindow, url);
+    return switchInbox(source.appWindow, url, Date.now());
+  });
+  ipcMain.on("desktop:warm-inboxes", (event, paths: unknown) => {
+    if (!isTrustedDesktopEvent(event) || !Array.isArray(paths)) return;
+    const source = findTab((tab) => tab.contents === event.sender);
+    if (!source || source.appWindow.activeTab !== source.tab) return;
+    const urls = paths.flatMap((path) => {
+      const callbackPath = normalizeDesktopCallbackPath(path);
+      if (!callbackPath) return [];
+      const url = new URL(callbackPath, appOrigin).toString();
+      return inboxKey(url) ? [url] : [];
+    });
+    warmInboxes(source.appWindow, urls.slice(0, MAX_INBOX_TABS_PER_WINDOW));
+  });
+  ipcMain.on("desktop:applies-inbox-view", (event) => {
+    if (!isTrustedDesktopEvent(event)) return;
+    const match = findTab((tab) => tab.contents === event.sender);
+    if (match) match.tab.appliesInboxView = true;
   });
   ipcMain.on("desktop:inbox-ready", (event, accountId: unknown) => {
     if (!isTrustedDesktopEvent(event)) return;
@@ -216,7 +246,13 @@ function startDesktopApp() {
       return;
     }
     tab.inboxReady = true;
-    if (appWindow.pendingInbox?.tab === tab) activateInbox(appWindow, tab);
+    if (appWindow.pendingInbox?.tab === tab) {
+      activateInbox(appWindow, tab, {
+        requestedAt: appWindow.pendingInbox.requestedAt,
+        warm: false,
+      });
+    }
+    if (appWindow.warming?.tab === tab) finishWarming(appWindow, tab);
   });
   ipcMain.handle("mail-engine", (event, payload: unknown) => {
     if (!isTrustedDesktopEvent(event)) return { status: "invalid" };
@@ -562,7 +598,12 @@ function createAppWindow(options?: {
     ...getDesktopWindowChrome(),
   });
   const tab = createAppTab(startUrl);
-  const appWindow: AppWindow = { window, tabs: [tab], activeTab: tab };
+  const appWindow: AppWindow = {
+    window,
+    tabs: [tab],
+    activeTab: tab,
+    warmUrls: [],
+  };
   appWindows.push(appWindow);
   lastFocused = appWindow;
   window.contentView.addChildView(tab.view);
@@ -607,6 +648,9 @@ function createAppWindow(options?: {
     if (index !== -1) appWindows.splice(index, 1);
     clearTimeout(appWindow.pendingInbox?.timeout);
     appWindow.pendingInbox = undefined;
+    clearTimeout(appWindow.warming?.timeout);
+    appWindow.warming = undefined;
+    appWindow.warmUrls = [];
     for (const tab of appWindow.tabs) destroyAppTab(tab);
     if (lastFocused === appWindow) lastFocused = appWindows.at(-1) ?? null;
     applyUnreadBadge();
@@ -644,9 +688,10 @@ function createAppTab(startUrl: string): AppTab {
   });
   contents.on("did-navigate", (_event, url) => {
     tab.inboxReady = false;
+    tab.appliesInboxView = false;
     const match = findTab((candidate) => candidate === tab);
     if (match?.appWindow.activeTab === tab)
-      closeInactiveInboxes(match.appWindow);
+      dropInboxesAfterNavigation(match.appWindow, url);
     rememberTabUrl(tab, url);
   });
   contents.on("did-navigate-in-page", (_event, url, isMainFrame) => {
@@ -675,6 +720,7 @@ function destroyAppTab(tab: AppTab) {
 function switchInbox(
   appWindow: AppWindow,
   url: string,
+  requestedAt: number,
 ): boolean | "current" | "reused" {
   if (appWindow.pendingInbox?.url === url) return true;
   if (appWindow.pendingInbox) {
@@ -685,7 +731,8 @@ function switchInbox(
   if (activeUrl === url) return "current";
 
   const target = new URL(url);
-  const targetIsCombined = target.searchParams.get("accountScope") === "all";
+  const targetKey = inboxKey(url);
+  const targetIsCombined = targetKey === COMBINED_INBOX_KEY;
   // A tab click with an explicit search or filter still opens that view.
   target.searchParams.delete("accountScope");
   target.searchParams.sort();
@@ -696,20 +743,19 @@ function switchInbox(
     target.searchParams.has("split");
   const canRestoreView =
     !target.hash && (!target.search || hasReusableCombinedSplit);
-  // The combined inbox still uses the route account as the default sender.
-  const matchesTargetInbox = (tabUrl: string) => {
-    const current = URL.parse(tabUrl);
-    return (
-      current?.origin === target.origin &&
-      current.pathname === target.pathname &&
-      (current.searchParams.get("accountScope") === "all") === targetIsCombined
-    );
-  };
-  if (matchesTargetInbox(activeUrl)) return false;
+  // A plain tab click on the open inbox, e.g. to take back a click on another
+  // tab that is still loading, keeps it as it is.
+  if (inboxKey(activeUrl) === targetKey) {
+    return canRestoreView && !targetIsCombined ? "current" : false;
+  }
+  // Any loaded All inbox serves the combined view, whichever account's route
+  // it was first opened from.
   const sameInbox = appWindow.tabs.find(
     (tab) =>
-      !tab.contents.isDestroyed() && matchesTargetInbox(tab.contents.getURL()),
+      !tab.contents.isDestroyed() &&
+      inboxKey(tab.contents.getURL()) === targetKey,
   );
+  const usable = sameInbox && !sameInbox.contents.isCrashed();
   const matchesTargetView = (tabUrl: string) => {
     const current = new URL(tabUrl);
     current.searchParams.delete("accountScope");
@@ -720,39 +766,49 @@ function switchInbox(
     current.searchParams.sort();
     return current.search === target.search && current.hash === target.hash;
   };
+  const showsTargetView =
+    sameInbox &&
+    (canRestoreView || matchesTargetView(sameInbox.contents.getURL()));
+  const appliesTargetView =
+    sameInbox?.appliesInboxView && !targetIsCombined && !target.hash;
   if (
-    sameInbox?.inboxReady &&
-    !sameInbox.contents.isCrashed() &&
-    (canRestoreView || matchesTargetView(sameInbox.contents.getURL()))
+    usable &&
+    sameInbox.inboxReady &&
+    (showsTargetView || appliesTargetView)
   ) {
     if (targetIsCombined) {
       sameInbox.contents.send(
         "desktop:reset-combined-inbox",
         target.searchParams.get("split"),
       );
+    } else if (!showsTargetView) {
+      sameInbox.contents.send("desktop:apply-inbox-view", target.search);
     }
-    activateInbox(appWindow, sameInbox);
+    activateInbox(appWindow, sameInbox, { requestedAt, warm: true });
     return "reused";
+  }
+  // An inbox still loading in the background shows as soon as it is ready.
+  if (usable && showsTargetView) {
+    if (appWindow.warming?.tab === sameInbox) {
+      clearTimeout(appWindow.warming.timeout);
+      appWindow.warming = undefined;
+    }
+    awaitPendingInbox(appWindow, sameInbox, url, requestedAt);
+    return true;
   }
   if (sameInbox) removeInactiveInbox(appWindow, sameInbox);
 
   const tab = createAppTab(url);
   appWindow.tabs.push(tab);
   layoutTabs(appWindow);
-  // Old web deployments and accounts that are still syncing may not report
-  // readiness. Show their normal loading or error state after a bounded wait.
-  const timeout = setTimeout(
-    () => activateInbox(appWindow, tab),
-    INBOX_SWITCH_TIMEOUT_MS,
-  );
-  appWindow.pendingInbox = { tab, url, timeout };
+  awaitPendingInbox(appWindow, tab, url, requestedAt);
   tab.contents.loadURL(url).then(
     () => {
       if (
         appWindow.pendingInbox?.tab === tab &&
         tab.contents.getURL() !== url
       ) {
-        activateInbox(appWindow, tab);
+        activateInbox(appWindow, tab, { requestedAt, warm: false });
       }
     },
     () => {
@@ -764,25 +820,138 @@ function switchInbox(
   return true;
 }
 
-function activateInbox(appWindow: AppWindow, tab: AppTab) {
+function awaitPendingInbox(
+  appWindow: AppWindow,
+  tab: AppTab,
+  url: string,
+  requestedAt: number,
+) {
+  // Old web deployments and accounts that are still syncing may not report
+  // readiness. Show their normal loading or error state after a bounded wait.
+  const timeout = setTimeout(
+    () => activateInbox(appWindow, tab, { requestedAt, warm: false }),
+    INBOX_SWITCH_TIMEOUT_MS,
+  );
+  appWindow.pendingInbox = { tab, url, timeout, requestedAt };
+}
+
+function activateInbox(
+  appWindow: AppWindow,
+  tab: AppTab,
+  shown?: { requestedAt: number; warm: boolean },
+) {
   const { window, activeTab } = appWindow;
   if (window.isDestroyed() || tab.contents.isDestroyed()) return;
   clearTimeout(appWindow.pendingInbox?.timeout);
   appWindow.pendingInbox = undefined;
+  if (appWindow.warming?.tab === tab) {
+    clearTimeout(appWindow.warming.timeout);
+    appWindow.warming = undefined;
+  }
   appWindow.activeTab = tab;
   appWindow.tabs = [tab, ...appWindow.tabs.filter((entry) => entry !== tab)];
   window.contentView.addChildView(tab.view);
   window.contentView.removeChildView(activeTab.view);
   if (window.isFocused()) tab.contents.focus();
+  if (shown) tab.contents.send("desktop:inbox-shown", shown);
   for (const older of appWindow.tabs.slice(MAX_INBOX_TABS_PER_WINDOW)) {
     removeInactiveInbox(appWindow, older);
   }
   applyUnreadBadge();
   syncUpdateProgressBar();
   schedulePersistWindows();
+  warmNextInbox(appWindow);
+}
+
+function warmInboxes(appWindow: AppWindow, urls: string[]) {
+  appWindow.warmUrls = urls;
+  const wanted = new Set(urls.map(inboxKey));
+  // An account that was removed no longer has a tab to switch to.
+  for (const tab of appWindow.tabs) {
+    if (
+      tab !== appWindow.activeTab &&
+      tab !== appWindow.pendingInbox?.tab &&
+      !wanted.has(inboxKey(tab.contents.getURL()))
+    ) {
+      removeInactiveInbox(appWindow, tab);
+    }
+  }
+  warmNextInbox(appWindow);
+}
+
+// One at a time, and never while the user waits on a switch, so loading in
+// the background does not compete with the inbox they asked for.
+function warmNextInbox(appWindow: AppWindow) {
+  if (
+    appWindow.warming ||
+    appWindow.pendingInbox ||
+    appWindow.window.isDestroyed() ||
+    appWindow.tabs.length >= MAX_INBOX_TABS_PER_WINDOW
+  ) {
+    return;
+  }
+  const loadedKeys = new Set(
+    appWindow.tabs
+      .filter((tab) => !tab.contents.isDestroyed())
+      .map((tab) => inboxKey(tab.contents.getURL())),
+  );
+  const url = appWindow.warmUrls.find((url) => !loadedKeys.has(inboxKey(url)));
+  if (!url) return;
+  const tab = createAppTab(url);
+  appWindow.tabs.push(tab);
+  layoutTabs(appWindow);
+  appWindow.warming = {
+    tab,
+    timeout: setTimeout(
+      () => finishWarming(appWindow, tab),
+      INBOX_WARM_TIMEOUT_MS,
+    ),
+  };
+  tab.contents.loadURL(url).catch(() => finishWarming(appWindow, tab));
+}
+
+function finishWarming(appWindow: AppWindow, tab: AppTab) {
+  if (appWindow.warming?.tab !== tab) return;
+  clearTimeout(appWindow.warming.timeout);
+  appWindow.warming = undefined;
+  warmNextInbox(appWindow);
+}
+
+// Sign-out and pages outside the app end the session the cached inboxes
+// belong to. Within the app they stay loaded, minus a duplicate of the inbox
+// the active view just opened.
+function dropInboxesAfterNavigation(appWindow: AppWindow, url: string) {
+  const parsed = URL.parse(url);
+  if (parsed?.origin !== appOrigin || parsed.pathname === "/login") {
+    closeInactiveInboxes(appWindow);
+    return;
+  }
+  const key = inboxKey(url);
+  if (!key) return;
+  for (const tab of appWindow.tabs) {
+    if (
+      tab !== appWindow.activeTab &&
+      !tab.contents.isDestroyed() &&
+      inboxKey(tab.contents.getURL()) === key
+    ) {
+      removeInactiveInbox(appWindow, tab);
+    }
+  }
+}
+
+const COMBINED_INBOX_KEY = "all";
+
+/** Which inbox a URL shows: an account's, the combined one, or none. */
+function inboxKey(url: string) {
+  const accountId = getDesktopMailAccountId(url, appOrigin);
+  if (!accountId) return null;
+  return URL.parse(url)?.searchParams.get("accountScope") === "all"
+    ? COMBINED_INBOX_KEY
+    : accountId;
 }
 
 function closeInactiveInboxes(appWindow: AppWindow) {
+  appWindow.warmUrls = [];
   for (const tab of appWindow.tabs) {
     if (tab !== appWindow.activeTab) removeInactiveInbox(appWindow, tab);
   }
@@ -792,6 +961,10 @@ function removeInactiveInbox(appWindow: AppWindow, tab: AppTab) {
   if (appWindow.pendingInbox?.tab === tab) {
     clearTimeout(appWindow.pendingInbox.timeout);
     appWindow.pendingInbox = undefined;
+  }
+  if (appWindow.warming?.tab === tab) {
+    clearTimeout(appWindow.warming.timeout);
+    appWindow.warming = undefined;
   }
   appWindow.tabs = appWindow.tabs.filter((entry) => entry !== tab);
   destroyAppTab(tab);

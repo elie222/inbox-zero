@@ -18,6 +18,28 @@ contextBridge.exposeInMainWorld("inboxZeroDesktop", {
     ipcRenderer.invoke("desktop:switch-inbox", path),
   signalInboxReady: (accountId: string) =>
     ipcRenderer.send("desktop:inbox-ready", accountId),
+  warmInboxes: (paths: string[]) =>
+    ipcRenderer.send("desktop:warm-inboxes", paths),
+  onApplyInboxView: (listener: (search: string) => void) => {
+    const handler = (_event: unknown, search: string) => listener(search);
+    ipcRenderer.on("desktop:apply-inbox-view", handler);
+    ipcRenderer.send("desktop:applies-inbox-view");
+    return () => {
+      ipcRenderer.removeListener("desktop:apply-inbox-view", handler);
+    };
+  },
+  onInboxShown: (
+    listener: (shown: { requestedAt: number; warm: boolean }) => void,
+  ) => {
+    const handler = (
+      _event: unknown,
+      shown: { requestedAt: number; warm: boolean },
+    ) => listener(shown);
+    ipcRenderer.on("desktop:inbox-shown", handler);
+    return () => {
+      ipcRenderer.removeListener("desktop:inbox-shown", handler);
+    };
+  },
   onResetCombinedInbox: (listener: (splitId: string | null) => void) => {
     const handler = (_event: unknown, splitId: string | null) =>
       listener(splitId);

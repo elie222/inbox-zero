@@ -60,6 +60,21 @@ describe.skipIf(!hasElectronBinary())(
       });
     }, 30_000);
 
+    it("loads every account in the background so switching never loads a page", async () => {
+      const proof = await launchInboxWarmSmoke();
+      expect(proof).toEqual({
+        results: { toSecond: "reused", toThirdSent: "reused", toAll: "reused" },
+        applied: "?type=sent",
+        loads: {
+          "/first/mail": 1,
+          "/first/mail?accountScope=all": 1,
+          "/second/mail": 1,
+          "/third/mail": 1,
+        },
+        loadedOneAtATime: true,
+      });
+    }, 30_000);
+
     it.skipIf(!existsSync(packagedBin))(
       "launches the linux-unpacked product binary without hosted Next",
       async () => {
@@ -161,7 +176,8 @@ async function launchInboxSwitchSmoke() {
             if (event.key === "combined-page-loaded") resolve();
           });
         });
-        const combinedFromSecond = await desktop.switchInbox("/second/mail?accountScope=all");
+        // A search the loaded All inbox does not show yet loads a new view.
+        const combinedFromSecond = await desktop.switchInbox("/second/mail?accountScope=all&q=pending");
         await combinedLoaded;
         await desktop.openWindow("/second/mail");
         desktop.signalInboxReady("pending-switch-check");
@@ -200,7 +216,7 @@ async function launchInboxSwitchSmoke() {
         if (new URL(event.sender.getURL()).pathname !== "/second/mail") return;
         if (accountId === "pending-switch-check") {
           const senderUrl = event.sender.getURL();
-          const combinedUrl = new URL("/second/mail?accountScope=all", senderUrl).href;
+          const combinedUrl = new URL("/second/mail?accountScope=all&q=pending", senderUrl).href;
           const combined = webContents.getAllWebContents()
             .find(contents => !contents.isDestroyed() && contents.getURL() === combinedUrl);
           const canceled = combined
@@ -267,6 +283,177 @@ async function launchInboxSwitchSmoke() {
       JSON.parse(await readFile(visibilityFile, "utf8")),
     );
     return { ...result, ...visibility };
+  } finally {
+    server.closeAllConnections();
+    server.close();
+    if (child) await stopInboxSwitchSmoke(child);
+    await rm(userData, { recursive: true, force: true, maxRetries: 10 });
+  }
+}
+
+async function launchInboxWarmSmoke() {
+  const userData = await mkdtemp(join(tmpdir(), "electron-inbox-warm-"));
+  const smokeMain = join(userData, "smoke-main.mjs");
+  const loads: Record<string, number> = {};
+  const loadTimes = new Map<
+    string,
+    { requestedAt: number; readyAt?: number }
+  >();
+  const results: Record<string, string> = {};
+  let applied: string | null = null;
+  const plan = [
+    { page: "first", path: "/second/mail", key: "toSecond" },
+    { page: "second", path: "/third/mail?type=sent", key: "toThirdSent" },
+    { page: "third", path: "/second/mail?accountScope=all", key: "toAll" },
+  ];
+  let step = 0;
+  const waitingTurns = new Map<string, (path: unknown) => void>();
+  const proof = Promise.withResolvers<{
+    results: Record<string, string>;
+    applied: string | null;
+    loads: Record<string, number>;
+    loadedOneAtATime: boolean;
+  }>();
+  const advance = () => {
+    if (
+      loadTimes.size < 4 ||
+      [...loadTimes.values()].some((load) => !load.readyAt)
+    )
+      return;
+    const next = plan[step];
+    if (next && Object.keys(results).length === step) {
+      const respond = waitingTurns.get(next.page);
+      if (!respond) return;
+      waitingTurns.delete(next.page);
+      step++;
+      respond({ path: next.path, key: next.key });
+      return;
+    }
+    if (!next && Object.keys(results).length === plan.length && applied) {
+      // Background loads start in request order, each after the last is ready.
+      const warmed = [...loadTimes.entries()]
+        .filter(([path]) => path !== "/first/mail")
+        .map(([, load]) => load)
+        .sort((a, b) => a.requestedAt - b.requestedAt);
+      proof.resolve({
+        results,
+        applied,
+        loads,
+        loadedOneAtATime: warmed.every(
+          (load, index) =>
+            index === 0 || load.requestedAt >= (warmed[index - 1].readyAt ?? 0),
+        ),
+      });
+    }
+  };
+  const server = createServer((request, response) => {
+    const url = new URL(request.url ?? "/", "http://localhost");
+    const page = url.searchParams.get("page") ?? "";
+    if (url.pathname === "/ready") {
+      const load = loadTimes.get(page);
+      if (load) load.readyAt = Date.now();
+      response.end();
+      advance();
+      return;
+    }
+    if (url.pathname === "/turn") {
+      waitingTurns.set(page, (body) => response.end(JSON.stringify(body)));
+      advance();
+      return;
+    }
+    if (url.pathname === "/report") {
+      const key = url.searchParams.get("key") ?? "";
+      const value = url.searchParams.get("value") ?? "";
+      if (key === "applied") applied = value;
+      else results[key] = value;
+      response.end();
+      advance();
+      return;
+    }
+    const path = url.pathname + url.search;
+    const account = /^\/([^/]+)\/mail$/.exec(url.pathname)?.[1];
+    if (!account) {
+      response.writeHead(404).end();
+      return;
+    }
+    loads[path] = (loads[path] ?? 0) + 1;
+    loadTimes.set(path, { requestedAt: Date.now() });
+    const warm =
+      path === "/first/mail"
+        ? `desktop.warmInboxes(["/first/mail?accountScope=all", "/first/mail", "/second/mail", "/third/mail"]);`
+        : "";
+    response.setHeader("Content-Type", "text/html");
+    response.end(`<script type="module">
+      const desktop = window.inboxZeroDesktop;
+      const page = ${JSON.stringify(path)};
+      desktop.signalReady();
+      desktop.onApplyInboxView((search) => fetch("/report?" + new URLSearchParams({ key: "applied", value: search })));
+      // Background pages take a moment to load, like a real inbox.
+      await new Promise((resolve) => setTimeout(resolve, 150));
+      // Reported before the shell hears it, so the next background load can't
+      // reach this server ahead of the report.
+      await fetch("/ready?" + new URLSearchParams({ page }));
+      desktop.signalInboxReady(${JSON.stringify(account)});
+      ${warm}
+      const name = ${JSON.stringify(url.searchParams.has("accountScope") ? "all" : account)};
+      const turn = await fetch("/turn?" + new URLSearchParams({ page: name })).then((response) => response.json());
+      const result = await desktop.switchInbox(turn.path);
+      await fetch("/report?" + new URLSearchParams({ key: turn.key, value: String(result) }));
+    </script>`);
+  });
+  let child: ReturnType<typeof spawn> | undefined;
+  try {
+    await new Promise<void>((resolve, reject) => {
+      server.once("error", reject);
+      server.listen(0, "127.0.0.1", resolve);
+    });
+    const address = server.address();
+    if (!address || typeof address === "string")
+      throw new Error("Missing inbox test server address");
+    const origin = `http://127.0.0.1:${address.port}`;
+    await writeFile(
+      join(userData, "windows.json"),
+      JSON.stringify([{ url: `${origin}/first/mail` }]),
+    );
+    await writeFile(
+      smokeMain,
+      `import ${JSON.stringify(pathToFileURL(join(desktopRoot, "dist/main.js")).href)};`,
+    );
+    child = spawn(
+      ...electronCommand(electronBinaryPath, [
+        `--user-data-dir=${userData}`,
+        "--no-sandbox",
+        smokeMain,
+      ]),
+      {
+        cwd: desktopRoot,
+        detached: process.platform === "linux",
+        env: {
+          ...process.env,
+          INBOX_ZERO_APP_URL: origin,
+          INBOX_ZERO_LOCAL_MAIL: "0",
+          INBOX_ZERO_LOCAL_MAIL_SMOKE: "0",
+        },
+        stdio: "ignore",
+      },
+    );
+    const exited = new Promise<never>((_resolve, reject) => {
+      child?.once("error", reject);
+      child?.once("exit", (code) =>
+        reject(new Error(`Desktop warm test exited before reporting: ${code}`)),
+      );
+    });
+    const timeout = AbortSignal.timeout(20_000);
+    const timedOut = new Promise<never>((_resolve, reject) => {
+      timeout.addEventListener("abort", () =>
+        reject(
+          new Error(
+            `Desktop warm test did not report: ${JSON.stringify({ loads, results, applied, step })}`,
+          ),
+        ),
+      );
+    });
+    return await Promise.race([proof.promise, exited, timedOut]);
   } finally {
     server.closeAllConnections();
     server.close();

@@ -166,6 +166,11 @@ import { getConversationSubject } from "@/utils/email/subject";
 import { printMessages } from "@/app/(app)/[emailAccountId]/mail/print-messages";
 import { copyMessages } from "@/app/(app)/[emailAccountId]/mail/copy-messages";
 import { setLastEmailAccountAction } from "@/utils/actions/email-account-cookie";
+import {
+  isMailPerformanceSampled,
+  recordAccountSwitchLatency,
+} from "@/utils/analytics/mail-performance";
+import { scheduleAfterPageLoad } from "@/utils/schedule-after-page-load";
 
 // Module-level so an "empty" reader doesn't hand children a new array each render.
 const NO_MESSAGES: ThreadMessage[] = [];
@@ -220,6 +225,9 @@ export function MailShell() {
 
   const [focusedIndex, setFocusedIndex] = useState(0);
   const [isDesktopApp, setIsDesktopApp] = useState(false);
+  // The tab the user just picked, shown as selected while its inbox loads.
+  // `null` is All; `undefined` means no switch is in flight.
+  const [pendingAccountId, setPendingAccountId] = useState<string | null>();
   const [isMenuOpen, setIsMenuOpen] = useState(false);
   const [isMailNavOpen, setIsMailNavOpen] = useState(false);
   const [isListScrolled, setIsListScrolled] = useState(false);
@@ -586,27 +594,48 @@ export function MailShell() {
     searchQuery,
   ]);
   const orderedIds = useStableOrderedIds(threads);
-  const hasAccounts = Boolean(accountsData);
-  const hasSettings = Boolean(settings);
+  const isInboxReady =
+    Boolean(accountsData) &&
+    Boolean(settings) &&
+    searchSettled &&
+    (threads.length > 0 || (!isLoading && !isSyncing));
   useEffect(() => {
-    if (
-      !hasAccounts ||
-      !hasSettings ||
-      !searchSettled ||
-      (!threads.length && (isLoading || isSyncing))
-    ) {
-      return;
-    }
-    getInboxZeroDesktopApp()?.signalInboxReady?.(emailAccountId);
-  }, [
-    emailAccountId,
-    hasAccounts,
-    hasSettings,
-    isLoading,
-    isSyncing,
-    searchSettled,
-    threads.length,
-  ]);
+    if (isInboxReady)
+      getInboxZeroDesktopApp()?.signalInboxReady?.(emailAccountId);
+  }, [emailAccountId, isInboxReady]);
+  const accountIdsKey = accountsData?.emailAccounts
+    .map((account) => account.id)
+    .join(",");
+  useEffect(() => {
+    const warmInboxes = getInboxZeroDesktopApp()?.warmInboxes;
+    if (!warmInboxes || !isInboxReady || !accountIdsKey) return;
+    const accountIds = accountIdsKey.split(",");
+    if (accountIds.length < 2) return;
+    // Every tab is kept loaded so a click only swaps views. Waiting for idle
+    // keeps the background loads out of this inbox's first interactions.
+    return scheduleAfterPageLoad(
+      () =>
+        warmInboxes([
+          `/${emailAccountId}/mail?accountScope=all`,
+          ...accountIds.map((accountId) => `/${accountId}/mail`),
+        ]),
+      { fallbackDelay: 500, idleTimeout: 2000 },
+    );
+  }, [accountIdsKey, emailAccountId, isInboxReady]);
+  useEffect(
+    () =>
+      getInboxZeroDesktopApp()?.onInboxShown?.(({ requestedAt, warm }) => {
+        setPendingAccountId(undefined);
+        if (!isMailPerformanceSampled()) return;
+        // The frame after the one that shows the inbox has painted it.
+        requestAnimationFrame(() =>
+          requestAnimationFrame(() =>
+            recordAccountSwitchLatency(Date.now() - requestedAt, { warm }),
+          ),
+        );
+      }),
+    [],
+  );
   const previousSearchFocus = useRef<
     ReturnType<typeof getSearchFocus> | undefined
   >(undefined);
@@ -1465,25 +1494,28 @@ export function MailShell() {
         setLastEmailAccountAction({ emailAccountId: accountId }).catch(
           () => {},
         ),
+      // Only an inbox that has to load first is marked, so an instant switch
+      // does not re-render this page on the way out. The mark clears when this
+      // page is shown again.
+      onSettled: (handled) =>
+        setPendingAccountId(handled === true ? accountId : undefined),
     });
   }, []);
 
-  const resetAllView = useCallback(
-    (splitId: string | null) => {
+  const resetInboxView = useCallback(
+    (view: { type: string | null; q: string | null; split: string | null }) => {
       setSearchDraft(undefined);
       selection.clear();
       setFocusedIndex(0);
       setOpenThread(null);
-      setScopeType(null);
+      setScopeType(view.type);
       setScopeLabelId(null);
       setScopeFolderId(null);
-      setSearchParam(null);
-      setActiveSplitId(splitId);
-      setAccountScope("all");
+      setSearchParam(view.q);
+      setActiveSplitId(view.split);
     },
     [
       selection.clear,
-      setAccountScope,
       setActiveSplitId,
       setOpenThread,
       setScopeFolderId,
@@ -1493,10 +1525,28 @@ export function MailShell() {
     ],
   );
 
+  const resetAllView = useCallback(
+    (splitId: string | null) => {
+      resetInboxView({ type: null, q: null, split: splitId });
+      setAccountScope("all");
+    },
+    [resetInboxView, setAccountScope],
+  );
+
   useEffect(() => {
-    if (isAllAccounts)
-      return getInboxZeroDesktopApp()?.onResetCombinedInbox?.(resetAllView);
-  }, [isAllAccounts, resetAllView]);
+    const desktop = getInboxZeroDesktopApp();
+    if (isAllAccounts) return desktop?.onResetCombinedInbox?.(resetAllView);
+    // A tab click that carries a mailbox view or search over from another
+    // account reuses this loaded inbox and applies it here.
+    return desktop?.onApplyInboxView?.((search) => {
+      const params = new URLSearchParams(search);
+      resetInboxView({
+        type: params.get("type"),
+        q: params.get("q"),
+        split: params.get("split"),
+      });
+    });
+  }, [isAllAccounts, resetAllView, resetInboxView]);
 
   const selectAllAccounts = useCallback(() => {
     const keepSplit =
@@ -1524,6 +1574,8 @@ export function MailShell() {
     const reset = () => resetAllView(keepSplit ? activeSplitId : null);
     switchDesktopInbox(`${url.pathname}${url.search}${url.hash}`, reset, {
       onCurrent: reset,
+      onSettled: (handled) =>
+        setPendingAccountId(handled === true ? null : undefined),
     });
   }, [activeSplitId, settings?.splits, combinedLabelSplits, resetAllView]);
 
@@ -2164,6 +2216,7 @@ export function MailShell() {
       <MailAccountTabs
         accounts={accounts}
         activeAccountId={isAllAccounts ? null : emailAccountId}
+        pendingAccountId={pendingAccountId}
         onSelectAccount={selectAccount}
         onSelectAll={selectAllAccounts}
       />
@@ -2173,6 +2226,7 @@ export function MailShell() {
     emailAccountId,
     isAllAccounts,
     isDesktopApp,
+    pendingAccountId,
     selectAccount,
     selectAllAccounts,
   ]);
@@ -2586,7 +2640,11 @@ function useStableOrderedIds(threads: ListThread[]) {
 function switchDesktopInbox(
   path: string,
   fallback: () => void,
-  options?: { onReuse?: () => void; onCurrent?: () => void },
+  options?: {
+    onReuse?: () => void;
+    onCurrent?: () => void;
+    onSettled?: (handled: boolean | "current" | "reused") => void;
+  },
 ) {
   const switchInbox = getInboxZeroDesktopApp()?.switchInbox;
   if (!switchInbox) {
@@ -2594,8 +2652,9 @@ function switchDesktopInbox(
     return;
   }
   switchInbox(path)
-    .catch(() => false)
+    .catch(() => false as const)
     .then((handled) => {
+      options?.onSettled?.(handled);
       if (handled === "current") options?.onCurrent?.();
       if (handled === "reused") options?.onReuse?.();
       if (!handled) fallback();
