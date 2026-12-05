@@ -158,10 +158,10 @@ export function ComposeEmailForm(props: ComposeEmailFormProps) {
 function ComposeEmailFormWithEngine(props: ComposeEmailFormProps) {
   const { emailAccountId, provider, userEmail } = useAccount();
   // The default can arrive after the form opens, so it applies until the
-  // user picks a sender.
-  const [pickedEmailAccountId, setPickedEmailAccountId] = useState<string>();
+  // user picks a sender or starts writing, which keeps what they wrote.
+  const [fixedEmailAccountId, setFixedEmailAccountId] = useState<string>();
   const selectedEmailAccountId =
-    pickedEmailAccountId ?? props.defaultFromAccountId ?? emailAccountId;
+    fixedEmailAccountId ?? props.defaultFromAccountId ?? emailAccountId;
   const selectedAccountOverride =
     selectedEmailAccountId === emailAccountId
       ? undefined
@@ -260,7 +260,10 @@ function ComposeEmailFormWithEngine(props: ComposeEmailFormProps) {
             sentWithFooterHtml={composeSignature?.footerHtml ?? ""}
             signatures={composeSignature?.signatures ?? []}
             key={composeSessionKey}
-            onSelectEmailAccount={setPickedEmailAccountId}
+            onSelectEmailAccount={setFixedEmailAccountId}
+            onWrite={() =>
+              setFixedEmailAccountId((fixed) => fixed ?? selectedEmailAccountId)
+            }
             selectedEmailAccountId={selectedEmailAccountId}
           />
         </ShortcutsProvider>
@@ -286,6 +289,7 @@ function ComposeEmailFormContent({
   signatures,
   selectedEmailAccountId,
   onSelectEmailAccount,
+  onWrite,
   refetch,
   onSuccess,
   onMarkDone,
@@ -315,6 +319,7 @@ function ComposeEmailFormContent({
   signatures: GetSignatureResponse["signatures"];
   selectedEmailAccountId: string;
   onSelectEmailAccount: (emailAccountId: string) => void;
+  onWrite: () => void;
 }) {
   const { t, i18n } = useLingui();
   const isComposeWindow = layout === "window";
@@ -610,6 +615,7 @@ function ComposeEmailFormContent({
             } as CSSProperties)
           : undefined
       }
+      onInput={onWrite}
       onSubmit={handleSubmit(onSubmit)}
       className={cn(
         isComposeWindow

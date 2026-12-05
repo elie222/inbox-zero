@@ -180,9 +180,18 @@ test("adds a thin account row above the desktop toolbar", async ({
     }, emailAccountId);
     await page.getByRole("button", { name: /^Compose/ }).click();
     const compose = page.getByRole("dialog", { name: "New Message" });
-    await expect(compose.getByRole("combobox", { name: "From" })).toContainText(
-      /playwright-test\+/i,
-    );
+    const from = compose.getByRole("combobox", { name: "From" });
+    await expect(from).toContainText(/playwright-test\+/i);
+    // Once the user writes, a later default keeps their sender and text.
+    const subject = compose.getByPlaceholder("Subject");
+    await subject.fill("Written before the default changed");
+    await page.evaluate((fromAccountId) => {
+      window.dispatchEvent(
+        new CustomEvent("inbox-shown", { detail: fromAccountId }),
+      );
+    }, secondAccount.id);
+    await expect(subject).toHaveValue("Written before the default changed");
+    await expect(from).toContainText(/playwright-test\+/i);
     await compose.getByRole("button", { name: "Close compose" }).click();
     await expect(compose).toHaveCount(0);
     const accountMenu = page
