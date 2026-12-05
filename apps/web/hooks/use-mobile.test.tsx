@@ -10,8 +10,26 @@ import { useIsMobile, useIsMobileState } from "./use-mobile";
 (globalThis as { React?: typeof React }).React = React;
 
 describe("useIsMobile / useIsMobileState", () => {
+  const originalInnerWidthDescriptor = Object.getOwnPropertyDescriptor(
+    window,
+    "innerWidth",
+  );
+  const originalMatchMediaDescriptor = Object.getOwnPropertyDescriptor(
+    window,
+    "matchMedia",
+  );
+
   afterEach(() => {
     cleanup();
+    if (originalInnerWidthDescriptor) {
+      Object.defineProperty(window, "innerWidth", originalInnerWidthDescriptor);
+    }
+    if (originalMatchMediaDescriptor) {
+      Object.defineProperty(window, "matchMedia", originalMatchMediaDescriptor);
+    } else {
+      Reflect.deleteProperty(window, "matchMedia");
+    }
+    vi.restoreAllMocks();
     vi.unstubAllGlobals();
   });
 
@@ -99,6 +117,45 @@ describe("useIsMobile / useIsMobileState", () => {
     });
 
     expect(screen.getByTestId("viewport-probe").textContent).toBe("true|true");
+  });
+
+  it("falls back to window resize events when matchMedia is unavailable", () => {
+    let currentWidth = 390;
+
+    Object.defineProperty(window, "innerWidth", {
+      configurable: true,
+      get: () => currentWidth,
+    });
+    Object.defineProperty(window, "matchMedia", {
+      configurable: true,
+      writable: true,
+      value: undefined,
+    });
+
+    const removeEventListenerSpy = vi.spyOn(window, "removeEventListener");
+    const { unmount } = render(<ViewportProbe />);
+
+    expect(screen.getByTestId("viewport-probe").textContent).toBe("true|true");
+
+    act(() => {
+      currentWidth = 1024;
+      window.dispatchEvent(new Event("resize"));
+    });
+
+    expect(screen.getByTestId("viewport-probe").textContent).toBe(
+      "false|false",
+    );
+
+    unmount();
+    expect(removeEventListenerSpy).toHaveBeenCalledWith(
+      "resize",
+      expect.any(Function),
+    );
+
+    expect(() => {
+      currentWidth = 500;
+      window.dispatchEvent(new Event("resize"));
+    }).not.toThrow();
   });
 });
 

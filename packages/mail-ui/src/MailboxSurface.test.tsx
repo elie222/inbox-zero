@@ -73,8 +73,9 @@ describe("MailboxThreadList focus restoration", () => {
       onFocusRestored,
     });
 
-    expect(document.activeElement).not.toBe(document.body);
-    expect(container.contains(document.activeElement)).toBe(true);
+    const scrollContainer = container.firstElementChild?.firstElementChild;
+    expect(scrollContainer).not.toBeNull();
+    expect(document.activeElement).toBe(scrollContainer);
     expect(onFocusRestored).toHaveBeenCalledTimes(1);
   });
 });

@@ -53,8 +53,8 @@ vi.mock("@/hooks/use-mobile", () => ({
 }));
 
 vi.mock("@/hooks/useMailSettings", () => ({
-  useMailSettings: () => ({
-    data: {
+  useMailSettings: () => {
+    const data = {
       layout:
         mockState.settingsLayout === "SPLIT"
           ? MailLayout.SPLIT
@@ -64,9 +64,14 @@ vi.mock("@/hooks/useMailSettings", () => ({
       setup: MailSetupState.DONE,
       defaultSplitId: "all",
       splits: mockState.splits,
-    },
-    mutate: vi.fn(),
-  }),
+    };
+    return {
+      data,
+      mutate: vi.fn(async (updater?: unknown) =>
+        typeof updater === "function" ? await updater(data) : data,
+      ),
+    };
+  },
 }));
 
 vi.mock("@/providers/EmailAccountProvider", () => ({
@@ -481,6 +486,7 @@ describe("MailShell mobile layout", () => {
       createMockThread("thread-2"),
     ];
     mockState.shortcutHandlers = {};
+    mockState.updatePreferences.mockClear();
   });
 
   afterEach(() => {
@@ -488,7 +494,7 @@ describe("MailShell mobile layout", () => {
     cleanup();
   });
 
-  it("keeps split view on desktop when split layout is preferred", () => {
+  it("keeps split view on desktop when split layout is preferred", async () => {
     mockState.forceMenuOpen = true;
     render(<MailShell />);
 
@@ -506,6 +512,15 @@ describe("MailShell mobile layout", () => {
       screen.getByRole("menuitemcheckbox", { name: /^Split view/ }),
     ).toBeTruthy();
     expect(mockState.shortcutHandlers.toggleLayout).toBeTypeOf("function");
+
+    await act(async () => {
+      await mockState.shortcutHandlers.toggleLayout?.();
+    });
+
+    expect(mockState.updatePreferences).toHaveBeenCalledTimes(1);
+    expect(mockState.updatePreferences).toHaveBeenCalledWith("account-1", {
+      layout: MailLayout.LIST,
+    });
   });
 
   it("avoids rendering split panes while viewport detection is unresolved even when split layout is preferred", () => {
@@ -549,6 +564,7 @@ describe("MailShell mobile layout", () => {
       screen.getByRole("separator", { name: "Resize email list" }),
     ).toBeTruthy();
     expect(mockState.shortcutHandlers.toggleLayout).toBeTypeOf("function");
+    expect(mockState.updatePreferences).not.toHaveBeenCalled();
   });
 
   it("uses full-screen list and reader navigation on mobile even when split layout is preferred", () => {
@@ -590,6 +606,7 @@ describe("MailShell mobile layout", () => {
     expect(screen.getByTestId("thread-list").getAttribute("data-layout")).toBe(
       "list",
     );
+    expect(mockState.updatePreferences).not.toHaveBeenCalled();
   });
 
   it("restores focus to the previously opened row when closing the mobile reader via Back or Escape", () => {
