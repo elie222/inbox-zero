@@ -890,14 +890,20 @@ function activateInbox(
 }
 
 function warmInboxes(appWindow: AppWindow, urls: string[]) {
-  appWindow.warmUrls = urls;
   const wanted = new Set(urls.map(inboxKey));
-  // An account that was removed no longer has a tab to switch to.
+  // A removed account no longer has a tab to switch to, and a loaded All
+  // inbox still shows its mail.
+  const accountRemoved = appWindow.tabs.some((tab) => {
+    const key = inboxKey(tab.contents.getURL());
+    return key !== null && !wanted.has(key);
+  });
+  appWindow.warmUrls = urls;
   for (const tab of appWindow.tabs) {
+    const key = inboxKey(tab.contents.getURL());
     if (
       tab !== appWindow.activeTab &&
       tab !== appWindow.pendingInbox?.tab &&
-      !wanted.has(inboxKey(tab.contents.getURL()))
+      (!wanted.has(key) || (accountRemoved && key === COMBINED_INBOX_KEY))
     ) {
       removeInactiveInbox(appWindow, tab);
     }
@@ -959,17 +965,15 @@ function finishWarming(appWindow: AppWindow, tab: AppTab) {
   warmNextInbox(appWindow);
 }
 
-// Sign-out and pages outside the app end the session the cached inboxes
-// belong to. Within the app they stay loaded, minus a duplicate of the inbox
-// the active view just opened.
+// In-app moves are client-side, so a full page load away from the inboxes,
+// such as sign-out, may end the session the loaded inboxes belong to. A load
+// of an inbox, e.g. a reload, keeps them, minus a duplicate of that inbox.
 function dropInboxesAfterNavigation(appWindow: AppWindow, url: string) {
-  const parsed = URL.parse(url);
-  if (parsed?.origin !== appOrigin || parsed.pathname === "/login") {
+  const key = inboxKey(url);
+  if (!key) {
     closeInactiveInboxes(appWindow);
     return;
   }
-  const key = inboxKey(url);
-  if (!key) return;
   for (const tab of appWindow.tabs) {
     if (
       tab !== appWindow.activeTab &&

@@ -63,7 +63,12 @@ describe.skipIf(!hasElectronBinary())(
     it("loads every account in the background so switching never loads a page", async () => {
       const proof = await launchInboxWarmSmoke();
       expect(proof).toEqual({
-        results: { toSecond: "reused", toThirdSent: "reused", toAll: "reused" },
+        results: {
+          toSecond: "reused",
+          toThirdSent: "reused",
+          toAll: "reused",
+          afterSignOut: "true",
+        },
         applied: "?type=sent",
         loads: {
           "/first/mail": 1,
@@ -317,7 +322,10 @@ async function launchInboxWarmSmoke() {
     { page: "first", path: "/second/mail", key: "toSecond" },
     { page: "second", path: "/third/mail?type=sent", key: "toThirdSent" },
     { page: "third", path: "/second/mail?accountScope=all", key: "toAll" },
+    // The All page signs out, and the next sign-in's first switch loads anew.
+    { page: "all", signOut: true, key: "afterSignOut" },
   ];
+  let loadsBeforeSignOut: Record<string, number> = {};
   let step = 0;
   const waitingTurns = new Map<string, (path: unknown) => void>();
   const proof = Promise.withResolvers<{
@@ -338,7 +346,8 @@ async function launchInboxWarmSmoke() {
       if (!respond) return;
       waitingTurns.delete(next.page);
       step++;
-      respond({ path: next.path, key: next.key });
+      if ("signOut" in next) loadsBeforeSignOut = { ...loads };
+      respond(next);
       return;
     }
     if (!next && Object.keys(results).length === plan.length && applied) {
@@ -350,7 +359,7 @@ async function launchInboxWarmSmoke() {
       proof.resolve({
         results,
         applied,
-        loads,
+        loads: loadsBeforeSignOut,
         loadedOneAtATime: warmed.every(
           (load, index) =>
             index === 0 || load.requestedAt >= (warmed[index - 1].readyAt ?? 0),
@@ -363,7 +372,7 @@ async function launchInboxWarmSmoke() {
     const page = url.searchParams.get("page") ?? "";
     if (url.pathname === "/ready") {
       const load = loadTimes.get(page);
-      if (load) load.readyAt = Date.now();
+      if (load) load.readyAt ??= Date.now();
       response.end();
       advance();
       return;
@@ -389,6 +398,20 @@ async function launchInboxWarmSmoke() {
       response.writeHead(302, { Location: "/login" }).end();
       return;
     }
+    // Signed out, the next account signs in to its inbox and switches.
+    if (url.pathname === "/") {
+      response.setHeader("Content-Type", "text/html");
+      response.end(`<script>location.assign("/next-user/mail");</script>`);
+      return;
+    }
+    if (url.pathname === "/next-user/mail") {
+      response.setHeader("Content-Type", "text/html");
+      response.end(`<script type="module">
+        const result = await window.inboxZeroDesktop.switchInbox("/third/mail");
+        await fetch("/report?" + new URLSearchParams({ key: "afterSignOut", value: String(result) }));
+      </script>`);
+      return;
+    }
     if (url.pathname === "/login") {
       response.setHeader("Content-Type", "text/html");
       response.end("<p>Sign in</p>");
@@ -401,7 +424,7 @@ async function launchInboxWarmSmoke() {
       response.writeHead(404).end();
       return;
     }
-    loadTimes.set(path, { requestedAt: Date.now() });
+    if (!loadTimes.has(path)) loadTimes.set(path, { requestedAt: Date.now() });
     const account = path.split("/")[1];
     const warm =
       path === "/first/mail"
@@ -422,8 +445,12 @@ async function launchInboxWarmSmoke() {
       ${warm}
       const name = ${JSON.stringify(path.includes("accountScope") ? "all" : account)};
       const turn = await fetch("/turn?" + new URLSearchParams({ page: name })).then((response) => response.json());
-      const result = await desktop.switchInbox(turn.path);
-      await fetch("/report?" + new URLSearchParams({ key: turn.key, value: String(result) }));
+      if (turn.signOut) {
+        location.assign("/");
+      } else {
+        const result = await desktop.switchInbox(turn.path);
+        await fetch("/report?" + new URLSearchParams({ key: turn.key, value: String(result) }));
+      }
     </script>`);
   });
   let child: ReturnType<typeof spawn> | undefined;

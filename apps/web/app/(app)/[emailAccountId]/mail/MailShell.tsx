@@ -610,7 +610,12 @@ export function MailShell() {
     const warmInboxes = getInboxZeroDesktopApp()?.warmInboxes;
     if (!warmInboxes || !isInboxReady || !accountIdsKey) return;
     const accountIds = accountIdsKey.split(",");
-    if (accountIds.length < 2) return;
+    // With one account there are no tabs to switch to, and the shell closes
+    // the inboxes it kept, such as of an account just removed.
+    if (accountIds.length < 2) {
+      warmInboxes([]);
+      return;
+    }
     // Every tab is kept loaded so a click only swaps views. Waiting for idle
     // keeps the background loads out of this inbox's first interactions.
     return scheduleAfterPageLoad(
