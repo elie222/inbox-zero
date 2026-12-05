@@ -221,6 +221,14 @@ test("adds a thin account row above the desktop toolbar", async ({
     await page.getByRole("button", { name: /^Compose/ }).click();
     await expect(subject).toHaveValue("Written before the default changed");
     await expect(from).toContainText(/playwright-test\+/i);
+    // A default that arrives with the reopened draft on screen keeps it too.
+    await page.evaluate((fromAccountId) => {
+      window.dispatchEvent(
+        new CustomEvent("inbox-shown", { detail: fromAccountId }),
+      );
+    }, secondAccount.id);
+    await expect(subject).toHaveValue("Written before the default changed");
+    await expect(from).toContainText(/playwright-test\+/i);
     await compose.getByRole("button", { name: "Close compose" }).click();
     await expect(compose).toHaveCount(0);
     const accountMenu = page
