@@ -3078,6 +3078,64 @@ describe("drafts, freeze, and uncertain settlement", () => {
     await store.close();
   });
 
+  it("refetches unversioned draft bodies but keeps other fresh unversioned bodies", async () => {
+    const store = await createSqliteMailStore(createNodeSqliteDriver());
+    await store.ensureAccount({
+      accountId: "acc-1",
+      provider: "microsoft",
+      generation: "g1",
+    });
+    const draftKey = { accountId: "acc-1", messageId: "draft-1" };
+    const inboxKey = { accountId: "acc-1", messageId: "inbox-1" };
+    const keys = [draftKey, inboxKey];
+    const changes = [
+      messagePatchWithVersion("draft-1", "c1", 1000, ["draft"], null),
+      messagePatchWithVersion("inbox-1", "c2", 2000, ["inbox"], null),
+    ];
+    const applyPage = async (
+      requestId: string,
+      from: string | null,
+      to: string,
+    ) => {
+      await store.applySyncPage({
+        ownerId: "owner",
+        page: {
+          session: { accountId: "acc-1", generation: "g1" },
+          requestId,
+          from: { streamId: "primary", generation: "g1", checkpoint: from },
+          to: { streamId: "primary", generation: "g1", checkpoint: to },
+          changes,
+          requiredHydration: keys,
+          roundComplete: true,
+        },
+      });
+    };
+
+    await applyPage("page-1", null, "1");
+    const initial = await claimHydration(store);
+    await store.applyHydration({
+      session: { accountId: "acc-1", generation: "g1" },
+      requestId: initial.jobId,
+      changes: [],
+      bodies: keys.map((key) => ({
+        key,
+        version: "1",
+        html: "<p>cached</p>",
+        text: "cached",
+      })),
+    });
+    await store.completeJob({
+      jobId: initial.jobId,
+      attemptId: initial.attemptId,
+    });
+
+    await applyPage("page-2", "1", "2");
+    expect((await store.getDiagnostics("acc-1")).pendingJobs).toBe(1);
+    const draftRefresh = await claimHydration(store, "worker-2");
+    expect(draftRefresh.keys).toEqual([draftKey]);
+    await store.close();
+  });
+
   it("does not let a stale sync-job attempt complete a reclaimed hydration job", async () => {
     const store = await createSqliteMailStore(createNodeSqliteDriver());
     await store.ensureAccount({
