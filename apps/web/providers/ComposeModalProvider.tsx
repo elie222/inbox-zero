@@ -14,7 +14,6 @@ import { usePathname, useSearchParams } from "next/navigation";
 import useSWR from "swr";
 import { useModal } from "@/hooks/useModal";
 import { useAccounts } from "@/hooks/useAccounts";
-import { LoadingContent } from "@/components/LoadingContent";
 import {
   ComposeEmailFormLazy,
   preloadComposeEmailForm,
@@ -90,9 +89,7 @@ export function ComposeModalProvider(props: { children: React.ReactNode }) {
   const isMailView = pathname.endsWith("/mail");
   const isAllAccountsMailView =
     isMailView && searchParams.get("accountScope") === "all";
-  const { data: accountsData, error: accountsError } = useAccounts(
-    isAllAccountsMailView,
-  );
+  const { data: accountsData } = useAccounts(isAllAccountsMailView);
   // The desktop app reuses one All inbox for every account, so new mail is
   // written from the account the user came from, not the one in the route.
   const [cameFromAccountId, setCameFromAccountId] = useState<string>();
@@ -109,13 +106,14 @@ export function ComposeModalProvider(props: { children: React.ReactNode }) {
       setCameFromAccountId(fromAccountId);
     });
   }, [isAllAccountsMailView]);
-  const isUserAccount = (accountId?: string | null) =>
-    accountsData?.emailAccounts.some((account) => account.id === accountId);
-  const newMailAccountId = isUserAccount(draftAccountId)
-    ? (draftAccountId ?? undefined)
-    : isUserAccount(cameFromAccountId)
-      ? cameFromAccountId
-      : undefined;
+  // Both are accounts the desktop app or this tab already showed, so writing
+  // need not wait to be online for the account list. The list, once it
+  // loads, only drops a saved draft's account that has since been removed.
+  const draftAccountRemoved =
+    accountsData &&
+    !accountsData.emailAccounts.some(({ id }) => id === draftAccountId);
+  const newMailAccountId =
+    (draftAccountRemoved ? null : draftAccountId) ?? cameFromAccountId;
   // The composer waits for its code, signature and send-as addresses, so they
   // are fetched while mail is open (and kept across reloads by the SWR
   // snapshot) and a shortcut opens it at once.
@@ -322,31 +320,23 @@ export function ComposeModalProvider(props: { children: React.ReactNode }) {
                   replyingToEmail={reply.replyingToEmail}
                 />
               ) : (
-                // In All, the sender comes from the account list, so writing
-                // waits for it rather than starting from the route's account.
-                <LoadingContent
-                  loading={
-                    isAllAccountsMailView && !accountsData && !accountsError
-                  }
-                >
-                  <ComposeEmailFormLazy
-                    key={composerKey}
-                    draftSessionId="compose:new-message"
-                    fromAccounts={accountsData?.emailAccounts}
-                    defaultFromAccountId={newMailAccountId}
-                    layout="window"
-                    // The composer closes itself only once the message has left
-                    // it: sent, scheduled or queued.
-                    onClose={endNewMessage}
-                    onDiscard={() => {
-                      endNewMessage();
-                      return true;
-                    }}
-                    onRestore={restoreNewMessage}
-                    onSenderFixed={setDraftAccountId}
-                    onSuccess={endNewMessage}
-                  />
-                </LoadingContent>
+                <ComposeEmailFormLazy
+                  key={composerKey}
+                  draftSessionId="compose:new-message"
+                  fromAccounts={accountsData?.emailAccounts}
+                  defaultFromAccountId={newMailAccountId}
+                  layout="window"
+                  // The composer closes itself only once the message has left
+                  // it: sent, scheduled or queued.
+                  onClose={endNewMessage}
+                  onDiscard={() => {
+                    endNewMessage();
+                    return true;
+                  }}
+                  onRestore={restoreNewMessage}
+                  onSenderFixed={setDraftAccountId}
+                  onSuccess={endNewMessage}
+                />
               )}
             </div>
           </main>
