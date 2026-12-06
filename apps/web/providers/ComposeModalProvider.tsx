@@ -106,16 +106,18 @@ export function ComposeModalProvider(props: { children: React.ReactNode }) {
       setCameFromAccountId(fromAccountId);
     });
   }, [isAllAccountsMailView]);
-  // Both are accounts the desktop app or this tab already showed, so writing
-  // need not wait to be online for the account list. The list, once it
-  // loads, only drops one that has since been removed.
-  const newMailAccountId =
-    [draftAccountId, cameFromAccountId].find(
-      (accountId) =>
-        accountId &&
-        (!accountsData ||
-          accountsData.emailAccounts.some(({ id }) => id === accountId)),
-    ) ?? undefined;
+  // Only All writes from an account other than the route's. There, both are
+  // accounts the desktop app or this tab already showed, so writing need not
+  // wait to be online for the account list. The list, once it loads, only
+  // drops one that has since been removed.
+  const newMailAccountId = isAllAccountsMailView
+    ? [draftAccountId, cameFromAccountId].find(
+        (accountId): accountId is string =>
+          Boolean(accountId) &&
+          (!accountsData ||
+            accountsData.emailAccounts.some(({ id }) => id === accountId)),
+      )
+    : undefined;
   // The composer waits for its code, signature and send-as addresses, so they
   // are fetched while mail is open (and kept across reloads by the SWR
   // snapshot) and a shortcut opens it at once.
