@@ -18,6 +18,10 @@ test("adds a thin account row above the desktop toolbar", async ({
     Object.defineProperty(navigator, "userAgent", {
       value: "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)",
     });
+    let lastShownFrom: string | undefined;
+    window.addEventListener("inbox-shown", (event) => {
+      lastShownFrom = (event as CustomEvent<string>).detail;
+    });
     Object.assign(window, {
       inboxZeroDesktop: {
         startAuth: async () => {},
@@ -33,6 +37,9 @@ test("adds a thin account row above the desktop toolbar", async ({
           const shown = (event: Event) =>
             listener({ fromAccountId: (event as CustomEvent<string>).detail });
           window.addEventListener("inbox-shown", shown);
+          // Like the shell, which repeats the account once the page is ready,
+          // so a listener that subscribes after it was shown still hears it.
+          if (lastShownFrom) listener({ fromAccountId: lastShownFrom });
           return () => window.removeEventListener("inbox-shown", shown);
         },
       },
