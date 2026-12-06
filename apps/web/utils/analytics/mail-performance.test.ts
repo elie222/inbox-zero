@@ -37,6 +37,8 @@ describe("buildMailPerformanceSummary", () => {
         input_event: [],
         long_task: [],
         thread_switch: [],
+        account_switch: [],
+        account_switch_load: [],
       }),
     ).toBeNull();
   });
@@ -47,6 +49,8 @@ describe("buildMailPerformanceSummary", () => {
         input_event: [],
         long_task: [60, 150],
         thread_switch: [20, 80],
+        account_switch: [],
+        account_switch_load: [],
       }),
     ).toEqual({
       long_task_count: 2,

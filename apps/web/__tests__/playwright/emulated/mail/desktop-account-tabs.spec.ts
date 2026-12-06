@@ -18,6 +18,10 @@ test("adds a thin account row above the desktop toolbar", async ({
     Object.defineProperty(navigator, "userAgent", {
       value: "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)",
     });
+    let lastShownFrom: string | undefined;
+    window.addEventListener("inbox-shown", (event) => {
+      lastShownFrom = (event as CustomEvent<string>).detail;
+    });
     Object.assign(window, {
       inboxZeroDesktop: {
         startAuth: async () => {},
@@ -26,6 +30,17 @@ test("adds a thin account row above the desktop toolbar", async ({
           window.addEventListener("reset-combined-inbox", reset);
           return () =>
             window.removeEventListener("reset-combined-inbox", reset);
+        },
+        onInboxShown: (
+          listener: (shown: { fromAccountId?: string }) => void,
+        ) => {
+          const shown = (event: Event) =>
+            listener({ fromAccountId: (event as CustomEvent<string>).detail });
+          window.addEventListener("inbox-shown", shown);
+          // Like the shell, which repeats the account once the page is ready,
+          // so a listener that subscribes after it was shown still hears it.
+          if (lastShownFrom) listener({ fromAccountId: lastShownFrom });
+          return () => window.removeEventListener("inbox-shown", shown);
         },
       },
     });
@@ -163,6 +178,66 @@ test("adds a thin account row above the desktop toolbar", async ({
     await allAccountsTab.press("Enter");
     await expect(page).toHaveURL(/accountScope=all/);
     await expect(allAccountsTab).toHaveAttribute("aria-current", "page");
+    // The shell reuses an All inbox opened from another account, and tells it
+    // which account the user came from.
+    await page.evaluate((fromAccountId) => {
+      window.dispatchEvent(
+        new CustomEvent("inbox-shown", { detail: fromAccountId }),
+      );
+    }, emailAccountId);
+    await page.getByRole("button", { name: /^Compose/ }).click();
+    const compose = page.getByRole("dialog", { name: "New Message" });
+    const from = compose.getByRole("combobox", { name: "From" });
+    await expect(from).toContainText(/playwright-test\+/i);
+    // Once the user writes, a later default keeps their sender and text.
+    const subject = compose.getByPlaceholder("Subject");
+    await subject.fill("Written before the default changed");
+    await page.evaluate((fromAccountId) => {
+      window.dispatchEvent(
+        new CustomEvent("inbox-shown", { detail: fromAccountId }),
+      );
+    }, secondAccount.id);
+    await expect(subject).toHaveValue("Written before the default changed");
+    await expect(from).toContainText(/playwright-test\+/i);
+    await compose.getByRole("button", { name: "Close compose" }).click();
+    await expect(compose).toHaveCount(0);
+    // Reopened, the closed draft keeps its sender even after the user came
+    // back from another account.
+    await page.evaluate((fromAccountId) => {
+      window.dispatchEvent(
+        new CustomEvent("inbox-shown", { detail: fromAccountId }),
+      );
+    }, secondAccount.id);
+    await page.getByRole("button", { name: /^Compose/ }).click();
+    await expect(subject).toHaveValue("Written before the default changed");
+    await expect(from).toContainText(/playwright-test\+/i);
+    await compose.getByRole("button", { name: "Close compose" }).click();
+    await expect(compose).toHaveCount(0);
+    // And after a reload, which the shell follows with the account it came from.
+    await page.reload();
+    await page.addStyleTag({ content: DESKTOP_WINDOW_DRAG_CSS });
+    await page.evaluate(() => {
+      document.documentElement.dataset.macDesktop = "";
+    });
+    await expect(allAccountsTab).toHaveAttribute("aria-current", "page");
+    await page.evaluate((fromAccountId) => {
+      window.dispatchEvent(
+        new CustomEvent("inbox-shown", { detail: fromAccountId }),
+      );
+    }, emailAccountId);
+    await page.getByRole("button", { name: /^Compose/ }).click();
+    await expect(subject).toHaveValue("Written before the default changed");
+    await expect(from).toContainText(/playwright-test\+/i);
+    // A default that arrives with the reopened draft on screen keeps it too.
+    await page.evaluate((fromAccountId) => {
+      window.dispatchEvent(
+        new CustomEvent("inbox-shown", { detail: fromAccountId }),
+      );
+    }, secondAccount.id);
+    await expect(subject).toHaveValue("Written before the default changed");
+    await expect(from).toContainText(/playwright-test\+/i);
+    await compose.getByRole("button", { name: "Close compose" }).click();
+    await expect(compose).toHaveCount(0);
     const accountMenu = page
       .getByRole("button", { name: "All accounts", exact: true })
       .and(page.locator('[aria-haspopup="menu"]'));

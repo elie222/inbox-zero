@@ -22,7 +22,9 @@ import type { GetSignatureResponse } from "@/app/api/user/signature/route";
 import type { GetSendAsResponse } from "@/app/api/user/send-as/route";
 import { getAccountScopedKey } from "@/utils/swr";
 import type { ReplyingToEmail } from "@/app/(app)/[emailAccountId]/compose/ComposeEmailForm";
+import { useSessionStorage } from "usehooks-ts";
 import { useAccount } from "@/providers/EmailAccountProvider";
+import { getInboxZeroDesktopApp } from "@/utils/desktop-app";
 import { getActiveMailClient } from "@/utils/mail-engine/active-client";
 import {
   DISCARD_DRAFT_FAILED_MESSAGE,
@@ -88,6 +90,34 @@ export function ComposeModalProvider(props: { children: React.ReactNode }) {
   const isAllAccountsMailView =
     isMailView && searchParams.get("accountScope") === "all";
   const { data: accountsData } = useAccounts(isAllAccountsMailView);
+  // The desktop app reuses one All inbox for every account, so new mail is
+  // written from the account the user came from, not the one in the route.
+  const [cameFromAccountId, setCameFromAccountId] = useState<string>();
+  // The account the new message being written, or reopened by undo send,
+  // belongs to, so reopening it, even after a reload, shows that draft until
+  // it is sent or dropped.
+  const [draftAccountId, setDraftAccountId] = useSessionStorage<string | null>(
+    "compose:new-message-account",
+    null,
+  );
+  useEffect(() => {
+    if (!isAllAccountsMailView) return;
+    return getInboxZeroDesktopApp()?.onInboxShown?.(({ fromAccountId }) => {
+      setCameFromAccountId(fromAccountId);
+    });
+  }, [isAllAccountsMailView]);
+  // Only All writes from an account other than the route's. There, both are
+  // accounts the desktop app or this tab already showed, so writing need not
+  // wait to be online for the account list. The list, once it loads, only
+  // drops one that has since been removed.
+  const newMailAccountId = isAllAccountsMailView
+    ? [draftAccountId, cameFromAccountId].find(
+        (accountId): accountId is string =>
+          Boolean(accountId) &&
+          (!accountsData ||
+            accountsData.emailAccounts.some(({ id }) => id === accountId)),
+      )
+    : undefined;
   // The composer waits for its code, signature and send-as addresses, so they
   // are fetched while mail is open (and kept across reloads by the SWR
   // snapshot) and a shortcut opens it at once.
@@ -116,6 +146,15 @@ export function ComposeModalProvider(props: { children: React.ReactNode }) {
     setPoppedOutReply(undefined);
     openModal();
   }, [openModal, returnOpenReply]);
+  // Undo send reopens the message from the account it was written from.
+  const restoreNewMessage = useCallback(
+    (fromAccountId: string) => {
+      openCompose();
+      setDraftAccountId(fromAccountId);
+      setComposerKey((key) => key + 1);
+    },
+    [openCompose, setDraftAccountId],
+  );
   const popOutReply = useCallback(
     (nextReply: PoppedOutReply) => {
       returnOpenReply();
@@ -130,6 +169,10 @@ export function ComposeModalProvider(props: { children: React.ReactNode }) {
     setIsExpanded(false);
     closeModal();
   }, [closeModal]);
+  const endNewMessage = useCallback(() => {
+    setDraftAccountId(null);
+    closeCompose();
+  }, [closeCompose, setDraftAccountId]);
   const restoreCompose = useCallback(() => {
     setComposerKey((key) => key + 1);
     openModal();
@@ -285,17 +328,18 @@ export function ComposeModalProvider(props: { children: React.ReactNode }) {
                   key={composerKey}
                   draftSessionId="compose:new-message"
                   fromAccounts={accountsData?.emailAccounts}
+                  defaultFromAccountId={newMailAccountId}
                   layout="window"
-                  onClose={closeCompose}
+                  // The composer closes itself only once the message has left
+                  // it: sent, scheduled or queued.
+                  onClose={endNewMessage}
                   onDiscard={() => {
-                    closeCompose();
+                    endNewMessage();
                     return true;
                   }}
-                  onRestore={() => {
-                    setComposerKey((key) => key + 1);
-                    openCompose();
-                  }}
-                  onSuccess={closeCompose}
+                  onRestore={restoreNewMessage}
+                  onSenderFixed={setDraftAccountId}
+                  onSuccess={endNewMessage}
                 />
               )}
             </div>

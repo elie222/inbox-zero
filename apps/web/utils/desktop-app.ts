@@ -14,6 +14,21 @@ export type InboxZeroDesktopApi = {
    */
   switchInbox?: (path: string) => Promise<boolean | "current" | "reused">;
   signalInboxReady?: (accountId: string) => void;
+  /** Loads these inboxes in the background so switching to one is instant. */
+  warmInboxes?: (paths: string[]) => void;
+  /** Asks a reused inbox to show another view of itself, given as a search. */
+  onApplyInboxView?: (listener: (search: string) => void) => () => void;
+  /**
+   * This page's inbox was brought to the front; `requestedAt` is epoch ms and
+   * `fromAccountId` is the account inbox that was on screen before it.
+   */
+  onInboxShown?: (
+    listener: (shown: {
+      requestedAt?: number;
+      warm?: boolean;
+      fromAccountId?: string;
+    }) => void,
+  ) => () => void;
   onResetCombinedInbox?: (
     listener: (splitId: string | null) => void,
   ) => () => void;

@@ -118,6 +118,10 @@ export type ReplyingToEmail = {
 
 type ComposeEmailFormProps = {
   fromAccounts?: GetEmailAccountsResponse["emailAccounts"];
+  /** One of `fromAccounts` to write from until the user picks a sender. */
+  defaultFromAccountId?: string;
+  /** Given the sender once the user picks one or starts writing. */
+  onSenderFixed?: (emailAccountId: string) => void;
   layout?: "default" | "window";
   providerDraftMessageId?: string;
   draftKeyMessageId?: string;
@@ -130,7 +134,8 @@ type ComposeEmailFormProps = {
   /** Given the send's operation id just before it is queued to the outbox. */
   onSubmitting?: (operationId: string) => () => void;
   onClose?: (queuedOperationId?: string) => void;
-  onRestore?: () => void;
+  /** Given the account the restored message was written from. */
+  onRestore?: (emailAccountId: string) => void;
   onDiscard?: (draftId?: string) => boolean | Promise<boolean>;
   onPopOut?: () => void;
   /** Text to quote into the body; cleared through `onQuoteInserted`. */
@@ -154,8 +159,15 @@ export function ComposeEmailForm(props: ComposeEmailFormProps) {
 
 function ComposeEmailFormWithEngine(props: ComposeEmailFormProps) {
   const { emailAccountId, provider, userEmail } = useAccount();
-  const [selectedEmailAccountId, setSelectedEmailAccountId] =
-    useState(emailAccountId);
+  // The default can arrive after the form opens, so it applies until the
+  // user picks a sender or starts writing, which keeps what they wrote.
+  const [fixedEmailAccountId, setFixedEmailAccountId] = useState<string>();
+  const selectedEmailAccountId =
+    fixedEmailAccountId ?? props.defaultFromAccountId ?? emailAccountId;
+  const fixSender = (accountId: string) => {
+    setFixedEmailAccountId(accountId);
+    props.onSenderFixed?.(accountId);
+  };
   const selectedAccountOverride =
     selectedEmailAccountId === emailAccountId
       ? undefined
@@ -254,7 +266,10 @@ function ComposeEmailFormWithEngine(props: ComposeEmailFormProps) {
             sentWithFooterHtml={composeSignature?.footerHtml ?? ""}
             signatures={composeSignature?.signatures ?? []}
             key={composeSessionKey}
-            onSelectEmailAccount={setSelectedEmailAccountId}
+            onSelectEmailAccount={fixSender}
+            onWrite={() => {
+              if (!fixedEmailAccountId) fixSender(selectedEmailAccountId);
+            }}
             selectedEmailAccountId={selectedEmailAccountId}
           />
         </ShortcutsProvider>
@@ -280,6 +295,7 @@ function ComposeEmailFormContent({
   signatures,
   selectedEmailAccountId,
   onSelectEmailAccount,
+  onWrite,
   refetch,
   onSuccess,
   onMarkDone,
@@ -309,6 +325,7 @@ function ComposeEmailFormContent({
   signatures: GetSignatureResponse["signatures"];
   selectedEmailAccountId: string;
   onSelectEmailAccount: (emailAccountId: string) => void;
+  onWrite: () => void;
 }) {
   const { t, i18n } = useLingui();
   const isComposeWindow = layout === "window";
@@ -604,6 +621,7 @@ function ComposeEmailFormContent({
             } as CSSProperties)
           : undefined
       }
+      onInput={onWrite}
       onSubmit={handleSubmit(onSubmit)}
       className={cn(
         isComposeWindow
