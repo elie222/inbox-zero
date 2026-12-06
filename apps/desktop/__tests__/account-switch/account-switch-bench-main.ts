@@ -80,6 +80,8 @@ async function run() {
   );
   await app.whenReady();
   await injectAppCookies(requiredEnv("ELECTRON_STORAGE_STATE"));
+  // The build to measure is chosen at run time, e.g. a baseline to compare
+  // against, and must start after the session's cookies are set.
   await import(pathToFileURL(requiredEnv("DESKTOP_MAIN")).href);
   // Compares against one renderer process per inbox.
   if (process.env.BENCH_PROCESS_PER_SITE === "0")
