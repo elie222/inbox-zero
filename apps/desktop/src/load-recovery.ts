@@ -9,6 +9,8 @@ const FIRST_RETRY_DELAY_MS = 10_000;
 const MAX_RETRY_DELAY_MS = 2 * 60_000;
 const MAX_REPORTED_PATHS = 10;
 const CONTENT_TYPE_TIMEOUT_MS = 5000;
+// A page that crashes again this soon after reloading would crash in a loop.
+const CRASH_LOOP_MS = 60_000;
 
 export type DesktopBootFailure = {
   reason: "timeout" | "stylesheet-failed";
@@ -48,6 +50,8 @@ export function installDesktopLoadRecovery(
   let bootChecks = 0;
   let documentGeneration = 0;
   let failedAttempts = 0;
+  let lastCrashAt = Number.NEGATIVE_INFINITY;
+  let disposed = false;
   let requestFailures = emptyRequestFailures();
   let navigationTimeout: ReturnType<typeof setTimeout> | undefined;
   let bootTimeout: ReturnType<typeof setTimeout> | undefined;
@@ -121,7 +125,8 @@ export function installDesktopLoadRecovery(
   }
 
   function retryLoad() {
-    if (!contents.isDestroyed()) contents.loadURL(targetUrl).catch(() => {});
+    if (!disposed && !contents.isDestroyed())
+      contents.loadURL(targetUrl).catch(() => {});
   }
 
   contents.on(
@@ -170,7 +175,20 @@ export function installDesktopLoadRecovery(
     navigationTimeout = undefined;
     if (booting) documentFinished = true;
   });
-  contents.on("render-process-gone", showRecovery);
+  // A crash is not the network, so the page comes straight back where it was
+  // rather than on the connection screen.
+  contents.on("render-process-gone", () => {
+    const crashedAt = Date.now();
+    const crashLoop = crashedAt - lastCrashAt < CRASH_LOOP_MS;
+    lastCrashAt = crashedAt;
+    if (crashLoop) {
+      showRecovery();
+      return;
+    }
+    cancelTimers();
+    // After this crash's other listeners, which may close the page instead.
+    setImmediate(retryLoad);
+  });
   contents.once("destroyed", cancelTimers);
 
   // Reloading the local recovery page from View > Reload should retry the app.
@@ -186,6 +204,11 @@ export function installDesktopLoadRecovery(
   });
 
   return {
+    /** For a page being closed, which may not report itself destroyed yet. */
+    dispose() {
+      disposed = true;
+      cancelTimers();
+    },
     markReady() {
       if (!booting) return;
       // Scripts can hydrate without the CSS, which still leaves the app unusable.

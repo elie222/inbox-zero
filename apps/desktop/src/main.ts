@@ -766,6 +766,16 @@ function createAppTab(startUrl: string, role: TabRole = HIDDEN): AppTab {
       tab.page = { ...tab.page, combinedReset: undefined };
     rememberTabUrl(tab, url);
   });
+  // Inboxes share one renderer, so a crash takes all of them down. The open
+  // inbox, and one the user waits on, reload where they were; background ones
+  // close and warm again one at a time, so they do not slow the open one.
+  contents.on("render-process-gone", () => {
+    tab.page = { kind: "starting" };
+    const match = findTab((candidate) => candidate === tab);
+    if (match && (tab.role.kind === "hidden" || tab.role.kind === "warming")) {
+      removeInactiveInbox(match.appWindow, tab);
+    }
+  });
   loadRecoveryByContents.set(
     contents.id,
     installDesktopLoadRecovery(contents, {
@@ -782,6 +792,7 @@ function createAppTab(startUrl: string, role: TabRole = HIDDEN): AppTab {
 // it closes.
 function destroyAppTab(tab: AppTab) {
   unreadByContents.delete(tab.contents.id);
+  loadRecoveryByContents.get(tab.contents.id)?.dispose();
   loadRecoveryByContents.delete(tab.contents.id);
   if (!tab.contents.isDestroyed()) tab.contents.close();
 }

@@ -94,6 +94,17 @@ describe.skipIf(!hasElectronBinary())(
       });
     }, 30_000);
 
+    it("brings every inbox back after the shared renderer crashes", async () => {
+      const proof = await launchInboxCrashSmoke();
+      expect(proof).toEqual({
+        // The open inbox reloads at once, not on the connection screen's retry.
+        shownBackWithinMs: true,
+        loads: { "/first/mail": 2, "/second/mail": 2, "/third/mail": 2 },
+        rewarmedOneAtATime: true,
+        switchAfterCrash: "reused",
+      });
+    }, 30_000);
+
     it.skipIf(!existsSync(packagedBin))(
       "launches the linux-unpacked product binary without hosted Next",
       async () => {
@@ -579,6 +590,175 @@ async function launchInboxWarmSmoke(signOutBy: "navigation" | "switch") {
     if (child) await stopInboxSwitchSmoke(child);
     await rm(userData, { recursive: true, force: true, maxRetries: 10 });
   }
+}
+
+async function launchInboxCrashSmoke() {
+  const userData = await mkdtemp(join(tmpdir(), "electron-inbox-crash-"));
+  const smokeMain = join(userData, "smoke-main.mjs");
+  const paths = ["/first/mail", "/second/mail", "/third/mail"];
+  const loads: Record<string, number> = {};
+  const requested: { page: string; at: number }[] = [];
+  const ready: { page: string; at: number }[] = [];
+  let crashedAt = Number.POSITIVE_INFINITY;
+  const loaded = Promise.withResolvers<void>();
+  const switched = Promise.withResolvers<string>();
+  // The open inbox switches once every inbox is back after the crash.
+  const heldTurns: ((crashed: string) => void)[] = [];
+  const server = createServer((request, response) => {
+    const url = new URL(request.url ?? "/", "http://localhost");
+    const page = url.searchParams.get("page") ?? "";
+    if (url.pathname === "/ready") {
+      ready.push({ page, at: Date.now() });
+      response.end();
+      const readyCount = ready.filter(({ at }) =>
+        Number.isFinite(crashedAt) ? at > crashedAt : true,
+      ).length;
+      if (readyCount !== paths.length) return;
+      loaded.resolve();
+      if (Number.isFinite(crashedAt))
+        for (const respond of heldTurns.splice(0)) respond("true");
+      return;
+    }
+    if (url.pathname === "/turn") {
+      const back = ready.filter(({ at }) => at > crashedAt).length;
+      if (back === paths.length) response.end("true");
+      else heldTurns.push((crashed) => response.end(crashed));
+      return;
+    }
+    if (url.pathname === "/report") {
+      switched.resolve(url.searchParams.get("value") ?? "");
+      response.end();
+      return;
+    }
+    const path = url.pathname;
+    if (!paths.includes(path)) {
+      response.writeHead(404).end();
+      return;
+    }
+    loads[path] = (loads[path] ?? 0) + 1;
+    requested.push({ page: path, at: Date.now() });
+    const account = path.split("/")[1];
+    response.setHeader("Content-Type", "text/html");
+    response.end(`<script type="module">
+      const desktop = window.inboxZeroDesktop;
+      const page = ${JSON.stringify(path)};
+      desktop.signalReady();
+      await new Promise((resolve) => setTimeout(resolve, 150));
+      await fetch("/ready?" + new URLSearchParams({ page }));
+      desktop.signalInboxReady(${JSON.stringify(account)});
+      if (page === "/first/mail") {
+        desktop.warmInboxes(${JSON.stringify(paths)});
+        await fetch("/turn");
+        const result = await desktop.switchInbox("/second/mail");
+        await fetch("/report?" + new URLSearchParams({ value: String(result) }));
+      }
+    </script>`);
+  });
+  let child: ReturnType<typeof spawn> | undefined;
+  try {
+    await new Promise<void>((resolve, reject) => {
+      server.once("error", reject);
+      server.listen(0, "127.0.0.1", resolve);
+    });
+    const address = server.address();
+    if (!address || typeof address === "string")
+      throw new Error("Missing inbox test server address");
+    const origin = `http://127.0.0.1:${address.port}`;
+    await writeFile(
+      join(userData, "windows.json"),
+      JSON.stringify([{ url: `${origin}/first/mail` }]),
+    );
+    await writeFile(
+      smokeMain,
+      `import ${JSON.stringify(pathToFileURL(join(desktopRoot, "dist/main.js")).href)};`,
+    );
+    child = spawn(
+      ...electronCommand(electronBinaryPath, [
+        `--user-data-dir=${userData}`,
+        "--no-sandbox",
+        smokeMain,
+      ]),
+      {
+        cwd: desktopRoot,
+        detached: process.platform === "linux",
+        env: {
+          ...process.env,
+          INBOX_ZERO_APP_URL: origin,
+          INBOX_ZERO_LOCAL_MAIL: "0",
+          INBOX_ZERO_LOCAL_MAIL_SMOKE: "0",
+        },
+        stdio: "ignore",
+      },
+    );
+    const exited = new Promise<never>((_resolve, reject) => {
+      child?.once("error", reject);
+      child?.once("exit", (code) =>
+        reject(
+          new Error(`Desktop crash test exited before reporting: ${code}`),
+        ),
+      );
+    });
+    const timeout = AbortSignal.timeout(25_000);
+    const timedOut = new Promise<never>((_resolve, reject) => {
+      timeout.addEventListener("abort", () =>
+        reject(
+          new Error(
+            `Desktop crash test did not report: ${JSON.stringify({ loads, ready, crashedAt })}`,
+          ),
+        ),
+      );
+    });
+    const run = async () => {
+      await loaded.promise;
+      crashedAt = Date.now();
+      killRenderers(userData);
+      const switchAfterCrash = await switched.promise;
+      const afterCrash = <T extends { at: number }>(entries: T[]) =>
+        entries.filter(({ at }) => at > crashedAt);
+      const shownBack = afterCrash(ready).find(
+        ({ page }) => page === "/first/mail",
+      );
+      const rewarms = afterCrash(requested)
+        .filter(({ page }) => page !== "/first/mail")
+        .map(({ page, at }) => ({
+          at,
+          readyAt:
+            ready.find((entry) => entry.page === page && entry.at > at)?.at ??
+            Number.POSITIVE_INFINITY,
+        }));
+      return {
+        shownBackWithinMs: Boolean(
+          shownBack && shownBack.at - crashedAt < 5000,
+        ),
+        loads,
+        rewarmedOneAtATime: rewarms.every(
+          (load, index) => index === 0 || load.at >= rewarms[index - 1].readyAt,
+        ),
+        switchAfterCrash,
+      };
+    };
+    return await Promise.race([run(), exited, timedOut]);
+  } finally {
+    server.closeAllConnections();
+    server.close();
+    if (child) await stopInboxSwitchSmoke(child);
+    await rm(userData, { recursive: true, force: true, maxRetries: 10 });
+  }
+}
+
+// Inboxes share one renderer, so killing it is the crash a user would see.
+function killRenderers(userData: string) {
+  const { stdout } = spawnSync("ps", ["-axo", "pid=,command="], {
+    encoding: "utf8",
+  });
+  const pids = stdout
+    .split("\n")
+    .filter(
+      (line) => line.includes("--type=renderer") && line.includes(userData),
+    )
+    .map((line) => Number.parseInt(line.trim(), 10));
+  if (pids.length === 0) throw new Error("Found no renderer to crash");
+  for (const pid of pids) process.kill(pid, "SIGKILL");
 }
 
 async function stopInboxSwitchSmoke(child: ReturnType<typeof spawn>) {
