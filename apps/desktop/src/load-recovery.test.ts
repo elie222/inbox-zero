@@ -276,6 +276,23 @@ describe("desktop load recovery", () => {
     expect(contents.loadURL).toHaveBeenCalledExactlyOnceWith(mailUrl);
   });
 
+  it("does not show recovery for a boot check that was reading the crashed page", async () => {
+    const { contents } = setup();
+    let failContentType = (_error: Error) => {};
+    contents.executeJavaScript.mockReturnValue(
+      new Promise((_resolve, reject) => {
+        failContentType = reject;
+      }),
+    );
+    loadDocument(contents);
+    await vi.advanceTimersByTimeAsync(30_000);
+    contents.emit("render-process-gone", {}, { reason: "crashed" });
+    await vi.advanceTimersByTimeAsync(0);
+    failContentType(new Error("Render frame was disposed"));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(contents.loadURL).toHaveBeenCalledExactlyOnceWith(mailUrl);
+  });
+
   it("does not reload a page closed when it crashed", async () => {
     const { contents, recovery } = setup();
     contents.emit("render-process-gone", {}, { reason: "crashed" });

@@ -94,16 +94,21 @@ describe.skipIf(!hasElectronBinary())(
       });
     }, 30_000);
 
-    it("brings every inbox back after the shared renderer crashes", async () => {
-      const proof = await launchInboxCrashSmoke();
-      expect(proof).toEqual({
-        // The open inbox reloads at once, not on the connection screen's retry.
-        shownBackWithinMs: true,
-        loads: { "/first/mail": 2, "/second/mail": 2, "/third/mail": 2 },
-        rewarmedOneAtATime: true,
-        switchAfterCrash: "reused",
-      });
-    }, 30_000);
+    // Finds the renderer to crash with `ps`.
+    it.skipIf(process.platform === "win32")(
+      "brings every inbox back after the shared renderer crashes",
+      async () => {
+        const proof = await launchInboxCrashSmoke();
+        expect(proof).toEqual({
+          // The open inbox reloads at once, not on the connection screen's retry.
+          shownBackWithinMs: true,
+          loads: { "/first/mail": 2, "/second/mail": 2, "/third/mail": 2 },
+          rewarmedOneAtATime: true,
+          switchAfterCrash: "reused",
+        });
+      },
+      30_000,
+    );
 
     it.skipIf(!existsSync(packagedBin))(
       "launches the linux-unpacked product binary without hosted Next",

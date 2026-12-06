@@ -770,7 +770,13 @@ function createAppTab(startUrl: string, role: TabRole = HIDDEN): AppTab {
   // inbox, and one the user waits on, reload where they were; background ones
   // close and warm again one at a time, so they do not slow the open one.
   contents.on("render-process-gone", () => {
-    tab.page = { kind: "starting" };
+    // A split picked for a page that crashed before it was ready still
+    // applies to the page that replaces it.
+    tab.page = {
+      kind: "starting",
+      combinedReset:
+        tab.page.kind === "ready" ? undefined : tab.page.combinedReset,
+    };
     const match = findTab((candidate) => candidate === tab);
     if (match && (tab.role.kind === "hidden" || tab.role.kind === "warming")) {
       removeInactiveInbox(match.appWindow, tab);

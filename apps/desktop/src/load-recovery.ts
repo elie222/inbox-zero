@@ -186,6 +186,10 @@ export function installDesktopLoadRecovery(
       return;
     }
     cancelTimers();
+    // A boot check still reading the dead page must not count against the
+    // reload.
+    booting = false;
+    documentGeneration++;
     // After this crash's other listeners, which may close the page instead.
     setImmediate(retryLoad);
   });
