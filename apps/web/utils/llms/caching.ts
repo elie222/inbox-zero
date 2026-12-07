@@ -1,7 +1,10 @@
 import type { JSONValue, ModelMessage } from "ai";
+import type { env } from "@/env";
 import { Provider } from "@/utils/llms/config";
 
 type ProviderOptions = Record<string, Record<string, JSONValue>>;
+
+export type SystemCacheTtl = (typeof env)["LLM_PROMPT_CACHE_TTL"];
 
 // Gateways here pass `anthropic` provider options through to Anthropic models.
 const ANTHROPIC_CACHE_CONTROL_PROVIDERS = new Set<string>([
@@ -35,12 +38,14 @@ export function buildCachedSystemMessages({
   system,
   prompt,
   provider,
+  ttl = "5m",
 }: {
   system: string;
   prompt: string;
   provider: string;
+  ttl?: SystemCacheTtl;
 }): ModelMessage[] {
-  const cacheMarker = getSystemMessageCacheMarker(provider);
+  const cacheMarker = getSystemMessageCacheMarker(provider, ttl);
 
   return [
     {
@@ -54,9 +59,15 @@ export function buildCachedSystemMessages({
 
 function getSystemMessageCacheMarker(
   provider: string,
+  ttl: SystemCacheTtl,
 ): ProviderOptions | undefined {
   if (ANTHROPIC_CACHE_CONTROL_PROVIDERS.has(provider)) {
-    return { anthropic: { cacheControl: { type: "ephemeral" } } };
+    // Omitting `ttl` for 5m keeps the default request unchanged.
+    return {
+      anthropic: {
+        cacheControl: { type: "ephemeral", ...(ttl === "1h" ? { ttl } : {}) },
+      },
+    };
   }
   if (provider === Provider.BEDROCK) {
     return { bedrock: { cachePoint: { type: "default" } } };
