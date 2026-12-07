@@ -324,10 +324,41 @@ describe("markNotColdEmailAction", () => {
     expect(mailbox.threadIdsWithLabel(COLD_LABEL_ID)).toEqual([]);
   });
 
-  it("rejects malformed stored senders before searching the mailbox", async () => {
+  it("cleans up and excludes an address with an exclamation mark", async () => {
+    const sender = "billing!alerts@example.com";
+    const mailbox = new FakeMailbox(
+      makeThreads("archived", 1, {
+        from: sender,
+        inInbox: false,
+        labels: [COLD_LABEL_ID],
+      }),
+    );
+    createEmailProviderMock.mockResolvedValue(mailbox.provider);
     prisma.groupItem.findUnique.mockResolvedValue({
       ...flaggedSender,
-      value: "Invalid sender",
+      value: sender,
+    });
+
+    const result = await markNotColdEmailAction("account-1", {
+      senderId: SENDER_ID,
+    });
+
+    expect(result?.serverError).toBeUndefined();
+    expect(mailbox.threadIdsWithLabel(COLD_LABEL_ID)).toEqual([]);
+    expect(prisma.groupItem.update).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: { value: sender, exclude: true, source: "USER" },
+      }),
+    );
+  });
+
+  it.each([
+    "Invalid sender",
+    "{billing}@example.com",
+  ])("rejects unsafe sender value %s before searching the mailbox", async (value) => {
+    prisma.groupItem.findUnique.mockResolvedValue({
+      ...flaggedSender,
+      value,
     });
 
     const result = await markNotColdEmailAction("account-1", {

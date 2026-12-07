@@ -1,10 +1,10 @@
 import chunk from "lodash/chunk";
+import { regexes } from "zod";
 import prisma from "@/utils/prisma";
 import { GroupItemSource, GroupItemType } from "@/generated/prisma/enums";
 import { getColdEmailRule } from "@/utils/cold-email/cold-email-rule";
 import { normalizeGroupItemValue } from "@/utils/group/group-item";
 import { isDuplicateError, isNotFoundError } from "@/utils/prisma-helpers";
-import { isValidEmail } from "@/utils/email";
 import type { EmailProvider } from "@/utils/email/types";
 import { SafeError } from "@/utils/error";
 import type { Logger } from "@/utils/logger";
@@ -41,9 +41,10 @@ export async function markSenderNotCold({
   });
   if (!item) throw new SafeError("Cold email sender not found", 404);
   const sender = normalizeGroupItemValue(item.value);
-  // The mail providers support both exact addresses and @domain patterns.
-  // Stored sender text from a malformed message must never become a search query.
-  if (!isValidEmail(sender.startsWith("@") ? `sender${sender}` : sender))
+  // Accept common mailbox punctuation such as ! while keeping search grouping
+  // and wildcard characters out of the provider's unquoted sender operand.
+  const address = sender.startsWith("@") ? `sender${sender}` : sender;
+  if (!regexes.html5Email.test(address) || /[{}|*]/.test(address))
     throw new SafeError("Cold email sender has an invalid address", 422);
 
   const emailProvider = await getEmailProvider();
