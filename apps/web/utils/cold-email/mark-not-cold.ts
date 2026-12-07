@@ -2,6 +2,8 @@ import chunk from "lodash/chunk";
 import prisma from "@/utils/prisma";
 import { GroupItemSource, GroupItemType } from "@/generated/prisma/enums";
 import { getColdEmailRule } from "@/utils/cold-email/cold-email-rule";
+import { normalizeGroupItemValue } from "@/utils/group/group-item";
+import { isNotFoundError } from "@/utils/prisma-helpers";
 import type { EmailProvider } from "@/utils/email/types";
 import { SafeError } from "@/utils/error";
 import type { Logger } from "@/utils/logger";
@@ -37,7 +39,7 @@ export async function markSenderNotCold({
     select: { value: true },
   });
   if (!item) throw new SafeError("Cold email sender not found", 404);
-  const sender = item.value;
+  const sender = normalizeGroupItemValue(item.value);
   const emailProvider = await getEmailProvider();
 
   // Exclusions can be saved separately from cleanup. Always check for leftover
@@ -48,11 +50,45 @@ export async function markSenderNotCold({
     coldEmailRule,
     logger,
   });
-  const { count } = await prisma.groupItem.updateMany({
-    where: { ...senderScope, value: sender },
-    data: { exclude: true, source: GroupItemSource.USER },
-  });
-  if (!count) throw new SafeError("Cold email sender no longer exists", 409);
+  const exclusion = { exclude: true, source: GroupItemSource.USER };
+  try {
+    await prisma.group.update({
+      where: {
+        id: coldEmailRule.groupId,
+        ...senderScope.group,
+        items: {
+          some: { id: senderId, type: GroupItemType.FROM, value: item.value },
+        },
+      },
+      data: {
+        items: {
+          upsert: {
+            where: {
+              groupId_type_value: {
+                groupId: coldEmailRule.groupId,
+                type: GroupItemType.FROM,
+                value: sender,
+              },
+            },
+            create: { type: GroupItemType.FROM, value: sender, ...exclusion },
+            update: exclusion,
+          },
+          // Keep old summary links valid while the canonical row owns the exclusion.
+          ...(item.value !== sender && {
+            updateMany: {
+              where: { id: senderId, value: item.value },
+              data: { exclude: false },
+            },
+          }),
+        },
+      },
+      select: { id: true },
+    });
+  } catch (error) {
+    if (isNotFoundError(error))
+      throw new SafeError("Cold email sender no longer exists", 409);
+    throw error;
+  }
 
   return { senderEmail: sender };
 }
