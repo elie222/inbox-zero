@@ -4,6 +4,7 @@ import { GroupItemSource, GroupItemType } from "@/generated/prisma/enums";
 import { getColdEmailRule } from "@/utils/cold-email/cold-email-rule";
 import { normalizeGroupItemValue } from "@/utils/group/group-item";
 import { isDuplicateError, isNotFoundError } from "@/utils/prisma-helpers";
+import { isValidEmail } from "@/utils/email";
 import type { EmailProvider } from "@/utils/email/types";
 import { SafeError } from "@/utils/error";
 import type { Logger } from "@/utils/logger";
@@ -40,6 +41,11 @@ export async function markSenderNotCold({
   });
   if (!item) throw new SafeError("Cold email sender not found", 404);
   const sender = normalizeGroupItemValue(item.value);
+  // The mail providers support both exact addresses and @domain patterns.
+  // Stored sender text from a malformed message must never become a search query.
+  if (!isValidEmail(sender.startsWith("@") ? `sender${sender}` : sender))
+    throw new SafeError("Cold email sender has an invalid address", 422);
+
   const emailProvider = await getEmailProvider();
 
   // Exclusions can be saved separately from cleanup. Always check for leftover
@@ -50,14 +56,14 @@ export async function markSenderNotCold({
     coldEmailRule,
     logger,
   });
-  const exclusion = { exclude: true, source: GroupItemSource.USER };
+  const updateSender = {
+    where: { ...senderScope, value: { in: [item.value, sender] } },
+    data: { value: sender, exclude: true, source: GroupItemSource.USER },
+    select: { id: true },
+  };
   try {
     try {
-      await prisma.groupItem.update({
-        where: { ...senderScope, value: { in: [item.value, sender] } },
-        data: { value: sender, ...exclusion },
-        select: { id: true },
-      });
+      await prisma.groupItem.update(updateSender);
     } catch (error) {
       if (
         item.value === sender ||
@@ -66,33 +72,29 @@ export async function markSenderNotCold({
         throw error;
       }
 
-      // An older sender can have a canonical duplicate. Keep the canonical
-      // record and remove the duplicate in the same mailbox-scoped write.
-      await prisma.group.update({
-        where: {
-          id: coldEmailRule.groupId,
-          ...senderScope.group,
-          items: {
-            some: { id: senderId, type: GroupItemType.FROM, value: item.value },
-          },
-        },
-        data: {
-          items: {
-            update: {
-              where: {
-                groupId_type_value: {
-                  groupId: coldEmailRule.groupId,
+      // Keep the selected ID so the summary link can retry the next batch.
+      // The duplicate is only removed if the guarded rename also succeeds.
+      await prisma.$transaction([
+        prisma.groupItem.deleteMany({
+          where: {
+            groupId: coldEmailRule.groupId,
+            type: GroupItemType.FROM,
+            value: sender,
+            id: { not: senderId },
+            group: {
+              ...senderScope.group,
+              items: {
+                some: {
+                  id: senderId,
                   type: GroupItemType.FROM,
-                  value: sender,
+                  value: item.value,
                 },
               },
-              data: exclusion,
             },
-            delete: { id: senderId },
           },
-        },
-        select: { id: true },
-      });
+        }),
+        prisma.groupItem.update(updateSender),
+      ]);
     }
   } catch (error) {
     if (isNotFoundError(error))

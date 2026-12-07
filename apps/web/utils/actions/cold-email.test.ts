@@ -267,13 +267,16 @@ describe("markNotColdEmailAction", () => {
         data: { value: SENDER, exclude: true, source: "USER" },
       }),
     );
-    expect(prisma.group.update).not.toHaveBeenCalled();
+    expect(prisma.$transaction).not.toHaveBeenCalled();
   });
 
-  it("merges a legacy sender into an existing canonical exclusion", async () => {
+  it("keeps a legacy summary link usable through a duplicate merge and another batch", async () => {
     const legacySender = "Cold@Example.com";
-    createEmailProviderMock.mockResolvedValue(new FakeMailbox([]).provider);
-    prisma.groupItem.findUnique.mockResolvedValue({
+    const mailbox = new FakeMailbox(
+      makeThreads("archived", 700, { inInbox: false, labels: [COLD_LABEL_ID] }),
+    );
+    createEmailProviderMock.mockResolvedValue(mailbox.provider);
+    prisma.groupItem.findUnique.mockResolvedValueOnce({
       ...flaggedSender,
       value: legacySender,
     });
@@ -290,30 +293,52 @@ describe("markNotColdEmailAction", () => {
     });
 
     expect(result?.serverError).toBeUndefined();
-    expect(prisma.group.update).toHaveBeenCalledWith({
+    expect(prisma.groupItem.deleteMany).toHaveBeenCalledWith({
       where: {
-        id: "cold-senders-group",
-        emailAccountId: "account-1",
-        rule: { id: "cold-rule" },
-        items: { some: { id: SENDER_ID, type: "FROM", value: legacySender } },
-      },
-      data: {
-        items: {
-          update: {
-            where: {
-              groupId_type_value: {
-                groupId: "cold-senders-group",
-                type: "FROM",
-                value: SENDER,
-              },
-            },
-            data: { exclude: true, source: "USER" },
-          },
-          delete: { id: SENDER_ID },
+        groupId: "cold-senders-group",
+        type: "FROM",
+        value: SENDER,
+        id: { not: SENDER_ID },
+        group: {
+          emailAccountId: "account-1",
+          rule: { id: "cold-rule" },
+          items: { some: { id: SENDER_ID, type: "FROM", value: legacySender } },
         },
       },
-      select: { id: true },
     });
+    expect(prisma.$transaction).toHaveBeenCalledTimes(1);
+    expect(prisma.groupItem.update).toHaveBeenNthCalledWith(
+      2,
+      expect.objectContaining({
+        where: expect.objectContaining({ id: SENDER_ID }),
+        data: { value: SENDER, exclude: true, source: "USER" },
+      }),
+    );
+    expect(mailbox.threadIdsWithLabel(COLD_LABEL_ID)).toHaveLength(200);
+
+    const retry = await markNotColdEmailAction("account-1", {
+      senderId: SENDER_ID,
+    });
+
+    expect(retry?.serverError).toBeUndefined();
+    expect(mailbox.threadIdsWithLabel(COLD_LABEL_ID)).toEqual([]);
+  });
+
+  it("rejects malformed stored senders before searching the mailbox", async () => {
+    prisma.groupItem.findUnique.mockResolvedValue({
+      ...flaggedSender,
+      value: "Invalid sender",
+    });
+
+    const result = await markNotColdEmailAction("account-1", {
+      senderId: SENDER_ID,
+    });
+
+    expect(result?.serverError).toBe(
+      "Cold email sender has an invalid address",
+    );
+    expect(createEmailProviderMock).not.toHaveBeenCalled();
+    expect(prisma.groupItem.update).not.toHaveBeenCalled();
   });
 
   it("skips cleanup when the rule's label no longer exists in the mailbox", async () => {
