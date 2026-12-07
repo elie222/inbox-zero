@@ -34,18 +34,14 @@ export async function markSenderNotCold({
   };
   const item = await prisma.groupItem.findUnique({
     where: senderScope,
-    select: { value: true, exclude: true, source: true },
+    select: { value: true },
   });
   if (!item) throw new SafeError("Cold email sender not found", 404);
   const sender = item.value;
-  // User exclusions take effect after cleanup. A learned exclusion can arrive
-  // from a label-removal webhook during a partially successful cleanup.
-  if (item.exclude && item.source === GroupItemSource.USER)
-    return { senderEmail: sender };
-
   const emailProvider = await getEmailProvider();
 
-  // Leave the sender flagged if the provider fails so this can be retried.
+  // Exclusions can be saved separately from cleanup. Always check for leftover
+  // labels and only save the user exclusion after this batch succeeds.
   await removeColdEmailLabelFromSender({
     emailProvider,
     sender,

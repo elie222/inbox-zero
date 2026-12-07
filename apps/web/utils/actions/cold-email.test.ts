@@ -71,7 +71,7 @@ describe("markNotColdEmailAction", () => {
         type: "FROM",
         group: { emailAccountId: "account-1", rule: { id: "cold-rule" } },
       },
-      select: { value: true, exclude: true, source: true },
+      select: { value: true },
     });
     expect(prisma.groupItem.updateMany).not.toHaveBeenCalled();
     expect(createEmailProviderMock).not.toHaveBeenCalled();
@@ -138,7 +138,7 @@ describe("markNotColdEmailAction", () => {
     });
   });
 
-  it("stops at the cap for very large senders", async () => {
+  it("caps each request and lets a repeat request remove remaining labels", async () => {
     const mailbox = new FakeMailbox(
       makeThreads("archived", 700, { inInbox: false, labels: [COLD_LABEL_ID] }),
     );
@@ -150,6 +150,19 @@ describe("markNotColdEmailAction", () => {
 
     expect(result?.serverError).toBeUndefined();
     expect(mailbox.threadIdsWithLabel(COLD_LABEL_ID)).toHaveLength(200);
+
+    prisma.groupItem.findUnique.mockResolvedValue({
+      ...flaggedSender,
+      exclude: true,
+      source: "USER",
+    });
+
+    const retry = await markNotColdEmailAction("account-1", {
+      senderId: SENDER_ID,
+    });
+
+    expect(retry?.serverError).toBeUndefined();
+    expect(mailbox.threadIdsWithLabel(COLD_LABEL_ID)).toEqual([]);
   });
 
   it("keeps unlabeling remaining threads when one removal fails", async () => {
@@ -165,22 +178,6 @@ describe("markNotColdEmailAction", () => {
 
     expect(result?.serverError).toBeDefined();
     expect(mailbox.threadIdsWithLabel(COLD_LABEL_ID)).toEqual(["archived-0"]);
-    expect(prisma.groupItem.updateMany).not.toHaveBeenCalled();
-  });
-
-  it("treats a repeat request for a user-excluded sender as successful", async () => {
-    prisma.groupItem.findUnique.mockResolvedValue({
-      ...flaggedSender,
-      exclude: true,
-      source: "USER",
-    });
-
-    const result = await markNotColdEmailAction("account-1", {
-      senderId: SENDER_ID,
-    });
-
-    expect(result?.serverError).toBeUndefined();
-    expect(createEmailProviderMock).not.toHaveBeenCalled();
     expect(prisma.groupItem.updateMany).not.toHaveBeenCalled();
   });
 
