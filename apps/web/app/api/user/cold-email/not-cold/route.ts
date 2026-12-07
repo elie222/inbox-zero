@@ -6,13 +6,13 @@ import { readRequestJson } from "@/utils/read-request-json";
 
 export type MarkNotColdResponse = Awaited<ReturnType<typeof markSenderNotCold>>;
 
+export const maxDuration = 120;
+
 /**
  * REST equivalent of `markNotColdEmailAction` for clients that cannot call
  * server actions, such as the mobile apps opening a "Mark not cold" link from
  * the weekly summary email. Takes the same body and shares its implementation.
  */
-export const maxDuration = 120;
-
 export const POST = withEmailProvider(
   "user/cold-email/not-cold",
   async (request) => {
