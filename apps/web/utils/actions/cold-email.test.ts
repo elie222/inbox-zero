@@ -167,6 +167,43 @@ describe("markNotColdEmailAction", () => {
     expect(mailbox.threadIdsWithLabel(COLD_LABEL_ID)).toEqual(["unrelated-0"]);
   });
 
+  it("bounds Gmail requests even when none of the search hits match", async () => {
+    const mailbox = new FakeMailbox(
+      makeThreads("unrelated", 600, {
+        from: OTHER_SENDER,
+        inInbox: false,
+        labels: [COLD_LABEL_ID],
+      }),
+      { ignoreSenderFilter: true },
+    );
+    createEmailProviderMock.mockResolvedValue(mailbox.provider);
+
+    const result = await markNotColdEmailAction("account-1", {
+      senderId: SENDER_ID,
+    });
+
+    expect(result?.serverError).toBeUndefined();
+    expect(mailbox.provider.getThreadsWithQuery).toHaveBeenCalledTimes(5);
+    expect(mailbox.provider.removeThreadLabels).not.toHaveBeenCalled();
+  });
+
+  it("bounds Gmail requests when the provider returns empty pages with a token", async () => {
+    const mailbox = new FakeMailbox([]);
+    mailbox.provider.getThreadsWithQuery.mockResolvedValue({
+      threads: [],
+      nextPageToken: "next",
+    });
+    createEmailProviderMock.mockResolvedValue(mailbox.provider);
+
+    const result = await markNotColdEmailAction("account-1", {
+      senderId: SENDER_ID,
+    });
+
+    expect(result?.serverError).toBeUndefined();
+    expect(mailbox.provider.getThreadsWithQuery).toHaveBeenCalledTimes(10);
+    expect(mailbox.provider.removeThreadLabels).not.toHaveBeenCalled();
+  });
+
   it("caps each request and lets a repeat request remove remaining labels", async () => {
     const mailbox = new FakeMailbox(
       makeThreads("archived", 700, { inInbox: false, labels: [COLD_LABEL_ID] }),
@@ -351,13 +388,26 @@ describe("markNotColdEmailAction", () => {
 
   it("cleans up and excludes an address with an exclamation mark", async () => {
     const sender = "billing!alerts@example.com";
-    const mailbox = new FakeMailbox(
-      makeThreads("archived", 1, {
+    const mailbox = new FakeMailbox([
+      ...makeThreads("bracketed", 1, {
         from: sender,
+        fromHeader: `Billing <${sender}> (Alerts)`,
         inInbox: false,
         labels: [COLD_LABEL_ID],
       }),
-    );
+      ...makeThreads("bare", 1, {
+        from: sender,
+        fromHeader: `${sender} (Billing)`,
+        inInbox: false,
+        labels: [COLD_LABEL_ID],
+      }),
+      ...makeThreads("missing-header", 1, {
+        from: sender,
+        fromHeader: "",
+        inInbox: false,
+        labels: [COLD_LABEL_ID],
+      }),
+    ]);
     createEmailProviderMock.mockResolvedValue(mailbox.provider);
     prisma.groupItem.findUnique.mockResolvedValue({
       ...flaggedSender,
@@ -369,7 +419,9 @@ describe("markNotColdEmailAction", () => {
     });
 
     expect(result?.serverError).toBeUndefined();
-    expect(mailbox.threadIdsWithLabel(COLD_LABEL_ID)).toEqual([]);
+    expect(mailbox.threadIdsWithLabel(COLD_LABEL_ID)).toEqual([
+      "missing-header-0",
+    ]);
     expect(prisma.groupItem.update).toHaveBeenCalledWith(
       expect.objectContaining({
         data: { value: sender, exclude: true, source: "USER" },
@@ -421,6 +473,7 @@ describe("markNotColdEmailAction", () => {
 type FakeThread = {
   id: string;
   from: string;
+  fromHeader?: string;
   inInbox: boolean;
   labels: Set<string>;
 };
@@ -498,7 +551,9 @@ class FakeMailbox {
             snippet: "",
             messages: [
               {
-                headers: { from: `Sender <${thread.from}>` },
+                headers: {
+                  from: thread.fromHeader ?? `Sender <${thread.from}>`,
+                },
                 labelIds: [...thread.labels],
               },
             ],
@@ -522,11 +577,13 @@ function makeThreads(
     inInbox,
     labels,
     from = SENDER,
-  }: { inInbox: boolean; labels: string[]; from?: string },
+    fromHeader,
+  }: { inInbox: boolean; labels: string[]; from?: string; fromHeader?: string },
 ): FakeThread[] {
   return Array.from({ length: count }, (_, i) => ({
     id: `${prefix}-${i}`,
     from,
+    fromHeader,
     inInbox,
     labels: new Set(labels),
   }));

@@ -1,4 +1,5 @@
 import chunk from "lodash/chunk";
+import addressparser from "nodemailer/lib/addressparser";
 import { regexes } from "zod";
 import prisma from "@/utils/prisma";
 import { GroupItemSource, GroupItemType } from "@/generated/prisma/enums";
@@ -114,19 +115,18 @@ function isCleanupAddress(address: string) {
   );
 }
 
-function matchesCleanupSender(from: string, sender: string) {
-  const header = from.trim();
-  const address = normalizeGroupItemValue(
-    header.match(/<([^<>]+)>$/)?.[1] ?? header,
-  );
+function matchesCleanupSender(from: string | undefined, sender: string) {
+  const addresses = addressparser(from);
+  if (addresses.length !== 1 || !addresses[0]?.address) return false;
+  const address = normalizeGroupItemValue(addresses[0].address);
   return sender.startsWith("@")
     ? isCleanupAddress(address) && address.endsWith(sender)
     : address === sender;
 }
 
-// Each thread costs a fetch plus a label update, so very large senders are
-// capped to keep the action responsive.
-const MAX_THREADS_TO_UNLABEL = 500;
+// Bound both examined threads and requests, including short or empty pages.
+const MAX_CLEANUP_THREADS = 500;
+const MAX_CLEANUP_PAGES = 10;
 const THREAD_PAGE_SIZE = 100;
 const UNLABEL_CONCURRENCY = 10;
 
@@ -169,18 +169,24 @@ async function removeColdEmailLabelFromSender({
   // Collect ids before mutating so removing labels can't shift later pages.
   // Filtering by label covers archived mail, not just the inbox.
   const threadIds = new Set<string>();
+  let remainingThreads = MAX_CLEANUP_THREADS;
+  let remainingPages = MAX_CLEANUP_PAGES;
   for (const labelId of labelIds) {
+    if (!remainingThreads || !remainingPages) break;
+
     let pageToken: string | undefined;
     do {
       const page = await emailProvider.getThreadsWithQuery({
         query: { fromEmail: sender, labelId },
-        maxResults: THREAD_PAGE_SIZE,
+        maxResults: Math.min(THREAD_PAGE_SIZE, remainingThreads),
         pageToken,
         messageFormat: "metadata",
         skipParticipantMessages: true,
       });
-      for (const thread of page.threads) {
-        if (threadIds.size >= MAX_THREADS_TO_UNLABEL) break;
+      remainingPages--;
+      const candidates = page.threads.slice(0, remainingThreads);
+      remainingThreads -= candidates.length;
+      for (const thread of candidates) {
         // Gmail search can return approximate matches. Verify that a message
         // from the selected sender carries the label before changing the thread.
         if (
@@ -196,7 +202,7 @@ async function removeColdEmailLabelFromSender({
         threadIds.add(thread.id);
       }
       pageToken = page.nextPageToken;
-    } while (pageToken && threadIds.size < MAX_THREADS_TO_UNLABEL);
+    } while (pageToken && remainingThreads && remainingPages);
   }
 
   // One failing thread shouldn't leave the rest of the sender's mail labeled.
