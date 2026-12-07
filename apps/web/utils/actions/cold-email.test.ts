@@ -355,6 +355,9 @@ describe("markNotColdEmailAction", () => {
   it.each([
     "Invalid sender",
     "{billing}@example.com",
+    ".alice@example.com",
+    "alice..ops@example.com",
+    "alice.@example.com",
   ])("rejects unsafe sender value %s before searching the mailbox", async (value) => {
     prisma.groupItem.findUnique.mockResolvedValue({
       ...flaggedSender,

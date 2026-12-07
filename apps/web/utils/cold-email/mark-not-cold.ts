@@ -44,7 +44,12 @@ export async function markSenderNotCold({
   // Accept common mailbox punctuation such as ! while keeping search grouping
   // and wildcard characters out of the provider's unquoted sender operand.
   const address = sender.startsWith("@") ? `sender${sender}` : sender;
-  if (!regexes.html5Email.test(address) || /[{}|*]/.test(address))
+  const localPart = address.split("@")[0];
+  if (
+    !regexes.html5Email.test(address) ||
+    /[{}|*]/.test(address) ||
+    localPart.split(".").includes("")
+  )
     throw new SafeError("Cold email sender has an invalid address", 422);
 
   const emailProvider = await getEmailProvider();
