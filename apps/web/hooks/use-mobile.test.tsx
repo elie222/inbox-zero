@@ -132,8 +132,14 @@ describe("useIsMobile / useIsMobileState", () => {
       value: undefined,
     });
 
+    const addEventListenerSpy = vi.spyOn(window, "addEventListener");
     const removeEventListenerSpy = vi.spyOn(window, "removeEventListener");
     const { unmount } = render(<ViewportProbe />);
+
+    const resizeListeners = addEventListenerSpy.mock.calls
+      .filter(([event]) => event === "resize")
+      .map(([, listener]) => listener);
+    expect(resizeListeners.length).toBeGreaterThan(0);
 
     expect(screen.getByTestId("viewport-probe").textContent).toBe("true|true");
 
@@ -147,15 +153,14 @@ describe("useIsMobile / useIsMobileState", () => {
     );
 
     unmount();
-    expect(removeEventListenerSpy).toHaveBeenCalledWith(
-      "resize",
-      expect.any(Function),
-    );
-
-    expect(() => {
-      currentWidth = 500;
-      window.dispatchEvent(new Event("resize"));
-    }).not.toThrow();
+    const removedResizeListeners = removeEventListenerSpy.mock.calls
+      .filter(([event]) => event === "resize")
+      .map(([, listener]) => listener);
+    expect(removedResizeListeners).toHaveLength(resizeListeners.length);
+    for (const listener of resizeListeners) {
+      expect(typeof listener).toBe("function");
+      expect(removeEventListenerSpy).toHaveBeenCalledWith("resize", listener);
+    }
   });
 });
 
