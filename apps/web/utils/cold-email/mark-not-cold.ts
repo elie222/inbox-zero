@@ -114,6 +114,7 @@ async function removeColdEmailLabelFromSender({
         maxResults: THREAD_PAGE_SIZE,
         pageToken,
         messageFormat: "metadata",
+        skipParticipantMessages: true,
       });
       for (const thread of page.threads) {
         if (threadIds.size >= MAX_THREADS_TO_UNLABEL) break;
