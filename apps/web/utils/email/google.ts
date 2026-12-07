@@ -272,7 +272,10 @@ export class GmailProvider implements EmailProvider {
     });
   }
 
-  async getLabelById(labelId: string): Promise<EmailLabel | null> {
+  async getLabelById(
+    labelId: string,
+    options?: { throwOnError?: boolean },
+  ): Promise<EmailLabel | null> {
     try {
       const label = await getLabelById({
         gmail: this.client,
@@ -286,7 +289,9 @@ export class GmailProvider implements EmailProvider {
         threadsTotal: label.threadsTotal || undefined,
         threadsUnread: label.threadsUnread || undefined,
       };
-    } catch {
+    } catch (error) {
+      if (options?.throwOnError && extractErrorInfo(error).status !== 404)
+        throw error;
       return null;
     }
   }

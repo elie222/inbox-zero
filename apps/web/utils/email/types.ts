@@ -300,7 +300,10 @@ export interface EmailProvider {
   getForwardingAddresses(): Promise<string[]>;
   getInboxMessages(maxResults?: number): Promise<ParsedMessage[]>;
   getInboxStats(): Promise<{ total: number; unread: number }>;
-  getLabelById(labelId: string): Promise<EmailLabel | null>;
+  getLabelById(
+    labelId: string,
+    options?: { throwOnError?: boolean },
+  ): Promise<EmailLabel | null>;
   getLabelByName(name: string): Promise<EmailLabel | null>;
   getLabels(options?: { includeHidden?: boolean }): Promise<EmailLabel[]>;
   getLatestMessageFromThreadSnapshot(

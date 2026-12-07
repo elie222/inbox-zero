@@ -59,6 +59,29 @@ vi.mock("@/utils/gmail/oauth", () => ({
   getGoogleGmailApiRootUrl: vi.fn(() => "https://gmail.googleapis.com/"),
 }));
 
+describe("GmailProvider.getLabelById", () => {
+  it("returns null for a deleted label with strict lookup enabled", async () => {
+    const error = Object.assign(new Error("Label not found"), { code: 404 });
+    const get = vi.fn().mockRejectedValue(error);
+    const provider = new GmailProvider({ users: { labels: { get } } } as any);
+
+    await expect(
+      provider.getLabelById("label-1", { throwOnError: true }),
+    ).resolves.toBeNull();
+  });
+
+  it("throws lookup failures for strict callers and preserves the default", async () => {
+    const error = Object.assign(new Error("Access denied"), { code: 403 });
+    const get = vi.fn().mockRejectedValue(error);
+    const provider = new GmailProvider({ users: { labels: { get } } } as any);
+
+    await expect(
+      provider.getLabelById("label-1", { throwOnError: true }),
+    ).rejects.toBe(error);
+    await expect(provider.getLabelById("label-1")).resolves.toBeNull();
+  });
+});
+
 describe("GmailProvider.countMessages", () => {
   it.each([
     0, 7, 47,
