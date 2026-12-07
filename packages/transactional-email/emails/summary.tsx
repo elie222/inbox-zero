@@ -298,12 +298,9 @@ function SenderRow({
             </Text>
           </OptionalLink>
         )}
-      </Column>
-      <Column
-        align="right"
-        className="w-px whitespace-nowrap py-3 pl-2 align-middle"
-      >
-        <Text className="m-0 text-[12px] leading-5 text-[#6D6E70]">
+        {/* Below the text rather than in a side column, so a phone keeps the
+            full row width for the sender and subject. */}
+        <Text className="m-0 pt-1.5 text-[12px] leading-6 text-[#6D6E70]">
           {formatDay(latest.sentAt)}
           {latest.notColdUrl && (
             <RowAction href={latest.notColdUrl}>Mark not cold</RowAction>
