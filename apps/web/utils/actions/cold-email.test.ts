@@ -167,13 +167,19 @@ describe("markNotColdEmailAction", () => {
     expect(mailbox.threadIdsWithLabel(COLD_LABEL_ID)).toEqual(["unrelated-0"]);
   });
 
-  it("bounds Gmail requests even when none of the search hits match", async () => {
+  it("looks past unrelated Gmail hits within the page limit", async () => {
     const mailbox = new FakeMailbox(
-      makeThreads("unrelated", 600, {
-        from: OTHER_SENDER,
-        inInbox: false,
-        labels: [COLD_LABEL_ID],
-      }),
+      [
+        ...makeThreads("unrelated", 600, {
+          from: OTHER_SENDER,
+          inInbox: false,
+          labels: [COLD_LABEL_ID],
+        }),
+        ...makeThreads("matching", 500, {
+          inInbox: false,
+          labels: [COLD_LABEL_ID],
+        }),
+      ],
       { ignoreSenderFilter: true },
     );
     createEmailProviderMock.mockResolvedValue(mailbox.provider);
@@ -183,8 +189,15 @@ describe("markNotColdEmailAction", () => {
     });
 
     expect(result?.serverError).toBeUndefined();
-    expect(mailbox.provider.getThreadsWithQuery).toHaveBeenCalledTimes(5);
-    expect(mailbox.provider.removeThreadLabels).not.toHaveBeenCalled();
+    expect(mailbox.provider.getThreadsWithQuery).toHaveBeenCalledTimes(10);
+    expect(mailbox.provider.removeThreadLabels).toHaveBeenCalledTimes(400);
+    const remaining = mailbox.threadIdsWithLabel(COLD_LABEL_ID);
+    expect(remaining.filter((id) => id.startsWith("unrelated-"))).toHaveLength(
+      600,
+    );
+    expect(remaining.filter((id) => id.startsWith("matching-"))).toHaveLength(
+      100,
+    );
   });
 
   it("bounds Gmail requests when the provider returns empty pages with a token", async () => {
@@ -398,6 +411,18 @@ describe("markNotColdEmailAction", () => {
       ...makeThreads("bare", 1, {
         from: sender,
         fromHeader: `${sender} (Billing)`,
+        inInbox: false,
+        labels: [COLD_LABEL_ID],
+      }),
+      ...makeThreads("multiple-senders", 1, {
+        from: sender,
+        fromHeader: `Support <support@example.com>, Billing <${sender}>`,
+        inInbox: false,
+        labels: [COLD_LABEL_ID],
+      }),
+      ...makeThreads("unquoted-display-name", 1, {
+        from: sender,
+        fromHeader: `Acme, Inc. <${sender}>`,
         inInbox: false,
         labels: [COLD_LABEL_ID],
       }),
