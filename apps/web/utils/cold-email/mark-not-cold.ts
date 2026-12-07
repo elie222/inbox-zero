@@ -41,15 +41,8 @@ export async function markSenderNotCold({
   });
   if (!item) throw new SafeError("Cold email sender not found", 404);
   const sender = normalizeGroupItemValue(item.value);
-  // Accept common mailbox punctuation such as ! while keeping search grouping
-  // and wildcard characters out of the provider's unquoted sender operand.
   const address = sender.startsWith("@") ? `sender${sender}` : sender;
-  const localPart = address.split("@")[0];
-  if (
-    !regexes.html5Email.test(address) ||
-    /[{}|*]/.test(address) ||
-    localPart.split(".").includes("")
-  )
+  if (!isCleanupAddress(address))
     throw new SafeError("Cold email sender has an invalid address", 422);
 
   const emailProvider = await getEmailProvider();
@@ -111,6 +104,26 @@ export async function markSenderNotCold({
   return { senderEmail: sender };
 }
 
+// Accept common mailbox punctuation such as ! while keeping search grouping
+// and wildcard characters out of the provider's unquoted sender operand.
+function isCleanupAddress(address: string) {
+  return (
+    regexes.html5Email.test(address) &&
+    !/[{}|*]/.test(address) &&
+    !address.split("@")[0].split(".").includes("")
+  );
+}
+
+function matchesCleanupSender(from: string, sender: string) {
+  const header = from.trim();
+  const address = normalizeGroupItemValue(
+    header.match(/<([^<>]+)>$/)?.[1] ?? header,
+  );
+  return sender.startsWith("@")
+    ? isCleanupAddress(address) && address.endsWith(sender)
+    : address === sender;
+}
+
 // Each thread costs a fetch plus a label update, so very large senders are
 // capped to keep the action responsive.
 const MAX_THREADS_TO_UNLABEL = 500;
@@ -168,6 +181,18 @@ async function removeColdEmailLabelFromSender({
       });
       for (const thread of page.threads) {
         if (threadIds.size >= MAX_THREADS_TO_UNLABEL) break;
+        // Gmail search can return approximate matches. Verify that a message
+        // from the selected sender carries the label before changing the thread.
+        if (
+          emailProvider.name === "google" &&
+          !thread.messages.some(
+            (message) =>
+              message.labelIds?.includes(labelId) &&
+              matchesCleanupSender(message.headers.from, sender),
+          )
+        ) {
+          continue;
+        }
         threadIds.add(thread.id);
       }
       pageToken = page.nextPageToken;

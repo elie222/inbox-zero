@@ -142,6 +142,31 @@ describe("markNotColdEmailAction", () => {
     });
   });
 
+  it("leaves unrelated Gmail search hits labeled", async () => {
+    const mailbox = new FakeMailbox(
+      [
+        ...makeThreads("matching", 1, {
+          inInbox: false,
+          labels: [COLD_LABEL_ID],
+        }),
+        ...makeThreads("unrelated", 1, {
+          from: OTHER_SENDER,
+          inInbox: false,
+          labels: [COLD_LABEL_ID],
+        }),
+      ],
+      { ignoreSenderFilter: true },
+    );
+    createEmailProviderMock.mockResolvedValue(mailbox.provider);
+
+    const result = await markNotColdEmailAction("account-1", {
+      senderId: SENDER_ID,
+    });
+
+    expect(result?.serverError).toBeUndefined();
+    expect(mailbox.threadIdsWithLabel(COLD_LABEL_ID)).toEqual(["unrelated-0"]);
+  });
+
   it("caps each request and lets a repeat request remove remaining labels", async () => {
     const mailbox = new FakeMailbox(
       makeThreads("archived", 700, { inInbox: false, labels: [COLD_LABEL_ID] }),
@@ -404,17 +429,24 @@ class FakeMailbox {
   private readonly threads: FakeThread[];
   private readonly existingLabelIds: Set<string>;
   private readonly failingThreadIds: Set<string>;
+  private readonly ignoreSenderFilter: boolean;
 
   constructor(
     threads: FakeThread[],
     {
       existingLabelIds = [COLD_LABEL_ID],
       failingThreadIds = [],
-    }: { existingLabelIds?: string[]; failingThreadIds?: string[] } = {},
+      ignoreSenderFilter = false,
+    }: {
+      existingLabelIds?: string[];
+      failingThreadIds?: string[];
+      ignoreSenderFilter?: boolean;
+    } = {},
   ) {
     this.threads = threads;
     this.existingLabelIds = new Set(existingLabelIds);
     this.failingThreadIds = new Set(failingThreadIds);
+    this.ignoreSenderFilter = ignoreSenderFilter;
   }
 
   threadIdsWithLabel(labelId: string) {
@@ -426,6 +458,7 @@ class FakeMailbox {
   // Mirrors provider semantics: no type/label means inbox only on Gmail, and
   // Outlook drops a label filter it can't resolve.
   readonly provider = {
+    name: "google",
     getLabelById: vi.fn(
       async (labelId: string, _options?: { throwOnError?: boolean }) =>
         this.existingLabelIds.has(labelId)
@@ -444,7 +477,12 @@ class FakeMailbox {
       }) => {
         const labelId = query?.labelId;
         const matching = this.threads.filter((thread) => {
-          if (query?.fromEmail && thread.from !== query.fromEmail) return false;
+          if (
+            !this.ignoreSenderFilter &&
+            query?.fromEmail &&
+            thread.from !== query.fromEmail
+          )
+            return false;
           if (labelId && this.existingLabelIds.has(labelId)) {
             return thread.labels.has(labelId);
           }
@@ -455,9 +493,16 @@ class FakeMailbox {
         const start = pageToken ? Number(pageToken) : 0;
         const end = start + maxResults;
         return {
-          threads: matching
-            .slice(start, end)
-            .map((thread) => ({ id: thread.id, messages: [], snippet: "" })),
+          threads: matching.slice(start, end).map((thread) => ({
+            id: thread.id,
+            snippet: "",
+            messages: [
+              {
+                headers: { from: `Sender <${thread.from}>` },
+                labelIds: [...thread.labels],
+              },
+            ],
+          })),
           nextPageToken: end < matching.length ? String(end) : undefined,
         };
       },
