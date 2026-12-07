@@ -17,6 +17,11 @@ vi.mock("@/utils/middleware", async () => {
 
   return createWithEmailProviderTestMiddleware(mockEmailProvider, {
     handleSafeErrors: true,
+    auth: {
+      userId: "test-user",
+      emailAccountId: "authenticated-mailbox",
+      email: "user@example.com",
+    },
   });
 });
 
@@ -39,14 +44,20 @@ describe("POST /api/user/cold-email/not-cold", () => {
   });
 
   it("marks the flagged sender not cold with the request's mailbox", async () => {
-    const response = await post({ senderId: "flagged-sender" });
+    const response = await post({
+      senderId: "flagged-sender",
+      emailAccountId: "different-mailbox",
+    });
 
     expect(response.status).toBe(200);
     await expect(response.json()).resolves.toEqual({
       senderEmail: "cold@example.com",
     });
     expect(mockMarkNotCold).toHaveBeenCalledWith(
-      expect.objectContaining({ senderId: "flagged-sender" }),
+      expect.objectContaining({
+        emailAccountId: "authenticated-mailbox",
+        senderId: "flagged-sender",
+      }),
     );
     const { getEmailProvider } = mockMarkNotCold.mock.calls[0][0];
     await expect(getEmailProvider()).resolves.toBe(mockEmailProvider);

@@ -5,7 +5,6 @@ import { getColdEmailRule } from "@/utils/cold-email/cold-email-rule";
 import type { EmailProvider } from "@/utils/email/types";
 import { SafeError } from "@/utils/error";
 import type { Logger } from "@/utils/logger";
-import { saveLearnedPattern } from "@/utils/rule/learned-patterns";
 
 /**
  * Stops treating a flagged sender as cold: removes the Cold Email label from
@@ -27,17 +26,23 @@ export async function markSenderNotCold({
   if (!coldEmailRule?.groupId)
     throw new SafeError("Cold email sender not found", 404);
 
+  const senderScope = {
+    id: senderId,
+    groupId: coldEmailRule.groupId,
+    type: GroupItemType.FROM,
+    group: { emailAccountId, rule: { id: coldEmailRule.id } },
+  };
   const item = await prisma.groupItem.findUnique({
-    where: {
-      id: senderId,
-      groupId: coldEmailRule.groupId,
-      type: GroupItemType.FROM,
-      exclude: false,
-    },
-    select: { value: true },
+    where: senderScope,
+    select: { value: true, exclude: true, source: true },
   });
   if (!item) throw new SafeError("Cold email sender not found", 404);
   const sender = item.value;
+  // User exclusions take effect after cleanup. A learned exclusion can arrive
+  // from a label-removal webhook during a partially successful cleanup.
+  if (item.exclude && item.source === GroupItemSource.USER)
+    return { senderEmail: sender };
+
   const emailProvider = await getEmailProvider();
 
   // Leave the sender flagged if the provider fails so this can be retried.
@@ -47,14 +52,11 @@ export async function markSenderNotCold({
     coldEmailRule,
     logger,
   });
-  await saveLearnedPattern({
-    emailAccountId,
-    from: sender,
-    ruleId: coldEmailRule.id,
-    exclude: true,
-    logger,
-    source: GroupItemSource.USER,
+  const { count } = await prisma.groupItem.updateMany({
+    where: { ...senderScope, value: sender },
+    data: { exclude: true, source: GroupItemSource.USER },
   });
+  if (!count) throw new SafeError("Cold email sender no longer exists", 409);
 
   return { senderEmail: sender };
 }
@@ -87,7 +89,9 @@ async function removeColdEmailLabelFromSender({
   // A label deleted in the mailbox can't be filtered on, and some providers
   // fall back to every thread from the sender rather than none.
   const labels = await Promise.all(
-    ruleLabelIds.map((labelId) => emailProvider.getLabelById(labelId)),
+    ruleLabelIds.map((labelId) =>
+      emailProvider.getLabelById(labelId, { throwOnError: true }),
+    ),
   );
   const labelIds = ruleLabelIds.filter((_, index) => labels[index]);
   const skippedLabelIds = ruleLabelIds.filter((_, index) => !labels[index]);

@@ -2,9 +2,8 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import prisma from "@/utils/__mocks__/prisma";
 import type { ThreadsQuery } from "@/utils/threads/validation";
 
-const { createEmailProviderMock, saveLearnedPatternMock } = vi.hoisted(() => ({
+const { createEmailProviderMock } = vi.hoisted(() => ({
   createEmailProviderMock: vi.fn(),
-  saveLearnedPatternMock: vi.fn(),
 }));
 
 vi.mock("server-only", () => ({}));
@@ -16,9 +15,6 @@ vi.mock("@/utils/auth", () => ({
 }));
 vi.mock("@/utils/email/provider", () => ({
   createEmailProvider: createEmailProviderMock,
-}));
-vi.mock("@/utils/rule/learned-patterns", () => ({
-  saveLearnedPattern: saveLearnedPatternMock,
 }));
 
 import { markNotColdEmailAction } from "@/utils/actions/cold-email";
@@ -57,7 +53,7 @@ describe("markNotColdEmailAction", () => {
       actions: [{ type: "LABEL", label: "Cold Email", labelId: COLD_LABEL_ID }],
     } as any);
     prisma.groupItem.findUnique.mockResolvedValue(flaggedSender);
-    saveLearnedPatternMock.mockResolvedValue(undefined);
+    prisma.groupItem.updateMany.mockResolvedValue({ count: 1 });
   });
 
   it("rejects sender IDs that are not flagged for this account", async () => {
@@ -73,11 +69,11 @@ describe("markNotColdEmailAction", () => {
         id: "unrecognized-sender-id",
         groupId: "cold-senders-group",
         type: "FROM",
-        exclude: false,
+        group: { emailAccountId: "account-1", rule: { id: "cold-rule" } },
       },
-      select: { value: true },
+      select: { value: true, exclude: true, source: true },
     });
-    expect(saveLearnedPatternMock).not.toHaveBeenCalled();
+    expect(prisma.groupItem.updateMany).not.toHaveBeenCalled();
     expect(createEmailProviderMock).not.toHaveBeenCalled();
   });
 
@@ -94,14 +90,14 @@ describe("markNotColdEmailAction", () => {
     });
     expect(first?.serverError).toBeDefined();
     expect(mailbox.threadIdsWithLabel(COLD_LABEL_ID)).toEqual(["archived-0"]);
-    expect(saveLearnedPatternMock).not.toHaveBeenCalled();
+    expect(prisma.groupItem.updateMany).not.toHaveBeenCalled();
 
     const retry = await markNotColdEmailAction("account-1", {
       senderId: SENDER_ID,
     });
     expect(retry?.serverError).toBeUndefined();
     expect(mailbox.threadIdsWithLabel(COLD_LABEL_ID)).toEqual([]);
-    expect(saveLearnedPatternMock).toHaveBeenCalledTimes(1);
+    expect(prisma.groupItem.updateMany).toHaveBeenCalledTimes(1);
   });
 
   it("removes the Cold Email label from archived threads beyond the first page", async () => {
@@ -130,13 +126,16 @@ describe("markNotColdEmailAction", () => {
       "other-sender-1",
       "other-sender-2",
     ]);
-    expect(saveLearnedPatternMock).toHaveBeenCalledWith(
-      expect.objectContaining({
-        from: SENDER,
-        ruleId: "cold-rule",
-        exclude: true,
-      }),
-    );
+    expect(prisma.groupItem.updateMany).toHaveBeenCalledWith({
+      where: {
+        id: SENDER_ID,
+        groupId: "cold-senders-group",
+        type: "FROM",
+        value: SENDER,
+        group: { emailAccountId: "account-1", rule: { id: "cold-rule" } },
+      },
+      data: { exclude: true, source: "USER" },
+    });
   });
 
   it("stops at the cap for very large senders", async () => {
@@ -166,7 +165,73 @@ describe("markNotColdEmailAction", () => {
 
     expect(result?.serverError).toBeDefined();
     expect(mailbox.threadIdsWithLabel(COLD_LABEL_ID)).toEqual(["archived-0"]);
-    expect(saveLearnedPatternMock).not.toHaveBeenCalled();
+    expect(prisma.groupItem.updateMany).not.toHaveBeenCalled();
+  });
+
+  it("treats a repeat request for a user-excluded sender as successful", async () => {
+    prisma.groupItem.findUnique.mockResolvedValue({
+      ...flaggedSender,
+      exclude: true,
+      source: "USER",
+    });
+
+    const result = await markNotColdEmailAction("account-1", {
+      senderId: SENDER_ID,
+    });
+
+    expect(result?.serverError).toBeUndefined();
+    expect(createEmailProviderMock).not.toHaveBeenCalled();
+    expect(prisma.groupItem.updateMany).not.toHaveBeenCalled();
+  });
+
+  it("finishes cleanup after a webhook has learned an exclusion", async () => {
+    const mailbox = new FakeMailbox(
+      makeThreads("archived", 1, { inInbox: false, labels: [COLD_LABEL_ID] }),
+    );
+    createEmailProviderMock.mockResolvedValue(mailbox.provider);
+    prisma.groupItem.findUnique.mockResolvedValue({
+      ...flaggedSender,
+      exclude: true,
+      source: "LABEL_REMOVED",
+    });
+
+    const result = await markNotColdEmailAction("account-1", {
+      senderId: SENDER_ID,
+    });
+
+    expect(result?.serverError).toBeUndefined();
+    expect(mailbox.threadIdsWithLabel(COLD_LABEL_ID)).toEqual([]);
+    expect(prisma.groupItem.updateMany).toHaveBeenCalledTimes(1);
+  });
+
+  it("leaves the sender flagged when the mailbox label lookup fails", async () => {
+    const mailbox = new FakeMailbox([]);
+    createEmailProviderMock.mockResolvedValue(mailbox.provider);
+    mailbox.provider.getLabelById.mockRejectedValueOnce(
+      new Error("Mailbox temporarily unavailable"),
+    );
+
+    const result = await markNotColdEmailAction("account-1", {
+      senderId: SENDER_ID,
+    });
+
+    expect(result?.serverError).toBeDefined();
+    expect(mailbox.provider.getLabelById).toHaveBeenCalledWith(COLD_LABEL_ID, {
+      throwOnError: true,
+    });
+    expect(prisma.groupItem.updateMany).not.toHaveBeenCalled();
+  });
+
+  it("reports a conflict when the sender or rule disappears during cleanup", async () => {
+    const mailbox = new FakeMailbox([]);
+    createEmailProviderMock.mockResolvedValue(mailbox.provider);
+    prisma.groupItem.updateMany.mockResolvedValue({ count: 0 });
+
+    const result = await markNotColdEmailAction("account-1", {
+      senderId: SENDER_ID,
+    });
+
+    expect(result?.serverError).toBe("Cold email sender no longer exists");
   });
 
   it("skips cleanup when the rule's label no longer exists in the mailbox", async () => {
@@ -183,7 +248,7 @@ describe("markNotColdEmailAction", () => {
     expect(result?.serverError).toBeUndefined();
     expect(mailbox.provider.getThreadsWithQuery).not.toHaveBeenCalled();
     expect(mailbox.provider.removeThreadLabels).not.toHaveBeenCalled();
-    expect(saveLearnedPatternMock).toHaveBeenCalled();
+    expect(prisma.groupItem.updateMany).toHaveBeenCalled();
   });
 });
 
@@ -220,10 +285,11 @@ class FakeMailbox {
   // Mirrors provider semantics: no type/label means inbox only on Gmail, and
   // Outlook drops a label filter it can't resolve.
   readonly provider = {
-    getLabelById: vi.fn(async (labelId: string) =>
-      this.existingLabelIds.has(labelId)
-        ? { id: labelId, name: "Cold Email", type: "user" }
-        : null,
+    getLabelById: vi.fn(
+      async (labelId: string, _options?: { throwOnError?: boolean }) =>
+        this.existingLabelIds.has(labelId)
+          ? { id: labelId, name: "Cold Email", type: "user" }
+          : null,
     ),
     getThreadsWithQuery: vi.fn(
       async ({
