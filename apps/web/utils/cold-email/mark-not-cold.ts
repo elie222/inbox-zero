@@ -3,7 +3,7 @@ import prisma from "@/utils/prisma";
 import { GroupItemSource, GroupItemType } from "@/generated/prisma/enums";
 import { getColdEmailRule } from "@/utils/cold-email/cold-email-rule";
 import { normalizeGroupItemValue } from "@/utils/group/group-item";
-import { isNotFoundError } from "@/utils/prisma-helpers";
+import { isDuplicateError, isNotFoundError } from "@/utils/prisma-helpers";
 import type { EmailProvider } from "@/utils/email/types";
 import { SafeError } from "@/utils/error";
 import type { Logger } from "@/utils/logger";
@@ -52,38 +52,48 @@ export async function markSenderNotCold({
   });
   const exclusion = { exclude: true, source: GroupItemSource.USER };
   try {
-    await prisma.group.update({
-      where: {
-        id: coldEmailRule.groupId,
-        ...senderScope.group,
-        items: {
-          some: { id: senderId, type: GroupItemType.FROM, value: item.value },
-        },
-      },
-      data: {
-        items: {
-          upsert: {
-            where: {
-              groupId_type_value: {
-                groupId: coldEmailRule.groupId,
-                type: GroupItemType.FROM,
-                value: sender,
-              },
-            },
-            create: { type: GroupItemType.FROM, value: sender, ...exclusion },
-            update: exclusion,
+    try {
+      await prisma.groupItem.update({
+        where: { ...senderScope, value: { in: [item.value, sender] } },
+        data: { value: sender, ...exclusion },
+        select: { id: true },
+      });
+    } catch (error) {
+      if (
+        item.value === sender ||
+        !isDuplicateError(error, ["groupId", "type", "value"])
+      ) {
+        throw error;
+      }
+
+      // An older sender can have a canonical duplicate. Keep the canonical
+      // record and remove the duplicate in the same mailbox-scoped write.
+      await prisma.group.update({
+        where: {
+          id: coldEmailRule.groupId,
+          ...senderScope.group,
+          items: {
+            some: { id: senderId, type: GroupItemType.FROM, value: item.value },
           },
-          // Keep old summary links valid while the canonical row owns the exclusion.
-          ...(item.value !== sender && {
-            updateMany: {
-              where: { id: senderId, value: item.value },
-              data: { exclude: false },
-            },
-          }),
         },
-      },
-      select: { id: true },
-    });
+        data: {
+          items: {
+            update: {
+              where: {
+                groupId_type_value: {
+                  groupId: coldEmailRule.groupId,
+                  type: GroupItemType.FROM,
+                  value: sender,
+                },
+              },
+              data: exclusion,
+            },
+            delete: { id: senderId },
+          },
+        },
+        select: { id: true },
+      });
+    }
   } catch (error) {
     if (isNotFoundError(error))
       throw new SafeError("Cold email sender no longer exists", 409);

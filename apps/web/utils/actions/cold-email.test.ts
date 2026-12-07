@@ -54,7 +54,7 @@ describe("markNotColdEmailAction", () => {
       actions: [{ type: "LABEL", label: "Cold Email", labelId: COLD_LABEL_ID }],
     } as any);
     prisma.groupItem.findUnique.mockResolvedValue(flaggedSender);
-    prisma.group.update.mockResolvedValue({
+    prisma.groupItem.update.mockResolvedValue({
       id: "cold-senders-group",
     } as never);
   });
@@ -76,7 +76,7 @@ describe("markNotColdEmailAction", () => {
       },
       select: { value: true },
     });
-    expect(prisma.group.update).not.toHaveBeenCalled();
+    expect(prisma.groupItem.update).not.toHaveBeenCalled();
     expect(createEmailProviderMock).not.toHaveBeenCalled();
   });
 
@@ -93,14 +93,14 @@ describe("markNotColdEmailAction", () => {
     });
     expect(first?.serverError).toBeDefined();
     expect(mailbox.threadIdsWithLabel(COLD_LABEL_ID)).toEqual(["archived-0"]);
-    expect(prisma.group.update).not.toHaveBeenCalled();
+    expect(prisma.groupItem.update).not.toHaveBeenCalled();
 
     const retry = await markNotColdEmailAction("account-1", {
       senderId: SENDER_ID,
     });
     expect(retry?.serverError).toBeUndefined();
     expect(mailbox.threadIdsWithLabel(COLD_LABEL_ID)).toEqual([]);
-    expect(prisma.group.update).toHaveBeenCalledTimes(1);
+    expect(prisma.groupItem.update).toHaveBeenCalledTimes(1);
   });
 
   it("removes the Cold Email label from archived threads beyond the first page", async () => {
@@ -129,33 +129,15 @@ describe("markNotColdEmailAction", () => {
       "other-sender-1",
       "other-sender-2",
     ]);
-    expect(prisma.group.update).toHaveBeenCalledWith({
+    expect(prisma.groupItem.update).toHaveBeenCalledWith({
       where: {
-        id: "cold-senders-group",
-        emailAccountId: "account-1",
-        rule: { id: "cold-rule" },
-        items: { some: { id: SENDER_ID, type: "FROM", value: SENDER } },
+        id: SENDER_ID,
+        groupId: "cold-senders-group",
+        type: "FROM",
+        value: { in: [SENDER, SENDER] },
+        group: { emailAccountId: "account-1", rule: { id: "cold-rule" } },
       },
-      data: {
-        items: {
-          upsert: {
-            where: {
-              groupId_type_value: {
-                groupId: "cold-senders-group",
-                type: "FROM",
-                value: SENDER,
-              },
-            },
-            create: {
-              type: "FROM",
-              value: SENDER,
-              exclude: true,
-              source: "USER",
-            },
-            update: { exclude: true, source: "USER" },
-          },
-        },
-      },
+      data: { value: SENDER, exclude: true, source: "USER" },
       select: { id: true },
     });
   });
@@ -200,7 +182,7 @@ describe("markNotColdEmailAction", () => {
 
     expect(result?.serverError).toBeDefined();
     expect(mailbox.threadIdsWithLabel(COLD_LABEL_ID)).toEqual(["archived-0"]);
-    expect(prisma.group.update).not.toHaveBeenCalled();
+    expect(prisma.groupItem.update).not.toHaveBeenCalled();
   });
 
   it("finishes cleanup after a webhook has learned an exclusion", async () => {
@@ -220,7 +202,7 @@ describe("markNotColdEmailAction", () => {
 
     expect(result?.serverError).toBeUndefined();
     expect(mailbox.threadIdsWithLabel(COLD_LABEL_ID)).toEqual([]);
-    expect(prisma.group.update).toHaveBeenCalledTimes(1);
+    expect(prisma.groupItem.update).toHaveBeenCalledTimes(1);
   });
 
   it("leaves the sender flagged when the mailbox label lookup fails", async () => {
@@ -238,13 +220,13 @@ describe("markNotColdEmailAction", () => {
     expect(mailbox.provider.getLabelById).toHaveBeenCalledWith(COLD_LABEL_ID, {
       throwOnError: true,
     });
-    expect(prisma.group.update).not.toHaveBeenCalled();
+    expect(prisma.groupItem.update).not.toHaveBeenCalled();
   });
 
   it("reports a conflict when the sender or rule disappears during cleanup", async () => {
     const mailbox = new FakeMailbox([]);
     createEmailProviderMock.mockResolvedValue(mailbox.provider);
-    prisma.group.update.mockRejectedValue(
+    prisma.groupItem.update.mockRejectedValue(
       new Prisma.PrismaClientKnownRequestError("Record not found", {
         code: "P2025",
         clientVersion: "test",
@@ -258,7 +240,7 @@ describe("markNotColdEmailAction", () => {
     expect(result?.serverError).toBe("Cold email sender no longer exists");
   });
 
-  it("uses the canonical exclusion for a legacy mixed-case sender", async () => {
+  it("normalizes a legacy sender in place so its summary link still works", async () => {
     const legacySender = "Cold@Example.com";
     const mailbox = new FakeMailbox(
       makeThreads("archived", 1, { inInbox: false, labels: [COLD_LABEL_ID] }),
@@ -276,23 +258,61 @@ describe("markNotColdEmailAction", () => {
 
     expect(result?.serverError).toBeUndefined();
     expect(mailbox.threadIdsWithLabel(COLD_LABEL_ID)).toEqual([]);
-    const write = prisma.group.update.mock.calls[0]?.[0];
-    expect(write?.data.items).toEqual({
-      upsert: {
-        where: {
-          groupId_type_value: {
-            groupId: "cold-senders-group",
-            type: "FROM",
-            value: SENDER,
+    expect(prisma.groupItem.update).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: expect.objectContaining({
+          id: SENDER_ID,
+          value: { in: [legacySender, SENDER] },
+        }),
+        data: { value: SENDER, exclude: true, source: "USER" },
+      }),
+    );
+    expect(prisma.group.update).not.toHaveBeenCalled();
+  });
+
+  it("merges a legacy sender into an existing canonical exclusion", async () => {
+    const legacySender = "Cold@Example.com";
+    createEmailProviderMock.mockResolvedValue(new FakeMailbox([]).provider);
+    prisma.groupItem.findUnique.mockResolvedValue({
+      ...flaggedSender,
+      value: legacySender,
+    });
+    prisma.groupItem.update.mockRejectedValueOnce(
+      new Prisma.PrismaClientKnownRequestError("Duplicate sender", {
+        code: "P2002",
+        clientVersion: "test",
+        meta: { target: ["groupId", "type", "value"] },
+      }),
+    );
+
+    const result = await markNotColdEmailAction("account-1", {
+      senderId: SENDER_ID,
+    });
+
+    expect(result?.serverError).toBeUndefined();
+    expect(prisma.group.update).toHaveBeenCalledWith({
+      where: {
+        id: "cold-senders-group",
+        emailAccountId: "account-1",
+        rule: { id: "cold-rule" },
+        items: { some: { id: SENDER_ID, type: "FROM", value: legacySender } },
+      },
+      data: {
+        items: {
+          update: {
+            where: {
+              groupId_type_value: {
+                groupId: "cold-senders-group",
+                type: "FROM",
+                value: SENDER,
+              },
+            },
+            data: { exclude: true, source: "USER" },
           },
+          delete: { id: SENDER_ID },
         },
-        create: { type: "FROM", value: SENDER, exclude: true, source: "USER" },
-        update: { exclude: true, source: "USER" },
       },
-      updateMany: {
-        where: { id: SENDER_ID, value: legacySender },
-        data: { exclude: false },
-      },
+      select: { id: true },
     });
   });
 
@@ -310,7 +330,7 @@ describe("markNotColdEmailAction", () => {
     expect(result?.serverError).toBeUndefined();
     expect(mailbox.provider.getThreadsWithQuery).not.toHaveBeenCalled();
     expect(mailbox.provider.removeThreadLabels).not.toHaveBeenCalled();
-    expect(prisma.group.update).toHaveBeenCalled();
+    expect(prisma.groupItem.update).toHaveBeenCalled();
   });
 });
 
