@@ -304,35 +304,33 @@ describe("handleOutboundReply", () => {
     expect(markOutboundThreadStatusProcessed).toHaveBeenCalled();
   });
 
-  it("checks the user's own message when the thread has no other sender", async () => {
-    const reply = getMockMessage({
+  it("applies the status without a condition check when no one else has written in the thread", async () => {
+    const newEmail = getMockMessage({
       id: "sent-msg-1",
       threadId: "thread1",
       from: emailAccount.email,
-      to: emailAccount.email,
+      to: "client@client.example",
     });
     prisma.rule.findMany.mockResolvedValue([
       { systemType: SystemType.AWAITING_REPLY, from: "@client.example" },
     ] as any);
-    provider.getThreadMessages.mockResolvedValue([reply]);
+    provider.getThreadMessages.mockResolvedValue([newEmail]);
     vi.mocked(aiDetermineThreadStatus).mockResolvedValue({
       status: SystemType.AWAITING_REPLY,
       rationale: "Waiting for response",
     });
-    vi.mocked(messageFailsStatusRuleConditions).mockResolvedValue(true);
 
     await handleOutboundReply({
       emailAccount,
-      message: reply as any,
+      message: newEmail as any,
       provider: provider as any,
       logger,
     });
 
-    expect(messageFailsStatusRuleConditions).toHaveBeenCalledWith(
-      expect.anything(),
-      expect.objectContaining({ id: "sent-msg-1" }),
+    expect(messageFailsStatusRuleConditions).not.toHaveBeenCalled();
+    expect(applyThreadStatusLabel).toHaveBeenCalledWith(
+      expect.objectContaining({ systemType: SystemType.AWAITING_REPLY }),
     );
-    expect(applyThreadStatusLabel).not.toHaveBeenCalled();
   });
 
   it("applies the status when the correspondent meets that status rule's conditions", async () => {

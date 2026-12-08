@@ -135,17 +135,17 @@ export async function handleOutboundReply({
     }
 
     // Status rule conditions describe the other party, so they're checked
-    // against the latest message from them. A thread with no other sender
-    // falls back to the user's own message.
+    // against the latest message from them. A thread with no other sender yet
+    // (a new email the user sent) has nothing to check.
     const conditionMessage =
       isGroupRule(statusRule) || isStaticRule(statusRule)
-        ? ((await findLatestCorrespondentMessage({
+        ? await findLatestCorrespondentMessage({
             sortedMessages,
             emailAccount,
             provider,
             logger,
-          })) ?? message)
-        : null;
+          })
+        : undefined;
     if (
       conditionMessage &&
       (await messageFailsStatusRuleConditions(statusRule, conditionMessage))
