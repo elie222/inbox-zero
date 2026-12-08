@@ -295,7 +295,7 @@ describe("handleOutboundReply", () => {
     expect(removeConflictingThreadStatusLabels).toHaveBeenCalledWith(
       expect.objectContaining({
         threadId: "thread1",
-        systemType: SystemType.AWAITING_REPLY,
+        systemType: null,
       }),
     );
     expect(updateThreadTrackers).toHaveBeenCalledWith(

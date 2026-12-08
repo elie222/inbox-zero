@@ -158,7 +158,7 @@ export async function handleOutboundReply({
         removeConflictingThreadStatusLabels({
           emailAccountId: emailAccount.id,
           threadId: message.threadId,
-          systemType: aiResult.status,
+          systemType: null,
           provider,
           logger,
         }),

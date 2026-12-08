@@ -1,5 +1,8 @@
 import { describe, expect, test, vi, beforeEach, afterEach } from "vitest";
-import { applyThreadStatusLabel } from "./label-helpers";
+import {
+  applyThreadStatusLabel,
+  removeConflictingThreadStatusLabels,
+} from "./label-helpers";
 import type { EmailProvider } from "@/utils/email/types";
 import prisma from "@/utils/__mocks__/prisma";
 import { createTestLogger } from "@/__tests__/helpers";
@@ -558,5 +561,25 @@ describe("applyThreadStatusLabel", () => {
 
     // Should remove exactly 3 labels (all 4 conversation statuses minus the target)
     expect(removeCall[1]).toHaveLength(3);
+  });
+
+  test("removes every status label when no status is kept", async () => {
+    await removeConflictingThreadStatusLabels({
+      emailAccountId,
+      threadId,
+      systemType: null,
+      provider: mockProvider,
+      logger,
+    });
+
+    expect(mockProvider.removeThreadLabels).toHaveBeenCalledWith(
+      threadId,
+      expect.arrayContaining([
+        "label-to-reply",
+        "label-awaiting-reply",
+        "label-fyi",
+        "label-actioned",
+      ]),
+    );
   });
 });
