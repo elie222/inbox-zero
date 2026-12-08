@@ -563,23 +563,25 @@ describe("applyThreadStatusLabel", () => {
     expect(removeCall[1]).toHaveLength(3);
   });
 
-  test("removes every status label when no status is kept", async () => {
-    await removeConflictingThreadStatusLabels({
-      emailAccountId,
-      threadId,
-      systemType: null,
-      provider: mockProvider,
-      logger,
-    });
+  describe("removeConflictingThreadStatusLabels", () => {
+    test("removes every status label when no status is kept", async () => {
+      await removeConflictingThreadStatusLabels({
+        emailAccountId,
+        threadId,
+        systemType: null,
+        provider: mockProvider,
+        logger,
+      });
 
-    expect(mockProvider.removeThreadLabels).toHaveBeenCalledWith(
-      threadId,
-      expect.arrayContaining([
-        "label-to-reply",
+      const removeCall = vi.mocked(mockProvider.removeThreadLabels).mock
+        .calls[0];
+      expect(removeCall[0]).toBe(threadId);
+      expect([...removeCall[1]].sort()).toEqual([
+        "label-actioned",
         "label-awaiting-reply",
         "label-fyi",
-        "label-actioned",
-      ]),
-    );
+        "label-to-reply",
+      ]);
+    });
   });
 });
