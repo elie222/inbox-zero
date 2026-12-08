@@ -86,6 +86,8 @@ describe("handleOutboundReply", () => {
 
     // Verify it didn't return early
     expect(aiDetermineThreadStatus).toHaveBeenCalled();
+    expect(provider.getSendAsAddresses).not.toHaveBeenCalled();
+    expect(messageFailsStatusRuleConditions).not.toHaveBeenCalled();
     expect(applyThreadStatusLabel).toHaveBeenCalledWith(
       expect.objectContaining({
         systemType: SystemType.AWAITING_REPLY,

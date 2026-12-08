@@ -21,6 +21,7 @@ import {
   isConversationStatusType,
 } from "@/utils/reply-tracker/conversation-status-config";
 import type { SystemType } from "@/generated/prisma/enums";
+import { isGroupRule, isStaticRule } from "@/utils/condition";
 import {
   acquireOutboundThreadStatusLock,
   clearOutboundThreadStatusLock,
@@ -136,14 +137,15 @@ export async function handleOutboundReply({
     // Status rule conditions describe the other party, so they're checked
     // against the latest message from them. A thread with no other sender
     // falls back to the user's own message.
-    const conditionMessage = hasOwnConditions(statusRule)
-      ? ((await findLatestCorrespondentMessage({
-          sortedMessages,
-          emailAccount,
-          provider,
-          logger,
-        })) ?? message)
-      : null;
+    const conditionMessage =
+      isGroupRule(statusRule) || isStaticRule(statusRule)
+        ? ((await findLatestCorrespondentMessage({
+            sortedMessages,
+            emailAccount,
+            provider,
+            logger,
+          })) ?? message)
+        : null;
     if (
       conditionMessage &&
       (await messageFailsStatusRuleConditions(statusRule, conditionMessage))
@@ -253,10 +255,6 @@ async function getEnabledStatusRules({
       rule: StatusRuleConditions & { systemType: SystemType | null },
     ): rule is StatusRule => isConversationStatusType(rule.systemType),
   );
-}
-
-function hasOwnConditions(rule: StatusRuleConditions) {
-  return !!(rule.groupId || rule.from || rule.to || rule.subject || rule.body);
 }
 
 async function findLatestCorrespondentMessage({
