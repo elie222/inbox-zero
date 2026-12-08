@@ -30,7 +30,8 @@ export async function removeConflictingThreadStatusLabels({
 }: {
   emailAccountId: string;
   threadId: string;
-  systemType: ConversationStatus;
+  // The status label to keep; null removes every status label.
+  systemType: ConversationStatus | null;
   provider: EmailProvider;
   dbLabels?: LabelIds;
   providerLabels?: EmailLabel[];
