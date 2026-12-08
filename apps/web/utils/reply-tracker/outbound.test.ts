@@ -2,7 +2,10 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 import { handleOutboundReply } from "./outbound";
 import prisma from "@/utils/__mocks__/prisma";
 import { aiDetermineThreadStatus } from "@/utils/ai/reply/determine-thread-status";
-import { applyThreadStatusLabel } from "./label-helpers";
+import {
+  applyThreadStatusLabel,
+  removeConflictingThreadStatusLabels,
+} from "./label-helpers";
 import {
   messageFailsStatusRuleConditions,
   updateThreadTrackers,
@@ -287,8 +290,47 @@ describe("handleOutboundReply", () => {
       expect.objectContaining({ id: "inbound-1" }),
     );
     expect(applyThreadStatusLabel).not.toHaveBeenCalled();
-    expect(updateThreadTrackers).not.toHaveBeenCalled();
+    expect(removeConflictingThreadStatusLabels).toHaveBeenCalledWith(
+      expect.objectContaining({
+        threadId: "thread1",
+        systemType: SystemType.AWAITING_REPLY,
+      }),
+    );
+    expect(updateThreadTrackers).toHaveBeenCalledWith(
+      expect.objectContaining({ threadId: "thread1", status: null }),
+    );
     expect(markOutboundThreadStatusProcessed).toHaveBeenCalled();
+  });
+
+  it("checks the user's own message when the thread has no other sender", async () => {
+    const reply = getMockMessage({
+      id: "sent-msg-1",
+      threadId: "thread1",
+      from: emailAccount.email,
+      to: emailAccount.email,
+    });
+    prisma.rule.findMany.mockResolvedValue([
+      { systemType: SystemType.AWAITING_REPLY, from: "@client.example" },
+    ] as any);
+    provider.getThreadMessages.mockResolvedValue([reply]);
+    vi.mocked(aiDetermineThreadStatus).mockResolvedValue({
+      status: SystemType.AWAITING_REPLY,
+      rationale: "Waiting for response",
+    });
+    vi.mocked(messageFailsStatusRuleConditions).mockResolvedValue(true);
+
+    await handleOutboundReply({
+      emailAccount,
+      message: reply as any,
+      provider: provider as any,
+      logger,
+    });
+
+    expect(messageFailsStatusRuleConditions).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({ id: "sent-msg-1" }),
+    );
+    expect(applyThreadStatusLabel).not.toHaveBeenCalled();
   });
 
   it("applies the status when the correspondent meets that status rule's conditions", async () => {

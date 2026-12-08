@@ -151,7 +151,8 @@ export async function updateThreadTrackers({
   threadId: string;
   messageId: string;
   sentAt: Date;
-  status: SystemType;
+  // null resolves the thread's trackers without starting a new one
+  status: SystemType | null;
 }) {
   // Resolve all existing trackers for this thread
   await withPrismaRetry(
@@ -169,7 +170,7 @@ export async function updateThreadTrackers({
     { logger },
   );
 
-  const getTrackerType = (status: SystemType) => {
+  const getTrackerType = (status: SystemType | null) => {
     if (status === SystemType.TO_REPLY) return ThreadTrackerType.NEEDS_REPLY;
     if (status === SystemType.AWAITING_REPLY) return ThreadTrackerType.AWAITING;
 

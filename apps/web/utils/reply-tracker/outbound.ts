@@ -5,7 +5,10 @@ import prisma from "@/utils/prisma";
 import type { Logger } from "@/utils/logger";
 import { internalDateToDate, sortByInternalDate } from "@/utils/date";
 import type { EmailProvider } from "@/utils/email/types";
-import { applyThreadStatusLabel } from "./label-helpers";
+import {
+  applyThreadStatusLabel,
+  removeConflictingThreadStatusLabels,
+} from "./label-helpers";
 import {
   messageFailsStatusRuleConditions,
   type StatusRuleConditions,
@@ -130,24 +133,41 @@ export async function handleOutboundReply({
       return;
     }
 
-    // The outbound message is the user's own, so the status rule's sender
-    // conditions are checked against the latest message from the other party.
-    const correspondentMessage = hasOwnConditions(statusRule)
-      ? await findLatestCorrespondentMessage({
+    // Status rule conditions describe the other party, so they're checked
+    // against the latest message from them. A thread with no other sender
+    // falls back to the user's own message.
+    const conditionMessage = hasOwnConditions(statusRule)
+      ? ((await findLatestCorrespondentMessage({
           sortedMessages,
           emailAccount,
           provider,
           logger,
-        })
-      : undefined;
+        })) ?? message)
+      : null;
     if (
-      correspondentMessage &&
-      (await messageFailsStatusRuleConditions(statusRule, correspondentMessage))
+      conditionMessage &&
+      (await messageFailsStatusRuleConditions(statusRule, conditionMessage))
     ) {
       logger.info(
-        "Correspondent does not meet the determined status rule's conditions, skipping label application",
+        "Thread does not meet the determined status rule's conditions, clearing the previous status",
         { status: aiResult.status },
       );
+      await Promise.all([
+        removeConflictingThreadStatusLabels({
+          emailAccountId: emailAccount.id,
+          threadId: message.threadId,
+          systemType: aiResult.status,
+          provider,
+          logger,
+        }),
+        updateThreadTrackers({
+          emailAccountId: emailAccount.id,
+          threadId: message.threadId,
+          messageId: message.id,
+          sentAt: internalDateToDate(message.internalDate),
+          status: null,
+        }),
+      ]);
       processedSuccessfully = true;
       return;
     }
