@@ -102,6 +102,7 @@ beforeEach(() => {
   env.NEXT_PUBLIC_EMAIL_SEND_ENABLED = true;
   env.NEXT_PUBLIC_MAIL_APP_ENABLED = true;
   env.MCP_MAILBOX_TOOLS_ENABLED = true;
+  env.NEXT_PUBLIC_CONTACTS_ENABLED = true;
 });
 
 describe("mcp-server", () => {

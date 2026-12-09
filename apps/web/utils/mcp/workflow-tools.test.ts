@@ -129,6 +129,14 @@ describe("MCP workflow tools", () => {
       logger,
     });
     expect(snoozed.succeededThreadIds).toEqual(["thread_1"]);
+    expect(snoozeThreads).toHaveBeenCalledWith(
+      expect.objectContaining({
+        emailAccountId: "account_1",
+        provider,
+        threadIds: ["thread_1"],
+        snoozedUntil: new Date("2030-01-01T09:00:00.000Z"),
+      }),
+    );
 
     const listed = await listSnoozedThreadsForMcp({ userId: "user_1" });
     expect(listed.threads[0]?.threadId).toBe("thread_1");
@@ -215,6 +223,40 @@ describe("MCP workflow tools", () => {
       logger,
     });
     expect(archived).toMatchObject({ archivedCount: 14 });
+    expect(bulkArchiveSenderOrThrow).toHaveBeenCalledWith(
+      "news@example.com",
+      expect.anything(),
+      "account_1",
+    );
+  });
+
+  it("bulk-archives only the single sender address, never raw search syntax", async () => {
+    const bulkArchiveSenderOrThrow = vi.fn().mockResolvedValue(1);
+    vi.mocked(createEmailProvider).mockResolvedValue({
+      bulkArchiveSenderOrThrow,
+    } as never);
+
+    await manageSenderForMcp({
+      userId: "user_1",
+      senderEmail: "news@example.com OR from:boss@example.com",
+      action: "bulk_archive",
+      logger,
+    });
+    expect(bulkArchiveSenderOrThrow).toHaveBeenCalledWith(
+      "news@example.com",
+      expect.anything(),
+      "account_1",
+    );
+
+    await expect(
+      manageSenderForMcp({
+        userId: "user_1",
+        senderEmail: "from:anyone",
+        action: "bulk_archive",
+        logger,
+      }),
+    ).rejects.toThrow("Invalid sender email address");
+    expect(bulkArchiveSenderOrThrow).toHaveBeenCalledTimes(1);
   });
 
   it("sends, schedules, lists, and cancels scheduled emails", async () => {
@@ -263,6 +305,18 @@ describe("MCP workflow tools", () => {
     });
     expect(ensureEmailSendingEnabled).toHaveBeenCalled();
     expect(sent).toMatchObject({ status: "sent", messageId: "sent_1" });
+    expect(executeDurableEmailSend).toHaveBeenCalledWith(
+      expect.objectContaining({
+        emailAccountId: "account_1",
+        input: expect.objectContaining({
+          email: expect.objectContaining({
+            to: "alice@example.com",
+            subject: "Hi",
+            messageHtml: "<p>Hello</p>",
+          }),
+        }),
+      }),
+    );
 
     const scheduled = await scheduleEmailForMcp({
       userId: "user_1",
@@ -273,6 +327,16 @@ describe("MCP workflow tools", () => {
       logger,
     });
     expect(scheduled.id).toBe("sched_1");
+    expect(scheduleEmail).toHaveBeenCalledWith(
+      "account_1",
+      expect.objectContaining({
+        sendAt: "2030-02-01T10:00:00.000Z",
+        email: expect.objectContaining({
+          to: "alice@example.com",
+          subject: "Later",
+        }),
+      }),
+    );
 
     const listed = await listScheduledEmailsForMcp({
       userId: "user_1",

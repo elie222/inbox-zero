@@ -195,10 +195,11 @@ describe("MCP email tools", () => {
     });
 
     expect(getThreadsWithQuery).toHaveBeenCalledWith({
-      query: { type: "unread" },
+      query: { type: "unread", isUnread: true },
       maxResults: 15,
       pageToken: undefined,
       messageFormat: "metadata",
+      skipParticipantMessages: true,
     });
     expect(result.hasMore).toBe(true);
     expect(result.threads[0]).toMatchObject({
@@ -292,28 +293,34 @@ describe("MCP email tools", () => {
     });
   });
 
-  it("lists, updates, and deletes drafts", async () => {
-    const getDrafts = vi.fn().mockResolvedValue([message({ id: "draft-1" })]);
-    const getDraft = vi.fn().mockResolvedValue(message({ id: "draft-1" }));
+  it("lists drafts by their draft ID so update and delete can target them", async () => {
+    const getDrafts = vi.fn().mockResolvedValue([message({ id: "message-1" })]);
+    const getDraftReferenceForMessage = vi
+      .fn()
+      .mockResolvedValue({ id: "draft-1" });
+    const getDraft = vi.fn().mockResolvedValue(message({ id: "message-1" }));
     const updateDraft = vi.fn().mockResolvedValue(undefined);
     const deleteDraft = vi.fn().mockResolvedValue(true);
     vi.mocked(createEmailProvider).mockResolvedValue({
       getDrafts,
+      getDraftReferenceForMessage,
       getDraft,
       updateDraft,
       deleteDraft,
     } as never);
 
     const listed = await listDraftsForMcp({ userId: "user_1", logger });
-    expect(listed.drafts[0]?.draftId).toBe("draft-1");
+    const draftId = listed.drafts[0]?.draftId;
+    expect(draftId).toBe("draft-1");
 
     const updated = await updateDraftForMcp({
       userId: "user_1",
-      draftId: "draft-1",
+      draftId: draftId!,
       subject: "Updated",
       body: "New body",
       logger,
     });
+    expect(getDraft).toHaveBeenCalledWith("draft-1");
     expect(updateDraft).toHaveBeenCalledWith("draft-1", {
       subject: "Updated",
       messageHtml: "<p>New body</p>",
@@ -322,9 +329,10 @@ describe("MCP email tools", () => {
 
     const deleted = await deleteDraftForMcp({
       userId: "user_1",
-      draftId: "draft-1",
+      draftId: draftId!,
       logger,
     });
+    expect(deleteDraft).toHaveBeenCalledWith("draft-1");
     expect(deleted.deleted).toBe(true);
   });
 
@@ -332,14 +340,26 @@ describe("MCP email tools", () => {
     const searchContacts = vi
       .fn()
       .mockResolvedValue([{ email: "alice@example.com", name: "Alice" }]);
-    const getAttachment = vi
+    const streamOf = (...chunks: Uint8Array[]) =>
+      new ReadableStream<Uint8Array>({
+        start(controller) {
+          for (const chunk of chunks) controller.enqueue(chunk);
+          controller.close();
+        },
+      });
+    const getAttachmentStream = vi
       .fn()
-      .mockResolvedValueOnce({ data: "SGVsbG8=", size: 5 })
-      .mockResolvedValueOnce({ data: "AAEC", size: 3 })
-      .mockResolvedValueOnce({ data: "huge", size: 6 * 1024 * 1024 });
+      .mockResolvedValueOnce(streamOf(Buffer.from("Hello")))
+      .mockResolvedValueOnce(streamOf(new Uint8Array([0, 1, 2])))
+      .mockResolvedValueOnce(
+        streamOf(
+          new Uint8Array(4 * 1024 * 1024),
+          new Uint8Array(2 * 1024 * 1024),
+        ),
+      );
     vi.mocked(createEmailProvider).mockResolvedValue({
       searchContacts,
-      getAttachment,
+      getAttachmentStream,
     } as never);
 
     const contacts = await searchContactsForMcp({

@@ -123,7 +123,7 @@ export async function handleMcpServerRequest(
     { name: `${BRAND_NAME} MCP`, version: "1.0.0" },
     {
       instructions: env.MCP_MAILBOX_TOOLS_ENABLED
-        ? "Use list_email_accounts when targeting a specific inbox. Browse and search mail with list_threads, search_inbox, and read_thread; organize with update_threads, labels, snooze, and sender tools; manage drafts without sending unless explicitly confirmed with send_email or schedule_email. All tools accept emailAccountId or emailAddress and default to the first linked account."
+        ? "Use list_email_accounts when targeting a specific inbox. Browse and search mail with list_threads, search_inbox, and read_thread; organize with update_threads, labels, snooze, and sender tools; manage drafts without sending unless explicitly confirmed with send_email or schedule_email. These tools accept emailAccountId or emailAddress and default to the first linked account."
         : "Use list_email_accounts when targeting a specific inbox. Rule and stats tools accept emailAccountId or emailAddress and default to the first linked account.",
     },
   );
@@ -289,7 +289,11 @@ export async function handleMcpServerRequest(
         description:
           "Batch-organize one or more email threads: archive, unarchive, mark_read, mark_unread, star, unstar, trash, untrash, spam, not_spam, and/or add or remove label IDs from list_labels.",
         inputSchema: updateThreadsInputShape,
-        annotations: { ...mailboxWriteAnnotations, title: "Update threads" },
+        annotations: {
+          ...mailboxWriteAnnotations,
+          destructiveHint: true,
+          title: "Update threads",
+        },
       },
       runTool("update_threads", "mcp:write", async (args) =>
         updateThreadsForMcp({
@@ -345,8 +349,6 @@ export async function handleMcpServerRequest(
         createLabelForMcp({
           userId,
           name: String(args.name),
-          description:
-            typeof args.description === "string" ? args.description : undefined,
           ...accountSelector(args),
           logger: toolLogger,
         }),
@@ -414,23 +416,26 @@ export async function handleMcpServerRequest(
       ),
     );
 
-    server.registerTool(
-      "search_contacts",
-      {
-        title: "Search contacts",
-        description: "Search contacts by name or email address for one inbox.",
-        inputSchema: searchContactsInputShape,
-        annotations: { ...mailboxReadAnnotations, title: "Search contacts" },
-      },
-      runTool("search_contacts", "mcp:read", async (args) =>
-        searchContactsForMcp({
-          userId,
-          query: String(args.query),
-          ...accountSelector(args),
-          logger: toolLogger,
-        }),
-      ),
-    );
+    if (env.NEXT_PUBLIC_CONTACTS_ENABLED) {
+      server.registerTool(
+        "search_contacts",
+        {
+          title: "Search contacts",
+          description:
+            "Search contacts by name or email address for one inbox.",
+          inputSchema: searchContactsInputShape,
+          annotations: { ...mailboxReadAnnotations, title: "Search contacts" },
+        },
+        runTool("search_contacts", "mcp:read", async (args) =>
+          searchContactsForMcp({
+            userId,
+            query: String(args.query),
+            ...accountSelector(args),
+            logger: toolLogger,
+          }),
+        ),
+      );
+    }
 
     server.registerTool(
       "get_attachment",
@@ -526,6 +531,7 @@ export async function handleMcpServerRequest(
         listSendersForMcp({
           userId,
           limit: typeof args.limit === "number" ? args.limit : undefined,
+          cursor: typeof args.cursor === "string" ? args.cursor : undefined,
           search: typeof args.search === "string" ? args.search : undefined,
           orderBy:
             typeof args.orderBy === "string"
@@ -583,25 +589,6 @@ export async function handleMcpServerRequest(
     );
 
     server.registerTool(
-      "list_scheduled_emails",
-      {
-        title: "List scheduled emails",
-        description:
-          "List upcoming scheduled emails for one inbox account (or filtered to a specific threadId).",
-        inputSchema: listScheduledEmailsInputShape,
-        annotations: { ...readOnlyAnnotations, title: "List scheduled emails" },
-      },
-      runTool("list_scheduled_emails", "mcp:read", async (args) =>
-        listScheduledEmailsForMcp({
-          userId,
-          threadId:
-            typeof args.threadId === "string" ? args.threadId : undefined,
-          ...accountSelector(args),
-        }),
-      ),
-    );
-
-    server.registerTool(
       "list_thread_comments",
       {
         title: "List thread comments",
@@ -620,6 +607,10 @@ export async function handleMcpServerRequest(
           threadId:
             typeof args.threadId === "string" ? args.threadId : undefined,
           limit: typeof args.limit === "number" ? args.limit : undefined,
+          beforeRevision:
+            typeof args.beforeRevision === "number"
+              ? args.beforeRevision
+              : undefined,
           ...accountSelector(args),
         }),
       ),
@@ -663,11 +654,29 @@ export async function handleMcpServerRequest(
 
   if (isMcpSendAvailable()) {
     server.registerTool(
+      "list_scheduled_emails",
+      {
+        title: "List scheduled emails",
+        description:
+          "List upcoming scheduled emails for one inbox account (or filtered to a specific threadId).",
+        inputSchema: listScheduledEmailsInputShape,
+        annotations: { ...readOnlyAnnotations, title: "List scheduled emails" },
+      },
+      runTool("list_scheduled_emails", "mcp:read", async (args) =>
+        listScheduledEmailsForMcp({
+          userId,
+          threadId:
+            typeof args.threadId === "string" ? args.threadId : undefined,
+          ...accountSelector(args),
+        }),
+      ),
+    );
+    server.registerTool(
       "send_email",
       {
         title: "Send email",
         description:
-          "Send an email immediately using the connected account's mcp:send permission. Confirm recipients, subject, and body with the user before calling. Reuse mutationId on retries to avoid duplicate sends.",
+          "Send an email immediately using the connected account's mcp:send permission. Confirm recipients, subject, and body with the user before calling. Each call sends a new email, so if a result is uncertain, check Sent with search_inbox before retrying.",
         inputSchema: sendEmailInputShape,
         annotations: { ...ruleWriteAnnotations, title: "Send email" },
       },
@@ -684,8 +693,6 @@ export async function handleMcpServerRequest(
               ? args.replyToMessageId
               : undefined,
           draftId: typeof args.draftId === "string" ? args.draftId : undefined,
-          mutationId:
-            typeof args.mutationId === "string" ? args.mutationId : undefined,
           ...accountSelector(args),
           logger: toolLogger,
         }),

@@ -19,6 +19,7 @@ import { ensureEmailSendingEnabled } from "@/utils/mail";
 import { resolveMcpEmailAccount } from "@/utils/mcp/account-selection";
 import { mcpAccountSelectorShape } from "@/utils/mcp/email-tools";
 import prisma from "@/utils/prisma";
+import { scheduleEmailBody } from "@/utils/actions/scheduled-email.validation";
 import {
   cancelScheduledEmail,
   scheduleEmail,
@@ -37,6 +38,7 @@ import {
   setSenderStatusWithAutoArchive,
   unsubscribeSenderAndMark,
 } from "@/utils/senders/unsubscribe";
+import { extractEmailOrThrow } from "@/utils/senders/record";
 import { snoozeThreads } from "@/utils/snooze/snooze";
 import { unsnoozeThreads } from "@/utils/snooze/unsnooze";
 import { textToHtmlParagraphs } from "@/utils/string";
@@ -66,7 +68,7 @@ type UpcomingScheduledEmailRow = {
 export const snoozeThreadsInputShape = {
   ...mcpAccountSelectorShape,
   threadIds: z
-    .array(z.string().trim().min(1))
+    .array(z.string().trim().min(1).max(512))
     .min(1)
     .max(MAX_SNOOZE_BATCH)
     .describe("One or more thread IDs to snooze."),
@@ -78,7 +80,7 @@ export const snoozeThreadsInputShape = {
 export const unsnoozeThreadsInputShape = {
   ...mcpAccountSelectorShape,
   threadIds: z
-    .array(z.string().trim().min(1))
+    .array(z.string().trim().min(1).max(512))
     .min(1)
     .max(MAX_SNOOZE_BATCH)
     .describe("One or more snoozed thread IDs to restore to the inbox."),
@@ -87,6 +89,12 @@ export const unsnoozeThreadsInputShape = {
 export const listSendersInputShape = {
   ...mcpAccountSelectorShape,
   limit: z.number().int().min(1).max(MAX_LIST_LIMIT).optional(),
+  cursor: z
+    .string()
+    .trim()
+    .min(1)
+    .optional()
+    .describe("nextCursor from a previous list_senders call."),
   search: z.string().trim().min(1).max(200).optional(),
   orderBy: senderStatsOrderBySchema.optional(),
   orderDirection: z.enum(["asc", "desc"]).optional(),
@@ -154,13 +162,6 @@ export const sendEmailInputShape = {
     .min(1)
     .optional()
     .describe("Optional existing draft ID that this send replaces."),
-  mutationId: z
-    .string()
-    .uuid()
-    .optional()
-    .describe(
-      "Optional idempotency UUID. Reuse the same mutationId when retrying an uncertain send.",
-    ),
 };
 
 export const scheduleEmailInputShape = {
@@ -232,6 +233,12 @@ export const listThreadCommentsInputShape = {
     .optional()
     .describe("Email thread ID (used if conversationId is omitted)."),
   limit: z.number().int().min(1).max(MAX_LIST_LIMIT).optional(),
+  beforeRevision: z
+    .number()
+    .int()
+    .positive()
+    .optional()
+    .describe("nextCursor from a previous list_thread_comments call."),
 };
 
 export const commentOnThreadInputShape = {
@@ -393,6 +400,7 @@ export async function unsnoozeThreadsForMcp({
 export async function listSendersForMcp({
   userId,
   limit,
+  cursor,
   search,
   orderBy,
   orderDirection,
@@ -404,6 +412,7 @@ export async function listSendersForMcp({
 }: {
   userId: string;
   limit?: number;
+  cursor?: string;
   search?: string;
   orderBy?: z.infer<typeof senderStatsOrderBySchema>;
   orderDirection?: "asc" | "desc";
@@ -433,6 +442,7 @@ export async function listSendersForMcp({
       orderBy,
       orderDirection,
       limit: limit ?? 20,
+      cursor,
     }),
     getEmailFilters(emailProvider, logger),
     getNewsletterStatuses({ emailAccountId: emailAccount.id }),
@@ -490,6 +500,7 @@ export async function manageSenderForMcp({
   emailAddress?: string;
   logger: Logger;
 }) {
+  const sender = extractEmailOrThrow(senderEmail);
   const emailAccount = await resolveMcpEmailAccount({
     userId,
     emailAccountId,
@@ -499,7 +510,7 @@ export async function manageSenderForMcp({
   if (action === "unsubscribe") {
     const result = await unsubscribeSenderAndMark({
       emailAccountId: emailAccount.id,
-      senderEmail,
+      senderEmail: sender,
       unsubscribeLink,
       listUnsubscribeHeader,
       logger,
@@ -515,14 +526,14 @@ export async function manageSenderForMcp({
 
   if (action === "bulk_archive") {
     const archivedCount = await emailProvider.bulkArchiveSenderOrThrow(
-      senderEmail,
+      sender,
       emailAccount.email,
       emailAccount.id,
     );
     return {
       emailAccount,
       action,
-      senderEmail,
+      senderEmail: sender,
       archivedCount,
     };
   }
@@ -535,7 +546,7 @@ export async function manageSenderForMcp({
   const result = await setSenderStatusWithAutoArchive({
     emailAccountId: emailAccount.id,
     emailProvider,
-    senderEmail,
+    senderEmail: sender,
     status,
     labelId,
     labelName,
@@ -553,7 +564,6 @@ export async function sendEmailForMcp({
   body,
   replyToMessageId,
   draftId,
-  mutationId,
   emailAccountId,
   emailAddress,
   logger,
@@ -566,7 +576,6 @@ export async function sendEmailForMcp({
   body: string;
   replyToMessageId?: string;
   draftId?: string;
-  mutationId?: string;
   emailAccountId?: string;
   emailAddress?: string;
   logger: Logger;
@@ -588,7 +597,7 @@ export async function sendEmailForMcp({
   const reply = replyToMessageId
     ? await provider.getMessage(replyToMessageId)
     : null;
-  const effectiveMutationId = mutationId ?? randomUUID();
+  const mutationId = randomUUID();
 
   const outcome = await executeDurableEmailSend({
     emailAccountId: emailAccount.id,
@@ -596,7 +605,7 @@ export async function sendEmailForMcp({
     logger,
     getEmailProvider: async () => provider,
     input: {
-      mutationId: effectiveMutationId,
+      mutationId,
       queuedAt: Date.now(),
       threadId: reply?.threadId ?? null,
       messageIds: reply ? [reply.id] : [],
@@ -621,7 +630,7 @@ export async function sendEmailForMcp({
 
   return {
     emailAccount,
-    mutationId: effectiveMutationId,
+    mutationId,
     ...outcome,
   };
 }
@@ -673,28 +682,31 @@ export async function scheduleEmailForMcp({
       ).getMessage(replyToMessageId)
     : null;
 
-  const row = await scheduleEmail(emailAccount.id, {
-    clientMutationId: mutationId ?? randomUUID(),
-    threadId: reply?.threadId ?? null,
-    messageIds: reply ? [reply.id] : [],
-    email: {
-      to,
-      ...(cc && { cc }),
-      ...(bcc && { bcc }),
-      subject,
-      messageHtml: bodyToHtml(body),
-      ...(reply && {
-        replyToEmail: {
-          threadId: reply.threadId,
-          messageId: reply.id,
-          headerMessageId: reply.headers["message-id"],
-          references: reply.headers.references,
-        },
-      }),
-    },
-    sendAt,
-    remindAt: remindAt ?? null,
-  });
+  const row = await scheduleEmail(
+    emailAccount.id,
+    scheduleEmailBody.parse({
+      clientMutationId: mutationId ?? randomUUID(),
+      threadId: reply?.threadId ?? null,
+      messageIds: reply ? [reply.id] : [],
+      email: {
+        to,
+        ...(cc && { cc }),
+        ...(bcc && { bcc }),
+        subject,
+        messageHtml: bodyToHtml(body),
+        ...(reply && {
+          replyToEmail: {
+            threadId: reply.threadId,
+            messageId: reply.id,
+            headerMessageId: reply.headers["message-id"],
+            references: reply.headers.references,
+          },
+        }),
+      },
+      sendAt,
+      remindAt: remindAt ?? null,
+    }),
+  );
 
   return {
     emailAccount,
@@ -820,6 +832,7 @@ export async function listThreadCommentsForMcp({
   conversationId,
   threadId,
   limit,
+  beforeRevision,
   emailAccountId,
   emailAddress,
 }: {
@@ -827,6 +840,7 @@ export async function listThreadCommentsForMcp({
   conversationId?: string;
   threadId?: string;
   limit?: number;
+  beforeRevision?: number;
   emailAccountId?: string;
   emailAddress?: string;
 }) {
@@ -841,6 +855,7 @@ export async function listThreadCommentsForMcp({
   const result = await getComments(actor, {
     conversationId: resolvedConversationId,
     limit: limit ?? 20,
+    beforeRevision,
   });
 
   return {

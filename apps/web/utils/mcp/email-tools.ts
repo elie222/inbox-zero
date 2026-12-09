@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { mapWithConcurrency } from "@/utils/async";
 import { extractTextFromDocument } from "@/utils/drive/document-extraction";
+import { getMessageTimestamp } from "@/utils/email/message-timestamp";
 import { createEmailProvider } from "@/utils/email/provider";
 import type { EmailProvider, EmailThread } from "@/utils/email/types";
 import { getEmailForLLM } from "@/utils/get-email-from-message";
@@ -85,7 +86,7 @@ export const readThreadInputShape = {
 export const updateThreadsInputShape = {
   ...mcpAccountSelectorShape,
   threadIds: z
-    .array(z.string().trim().min(1))
+    .array(z.string().trim().min(1).max(512))
     .min(1)
     .max(UPDATE_THREADS_MAX_BATCH)
     .describe("One or more thread IDs to update."),
@@ -126,7 +127,6 @@ export const createLabelInputShape = {
     .min(1)
     .max(200)
     .describe("Name of the label or folder to create."),
-  description: z.string().trim().max(500).optional(),
 };
 
 export const listDraftsInputShape = {
@@ -394,13 +394,16 @@ export async function listThreadsForMcp({
     ? { folderId }
     : labelId
       ? { labelId }
-      : { type: folder ?? "inbox" };
+      : folder === "unread"
+        ? { type: "unread", isUnread: true }
+        : { type: folder ?? "inbox" };
 
   const page = await emailProvider.getThreadsWithQuery({
     query,
     maxResults: maxResults ?? 20,
     pageToken,
     messageFormat: "metadata",
+    skipParticipantMessages: true,
   });
 
   return {
@@ -458,9 +461,11 @@ export async function updateThreadsForMcp({
 
   const labelNamesById = new Map<string, string>();
   if (uniqueAddLabels.length) {
-    const labels = await emailProvider.getLabels().catch(() => []);
-    for (const label of labels) {
-      if (label.id && label.name) labelNamesById.set(label.id, label.name);
+    const labels = await emailProvider.getLabels({ includeHidden: true });
+    for (const labelId of uniqueAddLabels) {
+      const label = labels.find(({ id }) => id === labelId);
+      if (!label) throw new Error(`Label not found: ${labelId}`);
+      labelNamesById.set(labelId, label.name);
     }
   }
 
@@ -529,13 +534,10 @@ export async function listLabelsForMcp({
     emailAddress,
     logger,
   });
-  const [labelsResult, countsResult] = await Promise.allSettled([
+  const [labels, folderCounts] = await Promise.all([
     emailProvider.getLabels(),
     emailProvider.getFolderCounts(),
   ]);
-  const labels = labelsResult.status === "fulfilled" ? labelsResult.value : [];
-  const folderCounts =
-    countsResult.status === "fulfilled" ? countsResult.value : [];
 
   return {
     emailAccount,
@@ -551,14 +553,12 @@ export async function listLabelsForMcp({
 export async function createLabelForMcp({
   userId,
   name,
-  description,
   emailAccountId,
   emailAddress,
   logger,
 }: {
   userId: string;
   name: string;
-  description?: string;
   emailAccountId?: string;
   emailAddress?: string;
   logger: Logger;
@@ -569,7 +569,7 @@ export async function createLabelForMcp({
     emailAddress,
     logger,
   });
-  const label = await emailProvider.createLabel(name, description);
+  const label = await emailProvider.createLabel(name);
   return {
     emailAccount,
     label: {
@@ -604,15 +604,19 @@ export async function listDraftsForMcp({
   });
   return {
     emailAccount,
-    drafts: drafts.map((draft) => ({
-      draftId: draft.id,
-      threadId: draft.threadId,
-      to: draft.headers.to,
-      cc: draft.headers.cc,
-      subject: draft.subject,
-      date: draft.date,
-      snippet: draft.snippet,
-    })),
+    drafts: await Promise.all(
+      drafts.map(async (draft) => ({
+        draftId:
+          (await emailProvider.getDraftReferenceForMessage(draft.id))?.id ??
+          draft.id,
+        threadId: draft.threadId,
+        to: draft.headers.to,
+        cc: draft.headers.cc,
+        subject: draft.subject,
+        date: draft.date,
+        snippet: draft.snippet,
+      })),
+    ),
   };
 }
 
@@ -751,14 +755,11 @@ export async function getAttachmentForMcp({
     emailAddress,
     logger,
   });
-  const attachment = await emailProvider.getAttachment(messageId, attachmentId);
-  if (attachment.size > MAX_ATTACHMENT_BYTES) {
-    throw new Error(
-      `Attachment is too large (${attachment.size} bytes; max ${MAX_ATTACHMENT_BYTES} bytes).`,
-    );
-  }
-
-  const buffer = Buffer.from(attachment.data, "base64");
+  const stream = await emailProvider.getAttachmentStream(
+    messageId,
+    attachmentId,
+  );
+  const buffer = await readStreamWithLimit(stream, MAX_ATTACHMENT_BYTES);
   const mimeType = detectExtractableMimeType(buffer);
   const extraction = mimeType
     ? await extractTextFromDocument(buffer, mimeType, {
@@ -776,7 +777,7 @@ export async function getAttachmentForMcp({
     emailAccount,
     messageId,
     attachmentId,
-    size: attachment.size,
+    size: buffer.length,
     text: extraction.text,
     truncated: extraction.truncated,
   };
@@ -886,7 +887,13 @@ async function applyThreadUpdate({
 }
 
 function toThreadSummary(thread: EmailThread) {
-  const latest = thread.messages.at(-1);
+  const latest = thread.messages.reduce<ParsedMessage | undefined>(
+    (newest, message) =>
+      !newest || getMessageTimestamp(message) >= getMessageTimestamp(newest)
+        ? message
+        : newest,
+    undefined,
+  );
   const unread = thread.messages.some(
     (message) => !parsedMessageMetadata(message).read,
   );
@@ -926,12 +933,14 @@ function toThreadMessage(message: ParsedMessage) {
     subject: email.subject,
     date: email.date?.toISOString() ?? message.date,
     content: email.content,
-    attachments: message.attachments?.map((attachment) => ({
-      attachmentId: attachment.attachmentId,
-      filename: attachment.filename,
-      mimeType: attachment.mimeType,
-      size: attachment.size,
-    })),
+    attachments: [...(message.attachments ?? []), ...message.inline].map(
+      (attachment) => ({
+        attachmentId: attachment.attachmentId,
+        filename: attachment.filename,
+        mimeType: attachment.mimeType,
+        size: attachment.size,
+      }),
+    ),
   };
 }
 
@@ -951,4 +960,24 @@ function detectExtractableMimeType(buffer: Buffer) {
   }
   if (!buffer.includes(0)) return "text/plain";
   return null;
+}
+
+async function readStreamWithLimit(
+  stream: ReadableStream<Uint8Array>,
+  maxBytes: number,
+) {
+  const reader = stream.getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  while (true) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    total += value.byteLength;
+    if (total > maxBytes) {
+      await reader.cancel().catch(() => undefined);
+      throw new Error(`Attachment is too large (max ${maxBytes} bytes).`);
+    }
+    chunks.push(value);
+  }
+  return Buffer.concat(chunks);
 }
