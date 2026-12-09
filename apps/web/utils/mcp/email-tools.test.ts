@@ -5,8 +5,17 @@ import { createTestLogger } from "@/__tests__/helpers";
 import type { ParsedMessage } from "@/utils/types";
 import {
   createDraftForMcp,
+  createLabelForMcp,
+  deleteDraftForMcp,
+  getAttachmentForMcp,
+  listDraftsForMcp,
+  listLabelsForMcp,
+  listThreadsForMcp,
   readThreadForMcp,
+  searchContactsForMcp,
   searchInboxForMcp,
+  updateDraftForMcp,
+  updateThreadsForMcp,
 } from "./email-tools";
 
 vi.mock("server-only", () => ({}));
@@ -131,5 +140,239 @@ describe("MCP email tools", () => {
       draftId: "draft-1",
       sent: false,
     });
+  });
+
+  it("creates a threaded reply draft with cc and bcc", async () => {
+    const getMessage = vi.fn().mockResolvedValue(message({ id: "msg-orig" }));
+    const createDraft = vi.fn().mockResolvedValue({ id: "draft-2" });
+    vi.mocked(createEmailProvider).mockResolvedValue({
+      getMessage,
+      createDraft,
+    } as never);
+
+    const result = await createDraftForMcp({
+      userId: "user_1",
+      to: "contact@example.com",
+      cc: "cc@example.com",
+      bcc: "bcc@example.com",
+      subject: "Re: Question",
+      body: "Works for me.",
+      replyToMessageId: "msg-orig",
+      logger,
+    });
+
+    expect(getMessage).toHaveBeenCalledWith("msg-orig");
+    expect(createDraft).toHaveBeenCalledWith({
+      to: "contact@example.com",
+      cc: "cc@example.com",
+      bcc: "bcc@example.com",
+      subject: "Re: Question",
+      messageHtml: "<p>Works for me.</p>",
+      replyToMessageId: "msg-orig",
+    });
+    expect(result.draftId).toBe("draft-2");
+  });
+
+  it("lists threads for a system folder and computes unread state", async () => {
+    const getThreadsWithQuery = vi.fn().mockResolvedValue({
+      threads: [
+        {
+          id: "thread-1",
+          messages: [message({ labelIds: ["INBOX", "UNREAD"] })],
+        },
+      ],
+      nextPageToken: "next-1",
+    });
+    vi.mocked(createEmailProvider).mockResolvedValue({
+      getThreadsWithQuery,
+    } as never);
+
+    const result = await listThreadsForMcp({
+      userId: "user_1",
+      folder: "unread",
+      maxResults: 15,
+      logger,
+    });
+
+    expect(getThreadsWithQuery).toHaveBeenCalledWith({
+      query: { type: "unread" },
+      maxResults: 15,
+      pageToken: undefined,
+      messageFormat: "metadata",
+    });
+    expect(result.hasMore).toBe(true);
+    expect(result.threads[0]).toMatchObject({
+      threadId: "thread-1",
+      unread: true,
+      messageCount: 1,
+    });
+  });
+
+  it("batch-updates threads with archive, labels, and partial failure reporting", async () => {
+    const archiveThread = vi
+      .fn()
+      .mockResolvedValueOnce(undefined)
+      .mockRejectedValueOnce(new Error("Thread not found"));
+    const getLabels = vi
+      .fn()
+      .mockResolvedValue([{ id: "lbl_1", name: "VIP", type: "user" }]);
+    const getThreadMessages = vi
+      .fn()
+      .mockResolvedValue([message({ id: "msg-1" })]);
+    const labelMessage = vi.fn().mockResolvedValue({});
+    const removeThreadLabels = vi.fn().mockResolvedValue(undefined);
+    vi.mocked(createEmailProvider).mockResolvedValue({
+      archiveThread,
+      getLabels,
+      getThreadMessages,
+      labelMessage,
+      removeThreadLabels,
+    } as never);
+
+    const result = await updateThreadsForMcp({
+      userId: "user_1",
+      threadIds: ["thread-1", "thread-2"],
+      action: "archive",
+      addLabelIds: ["lbl_1"],
+      removeLabelIds: ["lbl_old"],
+      logger,
+    });
+
+    expect(archiveThread).toHaveBeenCalledWith("thread-1", "owner@example.com");
+    expect(labelMessage).toHaveBeenCalledWith({
+      messageId: "msg-1",
+      labelId: "lbl_1",
+      labelName: "VIP",
+    });
+    expect(removeThreadLabels).toHaveBeenCalledWith("thread-1", ["lbl_old"]);
+    expect(result.updatedThreadIds).toEqual(["thread-1"]);
+    expect(result.failed).toEqual([
+      { threadId: "thread-2", error: "Thread not found" },
+    ]);
+  });
+
+  it("rejects updateThreadsForMcp when no action or label changes are provided", async () => {
+    await expect(
+      updateThreadsForMcp({
+        userId: "user_1",
+        threadIds: ["thread-1"],
+        logger,
+      }),
+    ).rejects.toThrow("at least one");
+  });
+
+  it("lists and creates labels", async () => {
+    vi.mocked(createEmailProvider).mockResolvedValue({
+      getLabels: vi
+        .fn()
+        .mockResolvedValue([{ id: "lbl_1", name: "Receipts", type: "user" }]),
+      getFolderCounts: vi
+        .fn()
+        .mockResolvedValue([{ id: "INBOX", unreadCount: 5, totalCount: 12 }]),
+      createLabel: vi
+        .fn()
+        .mockResolvedValue({ id: "lbl_2", name: "Urgent", type: "user" }),
+    } as never);
+
+    const listed = await listLabelsForMcp({ userId: "user_1", logger });
+    expect(listed.labels).toEqual([
+      { id: "lbl_1", name: "Receipts", type: "user" },
+    ]);
+    expect(listed.folderCounts).toHaveLength(1);
+
+    const created = await createLabelForMcp({
+      userId: "user_1",
+      name: "Urgent",
+      logger,
+    });
+    expect(created.label).toEqual({
+      id: "lbl_2",
+      name: "Urgent",
+      type: "user",
+    });
+  });
+
+  it("lists, updates, and deletes drafts", async () => {
+    const getDrafts = vi.fn().mockResolvedValue([message({ id: "draft-1" })]);
+    const getDraft = vi.fn().mockResolvedValue(message({ id: "draft-1" }));
+    const updateDraft = vi.fn().mockResolvedValue(undefined);
+    const deleteDraft = vi.fn().mockResolvedValue(true);
+    vi.mocked(createEmailProvider).mockResolvedValue({
+      getDrafts,
+      getDraft,
+      updateDraft,
+      deleteDraft,
+    } as never);
+
+    const listed = await listDraftsForMcp({ userId: "user_1", logger });
+    expect(listed.drafts[0]?.draftId).toBe("draft-1");
+
+    const updated = await updateDraftForMcp({
+      userId: "user_1",
+      draftId: "draft-1",
+      subject: "Updated",
+      body: "New body",
+      logger,
+    });
+    expect(updateDraft).toHaveBeenCalledWith("draft-1", {
+      subject: "Updated",
+      messageHtml: "<p>New body</p>",
+    });
+    expect(updated.updated).toBe(true);
+
+    const deleted = await deleteDraftForMcp({
+      userId: "user_1",
+      draftId: "draft-1",
+      logger,
+    });
+    expect(deleted.deleted).toBe(true);
+  });
+
+  it("searches contacts and reads attachment text within size limit", async () => {
+    const searchContacts = vi
+      .fn()
+      .mockResolvedValue([{ email: "alice@example.com", name: "Alice" }]);
+    const getAttachment = vi
+      .fn()
+      .mockResolvedValueOnce({ data: "SGVsbG8=", size: 5 })
+      .mockResolvedValueOnce({ data: "AAEC", size: 3 })
+      .mockResolvedValueOnce({ data: "huge", size: 6 * 1024 * 1024 });
+    vi.mocked(createEmailProvider).mockResolvedValue({
+      searchContacts,
+      getAttachment,
+    } as never);
+
+    const contacts = await searchContactsForMcp({
+      userId: "user_1",
+      query: "Alice",
+      logger,
+    });
+    expect(contacts.contacts).toHaveLength(1);
+
+    const attachment = await getAttachmentForMcp({
+      userId: "user_1",
+      messageId: "msg-1",
+      attachmentId: "att-1",
+      logger,
+    });
+    expect(attachment).toMatchObject({ size: 5, text: "Hello" });
+
+    await expect(
+      getAttachmentForMcp({
+        userId: "user_1",
+        messageId: "msg-1",
+        attachmentId: "binary",
+        logger,
+      }),
+    ).rejects.toThrow("Text can only be read");
+
+    await expect(
+      getAttachmentForMcp({
+        userId: "user_1",
+        messageId: "msg-1",
+        attachmentId: "att-2",
+        logger,
+      }),
+    ).rejects.toThrow("too large");
   });
 });

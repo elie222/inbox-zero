@@ -17,7 +17,7 @@ import {
   listMcpEmailAccounts,
   resolveMcpEmailAccount,
 } from "@/utils/mcp/account-selection";
-import type { MCP_SCOPES } from "@/utils/mcp/config";
+import { isMcpSendAvailable, type MCP_SCOPES } from "@/utils/mcp/config";
 import { isMcpServerEnabledForUser } from "@/utils/mcp/access";
 import {
   registerMailClient,
@@ -26,12 +26,52 @@ import {
 import {
   createDraftForMcp,
   createDraftInputShape,
+  createLabelForMcp,
+  createLabelInputShape,
+  deleteDraftForMcp,
+  deleteDraftInputShape,
+  getAttachmentForMcp,
+  getAttachmentInputShape,
+  listDraftsForMcp,
+  listDraftsInputShape,
+  listLabelsForMcp,
+  listThreadsForMcp,
+  listThreadsInputShape,
   mcpAccountSelectorShape,
   readThreadForMcp,
   readThreadInputShape,
+  searchContactsForMcp,
+  searchContactsInputShape,
   searchInboxForMcp,
   searchInboxInputShape,
+  updateDraftForMcp,
+  updateDraftInputShape,
+  updateThreadsForMcp,
+  updateThreadsInputShape,
 } from "@/utils/mcp/email-tools";
+import {
+  cancelScheduledEmailForMcp,
+  cancelScheduledEmailInputShape,
+  commentOnThreadForMcp,
+  commentOnThreadInputShape,
+  listSendersForMcp,
+  listSendersInputShape,
+  listScheduledEmailsForMcp,
+  listScheduledEmailsInputShape,
+  listSnoozedThreadsForMcp,
+  listThreadCommentsForMcp,
+  listThreadCommentsInputShape,
+  manageSenderForMcp,
+  manageSenderInputShape,
+  scheduleEmailForMcp,
+  scheduleEmailInputShape,
+  sendEmailForMcp,
+  sendEmailInputShape,
+  snoozeThreadsForMcp,
+  snoozeThreadsInputShape,
+  unsnoozeThreadsForMcp,
+  unsnoozeThreadsInputShape,
+} from "@/utils/mcp/workflow-tools";
 
 const logger = createScopedLogger("mcp-server");
 type ToolResultData = Record<string, unknown>;
@@ -83,7 +123,7 @@ export async function handleMcpServerRequest(
     { name: `${BRAND_NAME} MCP`, version: "1.0.0" },
     {
       instructions: env.MCP_MAILBOX_TOOLS_ENABLED
-        ? "Use list_email_accounts when targeting a specific inbox. Search and read tools return mail; create_draft saves a mailbox draft and never sends. Rule and stats tools accept emailAccountId or emailAddress and default to the first linked account."
+        ? "Use list_email_accounts when targeting a specific inbox. Browse and search mail with list_threads, search_inbox, and read_thread; organize with update_threads, labels, snooze, and sender tools; manage drafts without sending unless explicitly confirmed with send_email or schedule_email. All tools accept emailAccountId or emailAddress and default to the first linked account."
         : "Use list_email_accounts when targeting a specific inbox. Rule and stats tools accept emailAccountId or emailAddress and default to the first linked account.",
     },
   );
@@ -189,7 +229,7 @@ export async function handleMcpServerRequest(
       {
         title: "Create draft",
         description:
-          "Create a mailbox draft with a recipient, subject, and body. Saves the draft for review without sending email.",
+          "Create a mailbox draft with a recipient, subject, and body (optionally cc, bcc, and replyToMessageId to thread a reply). Saves the draft for review without sending email.",
         inputSchema: createDraftInputShape,
         annotations: { ...mailboxWriteAnnotations, title: "Create draft" },
       },
@@ -197,17 +237,510 @@ export async function handleMcpServerRequest(
         createDraftForMcp({
           userId,
           to: String(args.to),
+          cc: typeof args.cc === "string" ? args.cc : undefined,
+          bcc: typeof args.bcc === "string" ? args.bcc : undefined,
           subject: String(args.subject),
           body: String(args.body),
-          emailAccountId:
-            typeof args.emailAccountId === "string"
-              ? args.emailAccountId
+          replyToMessageId:
+            typeof args.replyToMessageId === "string"
+              ? args.replyToMessageId
               : undefined,
-          emailAddress:
-            typeof args.emailAddress === "string"
-              ? args.emailAddress
-              : undefined,
+          ...accountSelector(args),
           logger: toolLogger,
+        }),
+      ),
+    );
+
+    server.registerTool(
+      "list_threads",
+      {
+        title: "List threads",
+        description:
+          "List paginated email threads in a system view (inbox, unread, starred, sent, draft, archive, all, spam, trash) or a provider label/folder from list_labels.",
+        inputSchema: listThreadsInputShape,
+        annotations: { ...mailboxReadAnnotations, title: "List threads" },
+      },
+      runTool("list_threads", "mcp:read", async (args) =>
+        listThreadsForMcp({
+          userId,
+          folder:
+            typeof args.folder === "string"
+              ? (args.folder as Parameters<
+                  typeof listThreadsForMcp
+                >[0]["folder"])
+              : undefined,
+          labelId: typeof args.labelId === "string" ? args.labelId : undefined,
+          folderId:
+            typeof args.folderId === "string" ? args.folderId : undefined,
+          maxResults:
+            typeof args.maxResults === "number" ? args.maxResults : undefined,
+          pageToken:
+            typeof args.pageToken === "string" ? args.pageToken : undefined,
+          ...accountSelector(args),
+          logger: toolLogger,
+        }),
+      ),
+    );
+
+    server.registerTool(
+      "update_threads",
+      {
+        title: "Update threads",
+        description:
+          "Batch-organize one or more email threads: archive, unarchive, mark_read, mark_unread, star, unstar, trash, untrash, spam, not_spam, and/or add or remove label IDs from list_labels.",
+        inputSchema: updateThreadsInputShape,
+        annotations: { ...mailboxWriteAnnotations, title: "Update threads" },
+      },
+      runTool("update_threads", "mcp:write", async (args) =>
+        updateThreadsForMcp({
+          userId,
+          threadIds: Array.isArray(args.threadIds)
+            ? args.threadIds.map(String)
+            : [],
+          action:
+            typeof args.action === "string"
+              ? (args.action as Parameters<
+                  typeof updateThreadsForMcp
+                >[0]["action"])
+              : undefined,
+          addLabelIds: Array.isArray(args.addLabelIds)
+            ? args.addLabelIds.map(String)
+            : undefined,
+          removeLabelIds: Array.isArray(args.removeLabelIds)
+            ? args.removeLabelIds.map(String)
+            : undefined,
+          ...accountSelector(args),
+          logger: toolLogger,
+        }),
+      ),
+    );
+
+    server.registerTool(
+      "list_labels",
+      {
+        title: "List labels",
+        description:
+          "List provider labels/folders and folder counts for one inbox account.",
+        inputSchema: mcpAccountSelectorShape,
+        annotations: { ...mailboxReadAnnotations, title: "List labels" },
+      },
+      runTool("list_labels", "mcp:read", async (args) =>
+        listLabelsForMcp({
+          userId,
+          ...accountSelector(args),
+          logger: toolLogger,
+        }),
+      ),
+    );
+
+    server.registerTool(
+      "create_label",
+      {
+        title: "Create label",
+        description: "Create a new provider label or folder in one inbox.",
+        inputSchema: createLabelInputShape,
+        annotations: { ...mailboxWriteAnnotations, title: "Create label" },
+      },
+      runTool("create_label", "mcp:write", async (args) =>
+        createLabelForMcp({
+          userId,
+          name: String(args.name),
+          description:
+            typeof args.description === "string" ? args.description : undefined,
+          ...accountSelector(args),
+          logger: toolLogger,
+        }),
+      ),
+    );
+
+    server.registerTool(
+      "list_drafts",
+      {
+        title: "List drafts",
+        description: "List saved email drafts in one inbox account.",
+        inputSchema: listDraftsInputShape,
+        annotations: { ...mailboxReadAnnotations, title: "List drafts" },
+      },
+      runTool("list_drafts", "mcp:read", async (args) =>
+        listDraftsForMcp({
+          userId,
+          maxResults:
+            typeof args.maxResults === "number" ? args.maxResults : undefined,
+          ...accountSelector(args),
+          logger: toolLogger,
+        }),
+      ),
+    );
+
+    server.registerTool(
+      "update_draft",
+      {
+        title: "Update draft",
+        description:
+          "Update an existing mailbox draft by draftId without sending it.",
+        inputSchema: updateDraftInputShape,
+        annotations: { ...mailboxWriteAnnotations, title: "Update draft" },
+      },
+      runTool("update_draft", "mcp:write", async (args) =>
+        updateDraftForMcp({
+          userId,
+          draftId: String(args.draftId),
+          to: typeof args.to === "string" ? args.to : undefined,
+          cc: typeof args.cc === "string" ? args.cc : undefined,
+          bcc: typeof args.bcc === "string" ? args.bcc : undefined,
+          subject: typeof args.subject === "string" ? args.subject : undefined,
+          body: typeof args.body === "string" ? args.body : undefined,
+          ...accountSelector(args),
+          logger: toolLogger,
+        }),
+      ),
+    );
+
+    server.registerTool(
+      "delete_draft",
+      {
+        title: "Delete draft",
+        description: "Permanently delete a saved mailbox draft by draftId.",
+        inputSchema: deleteDraftInputShape,
+        annotations: { ...ruleWriteAnnotations, title: "Delete draft" },
+      },
+      runTool("delete_draft", "mcp:write", async (args) =>
+        deleteDraftForMcp({
+          userId,
+          draftId: String(args.draftId),
+          ...accountSelector(args),
+          logger: toolLogger,
+        }),
+      ),
+    );
+
+    server.registerTool(
+      "search_contacts",
+      {
+        title: "Search contacts",
+        description: "Search contacts by name or email address for one inbox.",
+        inputSchema: searchContactsInputShape,
+        annotations: { ...mailboxReadAnnotations, title: "Search contacts" },
+      },
+      runTool("search_contacts", "mcp:read", async (args) =>
+        searchContactsForMcp({
+          userId,
+          query: String(args.query),
+          ...accountSelector(args),
+          logger: toolLogger,
+        }),
+      ),
+    );
+
+    server.registerTool(
+      "get_attachment",
+      {
+        title: "Get attachment",
+        description:
+          "Read the text of a PDF, Word (.docx), or plain-text email attachment (up to 5 MB). Get messageId and attachmentId from read_thread.",
+        inputSchema: getAttachmentInputShape,
+        annotations: { ...mailboxReadAnnotations, title: "Get attachment" },
+      },
+      runTool("get_attachment", "mcp:read", async (args) =>
+        getAttachmentForMcp({
+          userId,
+          messageId: String(args.messageId),
+          attachmentId: String(args.attachmentId),
+          ...accountSelector(args),
+          logger: toolLogger,
+        }),
+      ),
+    );
+
+    server.registerTool(
+      "list_snoozed_threads",
+      {
+        title: "List snoozed threads",
+        description: "List currently snoozed threads and when they return.",
+        inputSchema: mcpAccountSelectorShape,
+        annotations: { ...readOnlyAnnotations, title: "List snoozed threads" },
+      },
+      runTool("list_snoozed_threads", "mcp:read", async (args) =>
+        listSnoozedThreadsForMcp({
+          userId,
+          ...accountSelector(args),
+        }),
+      ),
+    );
+
+    server.registerTool(
+      "snooze_threads",
+      {
+        title: "Snooze threads",
+        description:
+          "Snooze one or more threads until a future ISO-8601 timestamp (archives them until they return).",
+        inputSchema: snoozeThreadsInputShape,
+        annotations: { ...mailboxWriteAnnotations, title: "Snooze threads" },
+      },
+      runTool("snooze_threads", "mcp:write", async (args) =>
+        snoozeThreadsForMcp({
+          userId,
+          threadIds: Array.isArray(args.threadIds)
+            ? args.threadIds.map(String)
+            : [],
+          snoozedUntil: String(args.snoozedUntil),
+          ...accountSelector(args),
+          logger: toolLogger,
+        }),
+      ),
+    );
+
+    server.registerTool(
+      "unsnooze_threads",
+      {
+        title: "Unsnooze threads",
+        description: "Cancel snooze and return snoozed threads to the inbox.",
+        inputSchema: unsnoozeThreadsInputShape,
+        annotations: { ...mailboxWriteAnnotations, title: "Unsnooze threads" },
+      },
+      runTool("unsnooze_threads", "mcp:write", async (args) =>
+        unsnoozeThreadsForMcp({
+          userId,
+          threadIds: Array.isArray(args.threadIds)
+            ? args.threadIds.map(String)
+            : [],
+          ...accountSelector(args),
+          logger: toolLogger,
+        }),
+      ),
+    );
+
+    server.registerTool(
+      "list_senders",
+      {
+        title: "List senders",
+        description:
+          "List senders by email volume with counts, read rates, unsubscribe links, and auto-archive status. Use to find senders to unsubscribe from, auto-archive, or bulk-archive.",
+        inputSchema: listSendersInputShape,
+        annotations: {
+          ...mailboxReadAnnotations,
+          title: "List senders",
+        },
+      },
+      runTool("list_senders", "mcp:read", async (args) =>
+        listSendersForMcp({
+          userId,
+          limit: typeof args.limit === "number" ? args.limit : undefined,
+          search: typeof args.search === "string" ? args.search : undefined,
+          orderBy:
+            typeof args.orderBy === "string"
+              ? (args.orderBy as Parameters<
+                  typeof listSendersForMcp
+                >[0]["orderBy"])
+              : undefined,
+          orderDirection:
+            args.orderDirection === "asc" || args.orderDirection === "desc"
+              ? args.orderDirection
+              : undefined,
+          fromDate:
+            typeof args.fromDate === "number" ? args.fromDate : undefined,
+          toDate: typeof args.toDate === "number" ? args.toDate : undefined,
+          ...accountSelector(args),
+          logger: toolLogger,
+        }),
+      ),
+    );
+
+    server.registerTool(
+      "manage_sender",
+      {
+        title: "Manage sender",
+        description:
+          "Unsubscribe from a sender, set up auto-archive, approve the sender, or bulk-archive existing inbox emails from that sender.",
+        inputSchema: manageSenderInputShape,
+        annotations: {
+          ...ruleWriteAnnotations,
+          title: "Manage sender",
+        },
+      },
+      runTool("manage_sender", "mcp:write", async (args) =>
+        manageSenderForMcp({
+          userId,
+          senderEmail: String(args.senderEmail),
+          action: String(args.action) as Parameters<
+            typeof manageSenderForMcp
+          >[0]["action"],
+          unsubscribeLink:
+            typeof args.unsubscribeLink === "string"
+              ? args.unsubscribeLink
+              : undefined,
+          listUnsubscribeHeader:
+            typeof args.listUnsubscribeHeader === "string"
+              ? args.listUnsubscribeHeader
+              : undefined,
+          labelId: typeof args.labelId === "string" ? args.labelId : undefined,
+          labelName:
+            typeof args.labelName === "string" ? args.labelName : undefined,
+          ...accountSelector(args),
+          logger: toolLogger,
+        }),
+      ),
+    );
+
+    server.registerTool(
+      "list_scheduled_emails",
+      {
+        title: "List scheduled emails",
+        description:
+          "List upcoming scheduled emails for one inbox account (or filtered to a specific threadId).",
+        inputSchema: listScheduledEmailsInputShape,
+        annotations: { ...readOnlyAnnotations, title: "List scheduled emails" },
+      },
+      runTool("list_scheduled_emails", "mcp:read", async (args) =>
+        listScheduledEmailsForMcp({
+          userId,
+          threadId:
+            typeof args.threadId === "string" ? args.threadId : undefined,
+          ...accountSelector(args),
+        }),
+      ),
+    );
+
+    server.registerTool(
+      "list_thread_comments",
+      {
+        title: "List thread comments",
+        description:
+          "List internal team comments on a shared conversation by conversationId or threadId.",
+        inputSchema: listThreadCommentsInputShape,
+        annotations: { ...readOnlyAnnotations, title: "List thread comments" },
+      },
+      runTool("list_thread_comments", "mcp:read", async (args) =>
+        listThreadCommentsForMcp({
+          userId,
+          conversationId:
+            typeof args.conversationId === "string"
+              ? args.conversationId
+              : undefined,
+          threadId:
+            typeof args.threadId === "string" ? args.threadId : undefined,
+          limit: typeof args.limit === "number" ? args.limit : undefined,
+          ...accountSelector(args),
+        }),
+      ),
+    );
+
+    server.registerTool(
+      "comment_on_thread",
+      {
+        title: "Comment on thread",
+        description:
+          "Post an internal team comment on a shared conversation by conversationId or threadId.",
+        inputSchema: commentOnThreadInputShape,
+        annotations: {
+          ...mailboxWriteAnnotations,
+          title: "Comment on thread",
+        },
+      },
+      runTool("comment_on_thread", "mcp:write", async (args) =>
+        commentOnThreadForMcp({
+          userId,
+          conversationId:
+            typeof args.conversationId === "string"
+              ? args.conversationId
+              : undefined,
+          threadId:
+            typeof args.threadId === "string" ? args.threadId : undefined,
+          body: String(args.body),
+          mentionedMemberIds: Array.isArray(args.mentionedMemberIds)
+            ? args.mentionedMemberIds.map(String)
+            : undefined,
+          clientMutationId:
+            typeof args.clientMutationId === "string"
+              ? args.clientMutationId
+              : undefined,
+          ...accountSelector(args),
+          logger: toolLogger,
+        }),
+      ),
+    );
+  }
+
+  if (isMcpSendAvailable()) {
+    server.registerTool(
+      "send_email",
+      {
+        title: "Send email",
+        description:
+          "Send an email immediately using the connected account's mcp:send permission. Confirm recipients, subject, and body with the user before calling. Reuse mutationId on retries to avoid duplicate sends.",
+        inputSchema: sendEmailInputShape,
+        annotations: { ...ruleWriteAnnotations, title: "Send email" },
+      },
+      runTool("send_email", "mcp:send", async (args) =>
+        sendEmailForMcp({
+          userId,
+          to: String(args.to),
+          cc: typeof args.cc === "string" ? args.cc : undefined,
+          bcc: typeof args.bcc === "string" ? args.bcc : undefined,
+          subject: String(args.subject),
+          body: String(args.body),
+          replyToMessageId:
+            typeof args.replyToMessageId === "string"
+              ? args.replyToMessageId
+              : undefined,
+          draftId: typeof args.draftId === "string" ? args.draftId : undefined,
+          mutationId:
+            typeof args.mutationId === "string" ? args.mutationId : undefined,
+          ...accountSelector(args),
+          logger: toolLogger,
+        }),
+      ),
+    );
+
+    server.registerTool(
+      "schedule_email",
+      {
+        title: "Schedule email",
+        description:
+          "Schedule an email to be sent at a future ISO-8601 timestamp (with an optional follow-up reminder). Requires mcp:send permission. Confirm recipients, content, and send time with the user before calling.",
+        inputSchema: scheduleEmailInputShape,
+        annotations: { ...ruleWriteAnnotations, title: "Schedule email" },
+      },
+      runTool("schedule_email", "mcp:send", async (args) =>
+        scheduleEmailForMcp({
+          userId,
+          to: String(args.to),
+          cc: typeof args.cc === "string" ? args.cc : undefined,
+          bcc: typeof args.bcc === "string" ? args.bcc : undefined,
+          subject: String(args.subject),
+          body: String(args.body),
+          sendAt: String(args.sendAt),
+          remindAt:
+            typeof args.remindAt === "string" ? args.remindAt : undefined,
+          replyToMessageId:
+            typeof args.replyToMessageId === "string"
+              ? args.replyToMessageId
+              : undefined,
+          mutationId:
+            typeof args.mutationId === "string" ? args.mutationId : undefined,
+          ...accountSelector(args),
+          logger: toolLogger,
+        }),
+      ),
+    );
+
+    server.registerTool(
+      "cancel_scheduled_email",
+      {
+        title: "Cancel scheduled email",
+        description:
+          "Cancel a pending scheduled email by ID before it is sent. Requires mcp:send permission.",
+        inputSchema: cancelScheduledEmailInputShape,
+        annotations: {
+          ...destructiveAnnotations,
+          title: "Cancel scheduled email",
+        },
+      },
+      runTool("cancel_scheduled_email", "mcp:send", async (args) =>
+        cancelScheduledEmailForMcp({
+          userId,
+          id: String(args.id),
+          ...accountSelector(args),
         }),
       ),
     );
