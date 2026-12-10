@@ -139,28 +139,39 @@ async function getGmailCounts({
   // Gmail's `labels.list` carries no counts, so each label needs its own
   // `labels.get`. Prefer Gmail's HTTP batch endpoint so a label-heavy account
   // resolves in a handful of batched round-trips instead of 100+ single calls.
+  // If batching throws, fall back to bounded per-label lookups so one failed
+  // lookup does not blank the rest of the sidebar.
   let anyFailed = false;
-  let counts: LabelCount[];
+  let counts: LabelCount[] | null = null;
 
   if (typeof emailProvider.getLabelsByIds === "function") {
-    const labelsById = await emailProvider.getLabelsByIds(
-      targets.map((target) => target.id),
-    );
-    counts = targets
-      .map((target) => {
-        const label = labelsById.get(target.id);
-        if (!label) {
-          anyFailed = true;
-          return null;
-        }
-        return {
-          ...target,
-          total: label.threadsTotal ?? 0,
-          unread: label.threadsUnread ?? 0,
-        };
-      })
-      .filter(isDefined);
-  } else {
+    try {
+      const labelsById = await emailProvider.getLabelsByIds(
+        targets.map((target) => target.id),
+      );
+      counts = targets
+        .map((target) => {
+          const label = labelsById.get(target.id);
+          if (!label) {
+            anyFailed = true;
+            return null;
+          }
+          return {
+            ...target,
+            total: label.threadsTotal ?? 0,
+            unread: label.threadsUnread ?? 0,
+          };
+        })
+        .filter(isDefined);
+    } catch (error) {
+      logger.warn(
+        "Failed to batch-fetch label counts, falling back to per-label lookups",
+        { error },
+      );
+    }
+  }
+
+  if (counts === null) {
     const settled = await runWithBoundedConcurrency({
       items: targets,
       concurrency: LABEL_LOOKUP_CONCURRENCY,

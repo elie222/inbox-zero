@@ -251,4 +251,18 @@ describe("GET /api/labels/counts", () => {
     expect(body.partial).toBe(true);
     expect(mockRedisSet).not.toHaveBeenCalled();
   });
+
+  it("falls back to per-label lookups when getLabelsByIds throws", async () => {
+    mockGetLabelsByIds.current = vi
+      .fn()
+      .mockRejectedValue(new Error("batch retry limit exceeded"));
+
+    const response = await GET(request());
+    const body = await response.json();
+
+    expect(response.status).toBe(200);
+    expect(mockGetLabelById).toHaveBeenCalled();
+    expect(counts(body)).toContain("INBOX");
+    expect(body.partial).toBe(false);
+  });
 });

@@ -1,16 +1,11 @@
 "use client";
 
-import type { ReactNode } from "react";
 import { messages as landingMessages } from "@/locales/it/landing.po";
 import { messages as appMessages } from "@/locales/it/messages.po";
-import { LinguiClientProvider } from "@/providers/LinguiClientProvider";
+import { registerAppCatalog } from "@/providers/lingui/catalog-store";
 
-const messages = { ...landingMessages, ...appMessages };
+registerAppCatalog("it", { ...landingMessages, ...appMessages });
 
-export function AppLinguiProviderIt({ children }: { children: ReactNode }) {
-  return (
-    <LinguiClientProvider locale="it" messages={messages}>
-      {children}
-    </LinguiClientProvider>
-  );
+export function AppLinguiCatalogIt() {
+  return null;
 }

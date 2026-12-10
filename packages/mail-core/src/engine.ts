@@ -317,7 +317,7 @@ export function createMailEngine(input: {
     },
     async submitSend(send) {
       const admission = await store.admitSend(send);
-      await queries.refreshAccount(send.accountId);
+      await queries.refreshAccount(send.draft.accountId);
       return admission;
     },
     async cancelOperation(key) {
@@ -519,7 +519,7 @@ export function createMailEngine(input: {
             result,
           });
           if (settled.status === "committed") noteSettledMessages(result);
-          await queries.refreshAccount(work.operation.accountId);
+          await queries.refreshAccount(work.operation.key.accountId);
           continue;
         }
         if (work.kind === "inspect") {
@@ -534,7 +534,7 @@ export function createMailEngine(input: {
             result,
           });
           if (settled.status === "committed") noteSettledMessages(result);
-          await queries.refreshAccount(work.operation.accountId);
+          await queries.refreshAccount(work.operation.key.accountId);
           continue;
         }
         if (work.kind === "prepare") {

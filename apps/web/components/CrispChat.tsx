@@ -49,6 +49,9 @@ export const CrispChatLoggedOutVisible = () => {
   useEffect(() => {
     if (!env.NEXT_PUBLIC_CRISP_WEBSITE_ID) return;
     Crisp.configure(env.NEXT_PUBLIC_CRISP_WEBSITE_ID);
+    return () => {
+      Crisp.chat.hide();
+    };
   }, []);
 
   return null;

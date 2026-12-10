@@ -1,24 +1,10 @@
 "use client";
 
-import type { Messages } from "@lingui/core";
-import type { ReactNode } from "react";
 import { messages as landingMessages } from "@/locales/tr/landing.po";
-import { LinguiClientProvider } from "@/providers/LinguiClientProvider";
+import { registerLandingCatalog } from "@/providers/lingui/catalog-store";
 
-export function LandingLinguiProviderTr({
-  extraMessages,
-  children,
-}: {
-  extraMessages?: Messages;
-  children: ReactNode;
-}) {
-  const messages = extraMessages
-    ? { ...landingMessages, ...extraMessages }
-    : landingMessages;
+registerLandingCatalog("tr", landingMessages);
 
-  return (
-    <LinguiClientProvider locale="tr" messages={messages}>
-      {children}
-    </LinguiClientProvider>
-  );
+export function LandingLinguiCatalogTr() {
+  return null;
 }
