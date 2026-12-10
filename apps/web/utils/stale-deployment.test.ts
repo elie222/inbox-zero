@@ -80,6 +80,11 @@ describe("stale action response", () => {
     };
     toastOptions.action.onClick();
     expect(reload).toHaveBeenCalledTimes(2);
+
+    // Drain the queued callback while this test's window stub is active so it
+    // does not leak into subsequent tests.
+    runPendingReloads();
+    expect(reload).toHaveBeenCalledTimes(2);
   });
 
   it("defers reload while a composer is open even on a hidden tab", async () => {
