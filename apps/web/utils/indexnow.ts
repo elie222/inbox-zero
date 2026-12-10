@@ -1,6 +1,8 @@
 export const INDEXNOW_ENDPOINT = "https://api.indexnow.org/indexnow";
 export const INDEXNOW_KEY_PATH = "/indexnow-key.txt";
 
+export const REQUEST_TIMEOUT_MS = 15_000;
+
 // IndexNow accepts up to 10,000 URLs per request.
 const MAX_URLS_PER_REQUEST = 10_000;
 
@@ -37,7 +39,7 @@ export async function submitUrlsToIndexNow({
 }): Promise<{ submitted: number }> {
   const origin = new URL(baseUrl).origin;
   const host = new URL(origin).host;
-  const sameHostUrls = urls.filter((url) => new URL(url).host === host);
+  const sameHostUrls = urls.filter((url) => getHost(url) === host);
 
   for (let i = 0; i < sameHostUrls.length; i += MAX_URLS_PER_REQUEST) {
     const response = await fetchImpl(INDEXNOW_ENDPOINT, {
@@ -49,6 +51,7 @@ export async function submitUrlsToIndexNow({
         keyLocation: `${origin}${INDEXNOW_KEY_PATH}`,
         urlList: sameHostUrls.slice(i, i + MAX_URLS_PER_REQUEST),
       }),
+      signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
     });
 
     // 200 and 202 both mean the submission was accepted.
@@ -60,6 +63,14 @@ export async function submitUrlsToIndexNow({
   }
 
   return { submitted: sameHostUrls.length };
+}
+
+function getHost(url: string): string | null {
+  try {
+    return new URL(url).host;
+  } catch {
+    return null;
+  }
 }
 
 function decodeXmlEntities(value: string): string {

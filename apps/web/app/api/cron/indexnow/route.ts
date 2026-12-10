@@ -5,12 +5,15 @@ import { captureException } from "@/utils/error";
 import { isIndexingAllowed } from "@/utils/indexing";
 import {
   getSitemapUrlsModifiedSince,
+  REQUEST_TIMEOUT_MS,
   submitUrlsToIndexNow,
 } from "@/utils/indexnow";
 import { withError } from "@/utils/middleware";
 
-// Runs daily, so a little overlap keeps late edits from being skipped.
-const LOOKBACK_MS = 25 * 60 * 60 * 1000;
+// Runs daily. Looking back three days means a missed or failed run is
+// covered by the next ones without storing state; resubmitting an unchanged
+// URL is harmless.
+const LOOKBACK_MS = 3 * 24 * 60 * 60 * 1000;
 
 export const maxDuration = 60;
 
@@ -27,6 +30,7 @@ export const GET = withError("cron/indexnow", async (request) => {
 
   const sitemapResponse = await fetch(`${baseUrl}/sitemap.xml`, {
     cache: "no-store",
+    signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
   });
   if (!sitemapResponse.ok) {
     throw new Error(`Sitemap fetch failed with ${sitemapResponse.status}`);

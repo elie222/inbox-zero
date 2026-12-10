@@ -28,6 +28,12 @@ describe("getSitemapUrlsModifiedSince", () => {
       getSitemapUrlsModifiedSince(sitemap, new Date("2026-12-09T00:00:00Z")),
     ).toEqual(["https://example.com/blog/post/new?a=1&b=2"]);
   });
+
+  it("includes a URL modified exactly at the cutoff", () => {
+    expect(
+      getSitemapUrlsModifiedSince(sitemap, new Date("2026-11-01T10:00:00Z")),
+    ).toContain("https://example.com/blog/post/old");
+  });
 });
 
 describe("submitUrlsToIndexNow", () => {
@@ -53,6 +59,43 @@ describe("submitUrlsToIndexNow", () => {
       keyLocation: "https://example.com/indexnow-key.txt",
       urlList: ["https://example.com/a"],
     });
+  });
+
+  it("skips malformed URLs instead of failing the run", async () => {
+    const fetchImpl = vi
+      .fn()
+      .mockResolvedValue(new Response(null, { status: 200 }));
+
+    const result = await submitUrlsToIndexNow({
+      baseUrl: "https://example.com",
+      key: "test-key-1234",
+      urls: ["/relative", "https://example.com/a"],
+      fetchImpl,
+    });
+
+    expect(result).toEqual({ submitted: 1 });
+  });
+
+  it("splits more than 10,000 URLs into batches", async () => {
+    const fetchImpl = vi
+      .fn()
+      .mockResolvedValue(new Response(null, { status: 200 }));
+    const urls = Array.from(
+      { length: 10_001 },
+      (_, i) => `https://example.com/p/${i}`,
+    );
+
+    await submitUrlsToIndexNow({
+      baseUrl: "https://example.com",
+      key: "test-key-1234",
+      urls,
+      fetchImpl,
+    });
+
+    const batchSizes = fetchImpl.mock.calls.map(
+      ([, init]) => JSON.parse(init.body).urlList.length,
+    );
+    expect(batchSizes).toEqual([10_000, 1]);
   });
 
   it("does not call IndexNow when there is nothing to submit", async () => {
