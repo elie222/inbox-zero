@@ -301,32 +301,36 @@ export class GmailProvider implements EmailProvider {
     const result = new Map<string, EmailLabel>();
     if (labelIds.length === 0) return result;
 
-    const accessToken = getAccessTokenFromClient(this.client);
-    const rootUrl = this.client.context._options.rootUrl;
-    const batchUrl = rootUrl
-      ? `${rootUrl.replace(/\/$/, "")}/batch/gmail/v1`
-      : undefined;
+    return this.withRateLimitTracking(async () => {
+      const accessToken = getAccessTokenFromClient(this.client);
+      const rootUrl = this.client.context._options.rootUrl;
+      const batchUrl = rootUrl
+        ? `${rootUrl.replace(/\/$/, "")}/batch/gmail/v1`
+        : undefined;
 
-    const labels = await getBatchWithRetry<gmail_v1.Schema$Label, EmailLabel>({
-      ids: labelIds,
-      endpoint: "/gmail/v1/users/me/labels",
-      accessToken,
-      batchUrl,
-      logger: this.logger,
-      parse: (label) => ({
-        id: label.id!,
-        name: label.name!,
-        type: label.type!,
-        color: label.color || undefined,
-        threadsTotal: label.threadsTotal || undefined,
-        threadsUnread: label.threadsUnread || undefined,
-      }),
+      const labels = await getBatchWithRetry<gmail_v1.Schema$Label, EmailLabel>(
+        {
+          ids: labelIds,
+          endpoint: "/gmail/v1/users/me/labels",
+          accessToken,
+          batchUrl,
+          logger: this.logger,
+          parse: (label) => ({
+            id: label.id!,
+            name: label.name!,
+            type: label.type!,
+            color: label.color || undefined,
+            threadsTotal: label.threadsTotal || undefined,
+            threadsUnread: label.threadsUnread || undefined,
+          }),
+        },
+      );
+
+      for (const label of labels) {
+        if (label.id) result.set(label.id, label);
+      }
+      return result;
     });
-
-    for (const label of labels) {
-      if (label.id) result.set(label.id, label);
-    }
-    return result;
   }
 
   async getLabelByName(name: string): Promise<EmailLabel | null> {

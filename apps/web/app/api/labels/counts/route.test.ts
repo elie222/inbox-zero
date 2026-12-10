@@ -246,7 +246,20 @@ describe("GET /api/labels/counts", () => {
 
     expect(response.status).toBe(200);
     expect(batchFn).toHaveBeenCalledOnce();
+    expect(batchFn).toHaveBeenCalledWith([
+      "INBOX",
+      "DRAFT",
+      "SENT",
+      "CATEGORY_PERSONAL",
+      "CATEGORY_SOCIAL",
+      "CATEGORY_PROMOTIONS",
+      "CATEGORY_UPDATES",
+      "CATEGORY_FORUMS",
+      "Label_1",
+    ]);
     expect(mockGetLabelById).not.toHaveBeenCalled();
+    expect(counts(body)).toContain("INBOX");
+    expect(counts(body)).toContain("Label_1");
     expect(counts(body)).not.toContain("CATEGORY_SOCIAL");
     expect(body.partial).toBe(true);
     expect(mockRedisSet).not.toHaveBeenCalled();
