@@ -102,6 +102,7 @@ beforeEach(() => {
   env.NEXT_PUBLIC_EMAIL_SEND_ENABLED = true;
   env.NEXT_PUBLIC_MAIL_APP_ENABLED = true;
   env.MCP_MAILBOX_TOOLS_ENABLED = true;
+  env.NEXT_PUBLIC_CONTACTS_ENABLED = true;
 });
 
 describe("mcp-server", () => {
@@ -352,6 +353,62 @@ describe("MCP tool permissions and rule writes", () => {
     );
     expect(updateRule).not.toHaveBeenCalled();
     expect(deleteRule).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    "list_threads",
+    "list_labels",
+    "list_drafts",
+    "search_contacts",
+    "get_attachment",
+    "list_snoozed_threads",
+    "list_senders",
+    "list_scheduled_emails",
+    "list_thread_comments",
+  ])("denies %s without mcp:read", async (name) => {
+    const tool = await getTool(name, ["mcp:write"]);
+    await expect(tool({})).rejects.toThrow(
+      "Missing required permission: mcp:read",
+    );
+  });
+
+  it.each([
+    "update_threads",
+    "create_label",
+    "update_draft",
+    "delete_draft",
+    "snooze_threads",
+    "unsnooze_threads",
+    "manage_sender",
+    "comment_on_thread",
+  ])("denies %s without mcp:write", async (name) => {
+    const tool = await getTool(name, ["mcp:read"]);
+    await expect(tool({})).rejects.toThrow(
+      "Missing required permission: mcp:write",
+    );
+  });
+
+  it.each([
+    "send_email",
+    "schedule_email",
+    "cancel_scheduled_email",
+  ])("denies %s without mcp:send", async (name) => {
+    const tool = await getTool(name, ["mcp:read", "mcp:write"]);
+    await expect(tool({})).rejects.toThrow(
+      "Missing required permission: mcp:send",
+    );
+  });
+
+  it("omits send and schedule tools when email sending is disabled", async () => {
+    env.NEXT_PUBLIC_EMAIL_SEND_ENABLED = false;
+    await handleMcpServerRequest(
+      new Request("http://localhost/mcp", { method: "POST" }),
+      { userId: "user_1", scopes: ["mcp:read", "mcp:write", "mcp:send"] },
+    );
+    const registeredNames = registerTool.mock.calls.map(([name]) => name);
+    expect(registeredNames).not.toContain("send_email");
+    expect(registeredNames).not.toContain("schedule_email");
+    expect(registeredNames).not.toContain("cancel_scheduled_email");
   });
 });
 
