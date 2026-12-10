@@ -225,7 +225,7 @@ describe("MCP workflow tools", () => {
     expect(archived).toMatchObject({ archivedCount: 14 });
     expect(bulkArchiveSenderOrThrow).toHaveBeenCalledWith(
       "news@example.com",
-      expect.anything(),
+      "owner@example.com",
       "account_1",
     );
   });
@@ -244,7 +244,7 @@ describe("MCP workflow tools", () => {
     });
     expect(bulkArchiveSenderOrThrow).toHaveBeenCalledWith(
       "news@example.com",
-      expect.anything(),
+      "owner@example.com",
       "account_1",
     );
 
@@ -350,6 +350,33 @@ describe("MCP workflow tools", () => {
     });
     expect(cancelScheduledEmail).toHaveBeenCalledWith("account_1", "sched_1");
     expect(cancelled.cancelled).toBe(true);
+  });
+
+  it("answers a retried send from the stored operation without sending again", async () => {
+    vi.mocked(createEmailProvider).mockResolvedValue({
+      getMessage: vi.fn(),
+    } as never);
+    const mutationId = "7f1c2a9e-3b4d-4c5e-8f6a-1b2c3d4e5f60";
+    prisma.emailSendOperation.findUnique.mockResolvedValue({
+      status: "SENT",
+      result: { messageId: "sent_1" },
+    } as never);
+
+    const retried = await sendEmailForMcp({
+      userId: "user_1",
+      to: "alice@example.com",
+      subject: "Hi",
+      body: "Hello",
+      mutationId,
+      logger,
+    });
+
+    expect(executeDurableEmailSend).not.toHaveBeenCalled();
+    expect(retried).toMatchObject({
+      mutationId,
+      status: "already_applied",
+      result: { messageId: "sent_1" },
+    });
   });
 
   it("lists and posts team comments by threadId", async () => {

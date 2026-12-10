@@ -162,6 +162,13 @@ export const sendEmailInputShape = {
     .min(1)
     .optional()
     .describe("Optional existing draft ID that this send replaces."),
+  mutationId: z
+    .string()
+    .uuid()
+    .optional()
+    .describe(
+      "Optional UUID identifying this send. Reuse it when retrying an uncertain call to get the earlier outcome instead of sending again.",
+    ),
 };
 
 export const scheduleEmailInputShape = {
@@ -564,6 +571,7 @@ export async function sendEmailForMcp({
   body,
   replyToMessageId,
   draftId,
+  mutationId,
   emailAccountId,
   emailAddress,
   logger,
@@ -576,6 +584,7 @@ export async function sendEmailForMcp({
   body: string;
   replyToMessageId?: string;
   draftId?: string;
+  mutationId?: string;
   emailAccountId?: string;
   emailAddress?: string;
   logger: Logger;
@@ -597,7 +606,28 @@ export async function sendEmailForMcp({
   const reply = replyToMessageId
     ? await provider.getMessage(replyToMessageId)
     : null;
-  const mutationId = randomUUID();
+  // The durable send hashes queuedAt, so a retry can't replay the same
+  // input. Answer a reused mutationId from the stored operation instead.
+  if (mutationId) {
+    const previous = await prisma.emailSendOperation.findUnique({
+      where: {
+        emailAccountId_clientMutationId: {
+          emailAccountId: emailAccount.id,
+          clientMutationId: mutationId,
+        },
+      },
+      select: { status: true, result: true },
+    });
+    if (previous) {
+      return {
+        emailAccount,
+        mutationId,
+        status: previous.status === "SENT" ? "already_applied" : "uncertain",
+        result: previous.result,
+      };
+    }
+  }
+  const effectiveMutationId = mutationId ?? randomUUID();
 
   const outcome = await executeDurableEmailSend({
     emailAccountId: emailAccount.id,
@@ -605,7 +635,7 @@ export async function sendEmailForMcp({
     logger,
     getEmailProvider: async () => provider,
     input: {
-      mutationId,
+      mutationId: effectiveMutationId,
       queuedAt: Date.now(),
       threadId: reply?.threadId ?? null,
       messageIds: reply ? [reply.id] : [],
@@ -630,7 +660,7 @@ export async function sendEmailForMcp({
 
   return {
     emailAccount,
-    mutationId,
+    mutationId: effectiveMutationId,
     ...outcome,
   };
 }

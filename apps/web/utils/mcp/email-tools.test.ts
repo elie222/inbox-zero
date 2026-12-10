@@ -311,6 +311,7 @@ describe("MCP email tools", () => {
 
     const listed = await listDraftsForMcp({ userId: "user_1", logger });
     const draftId = listed.drafts[0]?.draftId;
+    expect(getDraftReferenceForMessage).toHaveBeenCalledWith("message-1");
     expect(draftId).toBe("draft-1");
 
     const updated = await updateDraftForMcp({
