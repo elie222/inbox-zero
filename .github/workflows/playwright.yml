@@ -30,6 +30,7 @@ on:
       - "apps/web/next.config.*"
       - "apps/web/package.json"
       - "pnpm-lock.yaml"
+      - "scripts/ensure-ubuntu-apt-sources.sh"
       - "scripts/pnpm-install-without-desktop.sh"
       - "scripts/publish-playwright-report.sh"
       - ".github/workflows/playwright.yml"
@@ -60,6 +61,7 @@ on:
       - "apps/web/next.config.*"
       - "apps/web/package.json"
       - "pnpm-lock.yaml"
+      - "scripts/ensure-ubuntu-apt-sources.sh"
       - "scripts/pnpm-install-without-desktop.sh"
       - "scripts/publish-playwright-report.sh"
       - ".github/workflows/playwright.yml"
@@ -276,6 +278,9 @@ jobs:
 
       - name: Apply database migrations
         run: pnpm -F inbox-zero-ai exec prisma migrate deploy
+
+      - name: Ensure Ubuntu APT sources
+        run: bash scripts/ensure-ubuntu-apt-sources.sh
 
       - name: Install Playwright browser
         run: pnpm -F inbox-zero-ai exec playwright install --with-deps chromium
