@@ -29,6 +29,20 @@ describe("getSitemapUrlsModifiedSince", () => {
     ).toEqual(["https://example.com/blog/post/new?a=1&b=2"]);
   });
 
+  it("decodes numeric character references in URLs", () => {
+    const xml = `<urlset>
+      <url><loc>https://example.com/a?x=1&#38;y=2&#x26;z=3</loc><lastmod>2026-12-10T00:00:00Z</lastmod></url>
+      <url><loc>https://example.com/b?q=&amp;#38;</loc><lastmod>2026-12-10T00:00:00Z</lastmod></url>
+    </urlset>`;
+
+    expect(
+      getSitemapUrlsModifiedSince(xml, new Date("2026-12-09T00:00:00Z")),
+    ).toEqual([
+      "https://example.com/a?x=1&y=2&z=3",
+      "https://example.com/b?q=&#38;",
+    ]);
+  });
+
   it("includes a URL modified exactly at the cutoff", () => {
     expect(
       getSitemapUrlsModifiedSince(sitemap, new Date("2026-11-01T10:00:00Z")),
