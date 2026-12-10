@@ -47,21 +47,40 @@ export async function applySenderBulkActions({
     return filtersPromise;
   };
 
-  const results = new Array<BulkSenderActionResult>(actions.length);
-  let nextIndex = 0;
+  // Group actions by normalized sender so distinct senders run concurrently
+  // while multiple actions for the same sender run in input order.
+  const senderGroups = new Map<
+    string,
+    Array<{
+      index: number;
+      action: { senderEmail: string; action: BulkSenderActionName };
+    }>
+  >();
+  for (let i = 0; i < actions.length; i++) {
+    const key = actions[i].senderEmail.trim().toLowerCase();
+    const group = senderGroups.get(key);
+    if (group) group.push({ index: i, action: actions[i] });
+    else senderGroups.set(key, [{ index: i, action: actions[i] }]);
+  }
+  const groups = [...senderGroups.values()];
 
-  const workerCount = Math.min(BULK_SENDER_ACTION_CONCURRENCY, actions.length);
+  const results = new Array<BulkSenderActionResult>(actions.length);
+  let nextGroupIndex = 0;
+
+  const workerCount = Math.min(BULK_SENDER_ACTION_CONCURRENCY, groups.length);
   await Promise.all(
     Array.from({ length: workerCount }, async () => {
-      while (nextIndex < actions.length) {
-        const currentIndex = nextIndex++;
-        results[currentIndex] = await applySenderBulkAction({
-          action: actions[currentIndex],
-          emailAccountId,
-          emailProvider,
-          logger,
-          getSharedFilters,
-        });
+      while (nextGroupIndex < groups.length) {
+        const group = groups[nextGroupIndex++];
+        for (const item of group) {
+          results[item.index] = await applySenderBulkAction({
+            action: item.action,
+            emailAccountId,
+            emailProvider,
+            logger,
+            getSharedFilters,
+          });
+        }
       }
     }),
   );

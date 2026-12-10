@@ -2470,24 +2470,32 @@ type PreEncodedBody = {
   encodedText: Uint8Array | null;
 };
 
+const BODY_PRE_ENCODE_CHUNK_SIZE = 16;
+
 async function preEncodeBodies(
   bodies: BodyObservation[],
   codec: MessageBodyCodec,
 ): Promise<PreEncodedBody[]> {
   if (bodies.length === 0) return [];
-  return Promise.all(
-    bodies.map(async (body) => {
-      const stored = {
-        html: body.html,
-        text: storedTextPart(body.html, body.text),
-      };
-      const [encodedHtml, encodedText] = await Promise.all([
-        encodeMessageBody(codec, stored.html),
-        encodeMessageBody(codec, stored.text),
-      ]);
-      return { body, stored, encodedHtml, encodedText };
-    }),
-  );
+  const encoded: PreEncodedBody[] = [];
+  for (let i = 0; i < bodies.length; i += BODY_PRE_ENCODE_CHUNK_SIZE) {
+    const chunk = bodies.slice(i, i + BODY_PRE_ENCODE_CHUNK_SIZE);
+    const chunkEncoded = await Promise.all(
+      chunk.map(async (body) => {
+        const stored = {
+          html: body.html,
+          text: storedTextPart(body.html, body.text),
+        };
+        const [encodedHtml, encodedText] = await Promise.all([
+          encodeMessageBody(codec, stored.html),
+          encodeMessageBody(codec, stored.text),
+        ]);
+        return { body, stored, encodedHtml, encodedText };
+      }),
+    );
+    encoded.push(...chunkEncoded);
+  }
+  return encoded;
 }
 
 async function applyPageFacts(

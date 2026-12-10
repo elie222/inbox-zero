@@ -46,6 +46,7 @@ export const GET = withEmailProvider("threads/basic", async (request) => {
       maxResults: query.limit || 100,
       pageToken: query.nextPageToken || undefined,
       messageFormat: "metadata",
+      skipParticipantMessages: true,
     });
 
     return NextResponse.json({

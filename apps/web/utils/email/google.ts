@@ -1675,11 +1675,16 @@ export class GmailProvider implements EmailProvider {
     }
 
     // Preserve Gmail's original list/search ordering even if retries resolved
-    // items out of order.
+    // items out of order. Re-fetch any omitted ID individually so non-retryable
+    // per-message errors surface instead of silently dropping a message.
     const ordered: ParsedMessage[] = [];
     for (const id of messageIds) {
       const message = byId.get(id);
-      if (message) ordered.push(message);
+      if (message) {
+        ordered.push(message);
+      } else {
+        ordered.push(await this.getMessage(id));
+      }
     }
     return ordered;
   }

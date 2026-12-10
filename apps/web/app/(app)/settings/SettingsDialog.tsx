@@ -42,7 +42,7 @@ export function SettingsDialog() {
           </DialogTitle>
         </DialogHeader>
         <div className="overflow-y-auto px-6 py-6">
-          {isSettingsOpen && <SettingsContent />}
+          <SettingsContent />
         </div>
       </DialogContent>
     </Dialog>
