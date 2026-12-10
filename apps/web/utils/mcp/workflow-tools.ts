@@ -166,7 +166,7 @@ export const sendEmailInputShape = {
     .uuid()
     .optional()
     .describe(
-      "Optional UUID identifying this send. Retrying with the same mutationId and content returns the earlier outcome instead of sending again.",
+      "Optional UUID identifying this send. Retrying with the same mutationId and content returns the earlier outcome instead of sending again; reusing it for different content is rejected.",
     ),
 };
 
@@ -597,13 +597,13 @@ export async function sendEmailForMcp({
     emailAddress,
   });
   // The durable send hashes queuedAt, so it can't recognise a replay. Key the
-  // operation on the caller's ID plus the request, so an identical retry is
-  // answered from the stored outcome and a changed request is a new send.
+  // operation on the caller's ID plus a content fingerprint: an identical
+  // retry is answered from the stored outcome, and reusing the ID for
+  // different content is rejected like the other durable mail paths.
   const operationId = mutationId
-    ? createHash("sha256")
+    ? `${mutationId}:${createHash("sha256")
         .update(
           JSON.stringify([
-            mutationId,
             to,
             cc,
             bcc,
@@ -613,18 +613,21 @@ export async function sendEmailForMcp({
             draftId,
           ]),
         )
-        .digest("hex")
+        .digest("hex")}`
     : randomUUID();
   if (mutationId) {
-    const previous = await prisma.emailSendOperation.findUnique({
+    const previous = await prisma.emailSendOperation.findFirst({
       where: {
-        emailAccountId_clientMutationId: {
-          emailAccountId: emailAccount.id,
-          clientMutationId: operationId,
-        },
+        emailAccountId: emailAccount.id,
+        clientMutationId: { startsWith: `${mutationId}:` },
       },
-      select: { status: true, result: true },
+      select: { clientMutationId: true, status: true, result: true },
     });
+    if (previous && previous.clientMutationId !== operationId) {
+      throw new Error(
+        "This mutationId was already used for a different email. Use a new mutationId for a new send.",
+      );
+    }
     if (previous) {
       return {
         emailAccount,

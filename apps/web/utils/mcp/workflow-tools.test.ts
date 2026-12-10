@@ -348,58 +348,46 @@ describe("MCP workflow tools", () => {
     expect(cancelled.cancelled).toBe(true);
   });
 
-  it("replays an identical retried send and treats changed content as a new send", async () => {
+  it("replays an identical retried send and rejects reuse for different content", async () => {
     vi.mocked(createEmailProvider).mockResolvedValue({
       getMessage: vi.fn(),
     } as never);
     const mutationId = "7f1c2a9e-3b4d-4c5e-8f6a-1b2c3d4e5f60";
-    prisma.emailSendOperation.findUnique.mockResolvedValue({
-      status: "SENT",
+    vi.mocked(executeDurableEmailSend).mockResolvedValue({
+      status: "applied",
       result: { messageId: "sent_1" },
     } as never);
-
-    const retried = await sendEmailForMcp({
+    const request = {
       userId: "user_1",
       to: "alice@example.com",
       subject: "Hi",
       body: "Hello",
       mutationId,
       logger,
-    });
+    };
 
-    expect(executeDurableEmailSend).not.toHaveBeenCalled();
+    prisma.emailSendOperation.findFirst.mockResolvedValue(null);
+    await sendEmailForMcp(request);
+    const storedId = vi.mocked(executeDurableEmailSend).mock.calls[0]?.[0].input
+      .mutationId;
+    expect(storedId?.startsWith(`${mutationId}:`)).toBe(true);
+
+    prisma.emailSendOperation.findFirst.mockResolvedValue({
+      clientMutationId: storedId,
+      status: "SENT",
+      result: { messageId: "sent_1" },
+    } as never);
+    const retried = await sendEmailForMcp(request);
     expect(retried).toMatchObject({
       mutationId,
       status: "already_applied",
       result: { messageId: "sent_1" },
     });
 
-    prisma.emailSendOperation.findUnique.mockResolvedValue(null);
-    vi.mocked(executeDurableEmailSend).mockResolvedValue({
-      status: "applied",
-      result: { messageId: "sent_2" },
-    } as never);
-    const changed = await sendEmailForMcp({
-      userId: "user_1",
-      to: "alice@example.com",
-      subject: "Hi",
-      body: "A different message",
-      mutationId,
-      logger,
-    });
-
-    expect(changed).toMatchObject({ mutationId, status: "applied" });
-    const [firstLookup, secondLookup] =
-      prisma.emailSendOperation.findUnique.mock.calls.map(
-        ([args]) =>
-          args.where.emailAccountId_clientMutationId?.clientMutationId,
-      );
-    expect(secondLookup).not.toBe(firstLookup);
-    expect(executeDurableEmailSend).toHaveBeenCalledWith(
-      expect.objectContaining({
-        input: expect.objectContaining({ mutationId: secondLookup }),
-      }),
-    );
+    await expect(
+      sendEmailForMcp({ ...request, body: "A different message" }),
+    ).rejects.toThrow("already used for a different email");
+    expect(executeDurableEmailSend).toHaveBeenCalledTimes(1);
   });
 
   it("lists and posts team comments by threadId", async () => {
