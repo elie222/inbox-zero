@@ -27,14 +27,26 @@ function handleStaleDeployment() {
     window.location.reload();
     return true;
   };
-  if (isSafeToReload()) {
+  if (isSafeToReload() && claimAutomaticReload()) {
     cancelPendingReload?.();
-    if (reload()) return;
-  } else if (!cancelPendingReload)
-    cancelPendingReload = reloadAtNextSafeMoment(reload);
-  // Call sites handle rejected actions differently; always make the failed
-  // operation visible when recovery is deferred or the loop guard blocks it.
-  toast.error("Could not complete the action. Please try again.", {
+    cancelPendingReload = undefined;
+    window.location.reload();
+    return;
+  }
+  if (!cancelPendingReload) {
+    cancelPendingReload = reloadAtNextSafeMoment(reload, {
+      waitForVisibilityChange: true,
+    });
+  }
+  // A visible tab may hold unsaved form or reply edits when a click triggers a
+  // stale server action, so let the user reload explicitly instead of wiping
+  // the page out from under them.
+  toast.error("App updated. Reload and try again.", {
     id: "stale-action-error",
+    duration: Number.POSITIVE_INFINITY,
+    action: {
+      label: "Reload",
+      onClick: () => window.location.reload(),
+    },
   });
 }
