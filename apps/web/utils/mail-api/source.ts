@@ -229,7 +229,8 @@ export function createEmailProviderMailboxSource(input: {
             ? parsedMessageBodyObservation(accountId, message)
             : null;
           const hasBodyContent = Boolean(
-            body && (body.html || body.text || body.attachments.length > 0),
+            body &&
+              (body.html || body.text || (body.attachments?.length ?? 0) > 0),
           );
           const estimatedBytes = body
             ? (body.html ? Buffer.byteLength(body.html, "utf8") : 0) +
