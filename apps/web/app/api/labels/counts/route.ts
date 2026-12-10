@@ -1,8 +1,13 @@
 import { NextResponse } from "next/server";
 import { withEmailProvider } from "@/utils/middleware";
 import { isGoogleProvider } from "@/utils/email/provider-types";
+import { isProviderRateLimitModeError } from "@/utils/email/rate-limit-mode-error";
 import type { EmailProvider } from "@/utils/email/types";
 import { GmailLabel } from "@/utils/gmail/label";
+import {
+  extractErrorInfo as extractGmailErrorInfo,
+  isRetryableError as isGmailRetryableError,
+} from "@/utils/gmail/retry";
 import type { Logger } from "@/utils/logger";
 import { redis } from "@/utils/redis";
 import { isDefined } from "@/utils/types";
@@ -164,6 +169,12 @@ async function getGmailCounts({
         })
         .filter(isDefined);
     } catch (error) {
+      if (
+        isProviderRateLimitModeError(error) ||
+        isGmailRetryableError(extractGmailErrorInfo(error)).isRateLimit
+      ) {
+        throw error;
+      }
       logger.warn(
         "Failed to batch-fetch label counts, falling back to per-label lookups",
         { error },

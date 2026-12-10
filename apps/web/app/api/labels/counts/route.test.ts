@@ -278,4 +278,20 @@ describe("GET /api/labels/counts", () => {
     expect(counts(body)).toContain("INBOX");
     expect(body.partial).toBe(false);
   });
+
+  it("does not fall back to per-label lookups when getLabelsByIds is rate limited", async () => {
+    mockGetLabelsByIds.current = vi
+      .fn()
+      .mockRejectedValue(
+        Object.assign(new Error("Rate limit exceeded"), { status: 429 }),
+      );
+
+    const response = await GET(request());
+    const body = await response.json();
+
+    expect(response.status).toBe(200);
+    expect(body).toEqual({ counts: [], partial: true });
+    expect(mockGetLabelById).not.toHaveBeenCalled();
+    expect(mockRedisSet).not.toHaveBeenCalled();
+  });
 });
