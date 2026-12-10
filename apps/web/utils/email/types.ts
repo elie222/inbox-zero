@@ -316,6 +316,7 @@ export interface EmailProvider {
     cursor?: string;
     folderId?: string;
     limit: number;
+    includeBodies?: boolean;
     signal?: AbortSignal;
   }): Promise<MailboxSyncPage>;
   getMessage(

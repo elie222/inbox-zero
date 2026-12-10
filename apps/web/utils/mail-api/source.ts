@@ -35,6 +35,9 @@ import { convertEmailHtmlToText } from "@/utils/mail";
 // Outlook allows four concurrent Graph requests per mailbox, shared with
 // webhook processing, so batched folder reads stay below that.
 const CHANGES_BATCH_CONCURRENCY = 3;
+// Caps inline bodies on a Gmail delta page so a page of multi-MB newsletters
+// never blows up the HTTP response; overflow messages fall back to hydration.
+const MAX_DELTA_PAGE_BODY_BYTES = 1_500_000;
 
 const SUPPORTED_CHANGES = [
   "archive",
@@ -195,6 +198,7 @@ export function createEmailProviderMailboxSource(input: {
     async readChanges({ position, session, requestId, pageSize, signal }) {
       try {
         signal.throwIfAborted();
+        const includeBodies = provider.name === "google";
         const page = await provider.getMailboxSyncPage({
           cursor: position.checkpoint || undefined,
           folderId:
@@ -202,15 +206,47 @@ export function createEmailProviderMailboxSource(input: {
               ? position.streamId
               : undefined,
           limit: pageSize,
+          ...(includeBodies ? { includeBodies: true } : {}),
           signal,
         });
         if (page.reset) {
           return { status: "reset_required", scopeId: position.streamId };
         }
-        const patches = page.upsertedMessages.flatMap(
-          (message) =>
-            parsedMessagePatch(accountId, provider.name, message) ?? [],
-        );
+        const patches: ProviderChange[] = [];
+        const bodies: BodyObservation[] = [];
+        const requiredHydration: MessageKey[] = [];
+        let bodyBytes = 0;
+
+        for (const message of page.upsertedMessages) {
+          const patch = parsedMessagePatch(accountId, provider.name, message);
+          if (!patch) continue;
+          patches.push(patch);
+
+          // Gmail delta sync already fetches full messages in one batch; reuse
+          // their bodies up to the response budget instead of queueing a second
+          // hydration fetch for the same messages.
+          const body = includeBodies
+            ? parsedMessageBodyObservation(accountId, message)
+            : null;
+          const hasBodyContent = Boolean(
+            body &&
+              (body.html || body.text || (body.attachments?.length ?? 0) > 0),
+          );
+          const estimatedBytes = body
+            ? (body.html ? Buffer.byteLength(body.html, "utf8") : 0) +
+              (body.text ? Buffer.byteLength(body.text, "utf8") : 0)
+            : 0;
+          if (
+            body &&
+            hasBodyContent &&
+            bodyBytes + estimatedBytes <= MAX_DELTA_PAGE_BODY_BYTES
+          ) {
+            bodies.push(body);
+            bodyBytes += estimatedBytes;
+          } else {
+            requiredHydration.push(patch.key);
+          }
+        }
         return {
           status: "page" as const,
           page: {
@@ -237,9 +273,8 @@ export function createEmailProviderMailboxSource(input: {
                 scopeId: position.streamId,
               })),
             ],
-            // Delta pages carry metadata only, so a body-derived flag such as
-            // a meeting invitation must not stand in for the body.
-            requiredHydration: patches.map((patch) => patch.key),
+            requiredHydration,
+            ...(bodies.length > 0 ? { bodies } : {}),
             roundComplete: !page.hasMore,
           },
         };

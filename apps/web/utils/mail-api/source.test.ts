@@ -1685,4 +1685,54 @@ describe("structured mailbox search", () => {
     expect(getMessagesBatch).toHaveBeenCalledWith(["m-1", "m-missing"]);
     expect(getMessage).not.toHaveBeenCalled();
   });
+
+  it("reuses Gmail delta-sync bodies inline without queueing duplicate hydration", async () => {
+    const getMailboxSyncPage = vi.fn().mockResolvedValue({
+      cursor: "next-cursor",
+      deletedMessageIds: [],
+      hasMore: false,
+      reset: false,
+      upsertedMessages: [
+        {
+          id: "m-1",
+          threadId: "t-1",
+          headers: {
+            from: "a@example.com",
+            to: "b@example.com",
+            subject: "Hello",
+            date: "Mon, 1 Jan 2024 00:00:00 +0000",
+          },
+          textPlain: "hello world",
+          textHtml: "<p>hello world</p>",
+          snippet: "hello world",
+          labelIds: ["INBOX"],
+        },
+      ],
+    });
+    const source = createEmailProviderMailboxSource({
+      accountId: "acc-1",
+      provider: {
+        name: "google",
+        getMailboxSyncPage,
+      } as unknown as EmailProvider,
+    });
+
+    const result = await source.readChanges({
+      session: { accountId: "acc-1", generation: "g1" },
+      requestId: "r-1",
+      position: { streamId: "primary", generation: "g1", checkpoint: "c0" },
+      pageSize: 50,
+      signal: new AbortController().signal,
+    });
+
+    expect(getMailboxSyncPage).toHaveBeenCalledWith(
+      expect.objectContaining({ includeBodies: true }),
+    );
+    expect(result.status).toBe("page");
+    if (result.status === "page") {
+      expect(result.page.requiredHydration).toEqual([]);
+      expect(result.page.bodies).toHaveLength(1);
+      expect(result.page.bodies?.[0]?.html).toBe("<p>hello world</p>");
+    }
+  });
 });

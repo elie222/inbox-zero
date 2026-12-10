@@ -60,6 +60,15 @@ export async function migrateInboxUnreadExcludesArchive(tx: SqlTransaction) {
   );
 }
 
+const CONVERSATION_UPDATE_WHEN = `WHEN OLD.account_id IS NOT NEW.account_id
+        OR OLD.conversation_id IS NOT NEW.conversation_id
+        OR OLD.roles_json IS NOT NEW.roles_json
+        OR OLD.in_inbox IS NOT NEW.in_inbox
+        OR OLD.label_ids_json IS NOT NEW.label_ids_json
+        OR OLD.received_at_ms IS NOT NEW.received_at_ms
+        OR OLD.read IS NOT NEW.read
+        OR OLD.starred IS NOT NEW.starred`;
+
 async function installConversationTriggers(tx: SqlTransaction) {
   for (const [event, identities] of [
     ["INSERT", ["NEW"]],
@@ -72,9 +81,12 @@ async function installConversationTriggers(tx: SqlTransaction) {
           `(account_id = ${row}.account_id AND conversation_id = ${row}.conversation_id)`,
       )
       .join(" OR ");
+    const whenClause = event === "UPDATE" ? CONVERSATION_UPDATE_WHEN : "";
     await tx.exec(`
+      DROP TRIGGER IF EXISTS effective_conversations_after_${event.toLowerCase()};
       CREATE TRIGGER effective_conversations_after_${event.toLowerCase()}
       AFTER ${event} ON effective_messages
+      ${whenClause}
       BEGIN
         DELETE FROM effective_role_conversations WHERE ${predicate};
         ${rebuildConversations(predicate)}
@@ -197,6 +209,18 @@ export async function migrateMembershipTriggerLookup(tx: SqlTransaction) {
   );
 }
 
+export async function migrateGuardedIndexTriggers(tx: SqlTransaction) {
+  const applied = await tx.query(
+    "SELECT 1 FROM schema_migrations WHERE id = 14",
+  );
+  if (applied.length) return;
+  await installConversationTriggers(tx);
+  await createMembershipTriggers(tx);
+  await tx.execute(
+    "INSERT INTO schema_migrations(id, name) VALUES (14, '0014-guard-effective-index-triggers')",
+  );
+}
+
 async function createMembershipTriggers(tx: SqlTransaction) {
   for (const event of ["insert", "delete", "update"]) {
     await tx.exec(
@@ -219,6 +243,17 @@ async function createMembershipTriggers(tx: SqlTransaction) {
       read, starred, in_trash, in_spam, folder_id, label_ids_json,
       category_ids_json
     ON effective_messages
+    WHEN OLD.account_id IS NOT NEW.account_id
+      OR OLD.message_id IS NOT NEW.message_id
+      OR OLD.conversation_id IS NOT NEW.conversation_id
+      OR OLD.received_at_ms IS NOT NEW.received_at_ms
+      OR OLD.read IS NOT NEW.read
+      OR OLD.starred IS NOT NEW.starred
+      OR OLD.in_trash IS NOT NEW.in_trash
+      OR OLD.in_spam IS NOT NEW.in_spam
+      OR OLD.folder_id IS NOT NEW.folder_id
+      OR OLD.label_ids_json IS NOT NEW.label_ids_json
+      OR OLD.category_ids_json IS NOT NEW.category_ids_json
     BEGIN
       ${DELETE_OLD_MEMBERSHIPS}
       ${insertMemberships("NEW")}

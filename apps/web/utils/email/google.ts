@@ -1819,6 +1819,7 @@ export class GmailProvider implements EmailProvider {
     cursor?: string;
     folderId?: string;
     limit: number;
+    includeBodies?: boolean;
   }) {
     return getGmailMailboxSyncPage({
       gmail: this.client,
