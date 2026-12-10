@@ -89,12 +89,19 @@ export async function processHistoryForUser({
     validatedEmailAccount.account?.provider || "microsoft";
 
   const account = validatedEmailAccount.account;
+  const expiresAtMs = account?.expires_at?.getTime() ?? null;
+  // Only forward preloaded tokens when they are outside Outlook's 10-minute
+  // refresh window so a batch-cached account never reuses a stale rotated token.
+  const hasFreshToken =
+    Boolean(account?.access_token) &&
+    expiresAtMs !== null &&
+    expiresAtMs > Date.now() + 10 * 60 * 1000;
   const tokens =
-    account?.access_token || account?.refresh_token
+    hasFreshToken && account
       ? {
           accessToken: account.access_token,
           refreshToken: account.refresh_token,
-          expiresAt: account.expires_at?.getTime() ?? null,
+          expiresAt: expiresAtMs,
         }
       : undefined;
 

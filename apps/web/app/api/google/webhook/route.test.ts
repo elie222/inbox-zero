@@ -171,10 +171,7 @@ describe("Google webhook route", () => {
     expect(markGmailHistoryCatchUp).not.toHaveBeenCalled();
     expect(processHistoryForUserMock).toHaveBeenCalledWith(
       { emailAddress: "user@example.com", historyId: "123" },
-      {
-        preloadedEmailAccount: { id: "account-1" },
-        preloadedRateLimitState: null,
-      },
+      { preloadedEmailAccount: { id: "account-1" } },
       expect.anything(),
     );
   });

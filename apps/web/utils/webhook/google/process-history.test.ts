@@ -764,7 +764,7 @@ describe("processHistoryForUser - authentication failures", () => {
     expect(cleanupInvalidTokens).not.toHaveBeenCalled();
   });
 
-  it("reuses one provider, skips duplicate rate-limit lookup, and avoids trailing cursor rewrite", async () => {
+  it("reuses one provider across history items and avoids trailing cursor rewrite", async () => {
     vi.mocked(processHistoryItem).mockResolvedValue(undefined);
     vi.mocked(getHistory).mockResolvedValueOnce({
       history: [
@@ -785,11 +785,11 @@ describe("processHistoryForUser - authentication failures", () => {
 
     await processHistoryForUser(
       { emailAddress: "user@example.com", historyId: 1200 },
-      { preloadedRateLimitState: null },
+      {},
       logger,
     );
 
-    expect(getEmailProviderRateLimitState).not.toHaveBeenCalled();
+    expect(getEmailProviderRateLimitState).toHaveBeenCalledTimes(1);
     expect(processHistoryItem).toHaveBeenCalledTimes(2);
     const firstProvider =
       vi.mocked(processHistoryItem).mock.calls[0]?.[1].provider;

@@ -493,8 +493,8 @@ describe("Outlook processHistoryForUser - Folder Filtering", () => {
       expect(captureException).toHaveBeenCalled();
     });
 
-    it("passes preloaded OAuth tokens to createEmailProvider to avoid a redundant DB read", async () => {
-      const expiresAt = new Date("2026-12-10T22:00:00Z");
+    it("passes fresh preloaded OAuth tokens to createEmailProvider to avoid a redundant DB read", async () => {
+      const expiresAt = new Date(Date.now() + 30 * 60 * 1000);
       const accountWithTokens = {
         ...mockEmailAccount,
         account: {
@@ -541,6 +541,48 @@ describe("Outlook processHistoryForUser - Folder Filtering", () => {
           },
         }),
       );
+    });
+
+    it("omits preloaded OAuth tokens when expiring soon so refreshed tokens are read from DB", async () => {
+      const expiringSoon = new Date(Date.now() + 2 * 60 * 1000);
+      const accountWithExpiringTokens = {
+        ...mockEmailAccount,
+        account: {
+          provider: "microsoft",
+          access_token: "stale-tok",
+          refresh_token: "refresh-tok",
+          expires_at: expiringSoon,
+        },
+      };
+      vi.mocked(getWebhookEmailAccount).mockResolvedValue(
+        accountWithExpiringTokens as any,
+      );
+      vi.mocked(validateWebhookAccount).mockResolvedValue({
+        success: true,
+        data: {
+          emailAccount: accountWithExpiringTokens,
+          hasAutomationRules: true,
+          hasAiAccess: true,
+        },
+      } as any);
+      vi.mocked(createEmailProvider).mockResolvedValue({
+        getMessage: vi.fn().mockResolvedValue(
+          getMockParsedMessage({
+            id: "message-123",
+            labelIds: ["DRAFTS"],
+          }),
+        ),
+      } as any);
+
+      await processHistoryForUser({
+        subscriptionId: "sub-123",
+        resourceData: mockResourceData as any,
+        logger,
+      });
+
+      const call = vi.mocked(createEmailProvider).mock.calls[0]?.[0];
+      expect(call).toBeDefined();
+      expect(call).not.toHaveProperty("tokens");
     });
   });
 });

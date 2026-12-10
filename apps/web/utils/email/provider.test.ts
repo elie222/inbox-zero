@@ -67,6 +67,19 @@ describe("createEmailProvider", () => {
     gmailSearchMessagesMock.mockResolvedValue({ messages: [] });
   });
 
+  it("reuses a provided gmailClient without calling getGmailClientForEmail", async () => {
+    const logger = createMockLogger();
+    const providedClient = { users: {} } as any;
+    const provider = await createEmailProvider({
+      emailAccountId: "email-account-1",
+      provider: "google",
+      logger,
+      gmailClient: providedClient,
+    });
+    expect(provider.name).toBe("google");
+    expect(getGmailClientForEmail).not.toHaveBeenCalled();
+  });
+
   it("allows provider requests to proceed when a cached access token is unavailable", async () => {
     const logger = createMockLogger();
     const provider = await createEmailProvider({

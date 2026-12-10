@@ -53,7 +53,6 @@ export async function processHistoryForUser(
   options: {
     startHistoryId?: string;
     preloadedEmailAccount?: ValidatedWebhookAccountData | null;
-    preloadedRateLimitState?: EmailProviderRateLimitState | null;
   },
   logger: Logger,
 ) {
@@ -107,19 +106,15 @@ export async function processHistoryForUser(
 
   try {
     let activeRateLimit: EmailProviderRateLimitState | null = null;
-    if (options.preloadedRateLimitState !== undefined) {
-      activeRateLimit = options.preloadedRateLimitState;
-    } else {
-      try {
-        activeRateLimit = await getEmailProviderRateLimitState({
-          emailAccountId: validatedEmailAccount.id,
-          logger,
-        });
-      } catch (error) {
-        logger.warn("Failed to read provider rate-limit state for webhook", {
-          error: error instanceof Error ? error.message : error,
-        });
-      }
+    try {
+      activeRateLimit = await getEmailProviderRateLimitState({
+        emailAccountId: validatedEmailAccount.id,
+        logger,
+      });
+    } catch (error) {
+      logger.warn("Failed to read provider rate-limit state for webhook", {
+        error: error instanceof Error ? error.message : error,
+      });
     }
 
     if (activeRateLimit?.provider === "google") {

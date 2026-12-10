@@ -1,6 +1,5 @@
 "use client";
 
-import { useAction } from "next-safe-action/hooks";
 import { useEffect } from "react";
 import {
   analyzeWritingStyleAction,
@@ -15,14 +14,7 @@ const writingStyleAnalyzedAccounts: Record<string, boolean> = {};
 export function AssessUser() {
   const { emailAccountId, emailAccount, isLoading } = useAccount();
   const { isAccountOwner } = useOrgAccess();
-  const { execute: executeAssess } = useAction(
-    assessAction.bind(null, emailAccountId),
-  );
-  const { execute: executeAnalyzeWritingStyle } = useAction(
-    analyzeWritingStyleAction.bind(null, emailAccountId),
-  );
 
-  // biome-ignore lint/correctness/useExhaustiveDependencies: only run once per account
   useEffect(() => {
     // Skip assessment when an admin is viewing someone else's account, or while
     // account metadata is still loading so we don't fire no-op server actions.
@@ -37,7 +29,13 @@ export function AssessUser() {
 
     if (!emailAccount.hasBehaviorProfile && !assessedAccounts[emailAccountId]) {
       assessedAccounts[emailAccountId] = true;
-      executeAssess();
+      assessAction(emailAccountId)
+        .then((result) => {
+          if (result?.serverError) assessedAccounts[emailAccountId] = false;
+        })
+        .catch(() => {
+          assessedAccounts[emailAccountId] = false;
+        });
     }
 
     if (
@@ -45,7 +43,15 @@ export function AssessUser() {
       !writingStyleAnalyzedAccounts[emailAccountId]
     ) {
       writingStyleAnalyzedAccounts[emailAccountId] = true;
-      executeAnalyzeWritingStyle();
+      analyzeWritingStyleAction(emailAccountId)
+        .then((result) => {
+          if (result?.serverError) {
+            writingStyleAnalyzedAccounts[emailAccountId] = false;
+          }
+        })
+        .catch(() => {
+          writingStyleAnalyzedAccounts[emailAccountId] = false;
+        });
     }
   }, [emailAccountId, emailAccount, isLoading, isAccountOwner]);
 
