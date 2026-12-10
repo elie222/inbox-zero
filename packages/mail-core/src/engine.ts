@@ -768,7 +768,7 @@ export function createMailEngine(input: {
             if (applied.status === "committed") {
               await queries.refreshAccount(
                 work.session.accountId,
-                changedConversationScope(page.changes),
+                changedConversationScope(page.changes, page.bodies),
               );
               await noteConnection(work.session.accountId, "ok");
               notifySyncPageCommitted(page);
@@ -1495,7 +1495,7 @@ export function createMailEngine(input: {
         }
         await queries.refreshAccount(
           session.accountId,
-          changedConversationScope(page.changes),
+          changedConversationScope(page.changes, page.bodies),
         );
         await noteConnection(session.accountId, "ok");
         notifySyncPageCommitted(page);
@@ -1638,7 +1638,7 @@ export function createMailEngine(input: {
         if (!signal.aborted) idleGate.newestPageIngested.add(position.streamId);
         await queries.refreshAccount(
           session.accountId,
-          changedConversationScope(page.changes),
+          changedConversationScope(page.changes, page.bodies),
         );
       }
     } finally {
@@ -1990,13 +1990,21 @@ function defaultRandomId(): string {
 
 function changedConversationScope(
   changes: readonly ProviderChange[],
+  bodies?: readonly { key: MessageKey }[],
 ): { conversationIds: ReadonlySet<string> } | undefined {
   const conversationIds = new Set<string>();
+  const coveredMessageIds = new Set<string>();
   for (const change of changes) {
     if (change.kind !== "message_patch" || !change.reference.conversationId) {
       return;
     }
     conversationIds.add(change.reference.conversationId);
+    coveredMessageIds.add(change.key.messageId);
+  }
+  if (bodies) {
+    for (const body of bodies) {
+      if (!coveredMessageIds.has(body.key.messageId)) return;
+    }
   }
   return { conversationIds };
 }

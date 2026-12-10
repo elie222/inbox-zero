@@ -232,7 +232,8 @@ export function createEmailProviderMailboxSource(input: {
             body && (body.html || body.text || body.attachments.length > 0),
           );
           const estimatedBytes = body
-            ? (body.html?.length ?? 0) + (body.text?.length ?? 0)
+            ? (body.html ? Buffer.byteLength(body.html, "utf8") : 0) +
+              (body.text ? Buffer.byteLength(body.text, "utf8") : 0)
             : 0;
           if (
             body &&

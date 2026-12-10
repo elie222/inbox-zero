@@ -64,8 +64,18 @@ import { trackMailAction } from "@/utils/analytics/mail-usage";
 
 // Split chrono-node and its 8 locale parsers out of the app-wide CommandK
 // startup bundle; they only load when the user opens the snooze sub-palette.
-const SnoozeCommandList = dynamic(() =>
-  import("@/components/SnoozeCommandList").then((mod) => mod.SnoozeCommandList),
+const SnoozeCommandList = dynamic(
+  () =>
+    import("@/components/SnoozeCommandList").then(
+      (mod) => mod.SnoozeCommandList,
+    ),
+  {
+    loading: () => (
+      <div className="flex items-center justify-center py-6">
+        <Loader2Icon className="h-5 w-5 animate-spin text-muted-foreground" />
+      </div>
+    ),
+  },
 );
 
 const SECTION_ORDER: CommandSection[] = [
