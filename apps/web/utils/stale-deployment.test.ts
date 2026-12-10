@@ -17,7 +17,39 @@ afterEach(() => {
 });
 
 describe("stale action response", () => {
-  it("reloads immediately on a visible tab when no editor is active", async () => {
+  it("shows a persistent Reload toast on a visible tab and defers automatic reload until hidden", async () => {
+    const response = createStaleActionResponse();
+    const reload = vi.fn();
+    stubWindow(response, reload);
+    installStaleDeploymentReload();
+
+    expect(await window.fetch("/action")).toBe(response);
+    expect(reload).not.toHaveBeenCalled();
+    expect(toast.error).toHaveBeenCalledWith(
+      "App updated. Reload and try again.",
+      expect.objectContaining({
+        id: "stale-action-error",
+        duration: Number.POSITIVE_INFINITY,
+        action: expect.objectContaining({
+          label: "Reload",
+          onClick: expect.any(Function),
+        }),
+      }),
+    );
+
+    const toastOptions = vi.mocked(toast.error).mock.calls[0]?.[1] as {
+      action: { onClick: () => void };
+    };
+    toastOptions.action.onClick();
+    expect(reload).toHaveBeenCalledTimes(1);
+
+    vi.spyOn(document, "visibilityState", "get").mockReturnValue("hidden");
+    runPendingReloads();
+    expect(reload).toHaveBeenCalledTimes(2);
+  });
+
+  it("reloads immediately on a hidden tab when no composer is open, and falls back to the Reload toast during cooldown", async () => {
+    vi.spyOn(document, "visibilityState", "get").mockReturnValue("hidden");
     const response = createStaleActionResponse();
     const reload = vi.fn();
     stubWindow(response, reload);
@@ -27,12 +59,12 @@ describe("stale action response", () => {
     expect(reload).toHaveBeenCalledTimes(1);
     expect(toast.error).not.toHaveBeenCalled();
 
-    // A second stale response within the automatic cooldown shows a persistent
-    // toast with a manual Reload button that bypasses the loop guard.
+    // Second stale response during automatic cooldown shows the Reload toast
+    // and keeps the manual Reload action working.
     await window.fetch("/action");
     expect(reload).toHaveBeenCalledTimes(1);
     expect(toast.error).toHaveBeenCalledWith(
-      "App updated. Reload to complete this action.",
+      "App updated. Reload and try again.",
       expect.objectContaining({
         id: "stale-action-error",
         duration: Number.POSITIVE_INFINITY,
@@ -50,7 +82,8 @@ describe("stale action response", () => {
     expect(reload).toHaveBeenCalledTimes(2);
   });
 
-  it("defers automatic reload and shows a Reload toast while a composer is open", async () => {
+  it("defers reload while a composer is open even on a hidden tab", async () => {
+    vi.spyOn(document, "visibilityState", "get").mockReturnValue("hidden");
     const response = createStaleActionResponse();
     const reload = vi.fn();
     stubWindow(response, reload);
@@ -60,7 +93,7 @@ describe("stale action response", () => {
     expect(await window.fetch("/action")).toBe(response);
     expect(reload).not.toHaveBeenCalled();
     expect(toast.error).toHaveBeenCalledWith(
-      "App updated. Reload to complete this action.",
+      "App updated. Reload and try again.",
       expect.objectContaining({
         id: "stale-action-error",
         duration: Number.POSITIVE_INFINITY,
@@ -69,11 +102,6 @@ describe("stale action response", () => {
     );
 
     close();
-    // Still visible, so deferred background reload waits until hidden.
-    runPendingReloads();
-    expect(reload).not.toHaveBeenCalled();
-
-    vi.spyOn(document, "visibilityState", "get").mockReturnValue("hidden");
     runPendingReloads();
     expect(reload).toHaveBeenCalledTimes(1);
   });

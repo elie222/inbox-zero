@@ -1,6 +1,6 @@
 import { NEXT_ACTION_NOT_FOUND_HEADER } from "next/dist/client/components/app-router-headers";
 import { toast } from "sonner";
-import { hasActiveEditor, reloadAtNextSafeMoment } from "./safe-reload";
+import { isSafeToReload, reloadAtNextSafeMoment } from "./safe-reload";
 import { claimAutomaticReload } from "./automatic-reload";
 
 let cancelPendingReload: (() => void) | undefined;
@@ -27,18 +27,21 @@ function handleStaleDeployment() {
     window.location.reload();
     return true;
   };
-  // A stale server action fails while the user is actively interacting with a
-  // visible tab, so waiting for the tab to hide leaves every click broken.
-  // Reload immediately unless a composer or text input is active.
-  if (!hasActiveEditor()) {
+  if (isSafeToReload() && claimAutomaticReload()) {
     cancelPendingReload?.();
-    if (reload()) return;
-  } else if (!cancelPendingReload) {
-    cancelPendingReload = reloadAtNextSafeMoment(reload);
+    cancelPendingReload = undefined;
+    window.location.reload();
+    return;
   }
-  // When recovery is deferred (composer/input open) or the automatic loop guard
-  // blocks it, show a persistent toast with a manual Reload button.
-  toast.error("App updated. Reload to complete this action.", {
+  if (!cancelPendingReload) {
+    cancelPendingReload = reloadAtNextSafeMoment(reload, {
+      waitForVisibilityChange: true,
+    });
+  }
+  // A visible tab may hold unsaved form or reply edits when a click triggers a
+  // stale server action, so let the user reload explicitly instead of wiping
+  // the page out from under them.
+  toast.error("App updated. Reload and try again.", {
     id: "stale-action-error",
     duration: Number.POSITIVE_INFINITY,
     action: {

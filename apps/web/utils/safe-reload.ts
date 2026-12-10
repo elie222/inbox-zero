@@ -11,11 +11,11 @@ export function registerOpenComposer() {
   };
 }
 
-export function hasActiveEditor() {
-  if (openComposers.size) return true;
+export function isSafeToReload() {
+  if (document.visibilityState !== "hidden" || openComposers.size) return false;
   const element = document.activeElement;
-  if (!(element instanceof HTMLElement)) return false;
-  return (
+  if (!(element instanceof HTMLElement)) return true;
+  return !(
     element.isContentEditable ||
     element instanceof HTMLTextAreaElement ||
     (element instanceof HTMLInputElement &&
@@ -23,10 +23,6 @@ export function hasActiveEditor() {
         element.type,
       ))
   );
-}
-
-export function isSafeToReload() {
-  return document.visibilityState === "hidden" && !hasActiveEditor();
 }
 
 export function reloadAtNextSafeMoment(
