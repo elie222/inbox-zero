@@ -301,7 +301,7 @@ export class GmailProvider implements EmailProvider {
     const result = new Map<string, EmailLabel>();
     if (labelIds.length === 0) return result;
 
-    return this.withRateLimitTracking(async () => {
+    return this.withRateLimitTracking("get-labels-by-ids", async () => {
       const accessToken = getAccessTokenFromClient(this.client);
       const rootUrl = this.client.context._options.rootUrl;
       const batchUrl = rootUrl
