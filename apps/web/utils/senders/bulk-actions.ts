@@ -38,7 +38,12 @@ export async function applySenderBulkActions({
     if (typeof emailProvider.getFiltersList !== "function") {
       return Promise.resolve(undefined);
     }
-    filtersPromise ??= emailProvider.getFiltersList();
+    if (!filtersPromise) {
+      filtersPromise = emailProvider.getFiltersList().catch((error) => {
+        filtersPromise = undefined;
+        throw error;
+      });
+    }
     return filtersPromise;
   };
 

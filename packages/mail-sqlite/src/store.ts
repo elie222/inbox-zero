@@ -2543,6 +2543,9 @@ async function applyPageFacts(
       });
       upsertedByKey.set(keyId, upserted);
       preloadedConfirmed.set(upserted.messageId, upserted);
+    } else if (change.kind === "message_deleted") {
+      upsertedByKey.delete(messageKeyIdentity(change.key));
+      preloadedConfirmed.delete(change.key.messageId);
     }
   }
 

@@ -37,7 +37,7 @@ export async function migrateContactSuggestions(tx: SqlTransaction) {
   `);
 }
 
-export type ContactIndexMessage = {
+type ContactIndexMessage = {
   from: string;
   to: string[];
   cc: string[];

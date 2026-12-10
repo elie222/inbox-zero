@@ -60,6 +60,12 @@ export function EmailAccountProvider({
   );
 
   useEffect(() => {
+    if (!initialData) return;
+    setData(initialData);
+    setIsLoading(false);
+  }, [initialData]);
+
+  useEffect(() => {
     // This provider wraps SWRProvider, so it cannot useAccounts(). SWR mutate
     // still revalidates through fetchEmailAccounts, which notifies listeners.
     const unsubscribe = subscribeEmailAccounts(setData);

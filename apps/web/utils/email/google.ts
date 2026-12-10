@@ -1470,12 +1470,7 @@ export class GmailProvider implements EmailProvider {
     const messageIds = (response.messages || [])
       .map((message) => message.id)
       .filter((id): id is string => Boolean(id));
-    const parsedMessages =
-      messageIds.length === 0
-        ? []
-        : messageIds.length === 1
-          ? [await this.getMessage(messageIds[0])]
-          : await this.getMessagesBatch(messageIds);
+    const parsedMessages = await this.fetchParsedMessages(messageIds);
 
     return {
       messages: parsedMessages,
@@ -1524,12 +1519,7 @@ export class GmailProvider implements EmailProvider {
     const messageIds = (response.messages || [])
       .map((message) => message.id)
       .filter((id): id is string => Boolean(id));
-    const parsedMessages =
-      messageIds.length === 0
-        ? []
-        : messageIds.length === 1
-          ? [await this.getMessage(messageIds[0])]
-          : await this.getMessagesBatch(messageIds);
+    const parsedMessages = await this.fetchParsedMessages(messageIds);
 
     return {
       messages: parsedMessages,
@@ -1664,6 +1654,34 @@ export class GmailProvider implements EmailProvider {
       accessToken: getAccessTokenFromClient(this.client),
       logger: this.logger,
     });
+  }
+
+  private async fetchParsedMessages(
+    messageIds: string[],
+  ): Promise<ParsedMessage[]> {
+    if (messageIds.length === 0) return [];
+    if (messageIds.length === 1) {
+      return [await this.getMessage(messageIds[0])];
+    }
+
+    const GMAIL_BATCH_LIMIT = 100;
+    const byId = new Map<string, ParsedMessage>();
+    for (let i = 0; i < messageIds.length; i += GMAIL_BATCH_LIMIT) {
+      const chunk = messageIds.slice(i, i + GMAIL_BATCH_LIMIT);
+      const batch = await this.getMessagesBatch(chunk);
+      for (const message of batch) {
+        byId.set(message.id, message);
+      }
+    }
+
+    // Preserve Gmail's original list/search ordering even if retries resolved
+    // items out of order.
+    const ordered: ParsedMessage[] = [];
+    for (const id of messageIds) {
+      const message = byId.get(id);
+      if (message) ordered.push(message);
+    }
+    return ordered;
   }
 
   async syncLocalMail(

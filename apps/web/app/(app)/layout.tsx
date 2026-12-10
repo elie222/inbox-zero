@@ -78,7 +78,13 @@ export default async function AppLayout({
   const [locale, cookieStore, initialEmailAccounts] = await Promise.all([
     getLocale(),
     cookies(),
-    getEmailAccounts({ userId: session.user.id }),
+    getEmailAccounts({ userId: session.user.id }).catch((error) => {
+      logger.error("Failed to preload email accounts in AppLayout", {
+        userId: session.user.id,
+        error,
+      });
+      return null;
+    }),
   ]);
   const isClosed = cookieStore.get("left-sidebar:state")?.value === "false";
   const chatSidebarWidth =
