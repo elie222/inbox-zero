@@ -200,6 +200,7 @@ export async function assertProviderNotRateLimited({
           logger,
         });
   if (!state || state.provider !== provider) return;
+  if (state.retryAt.getTime() <= Date.now()) return;
 
   logger?.warn("Skipping provider call while rate-limit mode is active", {
     emailAccountId,

@@ -83,13 +83,9 @@ async function getBatchChunkWithRetry<TRaw, TParsed>({
       logger,
     });
 
-  const batch: (TRaw | BatchError)[] = await getBatch(
-    ids,
-    endpoint,
-    accessToken,
-    queryString,
-    batchUrl,
-  );
+  const batch: (TRaw | BatchError)[] = batchUrl
+    ? await getBatch(ids, endpoint, accessToken, queryString, batchUrl)
+    : await getBatch(ids, endpoint, accessToken, queryString);
 
   if (batch.some((item) => isBatchError(item) && item.error.code === 401)) {
     logger.error("Error fetching batch", { firstBatchItem: batch?.[0] });
