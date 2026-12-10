@@ -20,10 +20,26 @@ export function getSitemapUrlsModifiedSince(
     const modifiedAt = new Date(lastmod);
     if (Number.isNaN(modifiedAt.getTime()) || modifiedAt < since) continue;
 
-    urls.push(decodeXmlEntities(loc));
+    const url = decodeXmlEntities(loc);
+    if (isCleanAbsoluteUrl(url)) urls.push(url);
   }
 
   return [...new Set(urls)];
+}
+
+// Decoded references can introduce whitespace, control characters or lone
+// surrogates, so only well-formed absolute http(s) URLs are submitted.
+function isCleanAbsoluteUrl(url: string): boolean {
+  // biome-ignore lint/suspicious/noControlCharactersInRegex: rejecting control characters is the point
+  if (/[\s\u0000-\u001f\u007f]/.test(url)) return false;
+
+  try {
+    encodeURI(url); // Throws on lone surrogates.
+    const { protocol } = new URL(url);
+    return protocol === "https:" || protocol === "http:";
+  } catch {
+    return false;
+  }
 }
 
 export async function submitUrlsToIndexNow({
