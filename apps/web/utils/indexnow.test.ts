@@ -1,0 +1,85 @@
+import { describe, expect, it, vi } from "vitest";
+import {
+  getSitemapUrlsModifiedSince,
+  INDEXNOW_ENDPOINT,
+  submitUrlsToIndexNow,
+} from "@/utils/indexnow";
+
+const sitemap = `<?xml version="1.0" encoding="UTF-8"?>
+<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
+  <url><loc>https://example.com/</loc></url>
+  <url>
+    <loc>https://example.com/blog/post/new?a=1&amp;b=2</loc>
+    <lastmod>2026-12-10T10:00:00.000Z</lastmod>
+  </url>
+  <url>
+    <loc>https://example.com/blog/post/old</loc>
+    <lastmod>2026-11-01T10:00:00.000Z</lastmod>
+  </url>
+  <url>
+    <loc>https://example.com/blog/post/bad-date</loc>
+    <lastmod>not-a-date</lastmod>
+  </url>
+</urlset>`;
+
+describe("getSitemapUrlsModifiedSince", () => {
+  it("returns only URLs whose lastmod is on or after the cutoff", () => {
+    expect(
+      getSitemapUrlsModifiedSince(sitemap, new Date("2026-12-09T00:00:00Z")),
+    ).toEqual(["https://example.com/blog/post/new?a=1&b=2"]);
+  });
+});
+
+describe("submitUrlsToIndexNow", () => {
+  it("posts same-host URLs with the key location", async () => {
+    const fetchImpl = vi
+      .fn()
+      .mockResolvedValue(new Response(null, { status: 202 }));
+
+    const result = await submitUrlsToIndexNow({
+      baseUrl: "https://example.com",
+      key: "test-key-1234",
+      urls: ["https://example.com/a", "https://other.com/b"],
+      fetchImpl,
+    });
+
+    expect(result).toEqual({ submitted: 1 });
+    expect(fetchImpl).toHaveBeenCalledTimes(1);
+    const [endpoint, init] = fetchImpl.mock.calls[0];
+    expect(endpoint).toBe(INDEXNOW_ENDPOINT);
+    expect(JSON.parse(init.body)).toEqual({
+      host: "example.com",
+      key: "test-key-1234",
+      keyLocation: "https://example.com/indexnow-key.txt",
+      urlList: ["https://example.com/a"],
+    });
+  });
+
+  it("does not call IndexNow when there is nothing to submit", async () => {
+    const fetchImpl = vi.fn();
+
+    await submitUrlsToIndexNow({
+      baseUrl: "https://example.com",
+      key: "test-key-1234",
+      urls: [],
+      fetchImpl,
+    });
+
+    expect(fetchImpl).not.toHaveBeenCalled();
+  });
+
+  it("throws when IndexNow rejects the submission", async () => {
+    const fetchImpl = vi
+      .fn()
+      .mockResolvedValue(new Response(null, { status: 403 }));
+
+    await expect(
+      submitUrlsToIndexNow({
+        baseUrl: "https://example.com",
+        key: "test-key-1234",
+        urls: ["https://example.com/a"],
+        fetchImpl,
+      }),
+    ).rejects.toThrow("403");
+  });
+});
