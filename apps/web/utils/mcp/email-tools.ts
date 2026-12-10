@@ -16,6 +16,7 @@ const LIST_THREADS_MAX_RESULTS = 50;
 const LIST_DRAFTS_MAX_RESULTS = 50;
 const UPDATE_THREADS_MAX_BATCH = 50;
 const UPDATE_THREADS_CONCURRENCY = 5;
+const DRAFT_REFERENCE_CONCURRENCY = 5;
 const READ_THREAD_MAX_MESSAGES = 20;
 const READ_MESSAGE_MAX_LENGTH = 4000;
 const MAX_ATTACHMENT_BYTES = 5 * 1024 * 1024;
@@ -604,8 +605,11 @@ export async function listDraftsForMcp({
   });
   return {
     emailAccount,
-    drafts: await Promise.all(
-      drafts.map(async (draft) => ({
+    // Gmail resolves each draft ID with its own drafts.list lookup.
+    drafts: await mapWithConcurrency(
+      drafts,
+      DRAFT_REFERENCE_CONCURRENCY,
+      async (draft) => ({
         draftId:
           (await emailProvider.getDraftReferenceForMessage(draft.id))?.id ??
           draft.id,
@@ -615,7 +619,7 @@ export async function listDraftsForMcp({
         subject: draft.subject,
         date: draft.date,
         snippet: draft.snippet,
-      })),
+      }),
     ),
   };
 }

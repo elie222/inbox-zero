@@ -352,7 +352,7 @@ describe("MCP workflow tools", () => {
     expect(cancelled.cancelled).toBe(true);
   });
 
-  it("answers a retried send from the stored operation without sending again", async () => {
+  it("replays an identical retried send and treats changed content as a new send", async () => {
     vi.mocked(createEmailProvider).mockResolvedValue({
       getMessage: vi.fn(),
     } as never);
@@ -377,6 +377,33 @@ describe("MCP workflow tools", () => {
       status: "already_applied",
       result: { messageId: "sent_1" },
     });
+
+    prisma.emailSendOperation.findUnique.mockResolvedValue(null);
+    vi.mocked(executeDurableEmailSend).mockResolvedValue({
+      status: "applied",
+      result: { messageId: "sent_2" },
+    } as never);
+    const changed = await sendEmailForMcp({
+      userId: "user_1",
+      to: "alice@example.com",
+      subject: "Hi",
+      body: "A different message",
+      mutationId,
+      logger,
+    });
+
+    expect(changed).toMatchObject({ mutationId, status: "applied" });
+    const [firstLookup, secondLookup] =
+      prisma.emailSendOperation.findUnique.mock.calls.map(
+        ([args]) =>
+          args.where.emailAccountId_clientMutationId?.clientMutationId,
+      );
+    expect(secondLookup).not.toBe(firstLookup);
+    expect(executeDurableEmailSend).toHaveBeenCalledWith(
+      expect.objectContaining({
+        input: expect.objectContaining({ mutationId: secondLookup }),
+      }),
+    );
   });
 
   it("lists and posts team comments by threadId", async () => {

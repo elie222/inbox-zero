@@ -1,4 +1,4 @@
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { z } from "zod";
 import { Prisma } from "@/generated/prisma/client";
 import {
@@ -167,7 +167,7 @@ export const sendEmailInputShape = {
     .uuid()
     .optional()
     .describe(
-      "Optional UUID identifying this send. Reuse it when retrying an uncertain call to get the earlier outcome instead of sending again.",
+      "Optional UUID identifying this send. Retrying with the same mutationId and content returns the earlier outcome instead of sending again.",
     ),
 };
 
@@ -597,23 +597,31 @@ export async function sendEmailForMcp({
     emailAccountId,
     emailAddress,
   });
-  const provider = await createEmailProvider({
-    emailAccountId: emailAccount.id,
-    provider: emailAccount.provider,
-    logger,
-  });
-
-  const reply = replyToMessageId
-    ? await provider.getMessage(replyToMessageId)
-    : null;
-  // The durable send hashes queuedAt, so a retry can't replay the same
-  // input. Answer a reused mutationId from the stored operation instead.
+  // The durable send hashes queuedAt, so it can't recognise a replay. Key the
+  // operation on the caller's ID plus the request, so an identical retry is
+  // answered from the stored outcome and a changed request is a new send.
+  const operationId = mutationId
+    ? createHash("sha256")
+        .update(
+          JSON.stringify([
+            mutationId,
+            to,
+            cc,
+            bcc,
+            subject,
+            body,
+            replyToMessageId,
+            draftId,
+          ]),
+        )
+        .digest("hex")
+    : randomUUID();
   if (mutationId) {
     const previous = await prisma.emailSendOperation.findUnique({
       where: {
         emailAccountId_clientMutationId: {
           emailAccountId: emailAccount.id,
-          clientMutationId: mutationId,
+          clientMutationId: operationId,
         },
       },
       select: { status: true, result: true },
@@ -627,7 +635,15 @@ export async function sendEmailForMcp({
       };
     }
   }
-  const effectiveMutationId = mutationId ?? randomUUID();
+
+  const provider = await createEmailProvider({
+    emailAccountId: emailAccount.id,
+    provider: emailAccount.provider,
+    logger,
+  });
+  const reply = replyToMessageId
+    ? await provider.getMessage(replyToMessageId)
+    : null;
 
   const outcome = await executeDurableEmailSend({
     emailAccountId: emailAccount.id,
@@ -635,7 +651,7 @@ export async function sendEmailForMcp({
     logger,
     getEmailProvider: async () => provider,
     input: {
-      mutationId: effectiveMutationId,
+      mutationId: operationId,
       queuedAt: Date.now(),
       threadId: reply?.threadId ?? null,
       messageIds: reply ? [reply.id] : [],
@@ -660,7 +676,7 @@ export async function sendEmailForMcp({
 
   return {
     emailAccount,
-    mutationId: effectiveMutationId,
+    mutationId: mutationId ?? operationId,
     ...outcome,
   };
 }

@@ -676,7 +676,7 @@ export async function handleMcpServerRequest(
       {
         title: "Send email",
         description:
-          "Send an email immediately using the connected account's mcp:send permission. Confirm recipients, subject, and body with the user before calling. Pass a mutationId and reuse it on retries so a retried call never sends twice.",
+          "Send an email immediately using the connected account's mcp:send permission. Confirm recipients, subject, and body with the user before calling. Pass a mutationId and reuse it with the same content when retrying, so a retry does not send twice.",
         inputSchema: sendEmailInputShape,
         annotations: { ...ruleWriteAnnotations, title: "Send email" },
       },
