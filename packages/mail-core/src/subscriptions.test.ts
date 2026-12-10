@@ -219,6 +219,52 @@ describe("query subscriptions", () => {
     expect([loadsA, loadsB, loadsBoth]).toEqual([2, 2, 3]);
     registry.closeAll();
   });
+
+  it("skips untouched conversation observers when conversationIds are scoped", async () => {
+    const registry = createQueryRegistry();
+    let loadsMailbox = 0;
+    let loadsConv1 = 0;
+    let loadsConv2 = 0;
+    const mailbox = registry.observe(
+      "mailbox:a",
+      async () => ({
+        revision: { databaseEpoch: "db", sequence: ++loadsMailbox },
+        data: `m-${loadsMailbox}`,
+      }),
+      ["acct-a"],
+    );
+    const conv1 = registry.observe(
+      "conversation:acct-a:c1",
+      async () => ({
+        revision: { databaseEpoch: "db", sequence: ++loadsConv1 },
+        data: `c1-${loadsConv1}`,
+      }),
+      ["acct-a"],
+      "c1",
+    );
+    const conv2 = registry.observe(
+      "conversation:acct-a:c2",
+      async () => ({
+        revision: { databaseEpoch: "db", sequence: ++loadsConv2 },
+        data: `c2-${loadsConv2}`,
+      }),
+      ["acct-a"],
+      "c2",
+    );
+    await waitFor(
+      () =>
+        mailbox.getSnapshot().status === "ready" &&
+        conv1.getSnapshot().status === "ready" &&
+        conv2.getSnapshot().status === "ready",
+    );
+    expect([loadsMailbox, loadsConv1, loadsConv2]).toEqual([1, 1, 1]);
+
+    await registry.refreshAccount("acct-a", {
+      conversationIds: new Set(["c2"]),
+    });
+    expect([loadsMailbox, loadsConv1, loadsConv2]).toEqual([2, 1, 2]);
+    registry.closeAll();
+  });
 });
 
 function deferredSnapshot() {

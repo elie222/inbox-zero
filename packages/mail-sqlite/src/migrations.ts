@@ -2,6 +2,7 @@ import { migrateContactSuggestions } from "./contact-suggestions";
 import type { SqlTransaction } from "./driver";
 import {
   migrateConversationIndex,
+  migrateGuardedIndexTriggers,
   migrateInboxUnreadExcludesArchive,
   migrateMembershipIndex,
   migrateMembershipTriggerLookup,
@@ -423,6 +424,7 @@ export async function migrateMailbox(
   await migrateEmptyMeetingInvitationBodies(tx);
   await migrateContactSuggestions(tx);
   await migrateSyncStreamRetryDeadline(tx);
+  await migrateGuardedIndexTriggers(tx);
 }
 
 async function migrateSyncStreamRetryDeadline(tx: SqlTransaction) {

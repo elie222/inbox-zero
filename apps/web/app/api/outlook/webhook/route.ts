@@ -106,6 +106,13 @@ async function processNotificationsAsync(
   log: Logger,
   notifiedAccounts: Set<string>,
 ) {
+  // Microsoft Graph batches multiple notifications for the same subscription
+  // into a single webhook delivery; look up each subscription at most once.
+  const accountsBySubscriptionId = new Map<
+    string,
+    Awaited<ReturnType<typeof getWebhookEmailAccount>>
+  >();
+
   for (const notification of notifications) {
     const { subscriptionId } = notification;
     const logger = log.with({
@@ -115,6 +122,7 @@ async function processNotificationsAsync(
         : {}),
     });
 
+    let emailAccount: Awaited<ReturnType<typeof getWebhookEmailAccount>> = null;
     try {
       if (notification.lifecycleEvent) {
         await processOutlookLifecycleNotification({
@@ -135,10 +143,15 @@ async function processNotificationsAsync(
         changeType: notification.changeType,
       });
 
-      const emailAccount = await getWebhookEmailAccount(
-        { watchEmailsSubscriptionId: subscriptionId },
-        logger,
-      );
+      if (accountsBySubscriptionId.has(subscriptionId)) {
+        emailAccount = accountsBySubscriptionId.get(subscriptionId) ?? null;
+      } else {
+        emailAccount = await getWebhookEmailAccount(
+          { watchEmailsSubscriptionId: subscriptionId },
+          logger,
+        );
+        accountsBySubscriptionId.set(subscriptionId, emailAccount);
+      }
       if (emailAccount && !notifiedAccounts.has(emailAccount.id)) {
         notifiedAccounts.add(emailAccount.id);
         // One notification per account per webhook, without waiting on Apple
@@ -172,18 +185,24 @@ async function processNotificationsAsync(
         );
       }
     } catch (error) {
-      const emailAccount = await getWebhookEmailAccount(
-        { watchEmailsSubscriptionId: subscriptionId },
-        logger,
-      ).catch((error) => {
-        logger.error("Error getting email account", { error });
-        return null;
-      });
+      const errorAccount =
+        emailAccount ??
+        (accountsBySubscriptionId.has(subscriptionId)
+          ? (accountsBySubscriptionId.get(subscriptionId) ?? null)
+          : await getWebhookEmailAccount(
+              { watchEmailsSubscriptionId: subscriptionId },
+              logger,
+            ).catch((lookupError) => {
+              logger.error("Error getting email account", {
+                error: lookupError,
+              });
+              return null;
+            }));
 
-      if (emailAccount?.email) {
+      if (errorAccount?.email) {
         await handleWebhookError(error, {
-          email: emailAccount.email,
-          emailAccountId: emailAccount.id,
+          email: errorAccount.email,
+          emailAccountId: errorAccount.id,
           url: "/api/outlook/webhook",
           logger,
         });

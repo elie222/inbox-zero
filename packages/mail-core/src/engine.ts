@@ -278,6 +278,7 @@ export function createMailEngine(input: {
             data: result.view,
           })),
         [key.accountId],
+        key.conversationId,
       );
     },
     observeOperation(key) {
@@ -765,7 +766,10 @@ export function createMailEngine(input: {
               bodies: page.bodies,
             });
             if (applied.status === "committed") {
-              await queries.refreshAccount(work.session.accountId);
+              await queries.refreshAccount(
+                work.session.accountId,
+                changedConversationScope(page.changes),
+              );
               await noteConnection(work.session.accountId, "ok");
               notifySyncPageCommitted(page);
             }
@@ -1489,7 +1493,10 @@ export function createMailEngine(input: {
             (idleGate.streamBacklogPages.get(stream.streamId) ?? 0) + 1;
           idleGate.streamBacklogPages.set(stream.streamId, backlogPages);
         }
-        await queries.refreshAccount(session.accountId);
+        await queries.refreshAccount(
+          session.accountId,
+          changedConversationScope(page.changes),
+        );
         await noteConnection(session.accountId, "ok");
         notifySyncPageCommitted(page);
         // Asked again on every later page until it lands, so a failed or
@@ -1629,7 +1636,10 @@ export function createMailEngine(input: {
         // A stopped lane may have been replaced, and its late result must not
         // mark a newer backlog as already shown.
         if (!signal.aborted) idleGate.newestPageIngested.add(position.streamId);
-        await queries.refreshAccount(session.accountId);
+        await queries.refreshAccount(
+          session.accountId,
+          changedConversationScope(page.changes),
+        );
       }
     } finally {
       closeChangeRead(readFence);
@@ -1976,6 +1986,19 @@ function defaultRandomId(): string {
   throw new Error(
     "HostRuntime.randomId is required when crypto.randomUUID is unavailable",
   );
+}
+
+function changedConversationScope(
+  changes: readonly ProviderChange[],
+): { conversationIds: ReadonlySet<string> } | undefined {
+  const conversationIds = new Set<string>();
+  for (const change of changes) {
+    if (change.kind !== "message_patch" || !change.reference.conversationId) {
+      return;
+    }
+    conversationIds.add(change.reference.conversationId);
+  }
+  return { conversationIds };
 }
 
 function changedMessageKey(change: ProviderChange): MessageKey[] {
