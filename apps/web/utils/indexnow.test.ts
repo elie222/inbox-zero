@@ -51,12 +51,24 @@ describe("getSitemapUrlsModifiedSince", () => {
       <url><loc>https://example.com/&#xD800;</loc><lastmod>2026-12-10T00:00:00Z</lastmod></url>
       <url><loc>javascript:alert(1)</loc><lastmod>2026-12-10T00:00:00Z</lastmod></url>
       <url><loc>/relative</loc><lastmod>2026-12-10T00:00:00Z</lastmod></url>
+      <url><loc>https://example.com/c1&#133;</loc><lastmod>2026-12-10T00:00:00Z</lastmod></url>
       <url><loc>https://example.com/ok</loc><lastmod>2026-12-10T00:00:00Z</lastmod></url>
     </urlset>`;
 
     expect(
       getSitemapUrlsModifiedSince(xml, new Date("2026-12-09T00:00:00Z")),
     ).toEqual(["https://example.com/ok"]);
+  });
+
+  it("submits the normalized form of each URL", () => {
+    const xml = `<urlset>
+      <url><loc>https:example.com/x</loc><lastmod>2026-12-10T00:00:00Z</lastmod></url>
+      <url><loc>https://example.com/a&quot;b</loc><lastmod>2026-12-10T00:00:00Z</lastmod></url>
+    </urlset>`;
+
+    expect(
+      getSitemapUrlsModifiedSince(xml, new Date("2026-12-09T00:00:00Z")),
+    ).toEqual(["https://example.com/x", "https://example.com/a%22b"]);
   });
 
   it("includes a URL modified exactly at the cutoff", () => {

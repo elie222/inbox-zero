@@ -20,25 +20,29 @@ export function getSitemapUrlsModifiedSince(
     const modifiedAt = new Date(lastmod);
     if (Number.isNaN(modifiedAt.getTime()) || modifiedAt < since) continue;
 
-    const url = decodeXmlEntities(loc);
-    if (isCleanAbsoluteUrl(url)) urls.push(url);
+    const url = normalizeAbsoluteHttpUrl(decodeXmlEntities(loc));
+    if (url) urls.push(url);
   }
 
   return [...new Set(urls)];
 }
 
 // Decoded references can introduce whitespace, control characters or lone
-// surrogates, so only well-formed absolute http(s) URLs are submitted.
-function isCleanAbsoluteUrl(url: string): boolean {
+// surrogates. Reject those, then submit the parser's normalized form so the
+// payload never carries the raw decoded text.
+function normalizeAbsoluteHttpUrl(url: string): string | null {
   // biome-ignore lint/suspicious/noControlCharactersInRegex: rejecting control characters is the point
-  if (/[\s\u0000-\u001f\u007f]/.test(url)) return false;
+  if (/[\s\u0000-\u001f\u007f-\u009f]/.test(url)) return null;
 
   try {
     encodeURI(url); // Throws on lone surrogates.
-    const { protocol } = new URL(url);
-    return protocol === "https:" || protocol === "http:";
+    const parsed = new URL(url);
+    if (parsed.protocol !== "https:" && parsed.protocol !== "http:") {
+      return null;
+    }
+    return parsed.href;
   } catch {
-    return false;
+    return null;
   }
 }
 
