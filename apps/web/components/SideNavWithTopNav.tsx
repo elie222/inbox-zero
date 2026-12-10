@@ -1,6 +1,13 @@
 "use client";
 
-import { type CSSProperties, Suspense, useCallback, useRef } from "react";
+import {
+  type CSSProperties,
+  Suspense,
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+} from "react";
 import dynamic from "next/dynamic";
 import { usePathname } from "next/navigation";
 import {
@@ -9,18 +16,26 @@ import {
   SidebarTrigger,
   useSidebar,
 } from "@/components/ui/sidebar";
-import { SideNav } from "@/components/SideNav";
 import { SidebarRight } from "@/components/SidebarRight";
 import { chatSidebarWidthCss } from "@/components/chat-sidebar-width";
 import { cn } from "@/utils";
 
-const CrispWithNoSSR = dynamic(() => import("@/components/CrispChat"));
+const SideNav = dynamic(() =>
+  import("@/components/SideNav").then((mod) => mod.SideNav),
+);
+const CrispWithNoSSR = dynamic(() => import("@/components/CrispChat"), {
+  ssr: false,
+});
 
 function ContentWrapper({ children }: { children: React.ReactNode }) {
   const { state } = useSidebar();
   const pathname = usePathname();
   const isAssistantRoute = pathname?.includes("/assistant");
   const isMailRoute = pathname?.includes("/mail");
+  const [shouldLoadCrisp, setShouldLoadCrisp] = useState(!isMailRoute);
+  useEffect(() => {
+    if (!isMailRoute) setShouldLoadCrisp(true);
+  }, [isMailRoute]);
   const isRightSidebarOpen =
     !isAssistantRoute && state.includes("chat-sidebar");
 
@@ -46,9 +61,11 @@ function ContentWrapper({ children }: { children: React.ReactNode }) {
       >
         {children}
       </SidebarInset>
-      <Suspense>
-        <CrispWithNoSSR />
-      </Suspense>
+      {shouldLoadCrisp ? (
+        <Suspense>
+          <CrispWithNoSSR />
+        </Suspense>
+      ) : null}
     </div>
   );
 }

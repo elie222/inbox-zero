@@ -1,9 +1,9 @@
 import type { Messages } from "@lingui/core";
 import { Header } from "@/components/new-landing/sections/Header";
 import { Footer } from "@/components/new-landing/sections/Footer";
-import { LinguiClientProvider } from "@/providers/LinguiClientProvider";
+import { LandingLinguiProvider } from "@/providers/LandingLinguiProvider";
 import { DEFAULT_LOCALE, type Locale } from "@/utils/i18n/locales";
-import { getLandingMessages, initLandingLingui } from "@/utils/i18n/server";
+import { initLandingLingui } from "@/utils/i18n/server";
 
 export function BlogHeader() {
   return (
@@ -28,10 +28,7 @@ export function BlogLayout({
   initLandingLingui(locale, messages);
 
   return (
-    <LinguiClientProvider
-      locale={locale}
-      messages={getLandingMessages(locale, messages)}
-    >
+    <LandingLinguiProvider locale={locale} extraMessages={messages}>
       <div className="bg-slate-50">
         <BlogHeader />
         <main className="isolate">{children}</main>
@@ -42,6 +39,6 @@ export function BlogLayout({
           />
         </div>
       </div>
-    </LinguiClientProvider>
+    </LandingLinguiProvider>
   );
 }

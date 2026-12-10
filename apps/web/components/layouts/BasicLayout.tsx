@@ -1,8 +1,8 @@
 import type { Messages } from "@lingui/core";
 import { BasicLayoutShell } from "@/components/layouts/BasicLayoutShell";
-import { LinguiClientProvider } from "@/providers/LinguiClientProvider";
+import { LandingLinguiProvider } from "@/providers/LandingLinguiProvider";
 import { DEFAULT_LOCALE, type Locale } from "@/utils/i18n/locales";
-import { getLandingMessages, initLandingLingui } from "@/utils/i18n/server";
+import { initLandingLingui } from "@/utils/i18n/server";
 
 // Every server-rendered landing page renders through this layout, so it sets
 // the page's language for both Server and Client Components. Pages pass their
@@ -19,11 +19,8 @@ export function BasicLayout({
   initLandingLingui(locale, messages);
 
   return (
-    <LinguiClientProvider
-      locale={locale}
-      messages={getLandingMessages(locale, messages)}
-    >
+    <LandingLinguiProvider locale={locale} extraMessages={messages}>
       <BasicLayoutShell>{children}</BasicLayoutShell>
-    </LinguiClientProvider>
+    </LandingLinguiProvider>
   );
 }

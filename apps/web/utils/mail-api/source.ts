@@ -287,11 +287,16 @@ export function createEmailProviderMailboxSource(input: {
           );
           const foundIds = new Set(batched.map((message) => message.id));
           messages.push(...batched);
-          // Batch helpers skip non-retryable per-item errors (not just 404s).
-          // Verify any omitted key individually so only confirmed missing
-          // resources become `not_found` and other errors surface to the caller.
+          // OutlookProvider.getMessagesBatch only skips 404s and rethrows all
+          // other errors, so omitted Microsoft keys are already confirmed
+          // missing. Gmail's batch helper skips non-retryable per-item errors
+          // too, so verify omitted Gmail keys individually.
           for (const key of keys) {
             if (foundIds.has(key.messageId)) continue;
+            if (provider.name === "microsoft") {
+              unresolved.push({ key, reason: "not_found" as const });
+              continue;
+            }
             try {
               messages.push(await provider.getMessage(key.messageId));
             } catch (error) {

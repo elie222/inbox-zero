@@ -15,8 +15,8 @@ import {
 import { env } from "@/env";
 import { cn } from "@/utils";
 import { getBrandTitle, HAS_BRAND_KIT } from "@/utils/branding";
-import { LinguiClientProvider } from "@/providers/LinguiClientProvider";
-import { getLandingMessages, initLandingLingui } from "@/utils/i18n/server";
+import { LandingLinguiProvider } from "@/providers/LandingLinguiProvider";
+import { initLandingLingui } from "@/utils/i18n/server";
 
 // The root layout reads the landing locale header, which would skip prerender.
 // This URL is English and has no request data.
@@ -85,7 +85,7 @@ export default function BrandPage() {
   initLandingLingui("en");
 
   return (
-    <LinguiClientProvider locale="en" messages={getLandingMessages("en")}>
+    <LandingLinguiProvider locale="en">
       <BlogHeader />
 
       <div className="mx-auto max-w-4xl px-6 pb-24">
@@ -237,7 +237,7 @@ export default function BrandPage() {
 
       <FinalCTA />
       <Footer />
-    </LinguiClientProvider>
+    </LandingLinguiProvider>
   );
 }
 

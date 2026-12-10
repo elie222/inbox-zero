@@ -4,6 +4,8 @@ import type { EmailFilter } from "@/utils/email/types";
 import { GmailLabel } from "@/utils/gmail/label";
 import type { EmailProvider } from "@/utils/email/types";
 import {
+  createNewsletterStatusMap,
+  createSenderFilterLookup,
   findAutoArchiveFilters,
   findNewsletterStatus,
   findSenderLabelFilters,
@@ -191,5 +193,39 @@ describe("findAutoArchiveFilters", () => {
     expect(
       findAutoArchiveFilters(filters, "f@shop.com", gmail).map((f) => f.id),
     ).toEqual(["pipe"]);
+  });
+
+  it("matches pre-indexed filter and newsletter status lookups", () => {
+    const filters: EmailFilter[] = [
+      archiveFilter("arch", "a@shop.com OR b@shop.com"),
+      {
+        id: "label-only",
+        criteria: { from: "a@shop.com|c@shop.com" },
+        action: { addLabelIds: ["Label_1"] },
+      },
+      {
+        id: "archive-with-label",
+        criteria: { from: "c@shop.com" },
+        action: {
+          removeLabelIds: [GmailLabel.INBOX],
+          addLabelIds: ["Label_2"],
+        },
+      },
+    ];
+    const lookup = createSenderFilterLookup(filters, gmail);
+    expect(lookup.findAutoArchive("B@Shop.com")?.id).toBe("arch");
+    expect(lookup.findAutoArchive("c@shop.com")?.id).toBe("archive-with-label");
+    expect(lookup.findLabelFilters("a@shop.com")).toEqual([
+      { id: "label-only", labelId: "Label_1" },
+    ]);
+    expect(lookup.findLabelFilters("c@shop.com")).toEqual([
+      { id: "label-only", labelId: "Label_1" },
+    ]);
+
+    const statusMap = createNewsletterStatusMap([
+      { email: "a@shop.com", status: null },
+      { email: "A@SHOP.COM", status: NewsletterStatus.APPROVED },
+    ]);
+    expect(statusMap.get("a@shop.com")).toBe(NewsletterStatus.APPROVED);
   });
 });

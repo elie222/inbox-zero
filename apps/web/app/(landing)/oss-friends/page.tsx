@@ -11,8 +11,8 @@ import {
 import { Button } from "@/components/new-landing/common/Button";
 import { BlogHeader } from "@/components/layouts/BlogLayout";
 import { getBrandTitle } from "@/utils/branding";
-import { LinguiClientProvider } from "@/providers/LinguiClientProvider";
-import { getLandingMessages, initLandingLingui } from "@/utils/i18n/server";
+import { LandingLinguiProvider } from "@/providers/LandingLinguiProvider";
+import { initLandingLingui } from "@/utils/i18n/server";
 
 // The root layout reads the landing locale header, which would skip prerender.
 // This URL is English and has no request data.
@@ -39,7 +39,7 @@ export default async function OSSFriendsPage() {
     initLandingLingui("en");
 
     return (
-      <LinguiClientProvider locale="en" messages={getLandingMessages("en")}>
+      <LandingLinguiProvider locale="en">
         <BlogHeader />
 
         <div className="mx-auto mt-20 max-w-6xl pb-10">
@@ -72,7 +72,7 @@ export default async function OSSFriendsPage() {
 
         <FinalCTA />
         <Footer />
-      </LinguiClientProvider>
+      </LandingLinguiProvider>
     );
   } catch (error) {
     console.error(error);

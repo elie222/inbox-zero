@@ -174,6 +174,51 @@ describe("query subscriptions", () => {
     expect(handle.getSnapshot().data).toBe("ready");
     registry.closeAll();
   });
+
+  it("refreshes only queries scoped to the affected account", async () => {
+    const registry = createQueryRegistry();
+    let loadsA = 0;
+    let loadsB = 0;
+    let loadsBoth = 0;
+    const handleA = registry.observe(
+      "mailbox:a",
+      async () => ({
+        revision: { databaseEpoch: "db", sequence: ++loadsA },
+        data: `a-${loadsA}`,
+      }),
+      ["acct-a"],
+    );
+    const handleB = registry.observe(
+      "mailbox:b",
+      async () => ({
+        revision: { databaseEpoch: "db", sequence: ++loadsB },
+        data: `b-${loadsB}`,
+      }),
+      ["acct-b"],
+    );
+    const handleBoth = registry.observe(
+      "mailbox:both",
+      async () => ({
+        revision: { databaseEpoch: "db", sequence: ++loadsBoth },
+        data: `both-${loadsBoth}`,
+      }),
+      ["acct-a", "acct-b"],
+    );
+    await waitFor(
+      () =>
+        handleA.getSnapshot().status === "ready" &&
+        handleB.getSnapshot().status === "ready" &&
+        handleBoth.getSnapshot().status === "ready",
+    );
+    expect([loadsA, loadsB, loadsBoth]).toEqual([1, 1, 1]);
+
+    await registry.refreshAccount("acct-b");
+    expect([loadsA, loadsB, loadsBoth]).toEqual([1, 2, 2]);
+
+    await registry.refreshAccounts(["acct-a"]);
+    expect([loadsA, loadsB, loadsBoth]).toEqual([2, 2, 3]);
+    registry.closeAll();
+  });
 });
 
 function deferredSnapshot() {

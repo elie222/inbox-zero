@@ -4,6 +4,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 const {
   mockGetLabels,
   mockGetLabelById,
+  mockGetLabelsByIds,
   mockGetInboxStats,
   mockGetFolderCounts,
   mockRedisGet,
@@ -12,6 +13,9 @@ const {
 } = vi.hoisted(() => ({
   mockGetLabels: vi.fn(),
   mockGetLabelById: vi.fn(),
+  mockGetLabelsByIds: {
+    current: undefined as undefined | ReturnType<typeof vi.fn>,
+  },
   mockGetInboxStats: vi.fn(),
   mockGetFolderCounts: vi.fn(),
   mockRedisGet: vi.fn(),
@@ -50,6 +54,9 @@ vi.mock("@/utils/middleware", async () => {
               },
               getLabels: mockGetLabels,
               getLabelById: mockGetLabelById,
+              get getLabelsByIds() {
+                return mockGetLabelsByIds.current;
+              },
               getInboxStats: mockGetInboxStats,
               getFolderCounts: mockGetFolderCounts,
             },
@@ -71,6 +78,7 @@ describe("GET /api/labels/counts", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     providerName.current = "google";
+    mockGetLabelsByIds.current = undefined;
     mockRedisGet.mockResolvedValue(null);
     mockRedisSet.mockResolvedValue("OK");
     mockGetLabels.mockResolvedValue([{ id: "Label_1", name: "Work" }]);
@@ -220,5 +228,27 @@ describe("GET /api/labels/counts", () => {
     });
     expect(mockGetLabelById).not.toHaveBeenCalled();
     expect(mockGetInboxStats).not.toHaveBeenCalled();
+  });
+
+  it("batches Gmail label lookups via getLabelsByIds when available", async () => {
+    const batchFn = vi.fn().mockImplementation(async (ids: string[]) => {
+      const map = new Map();
+      for (const id of ids) {
+        if (id === "CATEGORY_SOCIAL") continue;
+        map.set(id, { id, name: id, threadsTotal: 12, threadsUnread: 2 });
+      }
+      return map;
+    });
+    mockGetLabelsByIds.current = batchFn;
+
+    const response = await GET(request());
+    const body = await response.json();
+
+    expect(response.status).toBe(200);
+    expect(batchFn).toHaveBeenCalledOnce();
+    expect(mockGetLabelById).not.toHaveBeenCalled();
+    expect(counts(body)).not.toContain("CATEGORY_SOCIAL");
+    expect(body.partial).toBe(true);
+    expect(mockRedisSet).not.toHaveBeenCalled();
   });
 });

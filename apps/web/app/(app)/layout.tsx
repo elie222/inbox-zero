@@ -17,7 +17,7 @@ import { PostHogIdentify } from "@/providers/PostHogProvider";
 import { CommandK } from "@/components/CommandK";
 import { FeedbackDialog } from "@/components/FeedbackDialog";
 import { AppProviders } from "@/providers/AppProviders";
-import { LinguiClientProvider } from "@/providers/LinguiClientProvider";
+import { AppLinguiProvider } from "@/providers/AppLinguiProvider";
 import { AssessUser } from "@/app/(app)/[emailAccountId]/assess";
 import { SentryIdentify } from "@/app/(app)/sentry-identify";
 import { AiAutomationStatusBanner } from "@/app/(app)/AiAutomationStatusBanner";
@@ -36,7 +36,7 @@ import { parsePanelWidthCookie } from "@/utils/panel-width";
 import prisma from "@/utils/prisma";
 import { createScopedLogger } from "@/utils/logger";
 import { booleanString } from "@/utils/zod";
-import { getLocale, getMessages } from "@/utils/i18n/server";
+import { getLocale } from "@/utils/i18n/server";
 
 const logger = createScopedLogger("AppLayout");
 
@@ -114,7 +114,7 @@ export default async function AppLayout({
   return (
     <div className={inter.variable}>
       <div className="font-inter">
-        <LinguiClientProvider locale={locale} messages={getMessages(locale)}>
+        <AppLinguiProvider locale={locale}>
           <AppProviders initialEmailAccounts={initialEmailAccounts}>
             <MailEngineRuntime>
               <SideNavWithTopNav
@@ -143,7 +143,7 @@ export default async function AppLayout({
               </ErrorBoundary>
             </MailEngineRuntime>
           </AppProviders>
-        </LinguiClientProvider>
+        </AppLinguiProvider>
       </div>
     </div>
   );
