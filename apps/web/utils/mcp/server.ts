@@ -442,7 +442,7 @@ export async function handleMcpServerRequest(
       {
         title: "Get attachment",
         description:
-          "Read the text of a PDF, Word (.docx), or plain-text email attachment (up to 5 MB). Get messageId and attachmentId from read_thread.",
+          "Read the text of a PDF or plain-text email attachment (up to 5 MB). Get messageId and attachmentId from read_thread.",
         inputSchema: getAttachmentInputShape,
         annotations: { ...mailboxReadAnnotations, title: "Get attachment" },
       },

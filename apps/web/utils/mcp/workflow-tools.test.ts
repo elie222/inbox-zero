@@ -11,10 +11,7 @@ import {
   scheduleEmail,
 } from "@/utils/scheduled-email/service";
 import { getSenderEmailStats } from "@/utils/sender-stats";
-import {
-  getEmailFilters,
-  getNewsletterStatuses,
-} from "@/utils/senders/filters";
+import { getNewsletterStatuses } from "@/utils/senders/filters";
 import {
   setSenderStatusWithAutoArchive,
   unsubscribeSenderAndMark,
@@ -62,7 +59,6 @@ vi.mock("@/utils/sender-stats", async (importActual) => {
 vi.mock("@/utils/senders/filters", () => ({
   findAutoArchiveFilters: vi.fn(() => []),
   findNewsletterStatus: vi.fn(() => null),
-  getEmailFilters: vi.fn(),
   getNewsletterStatuses: vi.fn(),
 }));
 vi.mock("@/utils/senders/unsubscribe", () => ({
@@ -153,6 +149,7 @@ describe("MCP workflow tools", () => {
     const bulkArchiveSenderOrThrow = vi.fn().mockResolvedValue(14);
     vi.mocked(createEmailProvider).mockResolvedValue({
       bulkArchiveSenderOrThrow,
+      getFiltersList: vi.fn().mockResolvedValue([]),
     } as never);
     vi.mocked(getSenderEmailStats).mockResolvedValue({
       senders: [
@@ -169,7 +166,6 @@ describe("MCP workflow tools", () => {
       ],
       nextCursor: null,
     } as never);
-    vi.mocked(getEmailFilters).mockResolvedValue([]);
     vi.mocked(getNewsletterStatuses).mockResolvedValue([]);
     vi.mocked(unsubscribeSenderAndMark).mockResolvedValue({
       success: true,

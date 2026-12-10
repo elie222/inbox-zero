@@ -16,7 +16,8 @@ const LIST_THREADS_MAX_RESULTS = 50;
 const LIST_DRAFTS_MAX_RESULTS = 50;
 const UPDATE_THREADS_MAX_BATCH = 50;
 const UPDATE_THREADS_CONCURRENCY = 5;
-const DRAFT_REFERENCE_CONCURRENCY = 5;
+// Outlook Graph throttles above 4 concurrent mailbox requests.
+const DRAFT_REFERENCE_CONCURRENCY = 3;
 const READ_THREAD_MAX_MESSAGES = 20;
 const READ_MESSAGE_MAX_LENGTH = 4000;
 const MAX_ATTACHMENT_BYTES = 5 * 1024 * 1024;
@@ -773,7 +774,7 @@ export async function getAttachmentForMcp({
     : null;
   if (!extraction) {
     throw new Error(
-      "Text can only be read from PDF, Word (.docx), and plain-text attachments.",
+      "Text can only be read from PDF and plain-text attachments.",
     );
   }
 
@@ -958,9 +959,6 @@ function bodyToHtml(body: string) {
 function detectExtractableMimeType(buffer: Buffer) {
   if (buffer.subarray(0, 5).toString("latin1") === "%PDF-") {
     return "application/pdf";
-  }
-  if (buffer.subarray(0, 4).toString("latin1") === "PK\x03\x04") {
-    return "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
   }
   if (!buffer.includes(0)) return "text/plain";
   return null;

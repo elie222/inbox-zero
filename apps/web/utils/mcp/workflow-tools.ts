@@ -31,7 +31,6 @@ import {
 import {
   findAutoArchiveFilters,
   findNewsletterStatus,
-  getEmailFilters,
   getNewsletterStatuses,
 } from "@/utils/senders/filters";
 import {
@@ -451,7 +450,7 @@ export async function listSendersForMcp({
       limit: limit ?? 20,
       cursor,
     }),
-    getEmailFilters(emailProvider, logger),
+    emailProvider.getFiltersList(),
     getNewsletterStatuses({ emailAccountId: emailAccount.id }),
   ]);
 
