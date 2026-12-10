@@ -152,34 +152,42 @@ async function processNotificationsAsync(
         );
         accountsBySubscriptionId.set(subscriptionId, emailAccount);
       }
-      if (emailAccount && !notifiedAccounts.has(emailAccount.id)) {
-        notifiedAccounts.add(emailAccount.id);
+      const resolvedAccount = emailAccount;
+      if (resolvedAccount && !notifiedAccounts.has(resolvedAccount.id)) {
+        notifiedAccounts.add(resolvedAccount.id);
         // One notification per account per webhook, without waiting on Apple
         // or delaying later notifications in this batch.
         after(() =>
           notifyMailboxChanged({
-            emailAccountId: emailAccount.id,
+            emailAccountId: resolvedAccount.id,
             logger,
           }),
         );
       }
-      if (emailAccount && (await isOutlookRateLimited(emailAccount, logger))) {
+      if (
+        resolvedAccount &&
+        (await isOutlookRateLimited(resolvedAccount, logger))
+      ) {
         continue;
       }
 
       await processHistoryForUser({
-        preloadedEmailAccount: emailAccount,
+        preloadedEmailAccount: resolvedAccount,
         subscriptionId,
         resourceData,
         isNewMessage: notification.changeType === "created",
         logger,
       });
 
-      if (emailAccount) {
+      if (resolvedAccount) {
         after(() =>
           runWithBackgroundLoggerFlush({
             logger,
-            task: () => catchUpAfterOutlookRateLimit({ emailAccount, logger }),
+            task: () =>
+              catchUpAfterOutlookRateLimit({
+                emailAccount: resolvedAccount,
+                logger,
+              }),
             extra: { operation: "outlook-rate-limit-catch-up" },
           }),
         );
