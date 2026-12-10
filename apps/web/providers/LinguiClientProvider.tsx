@@ -34,7 +34,7 @@ export function LinguiClientProvider({
       ? { ...baseMessages, ...extraMessages }
       : baseMessages;
     return setupI18n({ locale, messages: { [locale]: resolvedMessages } });
-  }, [locale, catalogKind]);
+  }, [locale, catalogKind, extraMessages]);
 
   // Localized landing URLs set lang in the root layout. This still updates it
   // on client navigations and for the app locale cookie, and restores English
