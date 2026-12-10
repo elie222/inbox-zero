@@ -306,6 +306,7 @@ export interface EmailProvider {
   ): Promise<EmailLabel | null>;
   getLabelByName(name: string): Promise<EmailLabel | null>;
   getLabels(options?: { includeHidden?: boolean }): Promise<EmailLabel[]>;
+  getLabelsByIds?(labelIds: string[]): Promise<Map<string, EmailLabel>>;
   getLatestMessageFromThreadSnapshot(
     thread: Pick<EmailThread, "id" | "messages">,
   ): Promise<ParsedMessage | null>;

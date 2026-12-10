@@ -22,6 +22,7 @@ import {
   parsedMessagePatch,
 } from "@/utils/mail-api/observations";
 import { isProviderRateLimitModeError } from "@/utils/email/rate-limit-mode-error";
+import { isOutlookItemNotFoundError } from "@/utils/error";
 import { extractErrorInfo as extractGmailErrorInfo } from "@/utils/gmail/retry";
 import { OutlookSyncFolderUnavailableError } from "@/utils/outlook/errors";
 import { extractErrorInfo as extractOutlookErrorInfo } from "@/utils/outlook/retry";
@@ -287,11 +288,17 @@ export function createEmailProviderMailboxSource(input: {
           );
           const foundIds = new Set(batched.map((message) => message.id));
           messages.push(...batched);
-          // Batch helpers skip non-retryable per-item errors (not just 404s).
-          // Verify any omitted key individually so only confirmed missing
-          // resources become `not_found` and other errors surface to the caller.
+          // OutlookProvider.getMessagesBatch only skips missing-item errors
+          // (`isOutlookItemNotFoundError`) and rethrows all other errors, so
+          // omitted Microsoft keys are already confirmed missing. Gmail's batch
+          // helper skips non-retryable per-item errors too, so verify omitted
+          // Gmail keys individually.
           for (const key of keys) {
             if (foundIds.has(key.messageId)) continue;
+            if (provider.name === "microsoft") {
+              unresolved.push({ key, reason: "not_found" as const });
+              continue;
+            }
             try {
               messages.push(await provider.getMessage(key.messageId));
             } catch (error) {
@@ -598,7 +605,8 @@ function encodedGmailCursorFromMessages(
 function isMissingProviderResource(error: unknown) {
   return (
     extractGmailErrorInfo(error).status === 404 ||
-    extractOutlookErrorInfo(error).status === 404
+    extractOutlookErrorInfo(error).status === 404 ||
+    isOutlookItemNotFoundError(error)
   );
 }
 

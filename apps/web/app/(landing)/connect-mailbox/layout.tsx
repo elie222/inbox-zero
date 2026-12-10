@@ -1,5 +1,5 @@
-import { LinguiClientProvider } from "@/providers/LinguiClientProvider";
-import { getLocale, getMessages } from "@/utils/i18n/server";
+import { AppLinguiProvider } from "@/providers/AppLinguiProvider";
+import { getLocale } from "@/utils/i18n/server";
 
 // The page renders the app's translated add-account card.
 export default async function ConnectMailboxLayout({
@@ -9,9 +9,5 @@ export default async function ConnectMailboxLayout({
 }) {
   const locale = await getLocale();
 
-  return (
-    <LinguiClientProvider locale={locale} messages={getMessages(locale)}>
-      {children}
-    </LinguiClientProvider>
-  );
+  return <AppLinguiProvider locale={locale}>{children}</AppLinguiProvider>;
 }

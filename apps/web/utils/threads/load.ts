@@ -47,15 +47,17 @@ export async function loadThreads({
   });
 
   const threadIds = threads.map((thread) => thread.id);
-  const executedRules = await prisma.executedRule.findMany({
-    where: {
-      emailAccountId,
-      threadId: { in: threadIds },
-    },
-    select: executedRulePlanSelect,
-    // The aggregation below keeps the first execution of each rule per message.
-    orderBy: [{ createdAt: "desc" }, { id: "desc" }],
-  });
+  const executedRules = threadIds.length
+    ? await prisma.executedRule.findMany({
+        where: {
+          emailAccountId,
+          threadId: { in: threadIds },
+        },
+        select: executedRulePlanSelect,
+        // The aggregation below keeps the first execution of each rule per message.
+        orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+      })
+    : [];
 
   const executedRulesByThreadId = new Map<
     string,

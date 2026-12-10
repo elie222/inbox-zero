@@ -398,6 +398,10 @@ describe("GET /api/threads", () => {
     });
 
     it("asks the database for the most recent executions first", async () => {
+      mockGetThreadsWithQuery.mockResolvedValue({
+        threads: [{ id: "thread-1", snippet: "", messages: [getMessage()] }],
+      });
+
       await GET(new NextRequest("http://localhost:3000/api/threads"));
 
       expect(mockFindMany).toHaveBeenCalledWith(
@@ -405,6 +409,12 @@ describe("GET /api/threads", () => {
           orderBy: [{ createdAt: "desc" }, { id: "desc" }],
         }),
       );
+    });
+
+    it("skips querying executed rules when no threads are returned", async () => {
+      await GET(new NextRequest("http://localhost:3000/api/threads"));
+
+      expect(mockFindMany).not.toHaveBeenCalled();
     });
   });
 });

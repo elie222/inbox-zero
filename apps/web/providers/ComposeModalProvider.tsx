@@ -134,7 +134,15 @@ export function ComposeModalProvider(props: { children: React.ReactNode }) {
     WARM_ONLY,
   );
   useEffect(() => {
-    if (isMailView) preloadComposeEmailForm();
+    if (!isMailView) return;
+    if (typeof window.requestIdleCallback === "function") {
+      const id = window.requestIdleCallback(() => preloadComposeEmailForm(), {
+        timeout: 2000,
+      });
+      return () => window.cancelIdleCallback(id);
+    }
+    const timer = window.setTimeout(() => preloadComposeEmailForm(), 1500);
+    return () => window.clearTimeout(timer);
   }, [isMailView]);
   const isOpen = isModalOpen && (!poppedOutReply || Boolean(reply));
   const returnOpenReply = useCallback(() => {

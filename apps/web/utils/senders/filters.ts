@@ -75,6 +75,66 @@ export async function getNewsletterStatuses({
   return userNewsletters;
 }
 
+export function createSenderFilterLookup(
+  filters: EmailFilter[],
+  emailProvider: EmailProvider,
+) {
+  const autoArchiveBySender = new Map<string, EmailFilter>();
+  const labelFiltersBySender = new Map<
+    string,
+    { id: string; labelId: string }[]
+  >();
+
+  for (const filter of filters) {
+    const senders = extractFilterSenders(filter);
+    if (senders.size === 0) continue;
+
+    const isAutoArchive = isAutoArchiveFilter(filter, emailProvider);
+    const labelEntries = !isLabelWithArchiveFilter(filter)
+      ? (filter.action?.addLabelIds?.map((labelId) => ({
+          id: filter.id,
+          labelId,
+        })) ?? [])
+      : [];
+
+    for (const sender of senders) {
+      if (isAutoArchive && !autoArchiveBySender.has(sender)) {
+        autoArchiveBySender.set(sender, filter);
+      }
+      if (labelEntries.length > 0) {
+        const existing = labelFiltersBySender.get(sender);
+        if (existing) existing.push(...labelEntries);
+        else labelFiltersBySender.set(sender, [...labelEntries]);
+      }
+    }
+  }
+
+  return {
+    findAutoArchive(fromEmail: string): EmailFilter | undefined {
+      const from = extractEmailAddress(fromEmail).toLowerCase();
+      return from ? autoArchiveBySender.get(from) : undefined;
+    },
+    findLabelFilters(fromEmail: string): { id: string; labelId: string }[] {
+      const from = extractEmailAddress(fromEmail).toLowerCase();
+      return (from && labelFiltersBySender.get(from)) || [];
+    },
+  };
+}
+
+export function createNewsletterStatusMap(
+  newsletters: { email: string; status: NewsletterStatus | null }[],
+): Map<string, NewsletterStatus> {
+  const byCanonicalEmail = new Map<string, NewsletterStatus>();
+  for (const { email, status } of newsletters) {
+    if (status === null) continue;
+    const canonical = canonicalizeEmailAddress(email);
+    if (canonical && !byCanonicalEmail.has(canonical)) {
+      byCanonicalEmail.set(canonical, status);
+    }
+  }
+  return byCanonicalEmail;
+}
+
 export function findNewsletterStatus(
   newsletters: { email: string; status: NewsletterStatus | null }[],
   senderEmail: string,
@@ -150,18 +210,24 @@ function isLabelWithArchiveFilter(filter: EmailFilter) {
   );
 }
 
-function filterMatchesSender(filter: EmailFilter, fromEmail: string) {
-  const from = extractEmailAddress(fromEmail).toLowerCase();
-  if (!from) return false;
-
+function extractFilterSenders(filter: EmailFilter): Set<string> {
   const rawFilterFrom = filter.criteria?.from?.trim().toLowerCase();
-  if (!rawFilterFrom) return false;
+  if (!rawFilterFrom) return new Set();
 
   // A filter's from can list several senders ("a@x.com OR b@x.com",
   // "a@x.com|b@x.com", "{a@x.com b@x.com}"). Compare whole addresses:
   // a substring check made a filter for newsletter@shop.com match
   // letter@shop.com, so acting on one sender removed another's filter.
-  return rawFilterFrom
-    .split(/[\s,;"{}()|]+/)
-    .some((token) => extractEmailAddress(token).toLowerCase() === from);
+  const senders = new Set<string>();
+  for (const token of rawFilterFrom.split(/[\s,;"{}()|]+/)) {
+    const email = extractEmailAddress(token).toLowerCase();
+    if (email) senders.add(email);
+  }
+  return senders;
+}
+
+function filterMatchesSender(filter: EmailFilter, fromEmail: string) {
+  const from = extractEmailAddress(fromEmail).toLowerCase();
+  if (!from) return false;
+  return extractFilterSenders(filter).has(from);
 }

@@ -1634,4 +1634,55 @@ describe("structured mailbox search", () => {
       value: { matches: [{ messageId: "custom" }] },
     });
   });
+
+  it("marks omitted Outlook batch keys as not_found without re-fetching individually", async () => {
+    const getMessage = vi.fn();
+    const getMessagesBatch = vi.fn().mockResolvedValue([
+      {
+        id: "m-1",
+        threadId: "t-1",
+        headers: {
+          from: "a@example.com",
+          to: "b@example.com",
+          subject: "Hello",
+          date: "Mon, 1 Jan 2024 00:00:00 +0000",
+        },
+        textPlain: "hi",
+        textHtml: "<p>hi</p>",
+        snippet: "hi",
+        labelIds: ["INBOX"],
+      },
+    ]);
+    const source = createEmailProviderMailboxSource({
+      accountId: "acc-1",
+      provider: {
+        name: "microsoft",
+        getMessage,
+        getMessagesBatch,
+      } as unknown as EmailProvider,
+    });
+
+    const result = await source.hydrate({
+      session: { accountId: "acc-1", generation: "g1" },
+      requestId: "r-1",
+      signal: new AbortController().signal,
+      purpose: "body",
+      keys: [
+        { accountId: "acc-1", messageId: "m-1" },
+        { accountId: "acc-1", messageId: "m-missing" },
+      ],
+    });
+
+    expect(result.status).toBe("ok");
+    if (result.status === "ok") {
+      expect(result.value.unresolved).toEqual([
+        {
+          key: { accountId: "acc-1", messageId: "m-missing" },
+          reason: "not_found",
+        },
+      ]);
+    }
+    expect(getMessagesBatch).toHaveBeenCalledWith(["m-1", "m-missing"]);
+    expect(getMessage).not.toHaveBeenCalled();
+  });
 });

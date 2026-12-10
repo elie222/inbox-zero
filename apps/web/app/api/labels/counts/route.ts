@@ -1,8 +1,13 @@
 import { NextResponse } from "next/server";
 import { withEmailProvider } from "@/utils/middleware";
 import { isGoogleProvider } from "@/utils/email/provider-types";
+import { isProviderRateLimitModeError } from "@/utils/email/rate-limit-mode-error";
 import type { EmailProvider } from "@/utils/email/types";
 import { GmailLabel } from "@/utils/gmail/label";
+import {
+  extractErrorInfo as extractGmailErrorInfo,
+  isRetryableError as isGmailRetryableError,
+} from "@/utils/gmail/retry";
 import type { Logger } from "@/utils/logger";
 import { redis } from "@/utils/redis";
 import { isDefined } from "@/utils/types";
@@ -137,40 +142,79 @@ async function getGmailCounts({
   ];
 
   // Gmail's `labels.list` carries no counts, so each label needs its own
-  // `labels.get`. Bounded so a label-heavy account doesn't fire a hundred
-  // requests at once, and one failure must not cost us the rest of the sidebar.
+  // `labels.get`. Prefer Gmail's HTTP batch endpoint so a label-heavy account
+  // resolves in a handful of batched round-trips instead of 100+ single calls.
+  // If batching throws, fall back to bounded per-label lookups so one failed
+  // lookup does not blank the rest of the sidebar.
   let anyFailed = false;
-  const settled = await runWithBoundedConcurrency({
-    items: targets,
-    concurrency: LABEL_LOOKUP_CONCURRENCY,
-    run: async (target) => {
-      const label = await emailProvider.getLabelById(target.id);
-      if (!label) return null;
-      return {
-        ...target,
-        total: label.threadsTotal ?? 0,
-        unread: label.threadsUnread ?? 0,
-      };
-    },
-  });
+  let counts: LabelCount[] | null = null;
 
-  const counts = settled
-    .map(({ item, result }) => {
-      if (result.status === "fulfilled") {
-        // The Gmail provider turns a failed lookup into a null rather than a
-        // rejection, so a null is a failure too — otherwise a transient miss
-        // gets frozen in the cache for a minute.
-        if (result.value === null) anyFailed = true;
-        return result.value;
+  if (typeof emailProvider.getLabelsByIds === "function") {
+    try {
+      const labelsById = await emailProvider.getLabelsByIds(
+        targets.map((target) => target.id),
+      );
+      counts = targets
+        .map((target) => {
+          const label = labelsById.get(target.id);
+          if (!label) {
+            anyFailed = true;
+            return null;
+          }
+          return {
+            ...target,
+            total: label.threadsTotal ?? 0,
+            unread: label.threadsUnread ?? 0,
+          };
+        })
+        .filter(isDefined);
+    } catch (error) {
+      if (
+        isProviderRateLimitModeError(error) ||
+        isGmailRetryableError(extractGmailErrorInfo(error)).isRateLimit
+      ) {
+        throw error;
       }
-      anyFailed = true;
-      logger.warn("Failed to fetch count for label", {
-        labelId: item.id,
-        error: result.reason,
-      });
-      return null;
-    })
-    .filter(isDefined);
+      logger.warn(
+        "Failed to batch-fetch label counts, falling back to per-label lookups",
+        { error },
+      );
+    }
+  }
+
+  if (counts === null) {
+    const settled = await runWithBoundedConcurrency({
+      items: targets,
+      concurrency: LABEL_LOOKUP_CONCURRENCY,
+      run: async (target) => {
+        const label = await emailProvider.getLabelById(target.id);
+        if (!label) return null;
+        return {
+          ...target,
+          total: label.threadsTotal ?? 0,
+          unread: label.threadsUnread ?? 0,
+        };
+      },
+    });
+
+    counts = settled
+      .map(({ item, result }) => {
+        if (result.status === "fulfilled") {
+          // The Gmail provider turns a failed lookup into a null rather than a
+          // rejection, so a null is a failure too — otherwise a transient miss
+          // gets frozen in the cache for a minute.
+          if (result.value === null) anyFailed = true;
+          return result.value;
+        }
+        anyFailed = true;
+        logger.warn("Failed to fetch count for label", {
+          labelId: item.id,
+          error: result.reason,
+        });
+        return null;
+      })
+      .filter(isDefined);
+  }
 
   return {
     counts,
