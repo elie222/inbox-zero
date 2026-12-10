@@ -21,6 +21,8 @@ export async function getEmailAccounts({ userId }: { userId: string }) {
         name: true,
         image: true,
         includeInAllAccounts: true,
+        behaviorProfile: true,
+        writingStyle: true,
         account: {
           select: {
             disconnectedAt: true,
@@ -45,13 +47,15 @@ export async function getEmailAccounts({ userId }: { userId: string }) {
   });
 
   const accountsWithRateLimits = await Promise.all(
-    emailAccounts.map(async (account) => {
+    emailAccounts.map(async ({ behaviorProfile, writingStyle, ...account }) => {
       const providerRateLimit = await getEmailProviderRateLimitState({
         emailAccountId: account.id,
       });
 
       return {
         ...account,
+        hasBehaviorProfile: Boolean(behaviorProfile),
+        hasWritingStyle: Boolean(writingStyle),
         account: {
           ...account.account,
           disconnectedAt: account.account.disconnectedAt?.toISOString() ?? null,

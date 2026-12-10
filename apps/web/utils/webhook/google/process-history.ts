@@ -24,9 +24,11 @@ import {
   type ValidatedWebhookAccountData,
 } from "@/utils/webhook/validate-webhook-account";
 import {
+  type EmailProviderRateLimitState,
   getEmailProviderRateLimitState,
   withRateLimitRecording,
 } from "@/utils/email/rate-limit";
+import { createEmailProvider } from "@/utils/email/provider";
 import prisma from "@/utils/prisma";
 import { getBulkRemovedLabelIds } from "@/utils/rule/record-label-removal-learning";
 import {
@@ -51,6 +53,7 @@ export async function processHistoryForUser(
   options: {
     startHistoryId?: string;
     preloadedEmailAccount?: ValidatedWebhookAccountData | null;
+    preloadedRateLimitState?: EmailProviderRateLimitState | null;
   },
   logger: Logger,
 ) {
@@ -103,18 +106,20 @@ export async function processHistoryForUser(
   const accountProvider = validatedEmailAccount.account.provider || "google";
 
   try {
-    let activeRateLimit: Awaited<
-      ReturnType<typeof getEmailProviderRateLimitState>
-    > = null;
-    try {
-      activeRateLimit = await getEmailProviderRateLimitState({
-        emailAccountId: validatedEmailAccount.id,
-        logger,
-      });
-    } catch (error) {
-      logger.warn("Failed to read provider rate-limit state for webhook", {
-        error: error instanceof Error ? error.message : error,
-      });
+    let activeRateLimit: EmailProviderRateLimitState | null = null;
+    if (options.preloadedRateLimitState !== undefined) {
+      activeRateLimit = options.preloadedRateLimitState;
+    } else {
+      try {
+        activeRateLimit = await getEmailProviderRateLimitState({
+          emailAccountId: validatedEmailAccount.id,
+          logger,
+        });
+      } catch (error) {
+        logger.warn("Failed to read provider rate-limit state for webhook", {
+          error: error instanceof Error ? error.message : error,
+        });
+      }
     }
 
     if (activeRateLimit?.provider === "google") {
@@ -198,11 +203,20 @@ export async function processHistoryForUser(
             historyItemCount: historyResult.historyItemCount,
           });
 
+          const provider = await createEmailProvider({
+            emailAccountId: validatedEmailAccount.id,
+            provider: accountProvider,
+            logger,
+            gmailClient: gmail,
+            rateLimitState: activeRateLimit,
+          });
+
           const completed = await processHistory(
             {
               history: historyEntries,
               spamLearnedThreadIds: new Set<string>(),
               gmail,
+              provider,
               accessToken: accountAccessToken,
               hasAutomationRules,
               hasAiAccess: userHasAiAccess,
@@ -296,6 +310,8 @@ async function processHistory(
     history.flatMap((h) => h.labelsRemoved || []),
   );
 
+  let lastWrittenHistoryId: string | null | undefined;
+
   for (const h of history) {
     const historyMessages = [
       ...(h.messagesAdded || []),
@@ -377,14 +393,17 @@ async function processHistory(
       emailAccountId,
       lastSyncedHistoryId: h.id,
     });
+    lastWrittenHistoryId = h.id;
   }
 
   const lastSyncedHistoryId = history[history.length - 1].id;
 
-  await updateLastSyncedHistoryId({
-    emailAccountId,
-    lastSyncedHistoryId,
-  });
+  if (lastSyncedHistoryId && lastSyncedHistoryId !== lastWrittenHistoryId) {
+    await updateLastSyncedHistoryId({
+      emailAccountId,
+      lastSyncedHistoryId,
+    });
+  }
 
   return true;
 }

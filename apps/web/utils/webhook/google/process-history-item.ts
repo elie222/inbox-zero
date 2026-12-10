@@ -40,11 +40,13 @@ export async function processHistoryItem(
     labelIds: item.message?.labelIds,
   });
 
-  const provider = await createEmailProvider({
-    emailAccountId,
-    provider: "google",
-    logger,
-  });
+  const provider =
+    options.provider ??
+    (await createEmailProvider({
+      emailAccountId,
+      provider: "google",
+      logger,
+    }));
 
   const lockAndProcessShared = async () => {
     const result = await withMessageProcessingLock(

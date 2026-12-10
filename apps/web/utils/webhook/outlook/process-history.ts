@@ -88,10 +88,21 @@ export async function processHistoryForUser({
   const accountProvider =
     validatedEmailAccount.account?.provider || "microsoft";
 
+  const account = validatedEmailAccount.account;
+  const tokens =
+    account?.access_token || account?.refresh_token
+      ? {
+          accessToken: account.access_token,
+          refreshToken: account.refresh_token,
+          expiresAt: account.expires_at?.getTime() ?? null,
+        }
+      : undefined;
+
   const provider = await createEmailProvider({
     emailAccountId: validatedEmailAccount.id,
     provider: accountProvider,
     logger,
+    ...(tokens ? { tokens } : {}),
   });
 
   try {

@@ -492,5 +492,55 @@ describe("Outlook processHistoryForUser - Folder Filtering", () => {
       expect(jsonResponse).toEqual({ error: true });
       expect(captureException).toHaveBeenCalled();
     });
+
+    it("passes preloaded OAuth tokens to createEmailProvider to avoid a redundant DB read", async () => {
+      const expiresAt = new Date("2026-12-10T22:00:00Z");
+      const accountWithTokens = {
+        ...mockEmailAccount,
+        account: {
+          provider: "microsoft",
+          access_token: "access-tok",
+          refresh_token: "refresh-tok",
+          expires_at: expiresAt,
+        },
+      };
+      vi.mocked(getWebhookEmailAccount).mockResolvedValue(
+        accountWithTokens as any,
+      );
+      vi.mocked(validateWebhookAccount).mockResolvedValue({
+        success: true,
+        data: {
+          emailAccount: accountWithTokens,
+          hasAutomationRules: true,
+          hasAiAccess: true,
+        },
+      } as any);
+      vi.mocked(createEmailProvider).mockResolvedValue({
+        getMessage: vi.fn().mockResolvedValue(
+          getMockParsedMessage({
+            id: "message-123",
+            labelIds: ["DRAFTS"],
+          }),
+        ),
+      } as any);
+
+      await processHistoryForUser({
+        subscriptionId: "sub-123",
+        resourceData: mockResourceData as any,
+        logger,
+      });
+
+      expect(createEmailProvider).toHaveBeenCalledWith(
+        expect.objectContaining({
+          emailAccountId: "account-123",
+          provider: "microsoft",
+          tokens: {
+            accessToken: "access-tok",
+            refreshToken: "refresh-tok",
+            expiresAt: expiresAt.getTime(),
+          },
+        }),
+      );
+    });
   });
 });

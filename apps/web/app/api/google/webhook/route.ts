@@ -10,7 +10,10 @@ import {
   cleanupWebhookAccountOnRateLimitSkip,
   getWebhookEmailAccount,
 } from "@/utils/webhook/validate-webhook-account";
-import { getEmailProviderRateLimitState } from "@/utils/email/rate-limit";
+import {
+  type EmailProviderRateLimitState,
+  getEmailProviderRateLimitState,
+} from "@/utils/email/rate-limit";
 import { isGoogleProvider } from "@/utils/email/provider-types";
 import { markGmailHistoryCatchUp } from "@/utils/redis/gmail-history-catch-up";
 
@@ -79,6 +82,8 @@ export const POST = withError("google/webhook", async (request) => {
     lastSyncedHistoryId: emailAccount?.lastSyncedHistoryId,
   });
 
+  let preloadedRateLimitState: EmailProviderRateLimitState | null | undefined;
+
   if (emailAccount) {
     // Notify before history processing so early returns still reach clients,
     // and so this response is not waiting on Apple.
@@ -88,15 +93,18 @@ export const POST = withError("google/webhook", async (request) => {
         logger,
       }),
     );
-    const activeRateLimit = await getEmailProviderRateLimitState({
-      emailAccountId: emailAccount.id,
-      logger,
-    }).catch((error) => {
+    let activeRateLimit: EmailProviderRateLimitState | null = null;
+    try {
+      activeRateLimit = await getEmailProviderRateLimitState({
+        emailAccountId: emailAccount.id,
+        logger,
+      });
+      preloadedRateLimitState = activeRateLimit;
+    } catch (error) {
       logger.warn("Failed to read provider rate-limit state before enqueue", {
         error: error instanceof Error ? error.message : error,
       });
-      return null;
-    });
+    }
 
     if (isGoogleProvider(activeRateLimit?.provider)) {
       await cleanupWebhookAccountOnRateLimitSkip(emailAccount, logger).catch(
@@ -123,7 +131,13 @@ export const POST = withError("google/webhook", async (request) => {
   after(() =>
     runWithBackgroundLoggerFlush({
       logger,
-      task: () => processWebhookAsync(decodedData, logger, emailAccount),
+      task: () =>
+        processWebhookAsync(
+          decodedData,
+          logger,
+          emailAccount,
+          preloadedRateLimitState,
+        ),
       extra: { url: "/api/google/webhook" },
     }),
   );
@@ -135,11 +149,17 @@ async function processWebhookAsync(
   decodedData: { emailAddress: string; historyId: string },
   logger: Logger,
   emailAccount?: Awaited<ReturnType<typeof getWebhookEmailAccount>> | null,
+  preloadedRateLimitState?: EmailProviderRateLimitState | null,
 ) {
   try {
     await processHistoryForUser(
       decodedData,
-      { preloadedEmailAccount: emailAccount },
+      {
+        preloadedEmailAccount: emailAccount,
+        ...(preloadedRateLimitState !== undefined
+          ? { preloadedRateLimitState }
+          : {}),
+      },
       logger,
     );
   } catch (error) {

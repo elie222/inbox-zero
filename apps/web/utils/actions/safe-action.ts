@@ -138,29 +138,33 @@ const baseClient = createSafeActionClient({
 export const actionClient = baseClient
   .bindArgsSchemas<[emailAccountId: z.ZodString]>([z.string()])
   .use(async ({ next, metadata, bindArgsClientInputs, ctx }) => {
-    const session = await auth(undefined, { writeCookies: false });
+    const emailAccountId = bindArgsClientInputs[0] as string;
+    const [session, emailAccount] = await Promise.all([
+      auth(undefined, { writeCookies: false }),
+      emailAccountId
+        ? prisma.emailAccount.findUnique({
+            where: { id: emailAccountId },
+            select: {
+              email: true,
+              account: {
+                select: {
+                  userId: true,
+                  provider: true,
+                },
+              },
+            },
+          })
+        : Promise.resolve(null),
+    ]);
 
     if (!session?.user) throw new SafeError("Unauthorized");
     const userEmail = session.user.email;
     if (!userEmail) throw new SafeError("Unauthorized");
 
     const userId = session.user.id;
-    const emailAccountId = bindArgsClientInputs[0] as string;
     setAuditContext({ actorType: "user", userId });
 
     // validate user owns this email
-    const emailAccount = await prisma.emailAccount.findUnique({
-      where: { id: emailAccountId },
-      select: {
-        email: true,
-        account: {
-          select: {
-            userId: true,
-            provider: true,
-          },
-        },
-      },
-    });
     if (!emailAccount || emailAccount?.account.userId !== userId) {
       // expected with stale client state (e.g. account removed or switched)
       ctx.logger.warn("Unauthorized", metadata);

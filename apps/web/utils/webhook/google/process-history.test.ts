@@ -58,6 +58,7 @@ vi.mock("@/utils/auth/cleanup-invalid-tokens", () => ({
 }));
 
 vi.mock("@/utils/email/rate-limit", () => ({
+  assertProviderNotRateLimited: vi.fn().mockResolvedValue(undefined),
   getEmailProviderRateLimitState: vi.fn().mockResolvedValue(null),
   withRateLimitRecording: vi.fn(async (context, operation) => {
     try {
@@ -761,5 +762,41 @@ describe("processHistoryForUser - authentication failures", () => {
     );
 
     expect(cleanupInvalidTokens).not.toHaveBeenCalled();
+  });
+
+  it("reuses one provider, skips duplicate rate-limit lookup, and avoids trailing cursor rewrite", async () => {
+    vi.mocked(processHistoryItem).mockResolvedValue(undefined);
+    vi.mocked(getHistory).mockResolvedValueOnce({
+      history: [
+        {
+          id: "1100",
+          messagesAdded: [
+            { message: { id: "m1", threadId: "t1", labelIds: ["INBOX"] } },
+          ],
+        },
+        {
+          id: "1200",
+          messagesAdded: [
+            { message: { id: "m2", threadId: "t2", labelIds: ["INBOX"] } },
+          ],
+        },
+      ],
+    } as any);
+
+    await processHistoryForUser(
+      { emailAddress: "user@example.com", historyId: 1200 },
+      { preloadedRateLimitState: null },
+      logger,
+    );
+
+    expect(getEmailProviderRateLimitState).not.toHaveBeenCalled();
+    expect(processHistoryItem).toHaveBeenCalledTimes(2);
+    const firstProvider =
+      vi.mocked(processHistoryItem).mock.calls[0]?.[1].provider;
+    const secondProvider =
+      vi.mocked(processHistoryItem).mock.calls[1]?.[1].provider;
+    expect(firstProvider).toBeDefined();
+    expect(secondProvider).toBe(firstProvider);
+    expect(prisma.$executeRaw).toHaveBeenCalledTimes(2);
   });
 });
