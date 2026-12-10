@@ -1649,9 +1649,14 @@ export class GmailProvider implements EmailProvider {
   }
 
   async getMessagesBatch(messageIds: string[]): Promise<ParsedMessage[]> {
+    const rootUrl = this.client.context._options.rootUrl;
+    const batchUrl = rootUrl
+      ? `${rootUrl.replace(/\/$/, "")}/batch/gmail/v1`
+      : undefined;
     return getMessagesBatch({
       messageIds,
       accessToken: getAccessTokenFromClient(this.client),
+      batchUrl,
       logger: this.logger,
     });
   }

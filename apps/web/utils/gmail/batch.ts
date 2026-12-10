@@ -13,6 +13,7 @@ export async function getBatch(
   endpoint: string, // e.g. /gmail/v1/users/me/messages
   accessToken: string,
   queryString?: string,
+  batchUrl?: string,
 ) {
   if (!ids.length) return [];
   if (ids.length > BATCH_LIMIT) {
@@ -28,7 +29,7 @@ export async function getBatch(
   }
   batchRequestBody += "--batch_boundary--";
 
-  const res = await fetch(getGoogleGmailBatchUrl(), {
+  const res = await fetch(batchUrl || getGoogleGmailBatchUrl(), {
     method: "POST",
     headers: {
       Authorization: `Bearer ${accessToken}`,

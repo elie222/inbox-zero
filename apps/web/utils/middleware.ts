@@ -555,7 +555,6 @@ async function emailProviderMiddleware(
             },
             select: {
               id: true,
-              email: true,
               account: {
                 select: {
                   provider: true,

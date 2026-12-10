@@ -19,6 +19,7 @@ export async function getBatchWithRetry<TRaw, TParsed>({
   parse,
   logger,
   queryString,
+  batchUrl,
   retryCount = 0,
   retryError,
 }: {
@@ -28,6 +29,7 @@ export async function getBatchWithRetry<TRaw, TParsed>({
   parse: (item: TRaw) => TParsed;
   logger: Logger;
   queryString?: string;
+  batchUrl?: string;
   retryCount?: number;
   retryError?: BatchError["error"];
 }): Promise<TParsed[]> {
@@ -42,6 +44,7 @@ export async function getBatchWithRetry<TRaw, TParsed>({
       parse,
       logger,
       queryString,
+      batchUrl,
       retryCount,
       retryError,
     });
@@ -58,6 +61,7 @@ async function getBatchChunkWithRetry<TRaw, TParsed>({
   parse,
   logger,
   queryString,
+  batchUrl,
   retryCount,
   retryError,
 }: {
@@ -67,6 +71,7 @@ async function getBatchChunkWithRetry<TRaw, TParsed>({
   parse: (item: TRaw) => TParsed;
   logger: Logger;
   queryString?: string;
+  batchUrl?: string;
   retryCount: number;
   retryError?: BatchError["error"];
 }): Promise<TParsed[]> {
@@ -83,6 +88,7 @@ async function getBatchChunkWithRetry<TRaw, TParsed>({
     endpoint,
     accessToken,
     queryString,
+    batchUrl,
   );
 
   if (batch.some((item) => isBatchError(item) && item.error.code === 401)) {
@@ -175,6 +181,7 @@ async function getBatchChunkWithRetry<TRaw, TParsed>({
         retryError: lastRetryableError,
         logger,
         queryString,
+        batchUrl,
       });
       refetched.push(...chunkResults);
     }

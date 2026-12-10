@@ -173,11 +173,13 @@ export async function getMessageByRfc822Id(
 export async function getMessagesBatch({
   messageIds,
   accessToken,
+  batchUrl,
   retryCount = 0,
   logger,
 }: {
   messageIds: string[];
   accessToken: string;
+  batchUrl?: string;
   retryCount?: number;
   logger: Logger;
 }): Promise<ParsedMessage[]> {
@@ -187,6 +189,7 @@ export async function getMessagesBatch({
     ids: messageIds,
     endpoint: "/gmail/v1/users/me/messages",
     accessToken,
+    batchUrl,
     parse: (message) => parseMessage(message),
     retryCount,
     logger,
