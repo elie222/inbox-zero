@@ -1467,13 +1467,13 @@ export class GmailProvider implements EmailProvider {
       pageToken: options.pageToken || undefined,
     });
 
-    const messages = response.messages || [];
-    const messagePromises = messages.map((message) =>
-      this.getMessage(message.id!),
-    );
+    const messageIds = (response.messages || [])
+      .map((message) => message.id)
+      .filter((id): id is string => Boolean(id));
+    const parsedMessages = await this.fetchParsedMessages(messageIds);
 
     return {
-      messages: await Promise.all(messagePromises),
+      messages: parsedMessages,
       nextPageToken: response.nextPageToken || undefined,
     };
   }
@@ -1516,13 +1516,13 @@ export class GmailProvider implements EmailProvider {
         ),
     });
 
-    const messages = response.messages || [];
-    const messagePromises = messages.map((message) =>
-      this.getMessage(message.id!),
-    );
+    const messageIds = (response.messages || [])
+      .map((message) => message.id)
+      .filter((id): id is string => Boolean(id));
+    const parsedMessages = await this.fetchParsedMessages(messageIds);
 
     return {
-      messages: await Promise.all(messagePromises),
+      messages: parsedMessages,
       nextPageToken: response.nextPageToken || undefined,
     };
   }
@@ -1649,11 +1649,49 @@ export class GmailProvider implements EmailProvider {
   }
 
   async getMessagesBatch(messageIds: string[]): Promise<ParsedMessage[]> {
+    const rootUrl = this.client.context._options.rootUrl;
+    const batchUrl = rootUrl
+      ? `${rootUrl.replace(/\/$/, "")}/batch/gmail/v1`
+      : undefined;
     return getMessagesBatch({
       messageIds,
       accessToken: getAccessTokenFromClient(this.client),
+      batchUrl,
       logger: this.logger,
     });
+  }
+
+  private async fetchParsedMessages(
+    messageIds: string[],
+  ): Promise<ParsedMessage[]> {
+    if (messageIds.length === 0) return [];
+    if (messageIds.length === 1) {
+      return [await this.getMessage(messageIds[0])];
+    }
+
+    const GMAIL_BATCH_LIMIT = 100;
+    const byId = new Map<string, ParsedMessage>();
+    for (let i = 0; i < messageIds.length; i += GMAIL_BATCH_LIMIT) {
+      const chunk = messageIds.slice(i, i + GMAIL_BATCH_LIMIT);
+      const batch = await this.getMessagesBatch(chunk);
+      for (const message of batch) {
+        byId.set(message.id, message);
+      }
+    }
+
+    // Preserve Gmail's original list/search ordering even if retries resolved
+    // items out of order. Re-fetch any omitted ID individually so non-retryable
+    // per-message errors surface instead of silently dropping a message.
+    const ordered: ParsedMessage[] = [];
+    for (const id of messageIds) {
+      const message = byId.get(id);
+      if (message) {
+        ordered.push(message);
+      } else {
+        ordered.push(await this.getMessage(id));
+      }
+    }
+    return ordered;
   }
 
   async syncLocalMail(

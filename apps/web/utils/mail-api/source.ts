@@ -276,14 +276,37 @@ export function createEmailProviderMailboxSource(input: {
     },
     async hydrate({ keys, purpose }) {
       try {
-        const messages = [];
-        const unresolved = [];
-        for (const key of keys) {
-          try {
-            messages.push(await provider.getMessage(key.messageId));
-          } catch (error) {
-            if (!isMissingProviderResource(error)) throw error;
-            unresolved.push({ key, reason: "not_found" as const });
+        const messages: ParsedMessage[] = [];
+        const unresolved: Array<{ key: MessageKey; reason: "not_found" }> = [];
+        if (
+          keys.length > 1 &&
+          typeof provider.getMessagesBatch === "function"
+        ) {
+          const batched = await provider.getMessagesBatch(
+            keys.map((key) => key.messageId),
+          );
+          const foundIds = new Set(batched.map((message) => message.id));
+          messages.push(...batched);
+          // Batch helpers skip non-retryable per-item errors (not just 404s).
+          // Verify any omitted key individually so only confirmed missing
+          // resources become `not_found` and other errors surface to the caller.
+          for (const key of keys) {
+            if (foundIds.has(key.messageId)) continue;
+            try {
+              messages.push(await provider.getMessage(key.messageId));
+            } catch (error) {
+              if (!isMissingProviderResource(error)) throw error;
+              unresolved.push({ key, reason: "not_found" as const });
+            }
+          }
+        } else {
+          for (const key of keys) {
+            try {
+              messages.push(await provider.getMessage(key.messageId));
+            } catch (error) {
+              if (!isMissingProviderResource(error)) throw error;
+              unresolved.push({ key, reason: "not_found" as const });
+            }
           }
         }
         const changes: ProviderChange[] = [];

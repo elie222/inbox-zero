@@ -12,6 +12,7 @@ import {
   CHAT_SIDEBAR_WIDTH_COOKIE,
 } from "@/components/chat-sidebar-width";
 import { auth } from "@/utils/auth";
+import { getEmailAccounts } from "@/utils/email-accounts.server";
 import { PostHogIdentify } from "@/providers/PostHogProvider";
 import { CommandK } from "@/components/CommandK";
 import { FeedbackDialog } from "@/components/FeedbackDialog";
@@ -74,8 +75,17 @@ export default async function AppLayout({
 
   if (!session?.user.email) redirect("/login");
 
-  const locale = await getLocale();
-  const cookieStore = await cookies();
+  const [locale, cookieStore, initialEmailAccounts] = await Promise.all([
+    getLocale(),
+    cookies(),
+    getEmailAccounts({ userId: session.user.id }).catch((error) => {
+      logger.error("Failed to preload email accounts in AppLayout", {
+        userId: session.user.id,
+        error,
+      });
+      return null;
+    }),
+  ]);
   const isClosed = cookieStore.get("left-sidebar:state")?.value === "false";
   const chatSidebarWidth =
     parsePanelWidthCookie(
@@ -105,7 +115,7 @@ export default async function AppLayout({
     <div className={inter.variable}>
       <div className="font-inter">
         <LinguiClientProvider locale={locale} messages={getMessages(locale)}>
-          <AppProviders>
+          <AppProviders initialEmailAccounts={initialEmailAccounts}>
             <MailEngineRuntime>
               <SideNavWithTopNav
                 defaultOpen={!isClosed}

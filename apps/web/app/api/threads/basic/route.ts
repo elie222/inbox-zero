@@ -1,15 +1,16 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { withEmailProvider } from "@/utils/middleware";
-import type { EmailProvider } from "@/utils/email/types";
 import { threadsQuery } from "@/utils/threads/validation";
 import { EMAIL_PROVIDER_RATE_LIMIT_MESSAGE, SafeError } from "@/utils/error";
 import { isEmailProviderRateLimitError } from "@/utils/email/is-provider-rate-limit-error";
 
-// Straight from the provider — this route does no ExecutedRule join, so it
-// must not borrow the main threads type, which promises `plan` and `plans`.
+// Slim thread IDs + message IDs for bulk sender actions.
 export type GetThreadsResponse = {
-  threads: Awaited<ReturnType<EmailProvider["getThreadsWithQuery"]>>["threads"];
+  threads: Array<{
+    id: string;
+    messages: Array<{ id: string }>;
+  }>;
   nextPageToken?: string;
 };
 
@@ -44,10 +45,15 @@ export const GET = withEmailProvider("threads/basic", async (request) => {
       query,
       maxResults: query.limit || 100,
       pageToken: query.nextPageToken || undefined,
+      messageFormat: "metadata",
+      skipParticipantMessages: true,
     });
 
     return NextResponse.json({
-      threads,
+      threads: threads.map((thread) => ({
+        id: thread.id,
+        messages: thread.messages.map((message) => ({ id: message.id })),
+      })),
       nextPageToken,
     });
   } catch (error) {

@@ -37,41 +37,70 @@ export async function migrateContactSuggestions(tx: SqlTransaction) {
   `);
 }
 
-export async function indexContactMessage(tx: SqlTransaction, key: MessageKey) {
+type ContactIndexMessage = {
+  from: string;
+  to: string[];
+  cc: string[];
+  receivedAtMs: number;
+  deleted: boolean;
+  inDraft: boolean;
+  inSpam: boolean;
+  inSent: boolean;
+};
+
+export async function indexContactMessage(
+  tx: SqlTransaction,
+  key: MessageKey,
+  knownMessage?: ContactIndexMessage,
+) {
   const previous = await tx.query(
     "SELECT * FROM contact_interactions WHERE account_id = ? AND message_id = ?",
     [key.accountId, key.messageId],
   );
-  const [message] = await tx.query(
-    "SELECT * FROM messages WHERE account_id = ? AND message_id = ?",
-    [key.accountId, key.messageId],
-  );
+  let resolved: ContactIndexMessage | null;
+  if (knownMessage) {
+    resolved = knownMessage;
+  } else {
+    const [message] = await tx.query(
+      "SELECT from_address, to_json, cc_json, received_at_ms, deleted, in_draft, in_spam, in_sent FROM messages WHERE account_id = ? AND message_id = ?",
+      [key.accountId, key.messageId],
+    );
+    resolved = message
+      ? {
+          from: String(message.from_address ?? ""),
+          to: JSON.parse(String(message.to_json)) as string[],
+          cc: JSON.parse(String(message.cc_json)) as string[],
+          receivedAtMs: Number(message.received_at_ms ?? 0),
+          deleted: Boolean(message.deleted),
+          inDraft: Boolean(message.in_draft),
+          inSpam: Boolean(message.in_spam),
+          inSent: Boolean(message.in_sent),
+        }
+      : null;
+  }
   const contacts = new Map<
     string,
     { email: string; name: string; sent: number }
   >();
-  const sender = parseAddress(String(message?.from_address ?? ""));
-  if (message && !message.deleted && !message.in_draft && !message.in_spam) {
+  const sender = parseAddress(resolved?.from ?? "");
+  if (resolved && !resolved.deleted && !resolved.inDraft && !resolved.inSpam) {
     if (sender && !isAutomatedAddress(sender.email))
       contacts.set(sender.email, { ...sender, sent: 0 });
-    for (const address of [
-      ...JSON.parse(String(message.to_json)),
-      ...JSON.parse(String(message.cc_json)),
-    ] as string[]) {
+    for (const address of [...resolved.to, ...resolved.cc]) {
       const contact = parseAddress(address);
       if (!contact || isAutomatedAddress(contact.email)) continue;
       const existing = contacts.get(contact.email);
       contacts.set(contact.email, {
         ...contact,
         name: existing?.name || contact.name,
-        sent: contact.email !== sender?.email ? Number(message.in_sent) : 0,
+        sent: contact.email !== sender?.email ? (resolved.inSent ? 1 : 0) : 0,
       });
     }
   }
   const next = [...contacts.values()].map((contact) => ({
     ...contact,
     sender: sender?.email ?? "",
-    last_at: Number(message?.received_at_ms ?? 0),
+    last_at: resolved?.receivedAtMs ?? 0,
   }));
   // Most sync patches only change read state or labels. Avoid touching this
   // index unless the message's actual contact evidence changed.
@@ -88,10 +117,12 @@ export async function indexContactMessage(tx: SqlTransaction, key: MessageKey) {
       ),
     );
   if (!unchanged) {
-    await tx.execute(
-      "DELETE FROM contact_interactions WHERE account_id = ? AND message_id = ?",
-      [key.accountId, key.messageId],
-    );
+    if (previous.length > 0) {
+      await tx.execute(
+        "DELETE FROM contact_interactions WHERE account_id = ? AND message_id = ?",
+        [key.accountId, key.messageId],
+      );
+    }
     for (const row of previous) {
       const group = [
         key.accountId,

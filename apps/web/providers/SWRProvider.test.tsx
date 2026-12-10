@@ -55,6 +55,36 @@ describe("SWRProvider persisted cache", () => {
     });
   });
 
+  it("does not cancel an in-flight initial fetch when hydrating persisted entries on mount", async () => {
+    window.localStorage.setItem(
+      snapshotKey("account-a"),
+      JSON.stringify({ "/api/labels": { labels: ["stale-red"] } }),
+    );
+
+    const fetcher = vi.fn(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      return { labels: ["fresh-green"] };
+    });
+
+    function LabelsProbe() {
+      const { data } = useSWR("/api/labels", fetcher, {
+        revalidateOnFocus: false,
+        revalidateOnReconnect: false,
+      });
+      return <div data-testid="labels">{data?.labels?.[0] ?? "loading"}</div>;
+    }
+
+    const view = render(
+      <SWRProvider>
+        <LabelsProbe />
+      </SWRProvider>,
+    );
+
+    await waitFor(() => {
+      expect(view.getByTestId("labels").textContent).toBe("fresh-green");
+    });
+  });
+
   it("clears a first-paint cache once an account id appears", async () => {
     accountState.emailAccountId = "";
     window.localStorage.setItem(

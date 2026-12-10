@@ -60,6 +60,13 @@ const nextConfig: NextConfig = {
           // mock diagnostics instead of failing on known test-only debt.
           useTypeScriptCli: false,
           swcPlugins: linguiSwcPlugins,
+          optimizePackageImports: [
+            "recharts",
+            "framer-motion",
+            "motion",
+            "usehooks-ts",
+            "@tanstack/react-table",
+          ],
           serverActions: {
             bodySizeLimit: "26mb",
           },

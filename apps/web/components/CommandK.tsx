@@ -152,7 +152,7 @@ function CommandPaletteContent({
     useThread({ id: threadId });
   const { onOpen: onOpenComposeModal } = useComposeModal();
   const { commands, isLoading } = useCommandPaletteCommands({
-    enabled: !mailCommandContext,
+    enabled: open && !mailCommandContext,
   });
 
   const shortcutHandlers: ShortcutHandlers = {

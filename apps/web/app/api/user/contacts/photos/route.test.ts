@@ -2,8 +2,16 @@ import { NextRequest } from "next/server";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { createTestLogger } from "@/__tests__/helpers";
 
-const { envMock, getContactPhotosMock, redisMock } = vi.hoisted(() => ({
+const {
+  createEmailProviderMock,
+  envMock,
+  findUniqueEmailAccountMock,
+  getContactPhotosMock,
+  redisMock,
+} = vi.hoisted(() => ({
+  createEmailProviderMock: vi.fn(),
   envMock: { NEXT_PUBLIC_CONTACTS_ENABLED: true },
+  findUniqueEmailAccountMock: vi.fn(),
   getContactPhotosMock: vi.fn(),
   redisMock: { get: vi.fn(), set: vi.fn() },
 }));
@@ -11,8 +19,16 @@ const { envMock, getContactPhotosMock, redisMock } = vi.hoisted(() => ({
 vi.mock("server-only", () => ({}));
 vi.mock("@/env", () => ({ env: envMock }));
 vi.mock("@/utils/redis", () => ({ redis: redisMock }));
+vi.mock("@/utils/prisma", () => ({
+  default: {
+    emailAccount: { findUnique: findUniqueEmailAccountMock },
+  },
+}));
+vi.mock("@/utils/email/provider", () => ({
+  createEmailProvider: createEmailProviderMock,
+}));
 vi.mock("@/utils/middleware", () => ({
-  withEmailProvider:
+  withEmailAccount:
     (
       _scope: string,
       handler: (
@@ -22,8 +38,7 @@ vi.mock("@/utils/middleware", () => ({
     (request: NextRequest) =>
       handler(
         Object.assign(request, {
-          auth: { emailAccountId: "account-1" },
-          emailProvider: { getContactPhotos: getContactPhotosMock },
+          auth: { userId: "user-1", emailAccountId: "account-1" },
           logger: createTestLogger(),
         }),
       ),
@@ -35,6 +50,19 @@ describe("GET /api/user/contacts/photos", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     envMock.NEXT_PUBLIC_CONTACTS_ENABLED = true;
+    findUniqueEmailAccountMock.mockResolvedValue({
+      id: "account-1",
+      account: {
+        provider: "google",
+        access_token: "access-token",
+        refresh_token: "refresh-token",
+        expires_at: null,
+        scope: null,
+      },
+    });
+    createEmailProviderMock.mockResolvedValue({
+      getContactPhotos: getContactPhotosMock,
+    });
   });
 
   it("serves cached photos without sweeping the provider again", async () => {
@@ -42,6 +70,8 @@ describe("GET /api/user/contacts/photos", () => {
 
     const body = await getPhotos();
 
+    expect(findUniqueEmailAccountMock).not.toHaveBeenCalled();
+    expect(createEmailProviderMock).not.toHaveBeenCalled();
     expect(getContactPhotosMock).not.toHaveBeenCalled();
     expect(body).toEqual({ photos: { "a@example.com": "https://photo/a" } });
   });

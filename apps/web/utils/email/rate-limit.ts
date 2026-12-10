@@ -184,17 +184,23 @@ export async function assertProviderNotRateLimited({
   provider,
   logger,
   source,
+  prefetchedState,
 }: {
   emailAccountId: string;
   provider: EmailProviderRateLimitProvider;
   logger?: Logger;
   source?: string;
+  prefetchedState?: EmailProviderRateLimitState | null;
 }) {
-  const state = await getEmailProviderRateLimitState({
-    emailAccountId,
-    logger,
-  });
+  const state =
+    prefetchedState !== undefined
+      ? prefetchedState
+      : await getEmailProviderRateLimitState({
+          emailAccountId,
+          logger,
+        });
   if (!state || state.provider !== provider) return;
+  if (state.retryAt.getTime() <= Date.now()) return;
 
   logger?.warn("Skipping provider call while rate-limit mode is active", {
     emailAccountId,

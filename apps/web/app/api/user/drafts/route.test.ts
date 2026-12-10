@@ -146,11 +146,13 @@ describe("/api/user/drafts", () => {
       messageId: "message-1",
       threadId: "thread-1",
     });
-    expect(createEmailProvider).toHaveBeenCalledWith({
-      emailAccountId,
-      provider: providerName,
-      logger: expect.objectContaining({ error: expect.any(Function) }),
-    });
+    expect(createEmailProvider).toHaveBeenCalledWith(
+      expect.objectContaining({
+        emailAccountId,
+        provider: providerName,
+        logger: expect.objectContaining({ error: expect.any(Function) }),
+      }),
+    );
     expect(provider.createDraft).toHaveBeenCalledWith({
       to: "teammate@example.com",
       subject: "Draft",

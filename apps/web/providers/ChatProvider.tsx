@@ -118,7 +118,18 @@ type ChatContextType = {
   setAttachments: React.Dispatch<React.SetStateAction<Attachment[]>>;
 };
 
+type ChatActionsContextType = {
+  setAmbientContext: (context: MessageContext | null) => void;
+  setMailView: (mailView: MailViewContext | null) => void;
+  setMailScreenActionHandler: (
+    handler: ((action: MailScreenAction) => void) | null,
+  ) => void;
+};
+
 const ChatContext = createContext<ChatContextType | undefined>(undefined);
+const ChatActionsContext = createContext<ChatActionsContextType | undefined>(
+  undefined,
+);
 
 export function ChatProvider({ children }: { children: React.ReactNode }) {
   const { i18n } = useLingui();
@@ -859,42 +870,61 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
     stop,
   ]);
 
+  // Keep mail-shell setter callbacks in a separate memoized context so chat
+  // typing, streaming updates, and ambient-context updates do not re-render
+  // MailShell.
+  const chatActionsValue = useMemo<ChatActionsContextType>(
+    () => ({
+      setAmbientContext,
+      setMailView,
+      setMailScreenActionHandler,
+    }),
+    [setAmbientContext, setMailView, setMailScreenActionHandler],
+  );
+
+  const inlineEmailActionValue = useMemo(
+    () => ({ queueAction: queueInlineAction }),
+    [queueInlineAction],
+  );
+
   return (
-    <ChatContext.Provider
-      value={{
-        chat,
-        chatId,
-        input,
-        persistedMessageIds,
-        sendError:
-          sendError?.chatId === chat.id
-            ? {
-                message: sendError.message,
-                offerNewChat: sendError.offerNewChat,
-              }
-            : null,
-        setInput,
-        setChatId,
-        setNewChat,
-        submitTextMessage,
-        handleSubmit,
-        queuedMessage,
-        sendQueuedMessageNow,
-        unqueueMessage,
-        stop,
-        context: context ?? ambientContext,
-        setContext: setDisplayedContext,
-        setAmbientContext,
-        setMailView,
-        setMailScreenActionHandler,
-        attachments,
-        setAttachments,
-      }}
-    >
-      <InlineEmailActionProvider value={{ queueAction: queueInlineAction }}>
-        {children}
-      </InlineEmailActionProvider>
-    </ChatContext.Provider>
+    <ChatActionsContext.Provider value={chatActionsValue}>
+      <ChatContext.Provider
+        value={{
+          chat,
+          chatId,
+          input,
+          persistedMessageIds,
+          sendError:
+            sendError?.chatId === chat.id
+              ? {
+                  message: sendError.message,
+                  offerNewChat: sendError.offerNewChat,
+                }
+              : null,
+          setInput,
+          setChatId,
+          setNewChat,
+          submitTextMessage,
+          handleSubmit,
+          queuedMessage,
+          sendQueuedMessageNow,
+          unqueueMessage,
+          stop,
+          context: context ?? ambientContext,
+          setContext: setDisplayedContext,
+          setAmbientContext,
+          setMailView,
+          setMailScreenActionHandler,
+          attachments,
+          setAttachments,
+        }}
+      >
+        <InlineEmailActionProvider value={inlineEmailActionValue}>
+          {children}
+        </InlineEmailActionProvider>
+      </ChatContext.Provider>
+    </ChatActionsContext.Provider>
   );
 }
 
@@ -902,6 +932,14 @@ export function useChat(): ChatContextType {
   const context = useContext(ChatContext);
   if (context === undefined) {
     throw new Error("useChat must be used within a ChatProvider");
+  }
+  return context;
+}
+
+export function useChatActions(): ChatActionsContextType {
+  const context = useContext(ChatActionsContext);
+  if (context === undefined) {
+    throw new Error("useChatActions must be used within a ChatProvider");
   }
   return context;
 }

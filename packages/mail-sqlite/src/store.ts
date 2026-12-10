@@ -65,6 +65,7 @@ import {
   completeSearchIndexIfFull,
   deleteAccountSearchIndex,
   indexMessageContent,
+  indexMessageContentsBatch,
   indexMessageMetadata,
   indexMetadataBacklog,
   indexSearchBacklog,
@@ -636,6 +637,8 @@ export async function createSqliteMailStore(
       });
     },
     async applySyncPage(input) {
+      const bodies = input.bodies ?? input.page.bodies ?? [];
+      const encodedBodies = await preEncodeBodies(bodies, bodyCodec);
       return driver.write(async (tx) => {
         const account = await tx.query(
           "SELECT generation FROM accounts WHERE account_id = ?",
@@ -663,7 +666,6 @@ export async function createSqliteMailStore(
         } else if (input.page.from.checkpoint !== null) {
           return { status: "stale" };
         }
-        const bodies = input.bodies ?? input.page.bodies ?? [];
         if (
           !pageFactsBelongToAccount(
             input.page.session.accountId,
@@ -680,6 +682,7 @@ export async function createSqliteMailStore(
           changes: input.page.changes,
           requiredHydration: input.page.requiredHydration,
           bodies,
+          encodedBodies,
           digest,
           bodyCodec,
         });
@@ -1632,6 +1635,8 @@ export async function createSqliteMailStore(
       });
     },
     async applyBootstrapPage(input) {
+      const bodies = input.bodies;
+      const encodedBodies = await preEncodeBodies(bodies, bodyCodec);
       return driver.write(async (tx) => {
         if (!(await accountGenerationMatches(tx, input.session))) {
           return { status: "stale" as const };
@@ -1657,7 +1662,6 @@ export async function createSqliteMailStore(
         ) {
           return { status: "stale" as const };
         }
-        const bodies = input.bodies;
         if (
           !pageFactsBelongToAccount(
             input.session.accountId,
@@ -1668,14 +1672,24 @@ export async function createSqliteMailStore(
         ) {
           return { status: "stale" as const };
         }
-        for (const change of input.changes) {
-          if (change.kind === "message_patch") {
-            await tx.execute(
-              `INSERT OR IGNORE INTO bootstrap_seen_messages(account_id, scope_id, message_id)
-               VALUES (?, ?, ?)`,
-              [input.session.accountId, input.scopeId, change.key.messageId],
-            );
-          }
+        const seenPatchIds = input.changes
+          .filter(
+            (
+              change,
+            ): change is Extract<ProviderChange, { kind: "message_patch" }> =>
+              change.kind === "message_patch",
+          )
+          .map((change) => change.key.messageId);
+        if (seenPatchIds.length > 0) {
+          await tx.execute(
+            `INSERT OR IGNORE INTO bootstrap_seen_messages(account_id, scope_id, message_id)
+             VALUES ${seenPatchIds.map(() => "(?, ?, ?)").join(", ")}`,
+            seenPatchIds.flatMap((messageId) => [
+              input.session.accountId,
+              input.scopeId,
+              messageId,
+            ]),
+          );
         }
         await applyPageFacts(tx, {
           accountId: input.session.accountId,
@@ -1683,6 +1697,7 @@ export async function createSqliteMailStore(
           changes: input.changes,
           requiredHydration: input.requiredHydration,
           bodies,
+          encodedBodies,
           digest,
           bodyCodec,
         });
@@ -2448,6 +2463,41 @@ function pageFactsBelongToAccount(
   );
 }
 
+type PreEncodedBody = {
+  body: BodyObservation;
+  stored: { html: string | null; text: string | null };
+  encodedHtml: Uint8Array | null;
+  encodedText: Uint8Array | null;
+};
+
+const BODY_PRE_ENCODE_CHUNK_SIZE = 16;
+
+async function preEncodeBodies(
+  bodies: BodyObservation[],
+  codec: MessageBodyCodec,
+): Promise<PreEncodedBody[]> {
+  if (bodies.length === 0) return [];
+  const encoded: PreEncodedBody[] = [];
+  for (let i = 0; i < bodies.length; i += BODY_PRE_ENCODE_CHUNK_SIZE) {
+    const chunk = bodies.slice(i, i + BODY_PRE_ENCODE_CHUNK_SIZE);
+    const chunkEncoded = await Promise.all(
+      chunk.map(async (body) => {
+        const stored = {
+          html: body.html,
+          text: storedTextPart(body.html, body.text),
+        };
+        const [encodedHtml, encodedText] = await Promise.all([
+          encodeMessageBody(codec, stored.html),
+          encodeMessageBody(codec, stored.text),
+        ]);
+        return { body, stored, encodedHtml, encodedText };
+      }),
+    );
+    encoded.push(...chunkEncoded);
+  }
+  return encoded;
+}
+
 async function applyPageFacts(
   tx: SqlTransaction,
   input: {
@@ -2456,17 +2506,96 @@ async function applyPageFacts(
     changes: ProviderChange[];
     requiredHydration: MessageKey[];
     bodies: BodyObservation[];
+    encodedBodies?: PreEncodedBody[];
     digest: (value: unknown) => Promise<string>;
     bodyCodec: MessageBodyCodec;
   },
 ) {
+  const encodedBodies =
+    input.encodedBodies ??
+    (await preEncodeBodies(input.bodies, input.bodyCodec));
+
+  // Messages whose bodies arrive in the same page are indexed in one FTS batch
+  // below, avoiding a metadata insert immediately followed by a delete+reinsert.
+  const bodyKeys = new Set(
+    encodedBodies.map((entry) => messageKeyIdentity(entry.body.key)),
+  );
+  const upsertedByKey = new Map<string, ConfirmedMessage>();
+  const deferredMetadataKeys = new Set<string>();
+
+  const patchMessageIds = [
+    ...new Set(
+      input.changes.flatMap((change) =>
+        change.kind === "message_patch" || change.kind === "removed_from_scope"
+          ? [change.key.messageId]
+          : [],
+      ),
+    ),
+  ];
+  const [preloadedConfirmed, accountHasPendingOps] = await Promise.all([
+    loadConfirmedBatch(tx, input.accountId, patchMessageIds),
+    hasPendingOperationsForAccount(tx, input.accountId),
+  ]);
+
   for (const change of input.changes) {
-    await applyChange(tx, change);
+    const upserted = await applyChange(tx, change, {
+      deferSearchIndexKeys: bodyKeys,
+      deferredMetadataKeys,
+      preloadedConfirmed,
+      accountHasPendingOps,
+    });
+    if (upserted) {
+      const keyId = messageKeyIdentity({
+        accountId: upserted.accountId,
+        messageId: upserted.messageId,
+      });
+      upsertedByKey.set(keyId, upserted);
+      preloadedConfirmed.set(upserted.messageId, upserted);
+    } else if (change.kind === "message_deleted") {
+      upsertedByKey.delete(messageKeyIdentity(change.key));
+      preloadedConfirmed.delete(change.key.messageId);
+    }
   }
-  for (const body of input.bodies) {
-    if (await isStaleMessageVersion(tx, body.key, body.version)) continue;
-    await insertMessageContent(tx, body, input.bodyCodec);
+
+  const batchIndexEntries: Array<{
+    key: MessageKey;
+    content: { html: string | null; text: string | null };
+    metadata?: { subject: string; preview: string; from: string };
+  }> = [];
+
+  for (const entry of encodedBodies) {
+    const keyId = messageKeyIdentity(entry.body.key);
+    const knownConfirmed = upsertedByKey.get(keyId);
+    if (
+      await isStaleMessageVersion(
+        tx,
+        entry.body.key,
+        entry.body.version,
+        knownConfirmed,
+      )
+    ) {
+      if (deferredMetadataKeys.delete(keyId)) {
+        await indexMessageMetadata(tx, entry.body.key);
+      }
+      continue;
+    }
+    deferredMetadataKeys.delete(keyId);
+    await insertMessageContentRow(tx, entry);
+    batchIndexEntries.push({
+      key: entry.body.key,
+      content: entry.stored,
+      metadata: knownConfirmed
+        ? {
+            subject: knownConfirmed.subject,
+            preview: knownConfirmed.preview,
+            from: knownConfirmed.from,
+          }
+        : undefined,
+    });
   }
+
+  await indexMessageContentsBatch(tx, batchIndexEntries);
+
   await enqueueHydrationJobs(tx, {
     keys: input.requiredHydration,
     purpose: "body",
@@ -2742,9 +2871,20 @@ async function clearStaleBootstrapScopeMembership(
   }
 }
 
-async function applyChange(tx: SqlTransaction, change: ProviderChange) {
+async function applyChange(
+  tx: SqlTransaction,
+  change: ProviderChange,
+  options?: {
+    deferSearchIndexKeys?: Set<string>;
+    deferredMetadataKeys?: Set<string>;
+    preloadedConfirmed?: Map<string, ConfirmedMessage | null>;
+    accountHasPendingOps?: boolean;
+  },
+): Promise<ConfirmedMessage | null> {
   if (change.kind === "message_patch") {
-    const current = await loadConfirmed(tx, change.key);
+    const current = options?.preloadedConfirmed?.has(change.key.messageId)
+      ? (options.preloadedConfirmed.get(change.key.messageId) ?? null)
+      : await loadConfirmed(tx, change.key);
     const base: MessageMetadata = current ?? {
       subject: "",
       preview: "",
@@ -2761,16 +2901,36 @@ async function applyChange(tx: SqlTransaction, change: ProviderChange) {
       hasAttachments: false,
     };
     const metadata = applyMetadataPatch(base, change.fields);
-    await upsertConfirmed(tx, {
+    const confirmed: ConfirmedMessage = {
       ...metadata,
       accountId: change.key.accountId,
       messageId: change.key.messageId,
       conversationId: change.reference.conversationId,
       version: change.reference.version,
       deleted: false,
+    };
+    const keyId = messageKeyIdentity(change.key);
+    const deferSearchIndex = options?.deferSearchIndexKeys?.has(keyId) ?? false;
+    const searchChanged = await upsertConfirmed(tx, confirmed, {
+      previousSearchFields: current
+        ? {
+            subject: current.subject,
+            preview: current.preview,
+            from: current.from,
+          }
+        : null,
+      skipSearchIndex: deferSearchIndex,
     });
-    await recomputeTargets(tx, [change.key]);
-    return;
+    if (deferSearchIndex && searchChanged) {
+      options?.deferredMetadataKeys?.add(keyId);
+    }
+    await recomputeTargets(
+      tx,
+      [change.key],
+      new Map([[keyId, confirmed]]),
+      options?.accountHasPendingOps,
+    );
+    return confirmed;
   }
   if (change.kind === "message_deleted") {
     await tx.execute(
@@ -2782,11 +2942,14 @@ async function applyChange(tx: SqlTransaction, change: ProviderChange) {
       [change.key.accountId, change.key.messageId],
     );
     await indexContactMessage(tx, change.key);
+    return null;
   }
 
   if (change.kind === "removed_from_scope") {
-    const current = await loadConfirmed(tx, change.key);
-    if (!current) return;
+    const current = options?.preloadedConfirmed?.has(change.key.messageId)
+      ? (options.preloadedConfirmed.get(change.key.messageId) ?? null)
+      : await loadConfirmed(tx, change.key);
+    if (!current) return null;
     const scopeFolderId = folderIdForBootstrapScope(change.scopeId);
     const namedInbox =
       change.scopeId === "inbox" || change.scopeId.endsWith(":inbox");
@@ -2795,24 +2958,62 @@ async function applyChange(tx: SqlTransaction, change: ProviderChange) {
       (current.folderId === scopeFolderId ||
         current.folderId === change.scopeId);
     if (!namedInbox && !(leftItsFolder && current.roles.includes("inbox"))) {
-      return;
+      return null;
     }
     const next = applyMetadataChange(current, { kind: "archive" });
-    await upsertConfirmed(tx, {
+    const confirmed: ConfirmedMessage = {
       ...current,
       ...next,
       folderId: leftItsFolder ? null : current.folderId,
+    };
+    await upsertConfirmed(tx, confirmed, {
+      previousSearchFields: {
+        subject: current.subject,
+        preview: current.preview,
+        from: current.from,
+      },
     });
-    await recomputeTargets(tx, [change.key]);
+    await recomputeTargets(
+      tx,
+      [change.key],
+      new Map([[messageKeyIdentity(change.key), confirmed]]),
+      options?.accountHasPendingOps,
+    );
+    return confirmed;
   }
+  return null;
 }
 
-async function upsertConfirmed(tx: SqlTransaction, message: ConfirmedMessage) {
+async function upsertConfirmed(
+  tx: SqlTransaction,
+  message: ConfirmedMessage,
+  options?: {
+    previousSearchFields?: {
+      subject: string;
+      preview: string;
+      from: string;
+    } | null;
+    skipSearchIndex?: boolean;
+  },
+): Promise<boolean> {
   const flags = roleFlags(message.roles);
-  const [previous] = await tx.query(
-    "SELECT subject, preview, from_address FROM messages WHERE account_id = ? AND message_id = ?",
-    [message.accountId, message.messageId],
-  );
+  const previous =
+    options?.previousSearchFields !== undefined
+      ? options.previousSearchFields
+      : await tx
+          .query(
+            "SELECT subject, preview, from_address FROM messages WHERE account_id = ? AND message_id = ?",
+            [message.accountId, message.messageId],
+          )
+          .then((rows) =>
+            rows[0]
+              ? {
+                  subject: String(rows[0].subject ?? ""),
+                  preview: String(rows[0].preview ?? ""),
+                  from: String(rows[0].from_address ?? ""),
+                }
+              : null,
+          );
   await tx.execute(
     `INSERT INTO messages(
        account_id, message_id, conversation_id, provider, version, subject, preview, external_url,
@@ -2876,22 +3077,39 @@ async function upsertConfirmed(tx: SqlTransaction, message: ConfirmedMessage) {
       message.deleted ? 1 : 0,
     ],
   );
-  await indexContactMessage(tx, message);
-  if (
+  await indexContactMessage(tx, message, {
+    from: message.from,
+    to: message.to,
+    cc: message.cc,
+    receivedAtMs: message.receivedAtMs,
+    deleted: message.deleted,
+    inDraft: Boolean(flags.draft),
+    inSpam: Boolean(flags.spam),
+    inSent: Boolean(flags.sent),
+  });
+  const searchChanged =
     previous?.subject !== message.subject ||
     previous?.preview !== message.preview ||
-    previous?.from_address !== message.from
-  ) {
+    previous?.from !== message.from;
+  if (searchChanged && !options?.skipSearchIndex) {
     await indexMessageMetadata(tx, {
       accountId: message.accountId,
       messageId: message.messageId,
     });
   }
+  return searchChanged;
 }
 
-async function recomputeTargets(tx: SqlTransaction, targets: MessageKey[]) {
+async function recomputeTargets(
+  tx: SqlTransaction,
+  targets: MessageKey[],
+  knownConfirmed?: Map<string, ConfirmedMessage>,
+  accountHasPendingOps?: boolean,
+) {
   for (const target of targets) {
-    const confirmed = await loadConfirmed(tx, target);
+    const confirmed =
+      knownConfirmed?.get(messageKeyIdentity(target)) ??
+      (await loadConfirmed(tx, target));
     if (!confirmed || confirmed.deleted) {
       await tx.execute(
         "DELETE FROM effective_messages WHERE account_id = ? AND message_id = ?",
@@ -2899,16 +3117,19 @@ async function recomputeTargets(tx: SqlTransaction, targets: MessageKey[]) {
       );
       continue;
     }
-    const pendingRows = await tx.query(
-      `SELECT o.command_id, o.executable_payload_json, o.payload_json, o.status, t.outcome
-       FROM operations o
-       JOIN operation_targets t
-         ON t.account_id = o.account_id AND t.command_id = o.command_id
-       WHERE t.account_id = ? AND t.message_id = ?
-         AND (o.executable_hash IS NOT NULL OR o.status = 'preparing')
-       ORDER BY o.rowid ASC`,
-      [target.accountId, target.messageId],
-    );
+    const pendingRows =
+      accountHasPendingOps === false
+        ? []
+        : await tx.query(
+            `SELECT o.command_id, o.executable_payload_json, o.payload_json, o.status, t.outcome
+             FROM operations o
+             JOIN operation_targets t
+               ON t.account_id = o.account_id AND t.command_id = o.command_id
+             WHERE t.account_id = ? AND t.message_id = ?
+               AND (o.executable_hash IS NOT NULL OR o.status = 'preparing')
+             ORDER BY o.rowid ASC`,
+            [target.accountId, target.messageId],
+          );
     // Effects are applied in this order, so it has to be admission order (the
     // rowid order execution dependencies use): command ids are random, and an
     // undo must land after what it undoes.
@@ -3011,6 +3232,42 @@ async function loadConfirmed(tx: SqlTransaction, key: MessageKey) {
     [key.accountId, key.messageId],
   );
   return rows[0] ? confirmedFromRow(rows[0]) : null;
+}
+
+async function loadConfirmedBatch(
+  tx: SqlTransaction,
+  accountId: string,
+  messageIds: string[],
+): Promise<Map<string, ConfirmedMessage | null>> {
+  const result = new Map<string, ConfirmedMessage | null>();
+  if (messageIds.length === 0) return result;
+  for (const id of messageIds) {
+    result.set(id, null);
+  }
+  const placeholders = messageIds.map(() => "?").join(", ");
+  const rows = await tx.query(
+    `SELECT * FROM messages WHERE account_id = ? AND message_id IN (${placeholders})`,
+    [accountId, ...messageIds],
+  );
+  for (const row of rows) {
+    const confirmed = confirmedFromRow(row);
+    result.set(confirmed.messageId, confirmed);
+  }
+  return result;
+}
+
+async function hasPendingOperationsForAccount(
+  tx: SqlTransaction,
+  accountId: string,
+): Promise<boolean> {
+  const rows = await tx.query(
+    `SELECT 1 FROM operations
+     WHERE account_id = ?
+       AND (executable_hash IS NOT NULL OR status = 'preparing')
+     LIMIT 1`,
+    [accountId],
+  );
+  return rows.length > 0;
 }
 
 async function hydrationAttemptMatches(
@@ -3265,6 +3522,29 @@ async function hasUnsatisfiedDependency(
   return blockers.length > 0;
 }
 
+async function insertMessageContentRow(
+  tx: SqlTransaction,
+  entry: PreEncodedBody,
+) {
+  await tx.execute(
+    `INSERT INTO message_content(account_id, message_id, version, html, text, attachments_json, is_meeting_invitation)
+     VALUES (?, ?, ?, ?, ?, ?, ?)
+     ON CONFLICT(account_id, message_id) DO UPDATE SET
+       version = excluded.version, html = excluded.html, text = excluded.text,
+       attachments_json = excluded.attachments_json,
+       is_meeting_invitation = excluded.is_meeting_invitation`,
+    [
+      entry.body.key.accountId,
+      entry.body.key.messageId,
+      entry.body.version,
+      entry.encodedHtml,
+      entry.encodedText,
+      JSON.stringify(entry.body.attachments ?? []),
+      entry.body.isMeetingInvitation ? 1 : 0,
+    ],
+  );
+}
+
 async function insertMessageContent(
   tx: SqlTransaction,
   body: BodyObservation,
@@ -3274,23 +3554,16 @@ async function insertMessageContent(
     html: body.html,
     text: storedTextPart(body.html, body.text),
   };
-  await tx.execute(
-    `INSERT INTO message_content(account_id, message_id, version, html, text, attachments_json, is_meeting_invitation)
-     VALUES (?, ?, ?, ?, ?, ?, ?)
-     ON CONFLICT(account_id, message_id) DO UPDATE SET
-       version = excluded.version, html = excluded.html, text = excluded.text,
-       attachments_json = excluded.attachments_json,
-       is_meeting_invitation = excluded.is_meeting_invitation`,
-    [
-      body.key.accountId,
-      body.key.messageId,
-      body.version,
-      await encodeMessageBody(codec, stored.html),
-      await encodeMessageBody(codec, stored.text),
-      JSON.stringify(body.attachments ?? []),
-      body.isMeetingInvitation ? 1 : 0,
-    ],
-  );
+  const [encodedHtml, encodedText] = await Promise.all([
+    encodeMessageBody(codec, stored.html),
+    encodeMessageBody(codec, stored.text),
+  ]);
+  await insertMessageContentRow(tx, {
+    body,
+    stored,
+    encodedHtml,
+    encodedText,
+  });
   // Indexed from what is stored, so a later rebuild from the stored body
   // produces the same search row.
   await indexMessageContent(tx, body.key, stored);
@@ -3300,9 +3573,10 @@ async function isStaleMessageVersion(
   tx: SqlTransaction,
   key: MessageKey,
   incomingVersion: string | null,
+  knownConfirmed?: ConfirmedMessage,
 ) {
   if (!incomingVersion) return false;
-  const current = await loadConfirmed(tx, key);
+  const current = knownConfirmed ?? (await loadConfirmed(tx, key));
   if (!current?.version) return false;
   const comparison = compareProviderVersions(incomingVersion, current.version);
   return comparison === "older" || comparison === "unknown";

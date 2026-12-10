@@ -52,6 +52,99 @@ export async function indexMessageContent(
   if (!indexed) await abandonSearchRow(tx, key);
 }
 
+export async function indexMessageContentsBatch(
+  tx: SqlTransaction,
+  entries: Array<{
+    key: MessageKey;
+    content: MessageBody;
+    metadata?: { subject: string; preview: string; from: string };
+  }>,
+) {
+  if (entries.length === 0) return;
+  if (entries.length === 1) {
+    await indexMessageContent(tx, entries[0].key, entries[0].content);
+    return;
+  }
+
+  // Deduplicate by message key, keeping the latest body in the batch.
+  const deduped = new Map<string, (typeof entries)[number]>();
+  for (const entry of entries) {
+    deduped.set(`${entry.key.accountId}\0${entry.key.messageId}`, entry);
+  }
+  const uniqueEntries = [...deduped.values()];
+
+  const indexed = await withSearchIndex(tx, "index_content_batch", async () => {
+    const accountId = uniqueEntries[0].key.accountId;
+    const messageIds = uniqueEntries.map((entry) => entry.key.messageId);
+    const placeholders = messageIds.map(() => "?").join(", ");
+
+    // Drop any pre-existing FTS rows for these keys in one pass.
+    const existingRows = await tx.query(
+      `SELECT fts_rowid FROM message_fts_keys
+       WHERE account_id = ? AND message_id IN (${placeholders})`,
+      [accountId, ...messageIds],
+    );
+    if (existingRows.length > 0) {
+      const ftsRowIds = existingRows.map((row) => row.fts_rowid);
+      const rowidPlaceholders = ftsRowIds.map(() => "?").join(", ");
+      await tx.execute(
+        `DELETE FROM message_fts WHERE rowid IN (${rowidPlaceholders})`,
+        ftsRowIds,
+      );
+      await tx.execute(
+        `DELETE FROM message_fts_keys
+         WHERE account_id = ? AND message_id IN (${placeholders})`,
+        [accountId, ...messageIds],
+      );
+    }
+
+    // Only query messages table for entries whose metadata wasn't already supplied.
+    const missingMetadataIds = uniqueEntries
+      .filter((entry) => !entry.metadata)
+      .map((entry) => entry.key.messageId);
+    const fetchedMetadata = new Map<string, Record<string, SqlValue>>();
+    if (missingMetadataIds.length > 0) {
+      const missingPlaceholders = missingMetadataIds.map(() => "?").join(", ");
+      const rows = await tx.query(
+        `SELECT account_id, message_id, subject, preview, from_address
+         FROM messages
+         WHERE account_id = ? AND message_id IN (${missingPlaceholders})`,
+        [accountId, ...missingMetadataIds],
+      );
+      for (const row of rows) {
+        fetchedMetadata.set(String(row.message_id), row);
+      }
+    }
+
+    const batchRows: Array<Record<string, SqlValue>> = [];
+    const batchBodies: MessageBody[] = [];
+    for (const entry of uniqueEntries) {
+      const row: Record<string, SqlValue> | undefined = entry.metadata
+        ? {
+            account_id: entry.key.accountId,
+            message_id: entry.key.messageId,
+            subject: entry.metadata.subject,
+            preview: entry.metadata.preview,
+            from_address: entry.metadata.from,
+          }
+        : fetchedMetadata.get(entry.key.messageId);
+      if (!row) continue;
+      batchRows.push(row);
+      batchBodies.push(entry.content);
+    }
+
+    if (batchRows.length > 0) {
+      await insertSearchRows(tx, batchRows, batchBodies);
+    }
+  });
+
+  if (!indexed) {
+    for (const entry of uniqueEntries) {
+      await abandonSearchRow(tx, entry.key);
+    }
+  }
+}
+
 // Indexes the next batch of stored bodies that have no search row, such as
 // those left by a rebuild, in key order after `after`. Resolves the batch's
 // last key, or null once none remain.
