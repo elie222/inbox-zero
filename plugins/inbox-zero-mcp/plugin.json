@@ -1,7 +1,7 @@
 {
   "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
   "name": "inbox-zero-mcp",
-  "description": "Connect Cursor to Inbox Zero mail, drafts, rules, and email stats over MCP.",
+  "description": "Connect AI assistants to Inbox Zero mail, drafts, rules, and email stats over MCP.",
   "version": "0.1.0",
   "author": {
     "name": "Inbox Zero"
