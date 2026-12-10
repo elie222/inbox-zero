@@ -115,11 +115,17 @@ export function parsedMessageBodyObservation(
   ) {
     return null;
   }
+  const html = message.textHtml?.slice(0, MAX_BODY_LENGTH) ?? null;
+  // Local storage drops the plain-text copy whenever HTML is present, so
+  // omitting it here avoids sending a duplicate body over the wire.
+  const text = html
+    ? null
+    : (message.textPlain?.slice(0, MAX_BODY_LENGTH) ?? null);
   return withinProtocolLimits(bodyObservationSchema, accountId, message.id, {
     key: { accountId, messageId: message.id },
     version: message.historyId || null,
-    html: message.textHtml?.slice(0, MAX_BODY_LENGTH) ?? null,
-    text: message.textPlain?.slice(0, MAX_BODY_LENGTH) ?? null,
+    html,
+    text,
     attachments: attachments.slice(0, MAX_BODY_ATTACHMENTS),
     isMeetingInvitation,
   });

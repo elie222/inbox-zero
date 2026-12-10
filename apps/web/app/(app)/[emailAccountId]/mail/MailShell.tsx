@@ -17,7 +17,7 @@ import {
 import { emailMessageContextSchema } from "@/utils/ai/assistant/chat-context-validation";
 import { latestShownMessage } from "@/app/(app)/[emailAccountId]/mail/latest-shown-message";
 import { useHiddenDraftMessageIds } from "@/hooks/useHiddenDraftMessageIds";
-import { useChat } from "@/providers/ChatProvider";
+import { useChatActions } from "@/providers/ChatProvider";
 import { buildChatMailView } from "@/app/(app)/[emailAccountId]/mail/chat-mail-view";
 import type { MailScreenAction } from "@/utils/ai/assistant/mail-screen-action";
 import { parseAsString, useQueryState, useQueryStates } from "nuqs";
@@ -754,7 +754,7 @@ export function MailShell() {
     ? (openThreadData?.thread.messages ?? NO_MESSAGES)
     : NO_MESSAGES;
   const { setAmbientContext, setMailView, setMailScreenActionHandler } =
-    useChat();
+    useChatActions();
   const hiddenDraftMessageIds = useHiddenDraftMessageIds(emailAccountId);
   const currentChatMessage =
     openThreadSelection?.emailAccountId === emailAccountId && !openThreadError

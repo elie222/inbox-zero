@@ -15,6 +15,8 @@ export type BulkSenderActionResult = {
   reason?: string;
 };
 
+const BULK_SENDER_ACTION_CONCURRENCY = 4;
+
 export async function applySenderBulkActions({
   actions,
   emailAccountId,
@@ -26,18 +28,38 @@ export async function applySenderBulkActions({
   emailProvider: EmailProvider;
   logger: Logger;
 }): Promise<BulkSenderActionResult[]> {
-  const results: BulkSenderActionResult[] = [];
+  if (actions.length === 0) return [];
 
-  for (const action of actions) {
-    results.push(
-      await applySenderBulkAction({
-        action,
-        emailAccountId,
-        emailProvider,
-        logger,
-      }),
-    );
-  }
+  // Share a single filters list fetch across all status actions in the batch.
+  let filtersPromise:
+    | Promise<Awaited<ReturnType<EmailProvider["getFiltersList"]>> | undefined>
+    | undefined;
+  const getSharedFilters = () => {
+    if (typeof emailProvider.getFiltersList !== "function") {
+      return Promise.resolve(undefined);
+    }
+    filtersPromise ??= emailProvider.getFiltersList();
+    return filtersPromise;
+  };
+
+  const results = new Array<BulkSenderActionResult>(actions.length);
+  let nextIndex = 0;
+
+  const workerCount = Math.min(BULK_SENDER_ACTION_CONCURRENCY, actions.length);
+  await Promise.all(
+    Array.from({ length: workerCount }, async () => {
+      while (nextIndex < actions.length) {
+        const currentIndex = nextIndex++;
+        results[currentIndex] = await applySenderBulkAction({
+          action: actions[currentIndex],
+          emailAccountId,
+          emailProvider,
+          logger,
+          getSharedFilters,
+        });
+      }
+    }),
+  );
 
   return results;
 }
@@ -47,11 +69,15 @@ async function applySenderBulkAction({
   emailAccountId,
   emailProvider,
   logger,
+  getSharedFilters,
 }: {
   action: { senderEmail: string; action: BulkSenderActionName };
   emailAccountId: string;
   emailProvider: EmailProvider;
   logger: Logger;
+  getSharedFilters: () => Promise<
+    Awaited<ReturnType<EmailProvider["getFiltersList"]>> | undefined
+  >;
 }): Promise<BulkSenderActionResult> {
   try {
     switch (action.action) {
@@ -68,6 +94,7 @@ async function applySenderBulkAction({
           status: NewsletterStatus.APPROVED,
           emailAccountId,
           emailProvider,
+          getSharedFilters,
         });
       case "auto_archived":
         return await setStatus({
@@ -75,6 +102,7 @@ async function applySenderBulkAction({
           status: NewsletterStatus.AUTO_ARCHIVED,
           emailAccountId,
           emailProvider,
+          getSharedFilters,
         });
       case "clear":
         return await setStatus({
@@ -82,6 +110,7 @@ async function applySenderBulkAction({
           status: null,
           emailAccountId,
           emailProvider,
+          getSharedFilters,
         });
     }
   } catch (error) {
@@ -142,17 +171,23 @@ async function setStatus({
   status,
   emailAccountId,
   emailProvider,
+  getSharedFilters,
 }: {
   senderEmail: string;
   status: NewsletterStatus | null;
   emailAccountId: string;
   emailProvider: EmailProvider;
+  getSharedFilters: () => Promise<
+    Awaited<ReturnType<EmailProvider["getFiltersList"]>> | undefined
+  >;
 }): Promise<BulkSenderActionResult> {
+  const prefetchedFilters = await getSharedFilters();
   const result = await setSenderStatusWithAutoArchive({
     emailAccountId,
     emailProvider,
     senderEmail,
     status,
+    ...(prefetchedFilters ? { prefetchedFilters } : {}),
   });
 
   return { senderEmail, ok: true, status: result.status };

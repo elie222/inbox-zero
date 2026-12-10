@@ -1043,7 +1043,7 @@ describe("createEmailProviderMailboxSource", () => {
         key: { accountId: "acc-1", messageId: "draft-1" },
         version: "9",
         html: "<p>First saved reply</p>",
-        text: "First saved reply",
+        text: null,
         attachments: [
           {
             attachmentId: "att-1",

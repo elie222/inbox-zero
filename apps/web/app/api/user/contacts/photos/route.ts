@@ -1,8 +1,9 @@
 import { NextResponse } from "next/server";
 import { env } from "@/env";
-import type { EmailProvider } from "@/utils/email/types";
+import { createEmailProvider } from "@/utils/email/provider";
 import type { Logger } from "@/utils/logger";
-import { withEmailProvider } from "@/utils/middleware";
+import { withEmailAccount } from "@/utils/middleware";
+import prisma from "@/utils/prisma";
 import {
   getCachedContactPhotos,
   setCachedContactPhotos,
@@ -11,39 +12,64 @@ import {
 
 export type ContactPhotosResponse = Awaited<ReturnType<typeof getData>>;
 
-export const GET = withEmailProvider(
-  "user/contacts/photos",
-  async (request) => {
-    if (!env.NEXT_PUBLIC_CONTACTS_ENABLED) {
-      return NextResponse.json(
-        { error: "Contacts API not enabled" },
-        { status: 404 },
-      );
-    }
+export const GET = withEmailAccount("user/contacts/photos", async (request) => {
+  if (!env.NEXT_PUBLIC_CONTACTS_ENABLED) {
+    return NextResponse.json(
+      { error: "Contacts API not enabled" },
+      { status: 404 },
+    );
+  }
 
-    const result = await getData({
-      emailAccountId: request.auth.emailAccountId,
-      emailProvider: request.emailProvider,
-      logger: request.logger,
-    });
+  const result = await getData({
+    userId: request.auth.userId,
+    emailAccountId: request.auth.emailAccountId,
+    logger: request.logger,
+  });
 
-    return NextResponse.json(result);
-  },
-);
+  return NextResponse.json(result);
+});
 
 async function getData({
+  userId,
   emailAccountId,
-  emailProvider,
   logger,
 }: {
+  userId: string;
   emailAccountId: string;
-  emailProvider: Pick<EmailProvider, "getContactPhotos">;
   logger: Logger;
 }) {
   const cached = await getCachedContactPhotos(emailAccountId, logger);
   if (cached) return { photos: cached };
 
   try {
+    const emailAccount = await prisma.emailAccount.findUnique({
+      where: { id: emailAccountId, userId },
+      select: {
+        id: true,
+        account: {
+          select: {
+            provider: true,
+            access_token: true,
+            refresh_token: true,
+            expires_at: true,
+            scope: true,
+          },
+        },
+      },
+    });
+    if (!emailAccount) return { photos: {} };
+
+    const emailProvider = await createEmailProvider({
+      emailAccountId: emailAccount.id,
+      provider: emailAccount.account.provider,
+      logger,
+      tokens: {
+        accessToken: emailAccount.account.access_token,
+        refreshToken: emailAccount.account.refresh_token,
+        expiresAt: emailAccount.account.expires_at?.getTime() ?? null,
+        scope: emailAccount.account.scope,
+      },
+    });
     const photos = await emailProvider.getContactPhotos();
     await setCachedContactPhotos(emailAccountId, photos, logger);
     return { photos };

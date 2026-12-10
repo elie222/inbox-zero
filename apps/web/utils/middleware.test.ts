@@ -50,6 +50,7 @@ vi.mock("@/utils/email/provider", () => ({
   createEmailProvider: vi.fn(),
 }));
 vi.mock("@/utils/email/rate-limit", () => ({
+  getEmailProviderRateLimitState: vi.fn().mockResolvedValue(null),
   recordRateLimitFromApiError: vi.fn(),
   getProviderRateLimitRetryAfterSeconds: vi.fn(),
 }));

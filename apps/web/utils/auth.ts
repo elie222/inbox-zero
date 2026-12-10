@@ -16,6 +16,7 @@ import { prismaAdapter } from "better-auth/adapters/prisma";
 import { nextCookies } from "better-auth/next-js";
 import { cookies, headers } from "next/headers";
 import { after } from "next/server";
+import { cache } from "react";
 import { env } from "@/env";
 import {
   assertAllowedAuthSignupEmail,
@@ -900,6 +901,18 @@ export async function handleLinkAccount(
   }
 }
 
+const getCachedDefaultSession = cache(async () => {
+  try {
+    return await betterAuthConfig.api.getSession({
+      headers: await headers(),
+      query: undefined,
+    });
+  } catch (error) {
+    if (error instanceof APIError && error.statusCode === 401) return null;
+    throw error;
+  }
+});
+
 // Server Actions pass `writeCookies: false`. A cookie written during an action
 // makes Next re-render the whole page into the action response, and the client
 // then navigates to apply it. The session cookie cache expires every few
@@ -911,6 +924,9 @@ export const auth = async (
   requestHeaders?: Headers | Awaited<ReturnType<typeof headers>>,
   { writeCookies = true }: { writeCookies?: boolean } = {},
 ) => {
+  if (!requestHeaders && writeCookies) {
+    return getCachedDefaultSession();
+  }
   try {
     return await betterAuthConfig.api.getSession({
       headers: requestHeaders ?? (await headers()),

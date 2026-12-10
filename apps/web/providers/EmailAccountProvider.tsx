@@ -37,14 +37,18 @@ const previewContextValue: Context = {
 
 export function EmailAccountProvider({
   children,
+  initialData,
 }: {
   children: React.ReactNode;
+  initialData?: GetEmailAccountsResponse | null;
 }) {
   const params = useParams<{ emailAccountId: string | undefined }>();
   const emailAccountId = params.emailAccountId;
   const router = useRouter();
-  const [data, setData] = useState<GetEmailAccountsResponse | null>(null);
-  const [isLoading, setIsLoading] = useState(true);
+  const [data, setData] = useState<GetEmailAccountsResponse | null>(
+    initialData ?? null,
+  );
+  const [isLoading, setIsLoading] = useState(!initialData);
   const accountIds = data?.emailAccounts.map((account) => account.id) ?? [];
   const ownedRouteId = ownedLastEmailAccountId(
     emailAccountId ?? null,
@@ -59,14 +63,16 @@ export function EmailAccountProvider({
     // This provider wraps SWRProvider, so it cannot useAccounts(). SWR mutate
     // still revalidates through fetchEmailAccounts, which notifies listeners.
     const unsubscribe = subscribeEmailAccounts(setData);
-    fetchEmailAccounts()
-      .then(setData)
-      .catch((error) => {
-        console.error("Error fetching accounts:", error);
-      })
-      .finally(() => setIsLoading(false));
+    if (!initialData) {
+      fetchEmailAccounts()
+        .then(setData)
+        .catch((error) => {
+          console.error("Error fetching accounts:", error);
+        })
+        .finally(() => setIsLoading(false));
+    }
     return unsubscribe;
-  }, []);
+  }, [initialData]);
 
   useEffect(() => {
     if (ownedRouteId && ownedRouteId !== lastKnownEmailAccountId) {
@@ -104,17 +110,20 @@ export function EmailAccountProvider({
   const resolvedEmailAccountId =
     ownedRouteId ?? (data ? (emailAccount?.id ?? "") : (emailAccountId ?? ""));
 
+  const contextValue = useMemo<Context>(
+    () => ({
+      emailAccount,
+      isLoading,
+      emailAccountId: resolvedEmailAccountId,
+      userEmail: emailAccount?.email ?? "",
+      provider: emailAccount?.account?.provider ?? "",
+      providerRateLimit: emailAccount?.providerRateLimit ?? null,
+    }),
+    [emailAccount, isLoading, resolvedEmailAccountId],
+  );
+
   return (
-    <EmailAccountContext.Provider
-      value={{
-        emailAccount,
-        isLoading,
-        emailAccountId: resolvedEmailAccountId,
-        userEmail: emailAccount?.email ?? "",
-        provider: emailAccount?.account?.provider ?? "",
-        providerRateLimit: emailAccount?.providerRateLimit ?? null,
-      }}
-    >
+    <EmailAccountContext.Provider value={contextValue}>
       {children}
     </EmailAccountContext.Provider>
   );

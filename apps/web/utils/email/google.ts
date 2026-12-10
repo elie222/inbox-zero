@@ -1467,13 +1467,18 @@ export class GmailProvider implements EmailProvider {
       pageToken: options.pageToken || undefined,
     });
 
-    const messages = response.messages || [];
-    const messagePromises = messages.map((message) =>
-      this.getMessage(message.id!),
-    );
+    const messageIds = (response.messages || [])
+      .map((message) => message.id)
+      .filter((id): id is string => Boolean(id));
+    const parsedMessages =
+      messageIds.length === 0
+        ? []
+        : messageIds.length === 1
+          ? [await this.getMessage(messageIds[0])]
+          : await this.getMessagesBatch(messageIds);
 
     return {
-      messages: await Promise.all(messagePromises),
+      messages: parsedMessages,
       nextPageToken: response.nextPageToken || undefined,
     };
   }
@@ -1516,13 +1521,18 @@ export class GmailProvider implements EmailProvider {
         ),
     });
 
-    const messages = response.messages || [];
-    const messagePromises = messages.map((message) =>
-      this.getMessage(message.id!),
-    );
+    const messageIds = (response.messages || [])
+      .map((message) => message.id)
+      .filter((id): id is string => Boolean(id));
+    const parsedMessages =
+      messageIds.length === 0
+        ? []
+        : messageIds.length === 1
+          ? [await this.getMessage(messageIds[0])]
+          : await this.getMessagesBatch(messageIds);
 
     return {
-      messages: await Promise.all(messagePromises),
+      messages: parsedMessages,
       nextPageToken: response.nextPageToken || undefined,
     };
   }

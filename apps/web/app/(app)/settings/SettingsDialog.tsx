@@ -1,8 +1,8 @@
 "use client";
 
+import dynamic from "next/dynamic";
 import { Trans } from "@lingui/react/macro";
 import { useEffect } from "react";
-import { SettingsContent } from "@/app/(app)/settings/SettingsContent";
 import {
   Dialog,
   DialogContent,
@@ -11,6 +11,14 @@ import {
 } from "@/components/ui/dialog";
 import { useSettingsDialog } from "@/hooks/useSettingsDialog";
 import { getInboxZeroDesktopApp } from "@/utils/desktop-app";
+
+const SettingsContent = dynamic(
+  () =>
+    import("@/app/(app)/settings/SettingsContent").then(
+      (mod) => mod.SettingsContent,
+    ),
+  { ssr: false },
+);
 
 export function SettingsDialog() {
   const { isSettingsOpen, openSettings, closeSettings } = useSettingsDialog();
@@ -34,7 +42,7 @@ export function SettingsDialog() {
           </DialogTitle>
         </DialogHeader>
         <div className="overflow-y-auto px-6 py-6">
-          <SettingsContent />
+          {isSettingsOpen && <SettingsContent />}
         </div>
       </DialogContent>
     </Dialog>
