@@ -33,6 +33,7 @@ describe("getSitemapUrlsModifiedSince", () => {
     const xml = `<urlset>
       <url><loc>https://example.com/a?x=1&#38;y=2&#x26;z=3</loc><lastmod>2026-12-10T00:00:00Z</lastmod></url>
       <url><loc>https://example.com/b?q=&amp;#38;</loc><lastmod>2026-12-10T00:00:00Z</lastmod></url>
+      <url><loc>https://example.com/c?q=&#38;lt;</loc><lastmod>2026-12-10T00:00:00Z</lastmod></url>
     </urlset>`;
 
     expect(
@@ -40,6 +41,7 @@ describe("getSitemapUrlsModifiedSince", () => {
     ).toEqual([
       "https://example.com/a?x=1&y=2&z=3",
       "https://example.com/b?q=&#38;",
+      "https://example.com/c?q=&lt;",
     ]);
   });
 

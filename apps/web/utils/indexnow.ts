@@ -73,24 +73,29 @@ function getHost(url: string): string | null {
   }
 }
 
-function decodeXmlEntities(value: string): string {
-  // &amp; is decoded last so "&amp;#38;" stays the literal text "&#38;".
-  return value
-    .replace(/&#(\d+);/g, (match, code) => fromCodePoint(Number(code), match))
-    .replace(/&#x([0-9a-f]+);/gi, (match, code) =>
-      fromCodePoint(Number.parseInt(code, 16), match),
-    )
-    .replaceAll("&lt;", "<")
-    .replaceAll("&gt;", ">")
-    .replaceAll("&quot;", '"')
-    .replaceAll("&apos;", "'")
-    .replaceAll("&amp;", "&");
-}
+const NAMED_XML_ENTITIES: Record<string, string> = {
+  amp: "&",
+  apos: "'",
+  gt: ">",
+  lt: "<",
+  quot: '"',
+};
 
-function fromCodePoint(codePoint: number, fallback: string): string {
-  try {
-    return String.fromCodePoint(codePoint);
-  } catch {
-    return fallback;
-  }
+// One pass, so decoded text is never decoded again ("&#38;lt;" stays "&lt;").
+function decodeXmlEntities(value: string): string {
+  return value.replace(
+    /&(?:#(\d+)|#x([0-9a-f]+)|(amp|apos|gt|lt|quot));/gi,
+    (match, decimal?: string, hex?: string, name?: string) => {
+      if (name) return NAMED_XML_ENTITIES[name.toLowerCase()] ?? match;
+
+      const codePoint = decimal
+        ? Number(decimal)
+        : Number.parseInt(hex ?? "", 16);
+      try {
+        return String.fromCodePoint(codePoint);
+      } catch {
+        return match;
+      }
+    },
+  );
 }
