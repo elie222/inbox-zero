@@ -16,13 +16,11 @@ import {
   SidebarTrigger,
   useSidebar,
 } from "@/components/ui/sidebar";
+import { SideNav } from "@/components/SideNav";
 import { SidebarRight } from "@/components/SidebarRight";
 import { chatSidebarWidthCss } from "@/components/chat-sidebar-width";
 import { cn } from "@/utils";
 
-const SideNav = dynamic(() =>
-  import("@/components/SideNav").then((mod) => mod.SideNav),
-);
 const CrispWithNoSSR = dynamic(() => import("@/components/CrispChat"), {
   ssr: false,
 });
