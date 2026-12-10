@@ -492,5 +492,97 @@ describe("Outlook processHistoryForUser - Folder Filtering", () => {
       expect(jsonResponse).toEqual({ error: true });
       expect(captureException).toHaveBeenCalled();
     });
+
+    it("passes fresh preloaded OAuth tokens to createEmailProvider to avoid a redundant DB read", async () => {
+      const expiresAt = new Date(Date.now() + 30 * 60 * 1000);
+      const accountWithTokens = {
+        ...mockEmailAccount,
+        account: {
+          provider: "microsoft",
+          access_token: "access-tok",
+          refresh_token: "refresh-tok",
+          expires_at: expiresAt,
+        },
+      };
+      vi.mocked(getWebhookEmailAccount).mockResolvedValue(
+        accountWithTokens as any,
+      );
+      vi.mocked(validateWebhookAccount).mockResolvedValue({
+        success: true,
+        data: {
+          emailAccount: accountWithTokens,
+          hasAutomationRules: true,
+          hasAiAccess: true,
+        },
+      } as any);
+      vi.mocked(createEmailProvider).mockResolvedValue({
+        getMessage: vi.fn().mockResolvedValue(
+          getMockParsedMessage({
+            id: "message-123",
+            labelIds: ["DRAFTS"],
+          }),
+        ),
+      } as any);
+
+      await processHistoryForUser({
+        subscriptionId: "sub-123",
+        resourceData: mockResourceData as any,
+        logger,
+      });
+
+      expect(createEmailProvider).toHaveBeenCalledWith(
+        expect.objectContaining({
+          emailAccountId: "account-123",
+          provider: "microsoft",
+          tokens: {
+            accessToken: "access-tok",
+            refreshToken: "refresh-tok",
+            expiresAt: expiresAt.getTime(),
+          },
+        }),
+      );
+    });
+
+    it("omits preloaded OAuth tokens when expiring soon so refreshed tokens are read from DB", async () => {
+      const expiringSoon = new Date(Date.now() + 2 * 60 * 1000);
+      const accountWithExpiringTokens = {
+        ...mockEmailAccount,
+        account: {
+          provider: "microsoft",
+          access_token: "stale-tok",
+          refresh_token: "refresh-tok",
+          expires_at: expiringSoon,
+        },
+      };
+      vi.mocked(getWebhookEmailAccount).mockResolvedValue(
+        accountWithExpiringTokens as any,
+      );
+      vi.mocked(validateWebhookAccount).mockResolvedValue({
+        success: true,
+        data: {
+          emailAccount: accountWithExpiringTokens,
+          hasAutomationRules: true,
+          hasAiAccess: true,
+        },
+      } as any);
+      vi.mocked(createEmailProvider).mockResolvedValue({
+        getMessage: vi.fn().mockResolvedValue(
+          getMockParsedMessage({
+            id: "message-123",
+            labelIds: ["DRAFTS"],
+          }),
+        ),
+      } as any);
+
+      await processHistoryForUser({
+        subscriptionId: "sub-123",
+        resourceData: mockResourceData as any,
+        logger,
+      });
+
+      const call = vi.mocked(createEmailProvider).mock.calls[0]?.[0];
+      expect(call).toBeDefined();
+      expect(call).not.toHaveProperty("tokens");
+    });
   });
 });

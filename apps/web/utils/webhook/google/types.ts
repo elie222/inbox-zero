@@ -1,4 +1,5 @@
 import type { gmail_v1 } from "@googleapis/gmail";
+import type { EmailProvider } from "@/utils/email/types";
 import type { RuleWithActions } from "@/utils/types";
 import type { EmailAccountForDrafting } from "@/utils/ai/choose-rule/choose-args";
 import type { EmailAccount } from "@/generated/prisma/client";
@@ -18,6 +19,7 @@ export type ProcessHistoryOptions = {
   // event per message. Spam learning is thread-scoped, so it only runs for the first.
   spamLearnedThreadIds: Set<string>;
   gmail: gmail_v1.Gmail;
+  provider?: EmailProvider;
   accessToken: string;
   rules: RuleWithActions[];
   hasAutomationRules: boolean;

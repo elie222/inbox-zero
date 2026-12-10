@@ -1,3 +1,4 @@
+import type { gmail_v1 } from "@googleapis/gmail";
 import {
   type EmailAccountTokens,
   getGmailClientForEmail,
@@ -20,12 +21,14 @@ export async function createEmailProvider({
   provider,
   logger,
   tokens,
+  gmailClient,
   rateLimitState,
 }: {
   emailAccountId: string;
   provider: string;
   logger: Logger;
   tokens?: EmailAccountTokens;
+  gmailClient?: gmail_v1.Gmail;
   rateLimitState?: EmailProviderRateLimitState | null;
 }): Promise<EmailProvider> {
   const rateLimitProvider = toRateLimitProvider(provider);
@@ -41,11 +44,13 @@ export async function createEmailProvider({
     });
 
     if (rateLimitProvider === "google") {
-      const client = await getGmailClientForEmail({
-        emailAccountId,
-        logger,
-        tokens,
-      });
+      const client =
+        gmailClient ??
+        (await getGmailClientForEmail({
+          emailAccountId,
+          logger,
+          tokens,
+        }));
       return withProviderFailureLogging(
         new GmailProvider(client, logger, emailAccountId),
         { emailAccountId, provider: rateLimitProvider, logger },
