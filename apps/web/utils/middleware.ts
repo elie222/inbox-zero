@@ -539,13 +539,15 @@ async function emailProviderMiddleware(
   let emailAccountLogger = middlewareLogger;
 
   try {
-    // Load the narrow account + OAuth tokens and check Redis rate-limit state
-    // in a single parallel round-trip instead of 4 sequential hops.
-    const [emailAccount, rateLimitState] = await runTimedMiddlewareStep({
+    // Validate account ownership, load narrow account + OAuth tokens, and check
+    // Redis rate-limit state in a single parallel round-trip instead of 4
+    // sequential hops.
+    const [email, emailAccount, rateLimitState] = await runTimedMiddlewareStep({
       logger: middlewareLogger,
       step: "load-email-account-provider",
       operation: () =>
         Promise.all([
+          getEmailAccount({ userId, emailAccountId }),
           prisma.emailAccount.findUnique({
             where: {
               id: emailAccountId,
@@ -572,16 +574,15 @@ async function emailProviderMiddleware(
         ]),
     });
 
-    if (!emailAccount) {
-      middlewareLogger.error("Invalid email account ID");
+    emailAccountLogger = middlewareLogger.with({ email });
+
+    if (!email) {
+      emailAccountLogger.error("Invalid email account ID");
       return NextResponse.json(
         { error: "Invalid account ID", isKnownError: true },
         { status: 403 },
       );
     }
-
-    const email = emailAccount.email ?? "";
-    emailAccountLogger = middlewareLogger.with({ email });
 
     Sentry.setTag("emailAccountId", emailAccountId);
     Sentry.setUser({ id: userId, email });
@@ -590,6 +591,13 @@ async function emailProviderMiddleware(
       emailAccountId,
       userId,
     });
+
+    if (!emailAccount) {
+      return NextResponse.json(
+        { error: "Email account not found", isKnownError: true },
+        { status: 404 },
+      );
+    }
 
     const providerReq = authReq as RequestWithEmailProvider;
     providerReq.auth = { userId, emailAccountId, email };
@@ -615,8 +623,8 @@ async function emailProviderMiddleware(
           emailAccountId: emailAccount.id,
           provider: emailAccount.account.provider,
           logger: emailAccountLogger,
-          tokens,
-          rateLimitState,
+          ...(tokens ? { tokens } : {}),
+          ...(rateLimitState !== undefined ? { rateLimitState } : {}),
         }),
     });
 
