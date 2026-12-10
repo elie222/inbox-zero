@@ -287,8 +287,15 @@ export function createEmailProviderMailboxSource(input: {
           );
           const foundIds = new Set(batched.map((message) => message.id));
           messages.push(...batched);
+          // Batch helpers skip non-retryable per-item errors (not just 404s).
+          // Verify any omitted key individually so only confirmed missing
+          // resources become `not_found` and other errors surface to the caller.
           for (const key of keys) {
-            if (!foundIds.has(key.messageId)) {
+            if (foundIds.has(key.messageId)) continue;
+            try {
+              messages.push(await provider.getMessage(key.messageId));
+            } catch (error) {
+              if (!isMissingProviderResource(error)) throw error;
               unresolved.push({ key, reason: "not_found" as const });
             }
           }
