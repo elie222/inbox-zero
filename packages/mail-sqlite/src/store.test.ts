@@ -148,6 +148,55 @@ describe("sqlite mail store", () => {
     await store.close();
   });
 
+  it("matches snoozed view unread status to snoozed counts when another message in the conversation is unread", async () => {
+    const store = await createSqliteMailStore(createNodeSqliteDriver());
+    const session = { accountId: "acc-1", generation: "g1" };
+    const snoozedRead = messagePatch("m1", "c1", 1000, ["inbox"]);
+    snoozedRead.fields.read = true;
+    snoozedRead.fields.snoozedUntilMs = Date.now() + 60_000;
+    const trashedUnread = messagePatch("m2", "c1", 2000, ["trash"]);
+    trashedUnread.fields.read = false;
+    await store.ensureAccount({
+      accountId: "acc-1",
+      provider: "google",
+      generation: "g1",
+    });
+    await store.applySyncPage({
+      ownerId: "owner",
+      page: {
+        session,
+        requestId: "seed",
+        from: { streamId: "primary", generation: "g1", checkpoint: null },
+        to: { streamId: "primary", generation: "g1", checkpoint: "1" },
+        changes: [snoozedRead, trashedUnread],
+        requiredHydration: [],
+        roundComplete: true,
+      },
+    });
+    const snoozedPredicate = {
+      kind: "mailbox" as const,
+      mailbox: "snoozed" as const,
+    };
+    const view = await store.readMailboxView({
+      accountIds: ["acc-1"],
+      predicate: snoozedPredicate,
+      order: "newest_first",
+      pageSize: 25,
+      after: null,
+    });
+    const counts = await store.readMailboxCounts({
+      accountIds: ["acc-1"],
+      targets: [{ id: "SNOOZED", predicate: snoozedPredicate }],
+    });
+    expect(view.view.conversations).toHaveLength(1);
+    expect(view.view.conversations[0]?.unread).toBe(false);
+    expect(view.view.counts.unreadConversations).toBe(0);
+    expect(counts.view.counts).toEqual([
+      { id: "SNOOZED", matchingConversations: 1, unreadConversations: 0 },
+    ]);
+    await store.close();
+  });
+
   it("flags a conversation with attachments when any message has one", async () => {
     const store = await createSqliteMailStore(createNodeSqliteDriver());
     await store.ensureAccount({

@@ -56,12 +56,15 @@ export function withOptimisticChanges(client: MailClient): MailClient {
         return result;
       },
       subscribe(listener: () => void) {
-        listeners.add(listener);
-        subscribed.add(listener);
+        // Wrap per subscription so unsubscribing or closing one handle never
+        // removes the same callback registered on another handle.
+        const notifyListener = () => listener();
+        listeners.add(notifyListener);
+        subscribed.add(notifyListener);
         const unsubscribe = handle.subscribe(listener);
         return () => {
-          listeners.delete(listener);
-          subscribed.delete(listener);
+          listeners.delete(notifyListener);
+          subscribed.delete(notifyListener);
           unsubscribe();
         };
       },

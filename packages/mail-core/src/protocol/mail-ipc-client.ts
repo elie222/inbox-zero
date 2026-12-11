@@ -332,6 +332,8 @@ function sameSnapshot<T>(left: QuerySnapshot<T>, right: QuerySnapshot<T>) {
     (left.error?.code ?? null) === (right.error?.code ?? null) &&
     left.revision !== null &&
     right.revision !== null &&
-    revisionEquals(left.revision, right.revision)
+    revisionEquals(left.revision, right.revision) &&
+    // Runtime query state (such as connection status) can change without a DB write.
+    JSON.stringify(left.data) === JSON.stringify(right.data)
   );
 }

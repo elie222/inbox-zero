@@ -203,7 +203,8 @@ async function readFilteredRows(
   tx: SqlTransaction,
   query: ConversationQuery & CountScope,
 ) {
-  const { from, where, having, bindings } = filteredScope(query);
+  const { mailbox, from, where, having, bindings } = filteredScope(query);
+  const snoozed = mailbox === "snoozed";
   const cursor = query.after ? parseMailboxCursor(query.after) : null;
   const cursorSql = cursor
     ? `WHERE latest < ?
@@ -213,7 +214,7 @@ async function readFilteredRows(
   return tx.query(
     `WITH grouped AS (
        SELECT e.account_id, e.conversation_id, MAX(e.received_at_ms) AS latest,
-              MAX(CASE WHEN e.read = 0 THEN 1 ELSE 0 END) AS unread,
+              MAX(CASE WHEN e.read = 0${snoozed ? " AND IFNULL(e.snoozed_until_ms, 0) > ?" : ""} THEN 1 ELSE 0 END) AS unread,
               MAX(e.starred) AS starred
        FROM ${from}
        WHERE ${where}
@@ -225,6 +226,7 @@ async function readFilteredRows(
      ORDER BY latest DESC, account_id ASC, conversation_id ASC
      LIMIT ?`,
     [
+      ...(snoozed ? [Date.now()] : []),
       ...bindings,
       ...(cursor
         ? [

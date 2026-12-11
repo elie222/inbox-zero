@@ -82,6 +82,27 @@ describe("withOptimisticChanges", () => {
     fake.admit({ status: "rejected", code: "queue_full" });
     await submitted;
   });
+
+  it("keeps notifying another open handle sharing the same listener after one handle closes", async () => {
+    const fake = createFakeClient();
+    const client = withOptimisticChanges(fake.client);
+    const first = client.observeMailbox(QUERY);
+    const second = client.observeMailbox(QUERY);
+    let notifications = 0;
+    const listener = () => {
+      notifications++;
+    };
+    first.subscribe(listener);
+    second.subscribe(listener);
+    first.close();
+
+    const submitted = client.submitConversations(starCommand(true));
+    expect(notifications).toBe(1);
+
+    fake.admit({ status: "rejected", code: "queue_full" });
+    await submitted;
+    expect(notifications).toBe(2);
+  });
 });
 
 const ACCOUNT_ID = "account-1";
