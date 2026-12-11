@@ -224,4 +224,27 @@ describe("LoginForm", () => {
     });
     expect(mockSignInSocial).not.toHaveBeenCalled();
   });
+
+  it("renders the reviewer sign-in link with the OAuth next path when enabled", () => {
+    const oauthNext =
+      "/api/auth/oauth2/authorize?client_id=test&scope=mcp%3Aread";
+    mockUseSearchParams.mockReturnValue({
+      get: (key: string) => (key === "next" ? oauthNext : null),
+    });
+
+    render(
+      <LoginForm
+        enabledProviders={["google", "microsoft"]}
+        useGoogleOauthEmulator={false}
+        showReviewSignIn
+      />,
+    );
+
+    const link = screen.getByRole("link", {
+      name: /reviewer sign in \(email & password\)/i,
+    });
+    expect(link.getAttribute("href")).toBe(
+      `/app-review/sign-in?next=${encodeURIComponent(oauthNext)}`,
+    );
+  });
 });

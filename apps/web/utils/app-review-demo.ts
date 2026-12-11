@@ -17,6 +17,20 @@ export function isAppReviewDemoEnabled(): boolean {
   return env.APP_REVIEW_DEMO_ENABLED;
 }
 
+export function isMcpOAuthNextPath(path: string | null | undefined): boolean {
+  if (!path) return false;
+  const pathname = path.split("?")[0];
+  return (
+    pathname === "/api/auth/oauth2/authorize" || pathname === "/mcp/consent"
+  );
+}
+
+export function shouldShowMcpReviewSignIn(
+  path: string | null | undefined,
+): boolean {
+  return isAppReviewDemoEnabled() && isMcpOAuthNextPath(path);
+}
+
 export function getConfiguredAppReviewDemoAccounts(): ReviewDemoAccount[] {
   const value = env.APP_REVIEW_DEMO_ACCOUNTS;
   if (!value?.trim()) return [];

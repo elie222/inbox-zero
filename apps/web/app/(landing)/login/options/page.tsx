@@ -6,6 +6,7 @@ import { auth } from "@/utils/auth";
 import { getBrandTitle } from "@/utils/branding";
 import { WELCOME_PATH } from "@/utils/config";
 import { normalizeInternalPath } from "@/utils/path";
+import { shouldShowMcpReviewSignIn } from "@/utils/app-review-demo";
 import { getEnabledLoginProviders } from "@/utils/oauth/login-providers";
 
 export const metadata: Metadata = {
@@ -18,13 +19,12 @@ export default async function LoginOptionsPage({
   searchParams: Promise<{ next?: string | string[] }>;
 }) {
   const params = await searchParams;
+  const nextPath = normalizeInternalPath(
+    typeof params.next === "string" ? params.next : undefined,
+  );
   const session = await auth();
-  if (session?.user)
-    redirect(
-      normalizeInternalPath(
-        typeof params.next === "string" ? params.next : undefined,
-      ) ?? WELCOME_PATH,
-    );
+  if (session?.user) redirect(nextPath ?? WELCOME_PATH);
+  const showReviewSignIn = shouldShowMcpReviewSignIn(nextPath);
 
   return (
     <main className="flex min-h-screen items-center justify-center px-6 py-12">
@@ -35,6 +35,7 @@ export default async function LoginOptionsPage({
             enabledProviders={Array.from(getEnabledLoginProviders())}
             useGoogleOauthEmulator={false}
             otherOptions
+            showReviewSignIn={showReviewSignIn}
           />
         </Suspense>
       </div>
