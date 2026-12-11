@@ -60,6 +60,7 @@ describe("Perplexity meeting research transport", () => {
         headers: {
           Authorization: "Bearer test-key",
           "Content-Type": "application/json",
+          "X-Pplx-Integration": "inbox-zero",
         },
       }),
     );
