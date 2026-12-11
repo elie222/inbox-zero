@@ -61,7 +61,7 @@ export function withOptimisticChanges(client: MailClient): MailClient {
         const notifyListener = () => listener();
         listeners.add(notifyListener);
         subscribed.add(notifyListener);
-        const unsubscribe = handle.subscribe(listener);
+        const unsubscribe = handle.subscribe(notifyListener);
         return () => {
           listeners.delete(notifyListener);
           subscribed.delete(notifyListener);
