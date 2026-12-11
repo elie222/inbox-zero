@@ -30,10 +30,12 @@ export function LoginForm({
   enabledProviders,
   useGoogleOauthEmulator,
   otherOptions = false,
+  showReviewSignIn = false,
 }: {
   enabledProviders: readonly LoginProvider[];
   useGoogleOauthEmulator: boolean;
   otherOptions?: boolean;
+  showReviewSignIn?: boolean;
 }) {
   const posthog = usePostHog();
   const searchParams = useSearchParams();
@@ -160,6 +162,18 @@ export function LoginForm({
           }
         >
           Continue with Apple
+        </UIButton>
+      ) : null}
+
+      {showReviewSignIn ? (
+        <UIButton variant="outline" size="lg" asChild>
+          <Link
+            href={buildRedirectUrl("/app-review/sign-in", {
+              next: callbackURL,
+            })}
+          >
+            Reviewer sign in (email & password)
+          </Link>
         </UIButton>
       ) : null}
 
