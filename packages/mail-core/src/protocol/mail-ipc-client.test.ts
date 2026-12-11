@@ -193,6 +193,38 @@ describe("createMailIpcClient", () => {
     handle.close();
     await expect(pendingLoadMore).resolves.toBeUndefined();
   });
+
+  it("publishes pushed snapshots when data changes at the same revision", async () => {
+    const push = createPushHost();
+    const client = createMailIpcClient(vi.fn(), {
+      requestId: () => crypto.randomUUID(),
+      push: push.transport,
+    });
+    const handle = client.observeMailbox({
+      accountIds: ["acc-1"],
+      predicate: { kind: "role", role: "inbox" },
+      order: "newest_first",
+      pageSize: 25,
+      after: null,
+    });
+    const listener = vi.fn();
+    handle.subscribe(listener);
+    await vi.waitFor(() => expect(push.subscriptions.size).toBe(1));
+    const subId = [...push.subscriptions.keys()][0] ?? "";
+
+    const base = snapshotWithConversations(1);
+    push.send(subId, { ...base, data: { ...base.data, connection: "ready" } });
+    expect(handle.getSnapshot().data?.connection).toBe("ready");
+    expect(listener).toHaveBeenCalledTimes(1);
+
+    push.send(subId, {
+      ...base,
+      data: { ...base.data, connection: "offline" },
+    });
+    expect(handle.getSnapshot().data?.connection).toBe("offline");
+    expect(listener).toHaveBeenCalledTimes(2);
+    await client.close?.();
+  });
 });
 
 function snapshotWithConversations(count: number) {

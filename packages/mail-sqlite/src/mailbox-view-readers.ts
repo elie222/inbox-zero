@@ -54,16 +54,18 @@ async function readMailboxPages(
   pages: number,
   search: SearchSupport,
 ): Promise<{ revision: LocalRevision; view: MailboxView }> {
+  const nowMs = Date.now();
   const revision = await readRevision(tx);
   const { conversations, nextPage } = await readConversationPages(
     tx,
     query,
     pages,
     search,
+    nowMs,
   );
   const { matching, unread } = await readCounts(
     tx,
-    { ...query, search },
+    { ...query, search, nowMs },
     conversationIndexFor(query.predicate),
   );
   const coverage = await readCoverage(tx, query.accountIds);
@@ -95,12 +97,18 @@ export async function readMailboxCountsFromSql(
   query: MailboxCountsQuery,
   search: SearchSupport,
 ): Promise<{ revision: LocalRevision; view: MailboxCountsView }> {
+  const nowMs = Date.now();
   const revision = await readRevision(tx);
   const counts: MailboxCountsView["counts"] = [];
   for (const target of query.targets) {
     const { matching, unread } = await readCounts(
       tx,
-      { accountIds: query.accountIds, predicate: target.predicate, search },
+      {
+        accountIds: query.accountIds,
+        predicate: target.predicate,
+        search,
+        nowMs,
+      },
       conversationIndexFor(target.predicate),
     );
     counts.push({
@@ -117,12 +125,13 @@ async function readConversationPages(
   query: ConversationQuery,
   pages: number,
   search: SearchSupport,
+  nowMs: number,
 ) {
   const window = { ...query, pageSize: query.pageSize * pages };
   const index = conversationIndexFor(query.predicate);
   const rows = index
     ? await readIndexedRows(tx, window, index)
-    : await readFilteredRows(tx, { ...window, search });
+    : await readFilteredRows(tx, { ...window, search, nowMs });
   const listed = rows.slice(0, window.pageSize);
   const conversations = [];
   for (let start = 0; start < listed.length; start += query.pageSize) {
@@ -147,6 +156,7 @@ type CountScope = {
   accountIds: string[];
   predicate: MailPredicate;
   search: SearchSupport;
+  nowMs: number;
 };
 
 type Counts = { matching: number; unread: number };
@@ -183,7 +193,7 @@ function filteredScope(scope: CountScope) {
         sql: `e.account_id IN (${scope.accountIds.map(() => "?").join(",")}) AND `,
         bindings: scope.accountIds,
       };
-  const having = mailboxConversationHaving(mailbox);
+  const having = mailboxConversationHaving(mailbox, scope.nowMs);
   return {
     mailbox,
     from: source?.from ?? "effective_messages e",
@@ -203,7 +213,8 @@ async function readFilteredRows(
   tx: SqlTransaction,
   query: ConversationQuery & CountScope,
 ) {
-  const { from, where, having, bindings } = filteredScope(query);
+  const { mailbox, from, where, having, bindings } = filteredScope(query);
+  const snoozed = mailbox === "snoozed";
   const cursor = query.after ? parseMailboxCursor(query.after) : null;
   const cursorSql = cursor
     ? `WHERE latest < ?
@@ -213,7 +224,7 @@ async function readFilteredRows(
   return tx.query(
     `WITH grouped AS (
        SELECT e.account_id, e.conversation_id, MAX(e.received_at_ms) AS latest,
-              MAX(CASE WHEN e.read = 0 THEN 1 ELSE 0 END) AS unread,
+              MAX(CASE WHEN e.read = 0${snoozed ? " AND IFNULL(e.snoozed_until_ms, 0) > ?" : ""} THEN 1 ELSE 0 END) AS unread,
               MAX(e.starred) AS starred
        FROM ${from}
        WHERE ${where}
@@ -225,6 +236,7 @@ async function readFilteredRows(
      ORDER BY latest DESC, account_id ASC, conversation_id ASC
      LIMIT ?`,
     [
+      ...(snoozed ? [query.nowMs] : []),
       ...bindings,
       ...(cursor
         ? [
@@ -257,12 +269,15 @@ async function readFilteredCounts(
        GROUP BY e.account_id, e.conversation_id
        ${having.sql ? `HAVING ${having.sql}` : ""}
      )`,
-    [...(snoozed ? [Date.now()] : []), ...bindings],
+    [...(snoozed ? [scope.nowMs] : []), ...bindings],
   );
   return { matching: Number(row?.n ?? 0), unread: Number(row?.u ?? 0) };
 }
 
-function mailboxConversationHaving(mailbox: WellKnownMailbox | null): {
+function mailboxConversationHaving(
+  mailbox: WellKnownMailbox | null,
+  nowMs: number,
+): {
   sql: string;
   bindings: SqlValue[];
 } {
@@ -281,7 +296,7 @@ function mailboxConversationHaving(mailbox: WellKnownMailbox | null): {
   if (mailbox === "snoozed") {
     return {
       sql: "MAX(IFNULL(e.snoozed_until_ms, 0)) > ?",
-      bindings: [Date.now()],
+      bindings: [nowMs],
     };
   }
   return { sql: "", bindings: [] };

@@ -332,6 +332,37 @@ function sameSnapshot<T>(left: QuerySnapshot<T>, right: QuerySnapshot<T>) {
     (left.error?.code ?? null) === (right.error?.code ?? null) &&
     left.revision !== null &&
     right.revision !== null &&
-    revisionEquals(left.revision, right.revision)
+    revisionEquals(left.revision, right.revision) &&
+    // Runtime query state (such as searchStatus) can change without a DB write.
+    jsonEqual(left.data, right.data)
   );
+}
+
+function jsonEqual(left: unknown, right: unknown): boolean {
+  if (Object.is(left, right)) return true;
+  if (
+    typeof left !== "object" ||
+    typeof right !== "object" ||
+    left === null ||
+    right === null
+  ) {
+    return false;
+  }
+  if (Array.isArray(left) || Array.isArray(right)) {
+    if (!Array.isArray(left) || !Array.isArray(right)) return false;
+    if (left.length !== right.length) return false;
+    for (let i = 0; i < left.length; i++) {
+      if (!jsonEqual(left[i], right[i])) return false;
+    }
+    return true;
+  }
+  const leftObj = left as Record<string, unknown>;
+  const rightObj = right as Record<string, unknown>;
+  const leftKeys = Object.keys(leftObj);
+  if (leftKeys.length !== Object.keys(rightObj).length) return false;
+  for (const key of leftKeys) {
+    if (!Object.hasOwn(rightObj, key)) return false;
+    if (!jsonEqual(leftObj[key], rightObj[key])) return false;
+  }
+  return true;
 }
