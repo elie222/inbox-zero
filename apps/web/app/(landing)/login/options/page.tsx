@@ -6,10 +6,7 @@ import { auth } from "@/utils/auth";
 import { getBrandTitle } from "@/utils/branding";
 import { WELCOME_PATH } from "@/utils/config";
 import { normalizeInternalPath } from "@/utils/path";
-import {
-  isAppReviewDemoEnabled,
-  isMcpOAuthNextPath,
-} from "@/utils/app-review-demo";
+import { shouldShowMcpReviewSignIn } from "@/utils/app-review-demo";
 import { getEnabledLoginProviders } from "@/utils/oauth/login-providers";
 
 export const metadata: Metadata = {
@@ -27,8 +24,7 @@ export default async function LoginOptionsPage({
   );
   const session = await auth();
   if (session?.user) redirect(nextPath ?? WELCOME_PATH);
-  const showReviewSignIn =
-    isAppReviewDemoEnabled() && isMcpOAuthNextPath(nextPath);
+  const showReviewSignIn = shouldShowMcpReviewSignIn(nextPath);
 
   return (
     <main className="flex min-h-screen items-center justify-center px-6 py-12">

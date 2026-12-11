@@ -12,10 +12,7 @@ import {
 import { env } from "@/env";
 import { auth } from "@/utils/auth";
 import { isGoogleOauthEmulationEnabled } from "@/utils/gmail/oauth";
-import {
-  isAppReviewDemoEnabled,
-  isMcpOAuthNextPath,
-} from "@/utils/app-review-demo";
+import { shouldShowMcpReviewSignIn } from "@/utils/app-review-demo";
 import { getEnabledLoginProviders } from "@/utils/oauth/login-providers";
 import { AlertBasic } from "@/components/Alert";
 import { Button } from "@/components/ui/button";
@@ -59,8 +56,7 @@ export default async function AuthenticationPage(props: {
   }
 
   const enabledProviders = Array.from(getEnabledLoginProviders());
-  const showReviewSignIn =
-    isAppReviewDemoEnabled() && isMcpOAuthNextPath(nextPath);
+  const showReviewSignIn = shouldShowMcpReviewSignIn(nextPath);
 
   return (
     <div className="flex min-h-screen flex-col justify-center py-10 text-foreground">

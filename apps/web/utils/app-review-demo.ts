@@ -25,6 +25,12 @@ export function isMcpOAuthNextPath(path: string | null | undefined): boolean {
   );
 }
 
+export function shouldShowMcpReviewSignIn(
+  path: string | null | undefined,
+): boolean {
+  return isAppReviewDemoEnabled() && isMcpOAuthNextPath(path);
+}
+
 export function getConfiguredAppReviewDemoAccounts(): ReviewDemoAccount[] {
   const value = env.APP_REVIEW_DEMO_ACCOUNTS;
   if (!value?.trim()) return [];
