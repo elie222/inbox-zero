@@ -134,6 +134,7 @@ const parsedEnv = createEnv({
     ECONOMY_LLM_MODEL: z.string().optional(),
     // Deprecated: use ECONOMY_LLMS instead. Kept so older deployments are converted at startup.
     ECONOMY_LLM_FALLBACKS: z.string().optional(),
+    LLM_PROMPT_CACHE_TTL: z.enum(["5m", "1h"]).default("5m"),
     // Deprecated: use CHAT_LLMS instead. Kept so older deployments are converted at startup.
     CHAT_LLM_PROVIDER: llmProviderEnum.optional(),
     // Deprecated: use CHAT_LLMS instead. Kept so older deployments are converted at startup.
