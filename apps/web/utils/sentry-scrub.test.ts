@@ -90,6 +90,29 @@ describe("scrubSentryEvent", () => {
     expect(result.user.email).toBe("me@own.com");
   });
 
+  it("removes calendar details from nested action data", () => {
+    const event = {
+      extra: {
+        input: [
+          {
+            event: {
+              id: "event-1",
+              title: "Private meeting",
+              description: "Confidential agenda",
+              attendees: [{ name: "Guest", email: "guest@example.org" }],
+            },
+          },
+        ],
+      },
+    };
+    expect(scrubSentryEvent(event).extra.input[0].event).toEqual({
+      id: "event-1",
+      title: "[redacted]",
+      description: "[redacted]",
+      attendees: "[redacted]",
+    });
+  });
+
   it("redacts sensitive request data and headers", () => {
     const event = {
       request: {

@@ -14,6 +14,10 @@ const REDACT_KEYS = new Set<string>(
     ...REDACTED_FIELD_NAMES,
     ...CONTENT_FIELD_NAMES,
     ...SENSITIVE_FIELD_NAMES,
+    "attendees",
+    "organizerEmail",
+    "title",
+    "description",
   ].map(normalizeRedactionFieldName),
 );
 
