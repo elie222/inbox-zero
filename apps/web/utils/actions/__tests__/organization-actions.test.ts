@@ -45,7 +45,6 @@ describe("organization actions", () => {
       slug: "acme",
       createdAt: new Date(),
     } as any);
-    prisma.member.create.mockResolvedValue({ id: "mem_1" } as any);
 
     const result = await createOrganizationAction(
       "ea_1" as any,
@@ -56,15 +55,21 @@ describe("organization actions", () => {
       where: { emailAccountId: "ea_1" },
       select: { id: true },
     });
-    expect(prisma.organization.create).toHaveBeenCalled();
-    expect(prisma.member.create).toHaveBeenCalledWith({
-      data: {
-        organizationId: "org_1",
-        emailAccountId: "ea_1",
-        role: "owner",
-        allowOrgAdminAnalytics: false,
-      },
-    });
+    expect(prisma.organization.create).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: {
+          name: "Acme",
+          slug: "acme",
+          members: {
+            create: {
+              emailAccountId: "ea_1",
+              role: "owner",
+              allowOrgAdminAnalytics: false,
+            },
+          },
+        },
+      }),
+    );
     expect(result?.data).toMatchObject({
       id: "org_1",
       name: "Acme",
@@ -82,20 +87,26 @@ describe("organization actions", () => {
       slug: "acme",
       createdAt: new Date(),
     } as any);
-    prisma.member.create.mockResolvedValue({ id: "mem_1" } as any);
 
     await createOrganizationAction(
       "ea_1" as any,
       { name: "Acme", slug: "acme" } as any,
     );
 
-    expect(prisma.member.create).toHaveBeenCalledWith({
-      data: {
-        organizationId: "org_1",
-        emailAccountId: "ea_1",
-        role: "owner",
-        allowOrgAdminAnalytics: true,
-      },
-    });
+    expect(prisma.organization.create).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: {
+          name: "Acme",
+          slug: "acme",
+          members: {
+            create: {
+              emailAccountId: "ea_1",
+              role: "owner",
+              allowOrgAdminAnalytics: true,
+            },
+          },
+        },
+      }),
+    );
   });
 });

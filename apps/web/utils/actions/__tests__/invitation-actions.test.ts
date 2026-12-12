@@ -347,6 +347,25 @@ describe("createInvitationAction", () => {
     });
   });
 
+  it("does not accept an invitation for an address the user does not own", async () => {
+    prisma.invitation.findUnique.mockResolvedValue({
+      id: "inv_1",
+      organizationId: "org_1",
+      email: "other@example.org",
+      role: "member",
+      status: "pending",
+      expiresAt: new Date(Date.now() + 60_000),
+      inviterId: "ea_inviter",
+    });
+    prisma.emailAccount.findFirst.mockResolvedValue(null);
+    const result = await handleInvitationAction({ invitationId: "inv_1" });
+    expect(result?.serverError).toBe(
+      "You are not the recipient of the invitation",
+    );
+    expect(prisma.invitation.update).not.toHaveBeenCalled();
+    expect(prisma.member.create).not.toHaveBeenCalled();
+  });
+
   it("accepts invitation and creates member for recipient emailAccountId", async () => {
     prisma.invitation.findUnique.mockResolvedValue({
       id: "inv_1",
@@ -366,6 +385,22 @@ describe("createInvitationAction", () => {
 
     const res = await handleInvitationAction({ invitationId: "inv_1" } as any);
 
+    expect(prisma.invitation.findUnique).toHaveBeenCalledOnce();
+    expect(prisma.emailAccount.findFirst).toHaveBeenCalledOnce();
+    expect(prisma.invitation.update).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: expect.objectContaining({
+          id: "inv_1",
+          status: "pending",
+          expiresAt: { gt: expect.any(Date) },
+        }),
+        data: { status: "accepted" },
+      }),
+    );
+    expect(prisma.$transaction).toHaveBeenCalledWith([
+      prisma.invitation.update.mock.results[0].value,
+      prisma.member.create.mock.results[0].value,
+    ]);
     expect(prisma.member.create).toHaveBeenCalledWith({
       data: expect.objectContaining({
         emailAccountId: "ea_user",
