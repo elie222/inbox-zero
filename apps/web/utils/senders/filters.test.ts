@@ -41,7 +41,7 @@ describe("createNewsletterStatusMap", () => {
           email: "invalid stored sender",
           status: NewsletterStatus.UNSUBSCRIBED,
         },
-      ]).get("invalid message sender"),
+      ]).get(""),
     ).toBeUndefined();
   });
 });

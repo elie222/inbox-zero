@@ -155,7 +155,7 @@ describe("MCP workflow tools", () => {
     vi.mocked(getSenderEmailStats).mockResolvedValue({
       senders: [
         {
-          from: "news@example.com",
+          from: "News@Example.com",
           fromName: "Daily News",
           minFromName: "Daily News",
           count: 42,
