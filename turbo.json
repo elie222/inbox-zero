@@ -1,7 +1,7 @@
 {
   "$schema": "https://turbo.build/schema.json",
   "globalDependencies": ["**/.env.*local"],
-  "globalPassThroughEnv": ["pnpm_config_enable_global_virtual_store"],
+  "globalEnv": ["pnpm_config_enable_global_virtual_store"],
   "tasks": {
     "build": {
       "env": [
