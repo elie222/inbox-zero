@@ -391,6 +391,9 @@ describe("createInvitationAction", () => {
       expect.objectContaining({
         where: expect.objectContaining({
           id: "inv_1",
+          organizationId: "org_1",
+          email: "user@test.com",
+          role: "member",
           status: "pending",
           expiresAt: { gt: expect.any(Date) },
         }),
