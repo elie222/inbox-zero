@@ -16,7 +16,10 @@ vi.mock("@/env", () => ({
   },
 }));
 vi.mock("@/utils/email/provider", () => ({
-  createEmailProvider: vi.fn().mockResolvedValue({ getMessagesFromSender }),
+  createEmailProvider: vi.fn().mockResolvedValue({
+    getMessagesFromSender,
+    getSendAsAddresses: async () => [{ email: "shop.x7k2@alias.example" }],
+  }),
 }));
 
 describe("browser unsubscribe", () => {
@@ -41,6 +44,7 @@ describe("browser unsubscribe", () => {
           headers: {
             ...message.headers,
             from: "Sender <sender@example.com>",
+            to: "owner@example.com",
             "list-unsubscribe": "<https://example.com/unsubscribe?token=owned>",
           },
         },
@@ -68,6 +72,58 @@ describe("browser unsubscribe", () => {
       url: "https://example.com/unsubscribe?token=owned",
       recipientEmail: "owner@example.com",
     });
+  });
+
+  it("sends the alias the mail was delivered to, not the account address", async () => {
+    const message = getMockParsedMessage();
+    getMessagesFromSender.mockResolvedValue({
+      messages: [
+        {
+          ...message,
+          headers: {
+            ...message.headers,
+            from: "Sender <sender@example.com>",
+            to: "shop.x7k2@alias.example",
+            "x-simplelogin-envelope-to": "shop.x7k2@alias.example",
+            "list-unsubscribe": "<https://example.com/unsubscribe?token=owned>",
+          },
+        },
+      ],
+    });
+
+    await browserUnsubscribe(options);
+
+    const payload = JSON.parse(fetchMock.mock.calls[0][1].body);
+    expect(payload.recipientEmail).toBe("shop.x7k2@alias.example");
+  });
+
+  it("does not dispatch when recipients disagree on a shared link", async () => {
+    const message = getMockParsedMessage();
+    getMessagesFromSender.mockResolvedValue({
+      messages: ["a", "b"].map((tag) => ({
+        ...message,
+        headers: {
+          ...message.headers,
+          from: options.senderEmail,
+          to: `owner+${tag}@example.com`,
+          "list-unsubscribe": "<https://example.com/shared>",
+        },
+      })),
+    });
+    expect((await browserUnsubscribe(options)).success).toBe(false);
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it("does not substitute another mailbox link for the requested one", async () => {
+    expect(
+      (
+        await browserUnsubscribe({
+          ...options,
+          unsubscribeUrl: "https://example.com/other",
+        })
+      ).success,
+    ).toBe(false);
+    expect(fetchMock).not.toHaveBeenCalled();
   });
 
   it("rejects a response belonging to another job", async () => {

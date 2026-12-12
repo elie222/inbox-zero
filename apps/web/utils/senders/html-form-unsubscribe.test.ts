@@ -31,6 +31,35 @@ describe("inspectUnsubscribeHtml", () => {
     });
   });
 
+  it("asks for a recipient instead of submitting an empty email field", () => {
+    expect(
+      inspectUnsubscribeHtml({
+        html: `<form action="/done" method="post">
+          <input type="email" name="email">
+          <button type="submit">Unsubscribe</button>
+        </form>`,
+        pageUrl: "https://example.com/unsub",
+      }),
+    ).toEqual({
+      kind: "unsupported",
+      pageText: expect.any(String),
+      needsRecipient: true,
+    });
+  });
+
+  it("does not ask for a recipient when the form is unsupported anyway", () => {
+    expect(
+      inspectUnsubscribeHtml({
+        html: `<form action="/done" method="post">
+          <input type="email" name="email">
+          <select name="frequency"><option>weekly</option></select>
+          <button type="submit">Save</button>
+        </form>`,
+        pageUrl: "https://example.com/unsub",
+      }),
+    ).toEqual({ kind: "unsupported", pageText: expect.any(String) });
+  });
+
   it("rejects login, CAPTCHA, and preference-select pages", () => {
     expect(
       inspectUnsubscribeHtml({
