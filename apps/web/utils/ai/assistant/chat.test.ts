@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import prisma from "@/utils/__mocks__/prisma";
 import {
+  buildCurrentTimeMessage,
   buildInboxSnapshotMessage,
   buildResolvedSystemPrompt,
   loadFreshRuleContext,
@@ -76,6 +77,27 @@ describe("buildResolvedSystemPrompt", () => {
         supportsInlineEmailCards: false,
       }),
     );
+  });
+});
+
+describe("buildCurrentTimeMessage", () => {
+  it("gives the start of today in the user's timezone, not UTC", () => {
+    const message = buildCurrentTimeMessage({
+      userTimezone: "Asia/Kolkata",
+      currentTimestamp: "2026-11-21T08:46:57.301Z",
+    });
+
+    expect(message.content).toContain("2026-11-21T00:00:00+05:30");
+    expect(message.content).toContain("1795199400");
+  });
+
+  it("falls back to UTC for an unrecognized timezone", () => {
+    const message = buildCurrentTimeMessage({
+      userTimezone: "Not/AZone",
+      currentTimestamp: "2026-11-21T08:46:57.301Z",
+    });
+
+    expect(message.content).toContain("2026-11-21T00:00:00Z");
   });
 });
 

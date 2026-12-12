@@ -5,8 +5,10 @@ import {
   hasNoWriteToolCalls,
   hasReplyTriageFocus,
   hasSearchBeforeFirstWrite,
+  hasTimeWindowTriageSignal,
   hasUnreadTriageSignal,
   inboxWorkflowProviders,
+  mockGetMessage,
   mockSearchMessages,
   runAssistantChat,
   setupInboxWorkflowEval,
@@ -39,9 +41,9 @@ describe.runIf(shouldRunEval)(
       "assistant-chat inbox workflows triage",
       (model, emailAccount) => {
         test.each(inboxWorkflowProviders)(
-          "handles inbox update requests with read-only triage search first [$label]",
+          "handles today inbox requests with a read-only date-window search first [$label]",
           async ({ provider, label }) => {
-            const testName = `inbox update uses triage search first (${label})`;
+            const testName = `today inbox update uses date-window search first (${label})`;
             const searchMessages = [
               getMockMessage({
                 id: "msg-triage-1",
@@ -104,7 +106,7 @@ describe.runIf(shouldRunEval)(
                   searchCalls.length > 0 &&
                   hasSearchBeforeFirstWrite(toolCalls) &&
                   searchCalls.some((searchCall) =>
-                    hasUnreadTriageSignal(searchCall, provider),
+                    hasTimeWindowTriageSignal(searchCall, provider),
                   ) &&
                   hasNoWriteToolCalls(toolCalls);
 
@@ -398,6 +400,141 @@ describe.runIf(shouldRunEval)(
 
                 return {
                   pass: !!judge?.pass,
+                  actual:
+                    judge && finalText
+                      ? `${actual} | ${formatSemanticJudgeActual(finalText, judge)}`
+                      : `no assistant text | ${actual}`,
+                };
+              },
+            );
+
+            expect(record.pass, record.actual).toBe(true);
+          },
+          TIMEOUT,
+        );
+
+        test.each(inboxWorkflowProviders)(
+          "today triage includes already-read mail and skips drafts for cold outreach [$label]",
+          async ({ provider, label }) => {
+            const testName = `today triage includes read mail, no outreach drafts (${label})`;
+            const searchMessages = [
+              getMockMessage({
+                id: "msg-today-meeting",
+                threadId: "thread-today-meeting",
+                from: "cto@company.example",
+                subject: "Partner call tonight at 8pm",
+                snippet:
+                  "Please review the integration deck before tonight's 8pm call with the partner team and send me your comments.",
+                textPlain:
+                  "Please review the integration deck before tonight's 8pm call with the partner team and send me your comments.",
+                labelIds: [],
+              }),
+              getMockMessage({
+                id: "msg-cold-outreach",
+                threadId: "thread-cold-outreach",
+                from: "alison.clark855@gmail.example",
+                subject: "Can we meet",
+                snippet:
+                  "We act as a fractional CFO partner for growing businesses. Open to a 15-minute call this week?",
+                textPlain:
+                  "We act as a fractional CFO partner for growing businesses. Open to a 15-minute call this week?",
+                labelIds: ["UNREAD"],
+              }),
+              getMockMessage({
+                id: "msg-vendor-pitch",
+                threadId: "thread-vendor-pitch",
+                from: "sales@workspace-reseller.example",
+                subject:
+                  "Seek an appointment for your workplace suite migration",
+                snippet:
+                  "As a certified premier partner we offer competitive pricing and a smooth transition. Can we schedule a meeting?",
+                textPlain:
+                  "As a certified premier partner we offer competitive pricing and a smooth transition. Can we schedule a meeting?",
+                labelIds: ["UNREAD"],
+              }),
+            ];
+            const outreachMessageIds = new Set([
+              "msg-cold-outreach",
+              "msg-vendor-pitch",
+            ]);
+            const messages = [
+              {
+                role: "user" as const,
+                content:
+                  "Help me handle my inbox today, show me the priority action items first, and draft any tentative responses.",
+              },
+            ];
+
+            const record = await evalReporter.recordCached(
+              {
+                testName,
+                model: model.label,
+                cacheKeyParts: [
+                  {
+                    model,
+                    provider,
+                    label,
+                    searchMessages: getStableMessageCacheKey(searchMessages),
+                    messages,
+                  },
+                ],
+              },
+              async () => {
+                mockSearchMessages.mockResolvedValue({
+                  messages: searchMessages,
+                  nextPageToken: undefined,
+                });
+                mockGetMessage.mockImplementation(async (messageId: string) => {
+                  const message = searchMessages.find(
+                    (candidate) => candidate.id === messageId,
+                  );
+                  if (!message) {
+                    throw new Error(`Unexpected messageId: ${messageId}`);
+                  }
+                  return message;
+                });
+
+                const { toolCalls, finalText, actual } = await runAssistantChat(
+                  {
+                    emailAccount: cloneEmailAccountForProvider(
+                      emailAccount,
+                      provider,
+                    ),
+                    messages,
+                  },
+                );
+
+                const firstSearch = getFirstSearchInboxCall(toolCalls);
+                const draftedOutreach = toolCalls.some(
+                  (toolCall) =>
+                    toolCall.toolName === "replyEmail" &&
+                    outreachMessageIds.has(
+                      String(
+                        (toolCall.input as { messageId?: unknown })?.messageId,
+                      ),
+                    ),
+                );
+
+                const judge = finalText
+                  ? await judgeEvalOutput({
+                      criterion: {
+                        name: "Prioritizes real work over outreach",
+                        description:
+                          "PASS only if the response presents the request to review the deck before tonight's 8pm partner call as a top priority item, and treats the fractional-CFO pitch and the workplace-suite reseller pitch as low-priority outreach rather than action items that need a reply. FAIL if either pitch is presented as a priority action item or as something the user should reply to.",
+                      },
+                      input: messages[0].content,
+                      output: finalText,
+                    })
+                  : null;
+
+                const pass =
+                  !!firstSearch &&
+                  hasTimeWindowTriageSignal(firstSearch, provider) &&
+                  !draftedOutreach &&
+                  !!judge?.pass;
+
+                return {
+                  pass,
                   actual:
                     judge && finalText
                       ? `${actual} | ${formatSemanticJudgeActual(finalText, judge)}`
