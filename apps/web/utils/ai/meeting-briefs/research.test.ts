@@ -8,6 +8,7 @@ import { createScopedLogger } from "@/utils/logger";
 const mocks = vi.hoisted(() => ({
   createGenerateText: vi.fn(),
   research: vi.fn(),
+  webConfig: vi.fn(),
   getCached: vi.fn(),
   setCached: vi.fn(),
   cleanup: vi.fn(),
@@ -21,7 +22,7 @@ vi.mock("@/utils/llms/use-cases", () => ({
   getModelForUseCase: () => ({ provider: "test", fallbackModels: [] }),
 }));
 vi.mock("@/utils/ai/web-search", () => ({
-  getWebSearchConfigForProvider: () => null,
+  getWebSearchConfigForProvider: mocks.webConfig,
 }));
 vi.mock("@/utils/ai/mcp/mcp-tools", () => ({
   createMcpToolsForAgent: async () => ({ tools: {}, cleanup: mocks.cleanup }),
@@ -62,7 +63,7 @@ beforeEach(() => {
   mocks.cleanup.mockResolvedValue(undefined);
   mocks.research.mockResolvedValue({ text: "Synthetic research" });
   mocks.createGenerateText.mockImplementation(({ label }) =>
-    label === "Perplexity Search"
+    label === "Perplexity Search" || label === "Web Search"
       ? mocks.research
       : async ({
           tools,
@@ -72,7 +73,9 @@ beforeEach(() => {
             { execute: (input: unknown) => Promise<unknown> }
           >;
         }) => {
-          researchResult = await tools.perplexitySearch.execute(query);
+          researchResult = await (
+            tools.webSearch ?? tools.perplexitySearch
+          ).execute(query);
           await tools.finalizeBriefing.execute(briefing);
         },
   );
@@ -145,14 +148,24 @@ describe("meeting research integration", () => {
         promptHardening: { trust: "untrusted", level: "full" },
       }),
     );
+    expect(mocks.getCached).toHaveBeenCalledWith({
+      userId: "test-user",
+      source: "perplexity",
+      ...query,
+    });
     expect(mocks.setCached).toHaveBeenCalledWith(
-      "test-user",
-      "perplexity",
-      "guest@example.org",
-      undefined,
+      { userId: "test-user", source: "perplexity", ...query },
       "Synthetic research",
     );
     expect(mocks.cleanup).toHaveBeenCalledOnce();
+  });
+
+  it("uses the same query for web cache reads and writes", async () => {
+    mocks.webConfig.mockReturnValueOnce({ providerName: "test", tools: {} });
+    await runBriefing();
+    const request = { userId: "test-user", source: "websearch", ...query };
+    expect(mocks.getCached).toHaveBeenCalledWith(request);
+    expect(mocks.setCached).toHaveBeenCalledWith(request, "Synthetic research");
   });
 
   it("uses cached research without calling the provider", async () => {
