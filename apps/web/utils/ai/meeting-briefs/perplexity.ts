@@ -70,6 +70,7 @@ export function createPerplexityResearchModel(apiKey: string): LanguageModelV4 {
         headers: {
           Authorization: `Bearer ${apiKey}`,
           "Content-Type": "application/json",
+          "X-Pplx-Integration": "inbox-zero",
         },
         // The fast effort preset enables Perplexity's web search by default.
         body: JSON.stringify({
