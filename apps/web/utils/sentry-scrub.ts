@@ -56,6 +56,10 @@ function redactPii<T>(value: T, depth = 0): T {
 
   if (!isPlainObject(value)) return value;
 
+  // Calendar events always have attendees, even when the list is empty.
+  // Drop the entire payload so new provider fields stay private too.
+  if (Array.isArray(value.attendees)) return REDACTED as T;
+
   const result: Record<string, unknown> = {};
   for (const [key, nested] of Object.entries(value)) {
     result[key] = REDACT_KEYS.has(normalizeRedactionFieldName(key))

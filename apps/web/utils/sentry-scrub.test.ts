@@ -90,27 +90,26 @@ describe("scrubSentryEvent", () => {
     expect(result.user.email).toBe("me@own.com");
   });
 
-  it("removes calendar details from nested action data", () => {
-    const event = {
-      extra: {
-        input: [
-          {
-            event: {
-              id: "event-1",
-              title: "Private meeting",
-              description: "Confidential agenda",
-              attendees: [{ name: "Guest", email: "guest@example.org" }],
-            },
-          },
-        ],
-      },
-    };
-    expect(scrubSentryEvent(event).extra.input[0].event).toEqual({
+  it("redacts complete calendar events while preserving surrounding context", () => {
+    const meeting = {
       id: "event-1",
-      title: "[redacted]",
-      description: "[redacted]",
-      attendees: "[redacted]",
+      title: "Private meeting",
+      description: "Confidential agenda",
+      attendees: [{ name: "Guest", email: "guest@example.org" }],
+      location: "Private venue",
+      videoConferenceLink: "https://meet.example.org/private",
+      eventUrl: "https://calendar.example.org/private",
+      additionalNotes: "Private notes",
+    };
+    const result = scrubSentryEvent({
+      extra: { action: "sendBrief", input: [{ event: meeting }] },
+      request: { data: { meetings: [meeting] } },
     });
+    expect(result.extra).toEqual({
+      action: "sendBrief",
+      input: [{ event: "[redacted]" }],
+    });
+    expect(result.request.data).toEqual({ meetings: ["[redacted]"] });
   });
 
   it("redacts sensitive request data and headers", () => {
