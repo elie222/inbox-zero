@@ -434,7 +434,7 @@ export function createGenerateText({
             model: candidate.modelName,
             fallbackProvider: nextCandidate.provider,
             fallbackModel: nextCandidate.modelName,
-            error: redactLogs ? "[redacted]" : error,
+            ...getLlmErrorLogFields(error, redactLogs),
           });
           continue;
         }
@@ -1239,7 +1239,7 @@ async function handleError(
       isUserOutOfCredits);
 
   const logContext = {
-    error: redactLogs ? "[redacted]" : error,
+    ...getLlmErrorLogFields(error, redactLogs),
     userId,
     userEmail,
     emailAccountId,
@@ -1451,6 +1451,19 @@ function getModelCandidates(modelOptions: SelectModel): ResolvedModel[] {
 
 function getResolvedModelKey({ provider, modelName }: ResolvedModel): string {
   return `${provider}:${modelName}`;
+}
+
+function getLlmErrorLogFields(error: unknown, redactLogs: boolean) {
+  if (!redactLogs) return { error };
+
+  const category = getLlmFallbackFailureCategory(error);
+  return {
+    error: "[redacted]",
+    category:
+      category === "unknown" && getAIApiCallError(error)
+        ? "api_error"
+        : category,
+  };
 }
 
 function getLlmFallbackFailureCategory(
