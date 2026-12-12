@@ -87,6 +87,8 @@ describe("meeting research integration", () => {
       mocks.getCached.mockResolvedValueOnce("Cached research");
       await runBriefing();
       const output = JSON.stringify([info.mock.calls, error.mock.calls]);
+      expect(output).toContain("Perplexity search failed");
+      expect(output).toContain("Using cached Perplexity result");
       expect(output).not.toContain(query.email);
       expect(output).not.toContain(query.query);
     } finally {

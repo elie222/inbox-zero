@@ -41,7 +41,7 @@ export function createScopedLogger(scope: string) {
       message: string,
       args: unknown[],
     ) => {
-      const allArgs = [...args].map(hashSensitiveFields);
+      const allArgs = args.map((arg) => hashSensitiveFields(arg));
       if (Object.keys(fields).length > 0) {
         allArgs.push(hashSensitiveFields(fields));
       }

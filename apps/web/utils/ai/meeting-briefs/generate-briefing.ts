@@ -106,6 +106,7 @@ export async function aiGenerateMeetingBriefing({
     emailAccount,
     label: "Meeting Briefing",
     modelOptions,
+    redactLogs: true,
     promptHardening: { trust: "untrusted", level: "full" },
   });
 
@@ -221,6 +222,7 @@ async function buildSearchTools({
               fallbackModels: [],
               hasUserApiKey: false,
             },
+            redactLogs: true,
             promptHardening: { trust: "untrusted", level: "full" },
           });
 
@@ -336,6 +338,7 @@ function createWebSearchTool({
           emailAccount,
           label: "Web Search",
           modelOptions,
+          redactLogs: true,
           promptHardening: { trust: "untrusted", level: "full" },
         });
 
