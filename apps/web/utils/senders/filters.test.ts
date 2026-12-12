@@ -7,51 +7,41 @@ import {
   createNewsletterStatusMap,
   createSenderFilterLookup,
   findAutoArchiveFilters,
-  findNewsletterStatus,
   findSenderLabelFilters,
 } from "./filters";
 
-describe("findNewsletterStatus", () => {
+describe("createNewsletterStatusMap", () => {
   it("matches sender addresses case-insensitively", () => {
     expect(
-      findNewsletterStatus(
-        [
-          {
-            email: "Sender@Example.COM",
-            status: NewsletterStatus.UNSUBSCRIBED,
-          },
-        ],
-        "sender@example.com",
-      ),
+      createNewsletterStatusMap([
+        {
+          email: "Sender@Example.COM",
+          status: NewsletterStatus.UNSUBSCRIBED,
+        },
+      ]).get("sender@example.com"),
     ).toBe(NewsletterStatus.UNSUBSCRIBED);
   });
 
   it("preserves a handled status when a legacy duplicate is unhandled", () => {
     expect(
-      findNewsletterStatus(
-        [
-          { email: "sender@example.com", status: null },
-          {
-            email: "Sender@Example.COM",
-            status: NewsletterStatus.UNSUBSCRIBED,
-          },
-        ],
-        "SENDER@example.com",
-      ),
+      createNewsletterStatusMap([
+        { email: "sender@example.com", status: null },
+        {
+          email: "Sender@Example.COM",
+          status: NewsletterStatus.UNSUBSCRIBED,
+        },
+      ]).get("sender@example.com"),
     ).toBe(NewsletterStatus.UNSUBSCRIBED);
   });
 
   it("does not match invalid sender values", () => {
     expect(
-      findNewsletterStatus(
-        [
-          {
-            email: "invalid stored sender",
-            status: NewsletterStatus.UNSUBSCRIBED,
-          },
-        ],
-        "invalid message sender",
-      ),
+      createNewsletterStatusMap([
+        {
+          email: "invalid stored sender",
+          status: NewsletterStatus.UNSUBSCRIBED,
+        },
+      ]).get(""),
     ).toBeUndefined();
   });
 });

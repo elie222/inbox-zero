@@ -135,20 +135,6 @@ export function createNewsletterStatusMap(
   return byCanonicalEmail;
 }
 
-export function findNewsletterStatus(
-  newsletters: { email: string; status: NewsletterStatus | null }[],
-  senderEmail: string,
-): NewsletterStatus | undefined {
-  const canonicalSender = canonicalizeEmailAddress(senderEmail);
-  if (!canonicalSender) return;
-
-  const newsletter = newsletters.find(
-    ({ email, status }) =>
-      status !== null && canonicalizeEmailAddress(email) === canonicalSender,
-  );
-  return newsletter?.status ?? undefined;
-}
-
 export function filterNewsletters<
   T extends {
     autoArchived?: EmailFilter;
