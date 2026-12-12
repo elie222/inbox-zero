@@ -314,6 +314,8 @@ describe("createInvitationAction", () => {
 
     const res = await handleInvitationAction({ invitationId: "inv_1" } as any);
 
+    expect(prisma.$queryRaw).not.toHaveBeenCalled();
+    expect(prisma.invitation.update).not.toHaveBeenCalled();
     expect(prisma.member.create).not.toHaveBeenCalled();
     expect(res?.serverError).toBe(
       "This invitation has expired. Ask your organization admin to send a new one.",
@@ -347,6 +349,26 @@ describe("createInvitationAction", () => {
     });
   });
 
+  it("does not accept an invitation for an address the user does not own", async () => {
+    prisma.invitation.findUnique.mockResolvedValue({
+      id: "inv_1",
+      organizationId: "org_1",
+      email: "other@example.org",
+      role: "member",
+      status: "pending",
+      expiresAt: new Date(Date.now() + 60_000),
+      inviterId: "ea_inviter",
+    });
+    prisma.emailAccount.findFirst.mockResolvedValue(null);
+    const result = await handleInvitationAction({ invitationId: "inv_1" });
+    expect(result?.serverError).toBe(
+      "You are not the recipient of the invitation",
+    );
+    expect(prisma.$queryRaw).not.toHaveBeenCalled();
+    expect(prisma.invitation.update).not.toHaveBeenCalled();
+    expect(prisma.member.create).not.toHaveBeenCalled();
+  });
+
   it("accepts invitation and creates member for recipient emailAccountId", async () => {
     prisma.invitation.findUnique.mockResolvedValue({
       id: "inv_1",
@@ -357,23 +379,12 @@ describe("createInvitationAction", () => {
       expiresAt: new Date(Date.now() + 1000 * 60 * 60),
     } as any);
     prisma.emailAccount.findFirst.mockResolvedValue({ id: "ea_user" } as any);
-    prisma.member.findFirst.mockResolvedValueOnce(null as any); // no existing membership
-    prisma.member.create.mockResolvedValue({ id: "mem_1" } as any);
-    prisma.invitation.update.mockResolvedValue({
-      id: "inv_1",
-      status: "accepted",
-    } as any);
+    prisma.member.findUnique.mockResolvedValue(null);
+    prisma.$queryRaw.mockResolvedValue([{ created: true }]);
 
-    const res = await handleInvitationAction({ invitationId: "inv_1" } as any);
-
-    expect(prisma.member.create).toHaveBeenCalledWith({
-      data: expect.objectContaining({
-        emailAccountId: "ea_user",
-        organizationId: "org_1",
-        allowOrgAdminAnalytics: false,
-      }),
-      select: { id: true },
-    });
+    const res = await handleInvitationAction({ invitationId: "inv_1" });
+    expect(prisma.invitation.findUnique).toHaveBeenCalledOnce();
+    expect(prisma.emailAccount.findFirst).toHaveBeenCalledOnce();
     expect(res?.data).toMatchObject({
       organizationId: "org_1",
     });
