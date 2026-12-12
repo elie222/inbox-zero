@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { aiGenerateMeetingBriefing } from "./generate-briefing";
 import type { EmailAccountWithAI } from "@/utils/llms/types";
 import type { MeetingBriefingData } from "@/utils/meeting-briefs/gather-context";
+import { markAsHandledUserKeyError, SafeError } from "@/utils/error";
 import { createScopedLogger } from "@/utils/logger";
 
 const mocks = vi.hoisted(() => ({
@@ -78,6 +79,26 @@ beforeEach(() => {
 });
 
 describe("meeting research integration", () => {
+  it.each([
+    "handled user key",
+    "known API",
+  ])("keeps %s failures out of unexpected error reporting", async (scenario) => {
+    const providerError = new Error(
+      scenario === "known API"
+        ? `Incorrect API key provided: ${query.email}`
+        : query.email,
+    );
+    if (scenario === "handled user key")
+      markAsHandledUserKeyError(providerError);
+    mocks.createGenerateText.mockReturnValueOnce(
+      vi.fn().mockRejectedValue(providerError),
+    );
+    const failure = runBriefing();
+    await expect(failure).rejects.toBeInstanceOf(SafeError);
+    await expect(failure).rejects.not.toThrow(query.email);
+    expect(mocks.cleanup).toHaveBeenCalledOnce();
+  });
+
   it("does not propagate private provider errors to meeting callers", async () => {
     mocks.createGenerateText.mockReturnValueOnce(
       vi.fn().mockRejectedValue(new Error(query.email)),
