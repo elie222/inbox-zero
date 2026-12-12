@@ -14,6 +14,10 @@ const REDACT_KEYS = new Set<string>(
     ...REDACTED_FIELD_NAMES,
     ...CONTENT_FIELD_NAMES,
     ...SENSITIVE_FIELD_NAMES,
+    "attendees",
+    "organizerEmail",
+    "title",
+    "description",
   ].map(normalizeRedactionFieldName),
 );
 
@@ -43,13 +47,18 @@ export const beforeSend = scrubSentryEvent;
 export const beforeSendTransaction = scrubSentryEvent;
 
 function redactPii<T>(value: T, depth = 0): T {
-  if (depth > MAX_DEPTH || value === null || value === undefined) return value;
+  if (depth > MAX_DEPTH) return REDACTED as T;
+  if (value === null || value === undefined) return value;
 
   if (Array.isArray(value)) {
     return value.map((item) => redactPii(item, depth + 1)) as T;
   }
 
   if (!isPlainObject(value)) return value;
+
+  // Calendar events always have attendees, even when the list is empty.
+  // Drop the entire payload so new provider fields stay private too.
+  if (Array.isArray(value.attendees)) return REDACTED as T;
 
   const result: Record<string, unknown> = {};
   for (const [key, nested] of Object.entries(value)) {

@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { aiGenerateMeetingBriefing } from "./generate-briefing";
 import type { EmailAccountWithAI } from "@/utils/llms/types";
 import type { MeetingBriefingData } from "@/utils/meeting-briefs/gather-context";
+import { markAsHandledUserKeyError, SafeError } from "@/utils/error";
 import { createScopedLogger } from "@/utils/logger";
 
 const mocks = vi.hoisted(() => ({
@@ -78,6 +79,55 @@ beforeEach(() => {
 });
 
 describe("meeting research integration", () => {
+  it.each([
+    "handled user key",
+    "known API",
+  ])("converts %s failures to SafeError without exposing the guest email", async (scenario) => {
+    const providerError = new Error(
+      scenario === "known API"
+        ? `Incorrect API key provided: ${query.email}`
+        : query.email,
+    );
+    if (scenario === "handled user key")
+      markAsHandledUserKeyError(providerError);
+    mocks.createGenerateText.mockReturnValueOnce(
+      vi.fn().mockRejectedValue(providerError),
+    );
+    const failure = runBriefing();
+    await expect(failure).rejects.toBeInstanceOf(SafeError);
+    await expect(failure).rejects.not.toThrow(query.email);
+    expect(mocks.cleanup).toHaveBeenCalledOnce();
+  });
+
+  it("does not propagate private provider errors to meeting callers", async () => {
+    mocks.createGenerateText.mockReturnValueOnce(
+      vi.fn().mockRejectedValue(new Error(query.email)),
+    );
+    await expect(runBriefing()).rejects.toThrow(
+      /^Meeting briefing generation failed$/,
+    );
+    expect(mocks.cleanup).toHaveBeenCalledOnce();
+  });
+
+  it("keeps guest details and search text out of logs", async () => {
+    const info = vi.spyOn(console, "log").mockImplementation(() => {});
+    const error = vi.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      mocks.research.mockRejectedValueOnce(new Error(query.query));
+      await runBriefing();
+      mocks.getCached.mockResolvedValueOnce("Cached research");
+      await runBriefing();
+      const output = JSON.stringify([info.mock.calls, error.mock.calls]);
+      expect(output).toContain("Perplexity search failed");
+      expect(output).toContain("Using cached Perplexity result");
+      expect(output).not.toContain(query.email);
+      expect(output).not.toContain(query.query);
+    } finally {
+      info.mockRestore();
+      error.mockRestore();
+    }
+  });
+
   it("uses the Agent API adapter with hardening and caches successful research", async () => {
     expect(await runBriefing()).toEqual(briefing);
     expect(researchResult).toBe("Synthetic research");

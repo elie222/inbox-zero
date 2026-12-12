@@ -70,6 +70,27 @@ describe("LLM call errors from misconfigured AI providers", () => {
     vi.clearAllMocks();
   });
 
+  it("keeps provider details out of redacted logs while preserving the thrown error", async () => {
+    const spy = vi.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      const error = createRetiredModelError();
+      const thrown = await getGenerateTextFailure({
+        hasUserApiKey: false,
+        error,
+        redactLogs: true,
+      });
+      expect(thrown).toBe(error);
+      const output = JSON.stringify(spy.mock.calls);
+      expect(output).toContain("Error in LLM call");
+      expect(output).toContain("api_error");
+      expect(output).toContain("[redacted]");
+      expect(output).not.toContain(error.url);
+      expect(output).not.toContain(error.message);
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
   describe.each([
     ["a model the provider no longer serves", createRetiredModelError],
     ["a Gemini project over its spending cap", createSpendingCapError],
@@ -105,10 +126,12 @@ describe("LLM call errors from misconfigured AI providers", () => {
 
 async function getGenerateTextFailure({
   hasUserApiKey,
+  redactLogs,
   error,
 }: {
   hasUserApiKey: boolean;
   error: APICallError;
+  redactLogs?: boolean;
 }) {
   mockGenerateText.mockRejectedValue(error);
 
@@ -119,6 +142,7 @@ async function getGenerateTextFailure({
       userId: "user-1",
     },
     label: "test",
+    redactLogs,
     modelOptions: {
       provider: "openrouter",
       modelName: "vendor/retired-alpha",

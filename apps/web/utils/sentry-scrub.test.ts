@@ -2,6 +2,14 @@ import { describe, it, expect } from "vitest";
 import { scrubSentryEvent } from "./sentry-scrub";
 
 describe("scrubSentryEvent", () => {
+  it("drops uninspected data beyond the redaction depth limit", () => {
+    let nested: unknown = { accessToken: "private-token" };
+    for (let i = 0; i < 15; i++) nested = [nested];
+    const output = JSON.stringify(scrubSentryEvent({ extra: { nested } }));
+    expect(output).not.toContain("private-token");
+    expect(output).toContain("[redacted]");
+  });
+
   it("redacts correspondent address fields in extra, preserving non-sensitive keys", () => {
     const event = {
       extra: { from: "sender@other.com", to: "rcpt@other.com", scope: "reply" },
@@ -80,6 +88,28 @@ describe("scrubSentryEvent", () => {
     expect(message.decodedSnippet).toBe("[redacted]");
     expect(message.metadata.id).toBe("message-1");
     expect(result.user.email).toBe("me@own.com");
+  });
+
+  it("redacts complete calendar events while preserving surrounding context", () => {
+    const meeting = {
+      id: "event-1",
+      title: "Private meeting",
+      description: "Confidential agenda",
+      attendees: [{ name: "Guest", email: "guest@example.org" }],
+      location: "Private venue",
+      videoConferenceLink: "https://meet.example.org/private",
+      eventUrl: "https://calendar.example.org/private",
+      additionalNotes: "Private notes",
+    };
+    const result = scrubSentryEvent({
+      extra: { action: "sendBrief", input: [{ event: meeting }] },
+      request: { data: { meetings: [meeting] } },
+    });
+    expect(result.extra).toEqual({
+      action: "sendBrief",
+      input: [{ event: "[redacted]" }],
+    });
+    expect(result.request.data).toEqual({ meetings: ["[redacted]"] });
   });
 
   it("redacts sensitive request data and headers", () => {

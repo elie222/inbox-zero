@@ -2,6 +2,11 @@ import { tool, type ToolSet } from "ai";
 import { z } from "zod";
 import { createPerplexityResearchModel } from "@/utils/ai/meeting-briefs/perplexity";
 import { env } from "@/env";
+import {
+  isHandledUserKeyError,
+  isKnownApiError,
+  SafeError,
+} from "@/utils/error";
 import { createGenerateText } from "@/utils/llms";
 import { getModelForUseCase, LlmUseCase } from "@/utils/llms/use-cases";
 import type { EmailAccountWithAI } from "@/utils/llms/types";
@@ -106,6 +111,7 @@ export async function aiGenerateMeetingBriefing({
     emailAccount,
     label: "Meeting Briefing",
     modelOptions,
+    redactLogs: true,
     promptHardening: { trust: "untrusted", level: "full" },
   });
 
@@ -146,6 +152,20 @@ export async function aiGenerateMeetingBriefing({
         }),
       },
     });
+  } catch (error) {
+    if (error instanceof SafeError) throw error;
+    // Provider errors can echo the prompt into the server action's error logs.
+    if (isHandledUserKeyError(error)) {
+      throw new SafeError(
+        "Unable to generate the meeting brief. Check your AI provider settings.",
+      );
+    }
+    if (isKnownApiError(error)) {
+      throw new SafeError(
+        "The AI provider could not generate the meeting brief.",
+      );
+    }
+    throw new Error("Meeting briefing generation failed");
   } finally {
     await cleanup();
   }
@@ -195,7 +215,7 @@ async function buildSearchTools({
       description: "Search for information using Perplexity",
       inputSchema: searchInputSchema,
       execute: async ({ query, email, name }) => {
-        logger.info("Perplexity search", { query, email, name });
+        logger.info("Perplexity search");
 
         const cached = await getCachedResearch(
           emailAccount.userId,
@@ -204,7 +224,7 @@ async function buildSearchTools({
           name,
         );
         if (cached) {
-          logger.info("Using cached Perplexity result", { email });
+          logger.info("Using cached Perplexity result");
           return cached;
         }
 
@@ -221,6 +241,7 @@ async function buildSearchTools({
               fallbackModels: [],
               hasUserApiKey: false,
             },
+            redactLogs: true,
             promptHardening: { trust: "untrusted", level: "full" },
           });
 
@@ -245,7 +266,9 @@ async function buildSearchTools({
 
           return text;
         } catch (error) {
-          logger.error("Perplexity search failed", { error, query });
+          logger.error("Perplexity search failed", {
+            errorType: error instanceof Error ? error.name : "unknown",
+          });
           return "Search failed. Try another search tool.";
         }
       },
@@ -316,7 +339,7 @@ function createWebSearchTool({
     description: "Search the web for information",
     inputSchema: searchInputSchema,
     execute: async ({ query, email, name }) => {
-      logger.info(`Web search (${providerName})`, { query, email, name });
+      logger.info(`Web search (${providerName})`);
 
       const cached = await getCachedResearch(
         emailAccount.userId,
@@ -325,7 +348,7 @@ function createWebSearchTool({
         name,
       );
       if (cached) {
-        logger.info("Using cached web search result", { email });
+        logger.info("Using cached web search result");
         return cached;
       }
 
@@ -334,6 +357,7 @@ function createWebSearchTool({
           emailAccount,
           label: "Web Search",
           modelOptions,
+          redactLogs: true,
           promptHardening: { trust: "untrusted", level: "full" },
         });
 
@@ -358,7 +382,9 @@ function createWebSearchTool({
 
         return text;
       } catch (error) {
-        logger.error("Web search failed", { error, query });
+        logger.error("Web search failed", {
+          errorType: error instanceof Error ? error.name : "unknown",
+        });
         return "Search failed. Try another search tool.";
       }
     },

@@ -108,6 +108,27 @@ describe("withNetworkRetry", () => {
     expect(fn).toHaveBeenCalledTimes(1);
   });
 
+  it("keeps the retry category without logging private provider details", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      const fn = vi
+        .fn()
+        .mockRejectedValueOnce({
+          cause: { code: "ECONNRESET", message: "guest@example.org" },
+        })
+        .mockResolvedValueOnce("recovered");
+      await expect(
+        withNetworkRetry(fn, { label: "test", redactLogs: true }),
+      ).resolves.toBe("recovered");
+      const output = warn.mock.calls.flat().join(" ");
+      expect(output).toContain('"errorType": "network"');
+      expect(output).toContain('"error": "[redacted]"');
+      expect(output).not.toContain("guest@example.org");
+    } finally {
+      warn.mockRestore();
+    }
+  });
+
   it("should retry on transient network error and succeed", async () => {
     const networkError = {
       cause: { code: "ECONNRESET", message: "read ECONNRESET" },

@@ -41,7 +41,7 @@ export function createScopedLogger(scope: string) {
       message: string,
       args: unknown[],
     ) => {
-      const allArgs = [...args].map(hashSensitiveFields);
+      const allArgs = args.map((arg) => hashSensitiveFields(arg));
       if (Object.keys(fields).length > 0) {
         allArgs.push(hashSensitiveFields(fields));
       }
@@ -213,7 +213,7 @@ function getSimpleErrorMessage(error: unknown): string | undefined {
 function hashSensitiveFields<T>(obj: T, depth = 0): T {
   // Prevent infinite recursion and excessive processing
   const MAX_DEPTH = 10;
-  if (depth > MAX_DEPTH) return obj;
+  if (depth > MAX_DEPTH) return "[redacted]" as T;
 
   if (obj === null || obj === undefined) {
     return obj;

@@ -277,12 +277,14 @@ export function createGenerateText({
   label,
   modelOptions,
   promptHardening,
+  redactLogs = false,
   onModelUsed,
 }: {
   emailAccount: LlmEmailAccount;
   label: string;
   modelOptions: ReturnType<typeof getModel>;
   promptHardening: PromptHardening;
+  redactLogs?: boolean;
   onModelUsed?: (candidate: {
     provider: string;
     modelName: string;
@@ -323,20 +325,21 @@ export function createGenerateText({
         emailAccountId: emailAccount.id,
       });
 
-      logger.trace("Generating text", {
-        label,
-        promptHardening,
-        instructions: redactSensitiveContentForLogging(
-          typeof protectedOptions.instructions === "string"
-            ? protectedOptions.instructions
-            : undefined,
-        )?.slice(0, MAX_LOG_LENGTH),
-        prompt: redactSensitiveContentForLogging(
-          typeof protectedOptions.prompt === "string"
-            ? protectedOptions.prompt
-            : undefined,
-        )?.slice(0, MAX_LOG_LENGTH),
-      });
+      if (!redactLogs)
+        logger.trace("Generating text", {
+          label,
+          promptHardening,
+          instructions: redactSensitiveContentForLogging(
+            typeof protectedOptions.instructions === "string"
+              ? protectedOptions.instructions
+              : undefined,
+          )?.slice(0, MAX_LOG_LENGTH),
+          prompt: redactSensitiveContentForLogging(
+            typeof protectedOptions.prompt === "string"
+              ? protectedOptions.prompt
+              : undefined,
+          )?.slice(0, MAX_LOG_LENGTH),
+        });
 
       const providerOptions = buildProviderOptions({
         provider: candidate.provider,
@@ -400,7 +403,7 @@ export function createGenerateText({
         modelName: candidate.modelName,
       });
 
-      if (options.tools) {
+      if (options.tools && !redactLogs) {
         const toolCallInput = result.toolCalls?.[0]?.input;
         logger.trace("Result", {
           label,
@@ -417,7 +420,8 @@ export function createGenerateText({
 
       try {
         return await withLLMRetry(
-          () => withNetworkRetry(() => generate(candidate), { label }),
+          () =>
+            withNetworkRetry(() => generate(candidate), { label, redactLogs }),
           { label },
         );
       } catch (error) {
@@ -430,7 +434,7 @@ export function createGenerateText({
             model: candidate.modelName,
             fallbackProvider: nextCandidate.provider,
             fallbackModel: nextCandidate.modelName,
-            error,
+            ...getLlmErrorLogFields(error, redactLogs),
           });
           continue;
         }
@@ -443,6 +447,7 @@ export function createGenerateText({
           label,
           candidate.modelName,
           effectiveModelOptions.hasUserApiKey,
+          redactLogs,
         );
         throw error;
       }
@@ -1210,6 +1215,7 @@ async function handleError(
   label: string,
   modelName: string,
   hasUserApiKey: boolean,
+  redactLogs = false,
 ) {
   const apiError = hasUserApiKey ? getAIApiCallError(error) : null;
   // Only the user's own key or model can be misconfigured in a way they fix.
@@ -1233,7 +1239,7 @@ async function handleError(
       isUserOutOfCredits);
 
   const logContext = {
-    error,
+    ...getLlmErrorLogFields(error, redactLogs),
     userId,
     userEmail,
     emailAccountId,
@@ -1445,6 +1451,19 @@ function getModelCandidates(modelOptions: SelectModel): ResolvedModel[] {
 
 function getResolvedModelKey({ provider, modelName }: ResolvedModel): string {
   return `${provider}:${modelName}`;
+}
+
+function getLlmErrorLogFields(error: unknown, redactLogs: boolean) {
+  if (!redactLogs) return { error };
+
+  const category = getLlmFallbackFailureCategory(error);
+  return {
+    error: "[redacted]",
+    category:
+      category === "unknown" && getAIApiCallError(error)
+        ? "api_error"
+        : category,
+  };
 }
 
 function getLlmFallbackFailureCategory(
