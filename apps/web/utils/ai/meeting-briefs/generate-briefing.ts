@@ -195,7 +195,7 @@ async function buildSearchTools({
       description: "Search for information using Perplexity",
       inputSchema: searchInputSchema,
       execute: async ({ query, email, name }) => {
-        logger.info("Perplexity search", { query, email, name });
+        logger.info("Perplexity search");
 
         const cached = await getCachedResearch(
           emailAccount.userId,
@@ -204,7 +204,7 @@ async function buildSearchTools({
           name,
         );
         if (cached) {
-          logger.info("Using cached Perplexity result", { email });
+          logger.info("Using cached Perplexity result");
           return cached;
         }
 
@@ -245,7 +245,9 @@ async function buildSearchTools({
 
           return text;
         } catch (error) {
-          logger.error("Perplexity search failed", { error, query });
+          logger.error("Perplexity search failed", {
+            errorType: error instanceof Error ? error.name : "unknown",
+          });
           return "Search failed. Try another search tool.";
         }
       },
@@ -316,7 +318,7 @@ function createWebSearchTool({
     description: "Search the web for information",
     inputSchema: searchInputSchema,
     execute: async ({ query, email, name }) => {
-      logger.info(`Web search (${providerName})`, { query, email, name });
+      logger.info(`Web search (${providerName})`);
 
       const cached = await getCachedResearch(
         emailAccount.userId,
@@ -325,7 +327,7 @@ function createWebSearchTool({
         name,
       );
       if (cached) {
-        logger.info("Using cached web search result", { email });
+        logger.info("Using cached web search result");
         return cached;
       }
 
@@ -358,7 +360,9 @@ function createWebSearchTool({
 
         return text;
       } catch (error) {
-        logger.error("Web search failed", { error, query });
+        logger.error("Web search failed", {
+          errorType: error instanceof Error ? error.name : "unknown",
+        });
         return "Search failed. Try another search tool.";
       }
     },

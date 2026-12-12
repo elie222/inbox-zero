@@ -78,6 +78,23 @@ beforeEach(() => {
 });
 
 describe("meeting research integration", () => {
+  it("keeps guest details and search text out of logs", async () => {
+    const info = vi.spyOn(console, "log").mockImplementation(() => {});
+    const error = vi.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      mocks.research.mockRejectedValueOnce(new Error(query.query));
+      await runBriefing();
+      mocks.getCached.mockResolvedValueOnce("Cached research");
+      await runBriefing();
+      const output = JSON.stringify([info.mock.calls, error.mock.calls]);
+      expect(output).not.toContain(query.email);
+      expect(output).not.toContain(query.query);
+    } finally {
+      info.mockRestore();
+      error.mockRestore();
+    }
+  });
+
   it("uses the Agent API adapter with hardening and caches successful research", async () => {
     expect(await runBriefing()).toEqual(briefing);
     expect(researchResult).toBe("Synthetic research");

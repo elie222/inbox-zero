@@ -59,6 +59,16 @@ describe("Logger", () => {
     consoleLogSpy = vi.spyOn(console, "log").mockImplementation(() => {});
   });
 
+  it("drops uninspected data beyond the redaction depth limit", () => {
+    let nested: unknown = { accessToken: "private-token" };
+    for (let i = 0; i < 15; i++) nested = [nested];
+    mockedEnv.AXIOM_TOKEN = "server-token";
+    createScopedLogger("test").info("Nested", { nested });
+    const output = JSON.stringify(vi.mocked(log.info).mock.calls);
+    expect(output).not.toContain("private-token");
+    expect(output).toContain("[redacted]");
+  });
+
   it("redacts encoded MIME in provider errors even when debug logging is enabled", () => {
     mockedEnv.NODE_ENV = "production";
     mockedEnv.AXIOM_TOKEN = "server-token";

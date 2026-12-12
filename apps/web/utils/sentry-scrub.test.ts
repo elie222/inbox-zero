@@ -2,6 +2,14 @@ import { describe, it, expect } from "vitest";
 import { scrubSentryEvent } from "./sentry-scrub";
 
 describe("scrubSentryEvent", () => {
+  it("drops uninspected data beyond the redaction depth limit", () => {
+    let nested: unknown = { accessToken: "private-token" };
+    for (let i = 0; i < 15; i++) nested = [nested];
+    const output = JSON.stringify(scrubSentryEvent({ extra: { nested } }));
+    expect(output).not.toContain("private-token");
+    expect(output).toContain("[redacted]");
+  });
+
   it("redacts correspondent address fields in extra, preserving non-sensitive keys", () => {
     const event = {
       extra: { from: "sender@other.com", to: "rcpt@other.com", scope: "reply" },

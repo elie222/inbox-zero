@@ -43,7 +43,8 @@ export const beforeSend = scrubSentryEvent;
 export const beforeSendTransaction = scrubSentryEvent;
 
 function redactPii<T>(value: T, depth = 0): T {
-  if (depth > MAX_DEPTH || value === null || value === undefined) return value;
+  if (depth > MAX_DEPTH) return REDACTED as T;
+  if (value === null || value === undefined) return value;
 
   if (Array.isArray(value)) {
     return value.map((item) => redactPii(item, depth + 1)) as T;
