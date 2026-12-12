@@ -52,9 +52,41 @@ describe("MCP consent page", () => {
       user: { id: "user-1" },
       session: { emailOtp: false },
     });
-    await McpConsentPage({ searchParams: Promise.resolve(searchParams) });
+    const element = await McpConsentPage({
+      searchParams: Promise.resolve(searchParams),
+    });
     expect(getOAuthClientPublic).toHaveBeenCalledWith(
       expect.objectContaining({ query: { client_id: "client-1" } }),
     );
+    expect(element.props.defaultSelectAllScopes).toBe(false);
+  });
+
+  it("defaults all requested scopes to checked only for HTTPS OpenAI/ChatGPT redirect URIs", async () => {
+    auth.mockResolvedValue({
+      user: { id: "user-1" },
+      session: { emailOtp: false },
+    });
+
+    for (const redirect_uri of [
+      "https://chatgpt.com/connector_platform_oauth_redirect",
+      "https://platform.openai.com/apps-manage/oauth",
+    ]) {
+      const element = await McpConsentPage({
+        searchParams: Promise.resolve({ ...searchParams, redirect_uri }),
+      });
+      expect(element.props.defaultSelectAllScopes).toBe(true);
+    }
+
+    for (const redirect_uri of [
+      "https://claude.ai/api/mcp/auth_callback",
+      "http://chatgpt.com/connector_platform_oauth_redirect",
+      "https://evil-chatgpt.com/callback",
+      "not-a-url",
+    ]) {
+      const element = await McpConsentPage({
+        searchParams: Promise.resolve({ ...searchParams, redirect_uri }),
+      });
+      expect(element.props.defaultSelectAllScopes).toBe(false);
+    }
   });
 });
