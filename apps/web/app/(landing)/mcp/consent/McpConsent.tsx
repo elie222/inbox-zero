@@ -21,14 +21,18 @@ export function McpConsent({
   scopes,
   enabled,
   mailboxTools,
+  defaultSelectAllScopes = false,
 }: {
   clientName: string;
   scopes: string[];
   enabled: boolean;
   mailboxTools: boolean;
+  defaultSelectAllScopes?: boolean;
 }) {
   const [selected, setSelected] = useState(() =>
-    scopes.filter((scope) => scope !== "mcp:send"),
+    defaultSelectAllScopes
+      ? [...scopes]
+      : scopes.filter((scope) => scope !== "mcp:send"),
   );
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string>();

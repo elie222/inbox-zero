@@ -68,6 +68,24 @@ export default async function McpConsentPage({
       scopes={scopes}
       enabled={access.enabled}
       mailboxTools={env.MCP_MAILBOX_TOOLS_ENABLED}
+      defaultSelectAllScopes={isOpenAiOAuthRedirectUri(params.redirect_uri)}
     />
   );
+}
+
+function isOpenAiOAuthRedirectUri(redirectUri: unknown): boolean {
+  if (typeof redirectUri !== "string") return false;
+  try {
+    const url = new URL(redirectUri);
+    if (url.protocol !== "https:") return false;
+    const host = url.hostname.toLowerCase();
+    return (
+      host === "chatgpt.com" ||
+      host.endsWith(".chatgpt.com") ||
+      host === "openai.com" ||
+      host.endsWith(".openai.com")
+    );
+  } catch {
+    return false;
+  }
 }
