@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { recordAuditEvent } from "@/utils/audit/delivery";
 import prisma from "@/utils/__mocks__/prisma";
 import { createOrganizationAction } from "@/utils/actions/organization";
 
@@ -9,6 +10,11 @@ const { mockEnv } = vi.hoisted(() => ({
 }));
 
 vi.mock("@/utils/prisma");
+vi.mock("@/utils/audit/delivery", () => ({
+  isAuditLoggingEnabled: () => true,
+  recordAuditEvent: vi.fn(),
+  flushAuditEvents: vi.fn(async () => {}),
+}));
 vi.mock("@/utils/auth", () => ({
   auth: vi.fn(async () => ({ user: { id: "u1", email: "test@test.com" } })),
 }));
@@ -68,6 +74,14 @@ describe("organization actions", () => {
             },
           },
         },
+      }),
+    );
+    expect(recordAuditEvent).toHaveBeenCalledWith(
+      expect.objectContaining({
+        model: "Member",
+        operation: "create",
+        status: "success",
+        result_count: 1,
       }),
     );
     expect(result?.data).toMatchObject({
