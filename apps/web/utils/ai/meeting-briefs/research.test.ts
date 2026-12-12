@@ -78,6 +78,16 @@ beforeEach(() => {
 });
 
 describe("meeting research integration", () => {
+  it("does not propagate private provider errors to meeting callers", async () => {
+    mocks.createGenerateText.mockReturnValueOnce(
+      vi.fn().mockRejectedValue(new Error(query.email)),
+    );
+    await expect(runBriefing()).rejects.toThrow(
+      /^Meeting briefing generation failed$/,
+    );
+    expect(mocks.cleanup).toHaveBeenCalledOnce();
+  });
+
   it("keeps guest details and search text out of logs", async () => {
     const info = vi.spyOn(console, "log").mockImplementation(() => {});
     const error = vi.spyOn(console, "error").mockImplementation(() => {});

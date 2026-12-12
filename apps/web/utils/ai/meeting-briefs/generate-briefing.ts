@@ -2,6 +2,7 @@ import { tool, type ToolSet } from "ai";
 import { z } from "zod";
 import { createPerplexityResearchModel } from "@/utils/ai/meeting-briefs/perplexity";
 import { env } from "@/env";
+import { SafeError } from "@/utils/error";
 import { createGenerateText } from "@/utils/llms";
 import { getModelForUseCase, LlmUseCase } from "@/utils/llms/use-cases";
 import type { EmailAccountWithAI } from "@/utils/llms/types";
@@ -147,6 +148,10 @@ export async function aiGenerateMeetingBriefing({
         }),
       },
     });
+  } catch (error) {
+    if (error instanceof SafeError) throw error;
+    // Provider errors can echo the prompt into the server action's error logs.
+    throw new Error("Meeting briefing generation failed");
   } finally {
     await cleanup();
   }

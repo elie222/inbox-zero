@@ -238,7 +238,9 @@ export async function runMeetingBrief({
         "Skipping meeting briefing for account without refresh token",
       );
     } else {
-      eventLog.error("Failed to process meeting briefing", { error });
+      eventLog.error("Failed to process meeting briefing", {
+        errorType: error instanceof Error ? error.name : "unknown",
+      });
     }
 
     if (!isTestSend) {
