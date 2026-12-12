@@ -315,6 +315,8 @@ describe("createInvitationAction", () => {
     const res = await handleInvitationAction({ invitationId: "inv_1" } as any);
 
     expect(prisma.$queryRaw).not.toHaveBeenCalled();
+    expect(prisma.invitation.update).not.toHaveBeenCalled();
+    expect(prisma.member.create).not.toHaveBeenCalled();
     expect(res?.serverError).toBe(
       "This invitation has expired. Ask your organization admin to send a new one.",
     );
@@ -363,6 +365,8 @@ describe("createInvitationAction", () => {
       "You are not the recipient of the invitation",
     );
     expect(prisma.$queryRaw).not.toHaveBeenCalled();
+    expect(prisma.invitation.update).not.toHaveBeenCalled();
+    expect(prisma.member.create).not.toHaveBeenCalled();
   });
 
   it("accepts invitation and creates member for recipient emailAccountId", async () => {

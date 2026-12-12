@@ -1,4 +1,5 @@
 import { afterAll, beforeEach, describe, expect, it } from "vitest";
+import { SafeError } from "@/utils/error";
 import prisma from "@/utils/prisma";
 import { acceptOrganizationInvitation } from "@/utils/organizations/accept-invitation";
 
@@ -54,7 +55,15 @@ describe.skipIf(!process.env.RUN_DB_TESTS)(
         acceptOrganizationInvitation(input),
         acceptOrganizationInvitation(input),
       ]);
-      expect(results.filter((r) => r.status === "fulfilled")).toHaveLength(1);
+      expect(results.find((r) => r.status === "fulfilled")?.value).toEqual({
+        created: true,
+      });
+      const rejected = results.find((r) => r.status === "rejected");
+      expect(rejected?.reason).toBeInstanceOf(SafeError);
+      expect(rejected?.reason).toMatchObject({
+        message: "This invitation is no longer valid.",
+        statusCode: 400,
+      });
       expect(
         await prisma.member.findUnique({ where: { emailAccountId } }),
       ).toMatchObject({
