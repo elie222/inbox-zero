@@ -162,7 +162,7 @@ export async function aiGenerateMeetingBriefing({
     }
     if (isKnownApiError(error)) {
       throw new SafeError(
-        "Unable to generate the meeting brief. Please try again later.",
+        "The AI provider could not generate the meeting brief.",
       );
     }
     throw new Error("Meeting briefing generation failed");

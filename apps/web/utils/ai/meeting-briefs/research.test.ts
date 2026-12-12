@@ -82,7 +82,7 @@ describe("meeting research integration", () => {
   it.each([
     "handled user key",
     "known API",
-  ])("keeps %s failures out of unexpected error reporting", async (scenario) => {
+  ])("converts %s failures to SafeError without exposing the guest email", async (scenario) => {
     const providerError = new Error(
       scenario === "known API"
         ? `Incorrect API key provided: ${query.email}`
