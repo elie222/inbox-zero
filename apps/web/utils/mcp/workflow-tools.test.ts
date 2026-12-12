@@ -11,7 +11,6 @@ import {
   scheduleEmail,
 } from "@/utils/scheduled-email/service";
 import { getSenderEmailStats } from "@/utils/sender-stats";
-import { getNewsletterStatuses } from "@/utils/senders/filters";
 import {
   setSenderStatusWithAutoArchive,
   unsubscribeSenderAndMark,
@@ -56,11 +55,6 @@ vi.mock("@/utils/sender-stats", async (importActual) => {
     getSenderEmailStats: vi.fn(),
   };
 });
-vi.mock("@/utils/senders/filters", () => ({
-  findAutoArchiveFilters: vi.fn(() => []),
-  findNewsletterStatus: vi.fn(() => null),
-  getNewsletterStatuses: vi.fn(),
-}));
 vi.mock("@/utils/senders/unsubscribe", () => ({
   setSenderStatusWithAutoArchive: vi.fn(),
   unsubscribeSenderAndMark: vi.fn(),
@@ -149,7 +143,14 @@ describe("MCP workflow tools", () => {
     const bulkArchiveSenderOrThrow = vi.fn().mockResolvedValue(14);
     vi.mocked(createEmailProvider).mockResolvedValue({
       bulkArchiveSenderOrThrow,
-      getFiltersList: vi.fn().mockResolvedValue([]),
+      name: "google",
+      getFiltersList: vi.fn().mockResolvedValue([
+        {
+          id: "archive",
+          criteria: { from: "News@example.com OR other@example.com" },
+          action: { removeLabelIds: ["INBOX"] },
+        },
+      ]),
     } as never);
     vi.mocked(getSenderEmailStats).mockResolvedValue({
       senders: [
@@ -166,7 +167,9 @@ describe("MCP workflow tools", () => {
       ],
       nextCursor: null,
     } as never);
-    vi.mocked(getNewsletterStatuses).mockResolvedValue([]);
+    prisma.newsletter.findMany.mockResolvedValue([
+      { email: "NEWS@example.com", status: NewsletterStatus.AUTO_ARCHIVED },
+    ] as never);
     vi.mocked(unsubscribeSenderAndMark).mockResolvedValue({
       success: true,
     } as never);
@@ -183,6 +186,8 @@ describe("MCP workflow tools", () => {
     expect(listed.senders[0]).toMatchObject({
       senderEmail: "news@example.com",
       count: 42,
+      autoArchived: true,
+      status: NewsletterStatus.AUTO_ARCHIVED,
       unsubscribeLink: "https://example.com/unsub",
     });
 

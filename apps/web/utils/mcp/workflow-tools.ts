@@ -1,3 +1,4 @@
+import { enrichSenderStats } from "@/utils/senders/enrich";
 import { createHash, randomUUID } from "node:crypto";
 import { z } from "zod";
 import { Prisma } from "@/generated/prisma/client";
@@ -6,12 +7,7 @@ import {
   type ScheduledEmailStatus,
   SnoozedThreadStatus,
 } from "@/generated/prisma/enums";
-import {
-  canonicalizeEmailAddress,
-  extractEmailAddress,
-  getNewsletterSenderDisplayName,
-  splitRecipientList,
-} from "@/utils/email";
+import { extractEmailAddress, splitRecipientList } from "@/utils/email";
 import { executeDurableEmailSend } from "@/utils/email/durable-email-send";
 import { createEmailProvider } from "@/utils/email/provider";
 import type { Logger } from "@/utils/logger";
@@ -28,11 +24,7 @@ import {
   getSenderEmailStats,
   senderStatsOrderBySchema,
 } from "@/utils/sender-stats";
-import {
-  findAutoArchiveFilters,
-  findNewsletterStatus,
-  getNewsletterStatuses,
-} from "@/utils/senders/filters";
+import { getNewsletterStatuses } from "@/utils/senders/filters";
 import {
   setSenderStatusWithAutoArchive,
   unsubscribeSenderAndMark,
@@ -454,27 +446,23 @@ export async function listSendersForMcp({
     getNewsletterStatuses({ emailAccountId: emailAccount.id }),
   ]);
 
-  const senders = senderStats.senders.map((sender) => {
-    const from = canonicalizeEmailAddress(sender.from);
-    return {
-      senderEmail: from,
-      fromName: getNewsletterSenderDisplayName({
-        email: from,
-        fromName: sender.fromName,
-        minFromName: sender.minFromName,
-        maxFromName: sender.fromName,
-      }),
-      count: sender.count,
-      inboxEmails: sender.inboxEmails,
-      readEmails: sender.readEmails,
-      lastEmailAt: sender.lastEmailAt,
-      unsubscribeLink: sender.unsubscribeLink,
-      autoArchived: Boolean(
-        findAutoArchiveFilters(emailFilters, from, emailProvider)[0],
-      ),
-      status: findNewsletterStatus(newsletterStatuses, from) ?? null,
-    };
+  const { senders: enriched } = enrichSenderStats({
+    stats: senderStats.senders,
+    emailFilters,
+    emailProvider,
+    newsletterStatuses,
   });
+  const senders = enriched.map((sender) => ({
+    senderEmail: sender.name,
+    fromName: sender.fromName,
+    count: sender.value,
+    inboxEmails: sender.inboxEmails,
+    readEmails: sender.readEmails,
+    lastEmailAt: sender.lastEmailAt,
+    unsubscribeLink: sender.unsubscribeLink,
+    autoArchived: Boolean(sender.autoArchived),
+    status: sender.status ?? null,
+  }));
 
   return {
     emailAccount,

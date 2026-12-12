@@ -1,9 +1,7 @@
+import { enrichSenderStats } from "@/utils/senders/enrich";
 import { NextResponse } from "next/server";
 import { z } from "zod";
-import {
-  canonicalizeEmailAddress,
-  getNewsletterSenderDisplayName,
-} from "@/utils/email";
+import { canonicalizeEmailAddress } from "@/utils/email";
 import type { EmailProvider } from "@/utils/email/types";
 import type { Logger } from "@/utils/logger";
 import { withEmailProvider } from "@/utils/middleware";
@@ -12,8 +10,6 @@ import {
   senderStatsOrderBySchema,
 } from "@/utils/sender-stats";
 import {
-  createNewsletterStatusMap,
-  createSenderFilterLookup,
   filterNewsletters,
   getEmailFilters,
   getNewsletterStatuses,
@@ -73,28 +69,11 @@ async function getEmailMessages(
     getNewsletterStatuses({ emailAccountId }),
   ]);
 
-  const filterLookup = createSenderFilterLookup(emailFilters, emailProvider);
-  const statusBySender = createNewsletterStatusMap(newsletterStatuses);
-
-  const newsletters = senderStats.senders.map((email) => {
-    const from = canonicalizeEmailAddress(email.from);
-    return {
-      name: from,
-      fromName: getNewsletterSenderDisplayName({
-        email: from,
-        fromName: email.fromName,
-        minFromName: email.minFromName,
-        maxFromName: email.fromName,
-      }),
-      value: email.count,
-      inboxEmails: email.inboxEmails,
-      readEmails: email.readEmails,
-      lastEmailAt: email.lastEmailAt,
-      unsubscribeLink: email.unsubscribeLink,
-      autoArchived: filterLookup.findAutoArchive(from),
-      labelFilters: filterLookup.findLabelFilters(from),
-      status: statusBySender.get(from),
-    };
+  const { senders: newsletters, statusBySender } = enrichSenderStats({
+    stats: senderStats.senders,
+    emailFilters,
+    emailProvider,
+    newsletterStatuses,
   });
   const canonicalSearch = options.search
     ? canonicalizeEmailAddress(options.search)
