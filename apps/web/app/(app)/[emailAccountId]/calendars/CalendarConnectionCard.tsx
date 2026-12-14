@@ -94,7 +94,11 @@ export function CalendarConnectionCard({
   })}`;
 
   const { execute: executeDisconnect, isExecuting: isDisconnecting } =
-    useAction(disconnectCalendarAction.bind(null, emailAccountId));
+    useAction(disconnectCalendarAction.bind(null, emailAccountId), {
+      onSuccess: async () => {
+        await Promise.all([mutate(), revalidate(bookingLinksKey)]);
+      },
+    });
   const { execute: executeToggle } = useAction(
     toggleCalendarAction.bind(null, emailAccountId),
     {
@@ -104,14 +108,13 @@ export function CalendarConnectionCard({
     },
   );
 
-  const handleDisconnect = async () => {
+  const handleDisconnect = () => {
     if (
       confirm(
         t`Are you sure you want to disconnect this calendar? This will remove all associated calendars.`,
       )
     ) {
       executeDisconnect({ connectionId: connection.id });
-      mutate();
     }
   };
 
