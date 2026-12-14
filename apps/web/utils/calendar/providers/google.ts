@@ -1,3 +1,4 @@
+import { syncCalendarMetadata } from "@/utils/calendar/sync-metadata";
 import prisma from "@/utils/prisma";
 import type { Logger } from "@/utils/logger";
 import { env } from "@/env";
@@ -52,6 +53,7 @@ export function createGoogleCalendarProvider(
       refreshToken: string,
       emailAccountId: string,
       expiresAt: Date | null,
+      mode?: "initial" | "refresh",
     ): Promise<void> {
       try {
         const calendarClient = await getCalendarClientWithRefresh({
@@ -68,33 +70,17 @@ export function createGoogleCalendarProvider(
           logger,
         );
 
-        for (const googleCalendar of googleCalendars) {
-          if (!googleCalendar.id) continue;
-
-          await prisma.calendar.upsert({
-            where: {
-              connectionId_calendarId: {
-                connectionId,
-                calendarId: googleCalendar.id,
-              },
-            },
-            update: {
-              name: googleCalendar.summary || "Untitled Calendar",
-              description: googleCalendar.description,
-              timezone: googleCalendar.timeZone,
-              primary: googleCalendar.primary ?? false,
-            },
-            create: {
-              connectionId,
-              calendarId: googleCalendar.id,
-              name: googleCalendar.summary || "Untitled Calendar",
-              description: googleCalendar.description,
-              timezone: googleCalendar.timeZone,
-              primary: googleCalendar.primary ?? false,
-              isEnabled: true,
-            },
-          });
-        }
+        await syncCalendarMetadata(
+          connectionId,
+          googleCalendars.map((calendar) => ({
+            calendarId: calendar.id,
+            name: calendar.summary,
+            description: calendar.description,
+            timezone: calendar.timeZone,
+            primary: calendar.primary,
+          })),
+          mode,
+        );
 
         await autoPopulateTimezone(emailAccountId, googleCalendars, logger);
       } catch (error) {
