@@ -1,5 +1,6 @@
 "use server";
 
+import { destinationCalendarQuery } from "@/utils/calendar/destination-calendar";
 import { SafeError } from "@/utils/error";
 import { actionClient } from "@/utils/actions/safe-action";
 import {
@@ -281,42 +282,15 @@ async function getOwnedDestinationCalendar({
   emailAccountId: string;
   destinationCalendarId?: string | null;
 }) {
-  if (!destinationCalendarId) {
-    const calendar = await prisma.calendar.findFirst({
-      where: {
-        isEnabled: true,
-        connection: { emailAccountId, isConnected: true },
-      },
-      orderBy: [{ primary: "desc" }, { createdAt: "asc" }],
-      select: {
-        id: true,
-        connection: {
-          select: { provider: true },
-        },
-      },
-    });
-
-    return calendar
-      ? { id: calendar.id, provider: calendar.connection.provider }
-      : null;
-  }
-
   const calendar = await prisma.calendar.findFirst({
-    where: {
-      id: destinationCalendarId,
-      isEnabled: true,
-      connection: { emailAccountId, isConnected: true },
-    },
-    select: {
-      id: true,
-      connection: {
-        select: { provider: true },
-      },
-    },
+    ...destinationCalendarQuery(emailAccountId, destinationCalendarId),
+    select: { id: true, connection: { select: { provider: true } } },
   });
-
-  if (!calendar) throw new SafeError("Destination calendar not found");
-
+  if (!calendar) {
+    if (destinationCalendarId)
+      throw new SafeError("Destination calendar not found");
+    return null;
+  }
   return { id: calendar.id, provider: calendar.connection.provider };
 }
 

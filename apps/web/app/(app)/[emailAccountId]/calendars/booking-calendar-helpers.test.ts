@@ -2,7 +2,6 @@ import { describe, expect, it } from "vitest";
 import { setupI18n } from "@lingui/core";
 import {
   getCalendarOptions,
-  getDefaultDestinationCalendarId,
   type BookingLinkCalendarData,
 } from "./booking-calendar-helpers";
 
@@ -18,9 +17,12 @@ describe("booking calendar helpers", () => {
     });
 
     expect(getCalendarOptions(data, i18n)).toEqual([
-      { label: "Enabled calendar", value: "enabled-calendar-id" },
+      {
+        provider: "google",
+        label: "Enabled calendar",
+        value: "enabled-calendar-id",
+      },
     ]);
-    expect(getDefaultDestinationCalendarId(data)).toBe("enabled-calendar-id");
   });
 
   it("does not fall back to disabled calendars", () => {
@@ -31,7 +33,6 @@ describe("booking calendar helpers", () => {
     });
 
     expect(getCalendarOptions(data, i18n)).toEqual([]);
-    expect(getDefaultDestinationCalendarId(data)).toBe("");
   });
 });
 
@@ -41,8 +42,10 @@ function calendarData({
   calendars: Array<{ id: string; isEnabled: boolean; primary: boolean }>;
 }): BookingLinkCalendarData {
   return {
+    defaultDestinationCalendarId: null,
     calendarConnections: [
       {
+        email: "user@example.com",
         provider: "google",
         calendars: calendars.map((calendar) => ({
           ...calendar,

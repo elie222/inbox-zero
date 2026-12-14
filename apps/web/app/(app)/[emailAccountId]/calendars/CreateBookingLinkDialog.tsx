@@ -7,10 +7,7 @@ import {
   BookingLinkDialogFooter,
 } from "./BookingLinkDialog";
 import { normalizeBookingSlug } from "@/utils/booking/slug";
-import {
-  getDefaultDestinationCalendarId,
-  type BookingLinkCalendarData,
-} from "./booking-calendar-helpers";
+import type { BookingLinkCalendarData } from "./booking-calendar-helpers";
 import {
   BookingLinkFields,
   type BookingLinkValues,
@@ -37,7 +34,7 @@ export function CreateBookingLinkDialog({
     title: defaultTitle,
     slug: defaultSlug,
     durationMinutes: 30,
-    destinationCalendarId: getDefaultDestinationCalendarId(data),
+    destinationCalendarId: data?.defaultDestinationCalendarId ?? null,
     videoEnabled: true,
     description: "",
   });

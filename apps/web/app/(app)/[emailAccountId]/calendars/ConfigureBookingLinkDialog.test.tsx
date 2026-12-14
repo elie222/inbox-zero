@@ -63,6 +63,36 @@ describe("ConfigureBookingLinkDialog", () => {
     });
   });
 
+  it("shows the server default account and provider even when a newer primary appears first", () => {
+    const data = bookingLinksData();
+    data.calendarConnections.unshift({
+      id: "newer",
+      email: "other@example.com",
+      provider: "microsoft",
+      calendars: [
+        { ...data.calendarConnections[0].calendars[0], id: "newer-primary" },
+      ],
+    });
+    mockUseBookingLinks.mockReturnValue({ data });
+    render(
+      <ConfigureBookingLinkDialog
+        link={{
+          ...data.bookingLinks[0],
+          destinationCalendarId: null,
+          destinationCalendar: null,
+        }}
+        onClose={vi.fn()}
+        onSaved={vi.fn()}
+      />,
+    );
+    expect(
+      screen.getByText("Add Google Meet to calendar events."),
+    ).toBeTruthy();
+    expect(screen.getByRole("combobox").textContent).toContain(
+      "user@example.com",
+    );
+  });
+
   it("keeps the automatic destination when editing a title", () => {
     const link = {
       ...bookingLinksData().bookingLinks[0],
@@ -142,6 +172,7 @@ describe("ConfigureBookingLinkDialog", () => {
 
 function bookingLinksData() {
   return {
+    defaultDestinationCalendarId: "calendar-id",
     timezone: "UTC",
     bookingLinks: [
       {
