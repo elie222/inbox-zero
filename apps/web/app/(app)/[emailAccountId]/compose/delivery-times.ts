@@ -1,8 +1,55 @@
 import type { MessageDescriptor } from "@lingui/core";
 import { msg } from "@lingui/core/macro";
 import { z } from "zod";
+import { ONE_HOUR_MS } from "@/utils/date";
 
 const deliveryTimeSchema = z.string().datetime({ offset: true });
+const SEND_LATER_MORNING_HOUR = 8;
+const SEND_LATER_AFTERNOON_HOUR = 13;
+
+export type SendLaterPreset = {
+  id: string;
+  label: MessageDescriptor;
+  date: Date;
+};
+
+export function getSendLaterPresets(now: Date): SendLaterPreset[] {
+  const candidates: SendLaterPreset[] = [
+    {
+      id: "in-1-hour",
+      label: msg`In 1 hour`,
+      date: new Date(now.getTime() + ONE_HOUR_MS),
+    },
+    {
+      id: "in-3-hours",
+      label: msg`In 3 hours`,
+      date: new Date(now.getTime() + 3 * ONE_HOUR_MS),
+    },
+    {
+      id: "tomorrow-morning",
+      label: msg`Tomorrow morning`,
+      date: atLocalHour(now, 1, SEND_LATER_MORNING_HOUR),
+    },
+    {
+      id: "tomorrow-afternoon",
+      label: msg`Tomorrow afternoon`,
+      date: atLocalHour(now, 1, SEND_LATER_AFTERNOON_HOUR),
+    },
+    {
+      id: "monday-morning",
+      label: msg`Monday morning`,
+      date: atLocalHour(now, daysUntilNextMonday(now), SEND_LATER_MORNING_HOUR),
+    },
+  ];
+
+  const seen = new Set<number>();
+  return candidates.filter((preset) => {
+    const key = preset.date.getTime();
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
+}
 
 export function getReminderAfterSendTimeChange(
   sendAt: string,
@@ -51,4 +98,15 @@ export function parseDeliveryTimes(
     sendAt: sendDate?.toISOString() ?? null,
     remindAt: reminderDate?.toISOString() ?? null,
   };
+}
+
+function atLocalHour(now: Date, daysFromNow: number, hour: number) {
+  const date = new Date(now);
+  date.setDate(date.getDate() + daysFromNow);
+  date.setHours(hour, 0, 0, 0);
+  return date;
+}
+
+function daysUntilNextMonday(now: Date) {
+  return (8 - now.getDay()) % 7 || 7;
 }

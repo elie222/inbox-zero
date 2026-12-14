@@ -16,6 +16,7 @@ import {
   PopoverTrigger,
 } from "@/components/ui/popover";
 import { Tooltip } from "@/components/Tooltip";
+import { getSendLaterPresets } from "./delivery-times";
 
 export type DeliveryOptionsHandle = {
   open: (option: "sendLater" | "remindMe") => void;
@@ -190,35 +191,48 @@ function DeliveryTimePicker({
                 <Trans>Remind me if no reply</Trans>
               </p>
             )}
-            {[1, 2, 7].map((days) => {
-              const date = new Date(earliest);
-              date.setDate(date.getDate() + days);
-              date.setHours(9, 0, 0, 0);
-              return (
-                <Button
-                  key={days}
-                  type="button"
-                  variant="ghost"
-                  className="flex h-9 w-full justify-between gap-3 px-2 text-xs font-normal"
-                  onClick={() => choose(date)}
-                >
-                  <span>
-                    {after
+            {(isReminder
+              ? [1, 2, 7].map((days) => {
+                  const date = new Date(earliest);
+                  date.setDate(date.getDate() + days);
+                  date.setHours(9, 0, 0, 0);
+                  return {
+                    id: `days-${days}`,
+                    label: after
                       ? t`${plural(days, { one: "# day after sending", other: "# days after sending" })}`
                       : days === 1
                         ? t`Tomorrow morning`
-                        : t`${plural(days, { one: "In # day", other: "In # days" })}`}
-                  </span>
-                  <span className="shrink-0 text-muted-foreground">
-                    {date.toLocaleDateString(i18n.locale, {
-                      month: "short",
-                      day: "numeric",
-                    })}{" "}
-                    · 9:00
-                  </span>
-                </Button>
-              );
-            })}
+                        : t`${plural(days, { one: "In # day", other: "In # days" })}`,
+                    date,
+                  };
+                })
+              : getSendLaterPresets(new Date(earliest)).map((preset) => ({
+                  id: preset.id,
+                  label: i18n._(preset.label),
+                  date: preset.date,
+                }))
+            ).map(({ id, label: presetLabel, date }) => (
+              <Button
+                key={id}
+                type="button"
+                variant="ghost"
+                className="flex h-9 w-full justify-between gap-3 px-2 text-xs font-normal"
+                onClick={() => choose(date)}
+              >
+                <span>{presetLabel}</span>
+                <span className="shrink-0 text-muted-foreground">
+                  {date.toLocaleDateString(i18n.locale, {
+                    month: "short",
+                    day: "numeric",
+                  })}{" "}
+                  ·{" "}
+                  {date.toLocaleTimeString(i18n.locale, {
+                    hour: "numeric",
+                    minute: "2-digit",
+                  })}
+                </span>
+              </Button>
+            ))}
             <div className="my-1 border-t" />
             <Button
               type="button"

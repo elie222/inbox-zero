@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   getReminderAfterSendTimeChange,
+  getSendLaterPresets,
   parseDeliveryTimes,
 } from "./delivery-times";
 
@@ -66,5 +67,44 @@ describe("persisted delivery times", () => {
       sendAt: "2026-09-07T10:00:00.000Z",
       remindAt: "2026-09-08T10:00:00.000Z",
     });
+  });
+});
+
+describe("send later presets", () => {
+  it("offers relative hourly options, 8am/1pm tomorrow, and next Monday 8am on a weekday", () => {
+    // Tuesday, Sep 8, 2026 at 10:30 AM local time
+    const now = new Date(2026, 8, 8, 10, 30, 0, 0);
+    const presets = getSendLaterPresets(now);
+
+    expect(presets.map((p) => ({ id: p.id, date: p.date }))).toEqual([
+      { id: "in-1-hour", date: new Date(2026, 8, 8, 11, 30, 0, 0) },
+      { id: "in-3-hours", date: new Date(2026, 8, 8, 13, 30, 0, 0) },
+      { id: "tomorrow-morning", date: new Date(2026, 8, 9, 8, 0, 0, 0) },
+      { id: "tomorrow-afternoon", date: new Date(2026, 8, 9, 13, 0, 0, 0) },
+      { id: "monday-morning", date: new Date(2026, 8, 14, 8, 0, 0, 0) },
+    ]);
+  });
+
+  it("omits duplicate Monday morning preset on Sunday when tomorrow morning is already Monday 8am", () => {
+    // Sunday, Sep 13, 2026 at 10:00 AM local time
+    const now = new Date(2026, 8, 13, 10, 0, 0, 0);
+    const presets = getSendLaterPresets(now);
+
+    expect(presets.map((p) => ({ id: p.id, date: p.date }))).toEqual([
+      { id: "in-1-hour", date: new Date(2026, 8, 13, 11, 0, 0, 0) },
+      { id: "in-3-hours", date: new Date(2026, 8, 13, 13, 0, 0, 0) },
+      { id: "tomorrow-morning", date: new Date(2026, 8, 14, 8, 0, 0, 0) },
+      { id: "tomorrow-afternoon", date: new Date(2026, 8, 14, 13, 0, 0, 0) },
+    ]);
+  });
+
+  it("schedules Monday morning a week ahead when today is Monday", () => {
+    // Monday, Sep 7, 2026 at 10:00 AM local time
+    const now = new Date(2026, 8, 7, 10, 0, 0, 0);
+    const presets = getSendLaterPresets(now);
+
+    expect(presets.find((p) => p.id === "monday-morning")?.date).toEqual(
+      new Date(2026, 8, 14, 8, 0, 0, 0),
+    );
   });
 });
