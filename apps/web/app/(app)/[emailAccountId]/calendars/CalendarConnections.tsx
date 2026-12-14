@@ -1,5 +1,11 @@
 "use client";
 
+import { useAction } from "next-safe-action/hooks";
+import { useSWRConfig } from "swr";
+import { bookingLinksKey } from "@/hooks/useBookingLinks";
+import { useAccount } from "@/providers/EmailAccountProvider";
+import { toggleCalendarAction } from "@/utils/actions/calendar";
+import { getActionErrorMessage } from "@/utils/error";
 import { useEffect } from "react";
 import { Trans, useLingui } from "@lingui/react/macro";
 import { CalendarCheckIcon, FileTextIcon } from "lucide-react";
@@ -15,7 +21,46 @@ import { useProductAnalytics } from "@/hooks/useProductAnalytics";
 
 export function CalendarConnections() {
   useCalendarNotifications();
-  const { data, isLoading, error } = useCalendars();
+  const { data, isLoading, error, mutate } = useCalendars();
+  const { emailAccountId } = useAccount();
+  const { t } = useLingui();
+  const { mutate: revalidate } = useSWRConfig();
+  const { executeAsync: executeToggle, isPending: isToggling } = useAction(
+    toggleCalendarAction.bind(null, emailAccountId),
+  );
+  async function handleToggleCalendar(calendarId: string, isEnabled: boolean) {
+    if (!data || isToggling) return;
+    const updated = {
+      ...data,
+      connections: data.connections.map((connection) => ({
+        ...connection,
+        calendars: connection.calendars.map((calendar) =>
+          calendar.id === calendarId ? { ...calendar, isEnabled } : calendar,
+        ),
+      })),
+    };
+    let description = t`An error occurred. Please try again.`;
+    try {
+      await mutate(
+        async () => {
+          const result = await executeToggle({ calendarId, isEnabled });
+          if (!result?.data?.success) {
+            if (result)
+              description = getActionErrorMessage(result, description);
+            throw new Error(description);
+          }
+          return updated;
+        },
+        { optimisticData: updated, rollbackOnError: true, revalidate: true },
+      );
+    } catch {
+      toastError({ description });
+    } finally {
+      // A lost response can mask a successful write. SWR refreshes calendars on both outcomes.
+      await revalidate(bookingLinksKey);
+    }
+  }
+
   const connections = data?.connections || [];
 
   return (
@@ -57,6 +102,8 @@ export function CalendarConnections() {
               <CalendarConnectionCard
                 key={connection.id}
                 connection={connection}
+                onToggleCalendar={handleToggleCalendar}
+                isToggling={isToggling}
               />
             ))}
           </div>
