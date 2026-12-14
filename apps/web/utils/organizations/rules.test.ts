@@ -301,11 +301,21 @@ describe("syncOrganizationRuleToMembers", () => {
         }),
       )
       .mockResolvedValueOnce({} as never);
+    prisma.rule.updateMany.mockResolvedValueOnce({ count: 1 });
+    prisma.$transaction.mockImplementationOnce(async (operations) =>
+      Promise.all(operations as Promise<unknown>[]),
+    );
     await syncOrganizationRuleToMembers({
       organizationRuleId: "org-rule-1",
       logger,
     });
     expect(prisma.$transaction).toHaveBeenCalledTimes(1);
+    const operations = prisma.$transaction.mock.calls[0]?.[0];
+    if (!Array.isArray(operations))
+      throw new Error("Expected an array transaction");
+    expect(operations).toHaveLength(2);
+    expect(operations[0]).toBe(prisma.rule.update.mock.results[1]?.value);
+    expect(operations[1]).toBe(prisma.rule.updateMany.mock.results[0]?.value);
     expect(prisma.rule.updateMany).toHaveBeenCalledWith({
       where: {
         id: copy.id,
