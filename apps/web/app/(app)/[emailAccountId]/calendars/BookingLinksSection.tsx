@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useState, useTransition } from "react";
 import { Trans, useLingui } from "@lingui/react/macro";
 import { Copy, ExternalLink, Link2, Settings2, Zap } from "lucide-react";
 import { useAction } from "next-safe-action/hooks";
@@ -69,6 +69,7 @@ function InboxZeroBookingLinkPanel() {
   const { emailAccountId, emailAccount } = useAccount();
   const { data, isLoading, error, mutate } = useBookingLinks();
   const [configureLinkId, setConfigureLinkId] = useState<string | null>(null);
+  const [isRefreshing, startRefresh] = useTransition();
   const [createOpen, setCreateOpen] = useState(false);
 
   const link = data?.bookingLinks[0] ?? null;
@@ -128,6 +129,7 @@ function InboxZeroBookingLinkPanel() {
           <ActiveLinkCard
             link={link}
             isToggling={isToggling}
+            isRefreshing={isRefreshing}
             onToggle={handleToggle}
             onConfigure={() => {
               setConfigureLinkId(link.id);
@@ -165,7 +167,9 @@ function InboxZeroBookingLinkPanel() {
             setConfigureLinkId(null);
           }}
           onSaved={() => {
-            mutate();
+            startRefresh(async () => {
+              await mutate();
+            });
             setConfigureLinkId(null);
           }}
         />
@@ -308,11 +312,13 @@ function EmptyLinkCard({ onCreate }: { onCreate: () => void }) {
 function ActiveLinkCard({
   link,
   isToggling,
+  isRefreshing,
   onToggle,
   onConfigure,
 }: {
   link: BookingLink;
   isToggling: boolean;
+  isRefreshing: boolean;
   onToggle: (next: boolean) => void;
   onConfigure: () => void;
 }) {
@@ -363,6 +369,7 @@ function ActiveLinkCard({
             variant="outline"
             size="sm"
             Icon={Settings2}
+            disabled={isRefreshing}
             onClick={onConfigure}
           >
             <Trans>Configure</Trans>

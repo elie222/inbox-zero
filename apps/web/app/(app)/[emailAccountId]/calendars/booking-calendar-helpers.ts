@@ -1,10 +1,6 @@
 import type { I18n } from "@lingui/core";
 import { t } from "@lingui/core/macro";
 import { BookingLinkLocationType } from "@/generated/prisma/enums";
-import {
-  getProviderVideoLocationType,
-  isProviderVideoLocationType,
-} from "@/utils/booking/location";
 
 export type BookingLinkCalendarData = {
   calendarConnections: Array<{
@@ -48,8 +44,6 @@ export function getSelectedCalendarProvider(
     null
   );
 }
-
-export { getProviderVideoLocationType, isProviderVideoLocationType };
 
 export function getVideoLocationLabel(
   locationType: BookingLinkLocationType | null,
