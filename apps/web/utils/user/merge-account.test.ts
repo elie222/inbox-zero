@@ -145,6 +145,54 @@ describe("mergeAccount", () => {
       expect(prisma.user.delete).not.toHaveBeenCalled();
     });
 
+    it("removes the moved mailbox warning from the surviving source user", async () => {
+      const warning = {
+        message: "Reconnect moved@example.com",
+        timestamp: "now",
+      };
+      const other = {
+        message: "Reconnect other@example.com",
+        timestamp: "now",
+      };
+      prisma.emailAccount.findMany
+        .mockResolvedValueOnce([
+          { id: "moved", email: "moved@example.com", accountId: "account-id" },
+          {
+            id: "other",
+            email: "other@example.com",
+            accountId: "other-account",
+          },
+        ] as never)
+        .mockResolvedValueOnce([
+          {
+            id: "other",
+            email: "other@example.com",
+            account: { disconnectedAt: new Date() },
+          },
+        ] as never);
+      prisma.user.findUnique
+        .mockResolvedValueOnce({ email: "other@example.com" } as never)
+        .mockResolvedValueOnce({
+          errorMessages: {
+            "Account disconnected:moved": warning,
+            "Account disconnected:other": other,
+          },
+        } as never);
+      prisma.user.updateMany.mockResolvedValueOnce({ count: 1 });
+      prisma.$transaction.mockImplementation((ops) => Promise.resolve(ops));
+      await mergeAccount({
+        sourceAccountId: "account-id",
+        sourceUserId: "source",
+        targetUserId: "target",
+        name: null,
+        email: "moved@example.com",
+        logger,
+      });
+      expect(prisma.user.updateMany).toHaveBeenCalledWith({
+        where: expect.objectContaining({ id: "source" }),
+        data: { errorMessages: { "Account disconnected:other": other } },
+      });
+    });
     it("revokes cached access for the source user after a partial reassignment", async () => {
       const sourceUserId = "source-user-id";
       const targetUserId = "target-user-id";

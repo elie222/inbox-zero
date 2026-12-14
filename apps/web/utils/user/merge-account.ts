@@ -1,3 +1,4 @@
+import { clearAccountDisconnectedErrorIfResolved } from "@/utils/error-messages";
 import prisma from "@/utils/prisma";
 import { getPremiumTransferOperations } from "@/utils/user/merge-premium";
 import type { Logger } from "@/utils/logger";
@@ -86,6 +87,10 @@ export async function mergeAccount({
     await invalidateAccountValidation({
       userId: sourceUserId,
       emailAccountId: accountBeingMoved.id,
+    });
+    await clearAccountDisconnectedErrorIfResolved({
+      userId: sourceUserId,
+      logger,
     });
     return "partial_reassign";
   }

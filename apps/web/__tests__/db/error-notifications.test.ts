@@ -50,6 +50,43 @@ describe.skipIf(!process.env.RUN_DB_TESTS)(
         two: expect.objectContaining({ emailSentAt: expect.any(String) }),
       });
     });
+    it("rejects stale disconnects after reconnect or a newer incident", async () => {
+      const disconnectedAt = new Date("2026-04-03T10:00:00.000Z");
+      const account = await prisma.account.create({
+        data: {
+          userId,
+          provider: "google",
+          providerAccountId: input.emailAccountId,
+        },
+      });
+      await prisma.emailAccount.create({
+        data: {
+          id: input.emailAccountId,
+          userId,
+          accountId: account.id,
+          email: input.userEmail,
+        },
+      });
+      const notice = {
+        ...input,
+        errorType: ErrorType.ACCOUNT_DISCONNECTED,
+        disconnectedAt,
+      };
+      await addUserErrorMessageWithNotification(notice);
+      await prisma.account.update({
+        where: { id: account.id },
+        data: { disconnectedAt: new Date(disconnectedAt.getTime() + 1000) },
+      });
+      await addUserErrorMessageWithNotification(notice);
+      expect(sendActionRequiredEmail).not.toHaveBeenCalled();
+      expect(await messages()).toBeNull();
+      await prisma.account.update({
+        where: { id: account.id },
+        data: { disconnectedAt },
+      });
+      await addUserErrorMessageWithNotification(notice);
+      expect(sendActionRequiredEmail).toHaveBeenCalledTimes(1);
+    });
     it("notifies each disconnected mailbox once", async () => {
       for (const emailAccountId of ["one", "two", "one"]) {
         await addUserErrorMessageWithNotification({

@@ -56,7 +56,7 @@ export function mailboxFullErrorKey(emailAccountId: string) {
 export async function getUserErrorMessages(
   userId: string,
 ): Promise<ErrorMessages | null> {
-  const messages = await updateErrorMessages(userId, (current) => {
+  const messages = await updateErrorMessages({ id: userId }, (current) => {
     if (!current[ErrorType.TRIAL_AI_LIMIT_REACHED]) return;
     const next = { ...current };
     delete next[ErrorType.TRIAL_AI_LIMIT_REACHED];
@@ -79,7 +79,7 @@ export async function addUserErrorMessage(
   errorMessage: string,
   logger: Logger,
 ): Promise<void> {
-  const result = await updateErrorMessages(userId, (current) => ({
+  const result = await updateErrorMessages({ id: userId }, (current) => ({
     ...current,
     [errorKey]: {
       ...current[errorKey],
@@ -118,7 +118,7 @@ export async function clearSpecificErrorMessages({
   logger: Logger;
 }): Promise<void> {
   try {
-    await updateErrorMessages(userId, (current) => {
+    await updateErrorMessages({ id: userId }, (current) => {
       if (!errorTypes.some((key) => Object.hasOwn(current, key))) return;
       const next = { ...current };
       for (const key of errorTypes) delete next[key];
@@ -142,7 +142,7 @@ export async function clearAccountDisconnectedErrorIfResolved({
   logger: Logger;
 }): Promise<void> {
   try {
-    await updateErrorMessages(userId, async (current) => {
+    await updateErrorMessages({ id: userId }, async (current) => {
       const keys = Object.keys(current).filter(
         (key) =>
           key === ErrorType.ACCOUNT_DISCONNECTED ||
@@ -314,8 +314,17 @@ export async function addUserErrorMessageWithNotification({
       entry.actionUrl === resolvedActionUrl &&
       entry.actionLabel === resolvedActionLabel;
     const incident = disconnectedAt?.toISOString();
+    // A reconnect or reassignment can finish while credential cleanup is still running.
+    const where = {
+      id: userId,
+      ...(disconnectedAt && {
+        emailAccounts: {
+          some: { id: emailAccountId, account: { disconnectedAt } },
+        },
+      }),
+    };
     const claimId = crypto.randomUUID();
-    const messages = await updateErrorMessages(userId, (current) => {
+    const messages = await updateErrorMessages(where, (current) => {
       const legacy = current[ErrorType.ACCOUNT_DISCONNECTED];
       const migrateLegacy =
         errorType === ErrorType.ACCOUNT_DISCONNECTED &&
@@ -366,7 +375,7 @@ export async function addUserErrorMessageWithNotification({
       return next;
     });
     if (!messages) {
-      logger.warn("User not found");
+      if (!disconnectedAt) logger.warn("User not found");
       return;
     }
     if (messages[storageKey]?.emailClaim?.id !== claimId) return;
@@ -377,7 +386,7 @@ export async function addUserErrorMessageWithNotification({
       });
 
       // Token creation can outlast the lease or race with a cleared warning.
-      const latest = await updateErrorMessages(userId, (current) => {
+      const latest = await updateErrorMessages(where, (current) => {
         const entry = current[storageKey];
         const claim = entry?.emailClaim;
         if (
@@ -389,7 +398,10 @@ export async function addUserErrorMessageWithNotification({
           ...current,
           [storageKey]: {
             ...entry,
-            emailClaim: { id: claimId, expiresAt: Date.now() + EMAIL_CLAIM_MS },
+            emailClaim: {
+              id: claimId,
+              expiresAt: Date.now() + EMAIL_CLAIM_MS,
+            },
           },
         };
       });
@@ -417,7 +429,7 @@ export async function addUserErrorMessageWithNotification({
     } catch (error) {
       logger.error("Failed to send action required email", { error });
     }
-    await updateErrorMessages(userId, (current) => {
+    await updateErrorMessages(where, (current) => {
       const entry = current[storageKey];
       if (entry?.emailClaim?.id !== claimId) return;
       const { emailClaim, ...rest } = entry;
@@ -509,14 +521,14 @@ function disconnectedErrorKey(emailAccountId: string) {
 
 // Only retry side-effect-free edits. Sending mail must stay outside the retry loop.
 async function updateErrorMessages(
-  userId: string,
+  where: { id: string; emailAccounts?: Prisma.UserWhereInput["emailAccounts"] },
   edit: (
     current: ErrorMessages,
   ) => ErrorMessages | undefined | Promise<ErrorMessages | undefined>,
 ) {
   for (let attempt = 0; attempt < 8; attempt++) {
     const user = await prisma.user.findUnique({
-      where: { id: userId },
+      where,
       select: { errorMessages: true },
     });
     if (!user) return null;
@@ -525,7 +537,7 @@ async function updateErrorMessages(
     if (!next) return current;
     const result = await prisma.user.updateMany({
       where: {
-        id: userId,
+        ...where,
         errorMessages: { equals: user.errorMessages ?? Prisma.AnyNull },
       },
       data: { errorMessages: next },
