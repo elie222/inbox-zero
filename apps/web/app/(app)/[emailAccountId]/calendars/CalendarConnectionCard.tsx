@@ -5,6 +5,8 @@ import { useSWRConfig } from "swr";
 import { bookingLinksKey } from "@/hooks/useBookingLinks";
 import { plural } from "@lingui/core/macro";
 import { Trans, useLingui } from "@lingui/react/macro";
+import { toastError } from "@/components/Toast";
+import { getActionErrorMessage } from "@/utils/error";
 import { Button } from "@/components/ui/button";
 import {
   Card,
@@ -97,6 +99,11 @@ export function CalendarConnectionCard({
     useAction(disconnectCalendarAction.bind(null, emailAccountId), {
       onSuccess: async () => {
         await Promise.all([mutate(), revalidate(bookingLinksKey)]);
+      },
+      onError: ({ error }) => {
+        toastError({
+          description: getActionErrorMessage(error, t`Failed to disconnect`),
+        });
       },
     });
   const { execute: executeToggle } = useAction(
