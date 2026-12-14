@@ -6,19 +6,7 @@ import {
 } from "@/utils/tokenize-search-query";
 import { parseOutlookSearchToken } from "@/utils/outlook/thread-search-query";
 
-export const OUTLOOK_DATE_WITHIN_OPTIONS = [
-  { value: "1d", name: msg`1 day`, days: 1 },
-  { value: "3d", name: msg`3 days`, days: 3 },
-  { value: "1w", name: msg`1 week`, days: 7 },
-  { value: "2w", name: msg`2 weeks`, days: 14 },
-  { value: "1m", name: msg`1 month`, days: 30 },
-  { value: "2m", name: msg`2 months`, days: 60 },
-  { value: "6m", name: msg`6 months`, days: 180 },
-  { value: "1y", name: msg`1 year`, days: 365 },
-] as const;
-
-export type OutlookDateWithin =
-  (typeof OUTLOOK_DATE_WITHIN_OPTIONS)[number]["value"];
+import { DATE_WITHIN_OPTIONS, type DateWithin } from "./mail-search-query";
 
 export const OUTLOOK_SEARCH_IN_OPTIONS = [
   { value: "all", name: msg`All Mail` },
@@ -40,7 +28,7 @@ export type OutlookSearchFields = {
   sizeComparison: "greater" | "less";
   sizeValue: string;
   sizeUnit: "MB" | "KB";
-  dateWithin: OutlookDateWithin;
+  dateWithin: DateWithin;
   date: string;
   searchIn: string;
   hasAttachment: boolean;
@@ -251,9 +239,8 @@ function buildDateQuery(fields: OutlookSearchFields): string[] {
   const center = parseInputDate(fields.date);
   if (!center) return [];
   const days =
-    OUTLOOK_DATE_WITHIN_OPTIONS.find(
-      (option) => option.value === fields.dateWithin,
-    )?.days ?? 1;
+    DATE_WITHIN_OPTIONS.find((option) => option.value === fields.dateWithin)
+      ?.days ?? 1;
   return [
     `received>=${formatInputDate(addDays(center, -days))}`,
     `received<${formatInputDate(addDays(center, days))}`,
@@ -271,7 +258,7 @@ function applyDateWindow(
   const spanDays = daysBetween(afterDate, beforeDate);
   if (spanDays > 0 && spanDays % 2 === 0) {
     const windowDays = spanDays / 2;
-    const match = OUTLOOK_DATE_WITHIN_OPTIONS.find(
+    const match = DATE_WITHIN_OPTIONS.find(
       (option) => option.days === windowDays,
     );
     if (match) {

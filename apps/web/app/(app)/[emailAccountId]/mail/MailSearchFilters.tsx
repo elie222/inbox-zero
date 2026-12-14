@@ -17,27 +17,53 @@ import {
 } from "@/components/ui/select";
 import {
   buildMailSearchQuery,
+  parseMailSearchQuery,
   DATE_WITHIN_OPTIONS,
   SEARCH_IN_OPTIONS,
   toCommonMailSearchFields,
   type MailSearchFields,
 } from "@/app/(app)/[emailAccountId]/mail/mail-search-query";
 
+import {
+  buildOutlookSearchQuery,
+  parseOutlookSearchQuery,
+  OUTLOOK_SEARCH_IN_OPTIONS,
+} from "./outlook-search-query";
+
 export function MailSearchFiltersForm({
-  initialFields,
-  extraLocations = [],
+  filterDraft,
+  searchFolders,
+  searchLabels,
+  searchVariant,
   onSearch,
-  variant = "gmail",
 }: {
-  initialFields: MailSearchFields;
-  extraLocations?: { name: string }[];
+  filterDraft: string;
+  searchFolders: { name: string }[];
+  searchLabels: { name: string }[];
+  searchVariant: "gmail" | "outlook" | "common";
   onSearch: (query: string) => void;
-  /** Combined inboxes only share operators both providers understand. */
-  variant?: "gmail" | "common";
 }) {
   const { t, i18n } = useLingui();
-  const isGmail = variant === "gmail";
-  const [fields, setFields] = useState(initialFields);
+  const isOutlook = searchVariant === "outlook";
+  const prefix = isOutlook ? "outlook-search" : "mail-search";
+  const wordsId = isOutlook
+    ? "outlook-search-keywords"
+    : "mail-search-has-words";
+  const dateId = isOutlook
+    ? "outlook-search-received"
+    : "mail-search-date-within";
+  const locations = isOutlook ? OUTLOOK_SEARCH_IN_OPTIONS : SEARCH_IN_OPTIONS;
+  const groups = isOutlook
+    ? [
+        { key: "folder", label: t`Folders`, items: searchFolders },
+        { key: "category", label: t`Categories`, items: searchLabels },
+      ]
+    : [{ key: "label", label: t`Labels`, items: searchLabels }];
+  const [fields, setFields] = useState<MailSearchFields>(() => {
+    if (!isOutlook) return parseMailSearchQuery(filterDraft);
+    const { keywords, ...rest } = parseOutlookSearchQuery(filterDraft);
+    return { ...rest, hasWords: keywords, excludeChats: false };
+  });
 
   function update<Key extends keyof MailSearchFields>(
     key: Key,
@@ -48,8 +74,15 @@ export function MailSearchFiltersForm({
 
   function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    if (isOutlook) {
+      const { hasWords, excludeChats, ...rest } = fields;
+      onSearch(buildOutlookSearchQuery({ ...rest, keywords: hasWords }));
+      return;
+    }
     onSearch(
-      buildMailSearchQuery(isGmail ? fields : toCommonMailSearchFields(fields)),
+      buildMailSearchQuery(
+        searchVariant === "common" ? toCommonMailSearchFields(fields) : fields,
+      ),
     );
   }
 
@@ -59,54 +92,57 @@ export function MailSearchFiltersForm({
       className="grid gap-3"
       onSubmit={handleSubmit}
     >
-      <FilterField id="mail-search-from" label={t`From`}>
+      <FilterField id={`${prefix}-from`} label={t`From`}>
         <Input
-          id="mail-search-from"
+          id={`${prefix}-from`}
           value={fields.from}
           onChange={(event) => update("from", event.target.value)}
           className={mailControlClassName}
         />
       </FilterField>
 
-      <FilterField id="mail-search-to" label={t`To`}>
+      <FilterField id={`${prefix}-to`} label={t`To`}>
         <Input
-          id="mail-search-to"
+          id={`${prefix}-to`}
           value={fields.to}
           onChange={(event) => update("to", event.target.value)}
           className={mailControlClassName}
         />
       </FilterField>
 
-      <FilterField id="mail-search-subject" label={t`Subject`}>
+      <FilterField id={`${prefix}-subject`} label={t`Subject`}>
         <Input
-          id="mail-search-subject"
+          id={`${prefix}-subject`}
           value={fields.subject}
           onChange={(event) => update("subject", event.target.value)}
           className={mailControlClassName}
         />
       </FilterField>
 
-      <FilterField id="mail-search-has-words" label={t`Has the words`}>
+      <FilterField
+        id={wordsId}
+        label={isOutlook ? t`Keywords` : t`Has the words`}
+      >
         <Input
-          id="mail-search-has-words"
+          id={wordsId}
           value={fields.hasWords}
           onChange={(event) => update("hasWords", event.target.value)}
           className={mailControlClassName}
         />
       </FilterField>
 
-      <FilterField id="mail-search-doesnt-have" label={t`Doesn't have`}>
+      <FilterField id={`${prefix}-doesnt-have`} label={t`Doesn't have`}>
         <Input
-          id="mail-search-doesnt-have"
+          id={`${prefix}-doesnt-have`}
           value={fields.doesntHave}
           onChange={(event) => update("doesntHave", event.target.value)}
           className={mailControlClassName}
         />
       </FilterField>
 
-      {isGmail ? (
+      {searchVariant !== "common" ? (
         <>
-          <FilterField id="mail-search-size" label={t`Size`}>
+          <FilterField id={`${prefix}-size`} label={t`Size`}>
             <div className="grid grid-cols-[minmax(0,1.1fr)_minmax(0,0.9fr)_auto] items-center gap-2">
               <Select
                 value={fields.sizeComparison}
@@ -118,7 +154,7 @@ export function MailSearchFiltersForm({
                 }
               >
                 <SelectTrigger
-                  id="mail-search-size"
+                  id={`${prefix}-size`}
                   type="button"
                   aria-label={t`Size comparison`}
                   className={mailSelectTriggerClassName}
@@ -165,7 +201,10 @@ export function MailSearchFiltersForm({
             </div>
           </FilterField>
 
-          <FilterField id="mail-search-date-within" label={t`Date within`}>
+          <FilterField
+            id={dateId}
+            label={isOutlook ? t`Received` : t`Date within`}
+          >
             <div className="grid grid-cols-[10rem_minmax(0,1fr)] items-center gap-2">
               <Select
                 value={fields.dateWithin}
@@ -177,7 +216,7 @@ export function MailSearchFiltersForm({
                 }}
               >
                 <SelectTrigger
-                  id="mail-search-date-within"
+                  id={dateId}
                   type="button"
                   aria-label={t`Date range`}
                   className={mailSelectTriggerClassName}
@@ -202,39 +241,36 @@ export function MailSearchFiltersForm({
             </div>
           </FilterField>
 
-          <FilterField id="mail-search-in" label={t`Search`}>
+          <FilterField id={`${prefix}-in`} label={t`Search`}>
             <Select
               value={fields.searchIn}
               onValueChange={(value) => update("searchIn", value)}
             >
               <SelectTrigger
-                id="mail-search-in"
+                id={`${prefix}-in`}
                 type="button"
                 className={mailSelectTriggerClassName}
               >
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
-                {SEARCH_IN_OPTIONS.map((option) => (
+                {locations.map((option) => (
                   <SelectItem key={option.value} value={option.value}>
                     {i18n._(option.name)}
                   </SelectItem>
                 ))}
-                {extraLocations.length ? (
-                  <SelectGroup>
-                    <SelectLabel>
-                      <Trans>Labels</Trans>
-                    </SelectLabel>
-                    {extraLocations.map((location) => (
-                      <SelectItem
-                        key={location.name}
-                        value={`label:${location.name}`}
-                      >
-                        {location.name}
-                      </SelectItem>
-                    ))}
-                  </SelectGroup>
-                ) : null}
+                {groups.map(({ key, label, items }) =>
+                  items.length ? (
+                    <SelectGroup key={key}>
+                      <SelectLabel>{label}</SelectLabel>
+                      {items.map(({ name }) => (
+                        <SelectItem key={name} value={`${key}:${name}`}>
+                          {name}
+                        </SelectItem>
+                      ))}
+                    </SelectGroup>
+                  ) : null,
+                )}
               </SelectContent>
             </Select>
           </FilterField>
@@ -242,34 +278,36 @@ export function MailSearchFiltersForm({
           <div className="flex flex-wrap items-center gap-x-5 gap-y-2 pt-1">
             <div className="flex items-center gap-2">
               <Checkbox
-                id="mail-search-has-attachment"
+                id={`${prefix}-has-attachment`}
                 checked={fields.hasAttachment}
                 onCheckedChange={(checked) =>
                   update("hasAttachment", checked === true)
                 }
               />
               <Label
-                htmlFor="mail-search-has-attachment"
+                htmlFor={`${prefix}-has-attachment`}
                 className="font-normal text-sm"
               >
                 <Trans>Has attachment</Trans>
               </Label>
             </div>
-            <div className="flex items-center gap-2">
-              <Checkbox
-                id="mail-search-exclude-chats"
-                checked={fields.excludeChats}
-                onCheckedChange={(checked) =>
-                  update("excludeChats", checked === true)
-                }
-              />
-              <Label
-                htmlFor="mail-search-exclude-chats"
-                className="font-normal text-sm"
-              >
-                <Trans>Don't include chats</Trans>
-              </Label>
-            </div>
+            {searchVariant === "gmail" ? (
+              <div className="flex items-center gap-2">
+                <Checkbox
+                  id={`${prefix}-exclude-chats`}
+                  checked={fields.excludeChats}
+                  onCheckedChange={(checked) =>
+                    update("excludeChats", checked === true)
+                  }
+                />
+                <Label
+                  htmlFor={`${prefix}-exclude-chats`}
+                  className="font-normal text-sm"
+                >
+                  <Trans>Don't include chats</Trans>
+                </Label>
+              </div>
+            ) : null}
           </div>
         </>
       ) : null}

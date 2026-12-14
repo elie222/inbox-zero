@@ -33,7 +33,6 @@ import {
 } from "lucide-react";
 import { Plural, Trans, useLingui } from "@lingui/react/macro";
 import { MailSearchFiltersForm } from "@/app/(app)/[emailAccountId]/mail/MailSearchFilters";
-import { OutlookSearchFiltersForm } from "@/app/(app)/[emailAccountId]/mail/OutlookSearchFilters";
 import {
   MailSearchHint,
   MailSearchSuggestionList,
@@ -44,8 +43,6 @@ import {
   readRecentSearches,
   rememberRecentSearch,
 } from "@/store/mail-search-history";
-import { parseMailSearchQuery } from "@/app/(app)/[emailAccountId]/mail/mail-search-query";
-import { parseOutlookSearchQuery } from "@/app/(app)/[emailAccountId]/mail/outlook-search-query";
 import type { MailLayoutMode } from "@/app/(app)/[emailAccountId]/mail/types";
 import { Tooltip } from "@/components/Tooltip";
 import { useSidebar } from "@/components/ui/sidebar";
@@ -555,7 +552,8 @@ function MailSearchInput({
         }}
       >
         {filtersOpen ? (
-          <AdvancedSearchForm
+          <MailSearchFiltersForm
+            key={JSON.stringify([searchVariant, filterDraft])}
             filterDraft={filterDraft}
             searchFolders={searchFolders}
             searchLabels={searchLabels}
@@ -568,42 +566,6 @@ function MailSearchInput({
         ) : null}
       </PopoverContent>
     </Popover>
-  );
-}
-
-function AdvancedSearchForm({
-  filterDraft,
-  searchFolders,
-  searchLabels,
-  searchVariant,
-  onSearch,
-}: {
-  filterDraft: string;
-  searchFolders: { name: string }[];
-  searchLabels: { name: string }[];
-  searchVariant: "gmail" | "outlook" | "common";
-  onSearch: (query: string) => void;
-}) {
-  if (searchVariant === "outlook") {
-    return (
-      <OutlookSearchFiltersForm
-        key={filterDraft}
-        initialFields={parseOutlookSearchQuery(filterDraft)}
-        folders={searchFolders}
-        categories={searchLabels}
-        onSearch={onSearch}
-      />
-    );
-  }
-
-  return (
-    <MailSearchFiltersForm
-      key={filterDraft}
-      initialFields={parseMailSearchQuery(filterDraft)}
-      extraLocations={searchLabels}
-      variant={searchVariant === "common" ? "common" : "gmail"}
-      onSearch={onSearch}
-    />
   );
 }
 
