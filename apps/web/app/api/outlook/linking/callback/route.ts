@@ -1,3 +1,4 @@
+import { clearAccountDisconnectedErrorIfResolved } from "@/utils/error-messages";
 import { env } from "@/env";
 import { auth } from "@/utils/auth";
 import { hash } from "@/utils/hash";
@@ -278,7 +279,7 @@ export const GET = withError("outlook/linking/callback", async (request) => {
       await updateMicrosoftAccountTokens(
         linkingResult.existingAccountId,
         tokens,
-        { providerAccountId },
+        { providerAccountId, userId: targetUserId, logger },
       );
 
       return completeMicrosoftTokenUpdate({
@@ -380,7 +381,10 @@ export const GET = withError("outlook/linking/callback", async (request) => {
               },
             );
 
-            await updateMicrosoftAccountTokens(accountNow.id, tokens);
+            await updateMicrosoftAccountTokens(accountNow.id, tokens, {
+              userId: targetUserId,
+              logger,
+            });
             logger.info("OAuth linking callback completed", {
               accountId: accountNow.id,
               outcome: "tokens_updated",
@@ -412,7 +416,13 @@ export const GET = withError("outlook/linking/callback", async (request) => {
       await updateMicrosoftAccountTokens(
         linkingResult.existingAccountId,
         tokens,
-        shouldMigrateProviderAccountId ? { providerAccountId } : undefined,
+        {
+          userId: targetUserId,
+          logger,
+          providerAccountId: shouldMigrateProviderAccountId
+            ? providerAccountId
+            : undefined,
+        },
       );
 
       logger.info("Successfully updated tokens for Microsoft account", {
@@ -446,6 +456,8 @@ export const GET = withError("outlook/linking/callback", async (request) => {
     });
 
     await updateMicrosoftAccountTokens(linkingResult.sourceAccountId, tokens, {
+      userId: targetUserId,
+      logger,
       providerAccountId,
     });
 
@@ -609,12 +621,12 @@ function findMicrosoftAccountByProviderAccountId(providerAccountId: string) {
 async function updateMicrosoftAccountTokens(
   accountId: string,
   tokens: MicrosoftTokens,
-  options?: { providerAccountId?: string },
+  options: { providerAccountId?: string; userId: string; logger: Logger },
 ) {
   await prisma.account.update({
     where: { id: accountId },
     data: {
-      ...(options?.providerAccountId && {
+      ...(options.providerAccountId && {
         providerAccountId: options.providerAccountId,
       }),
       access_token: tokens.access_token,
@@ -627,6 +639,11 @@ async function updateMicrosoftAccountTokens(
       token_type: tokens.token_type,
       disconnectedAt: null,
     },
+  });
+
+  await clearAccountDisconnectedErrorIfResolved({
+    userId: options.userId,
+    logger: options.logger,
   });
 
   // Force subscription renewal on next watch cycle after reconnect.

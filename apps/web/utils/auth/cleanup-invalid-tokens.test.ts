@@ -2,10 +2,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import prisma from "@/utils/__mocks__/prisma";
 import { cleanupInvalidTokens } from "./cleanup-invalid-tokens";
 import { sendReconnectionEmail } from "@inboxzero/transactional-email";
-import {
-  addUserErrorMessage,
-  addUserErrorMessageWithNotification,
-} from "@/utils/error-messages";
+import { addUserErrorMessageWithNotification } from "@/utils/error-messages";
 import { createTestLogger } from "@/__tests__/helpers";
 import { DraftEmailStatus } from "@/generated/prisma/enums";
 
@@ -16,7 +13,6 @@ vi.mock("@inboxzero/transactional-email", () => ({
   sendReconnectionEmail: vi.fn(),
 }));
 vi.mock("@/utils/error-messages", () => ({
-  addUserErrorMessage: vi.fn().mockResolvedValue(undefined),
   addUserErrorMessageWithNotification: vi.fn().mockResolvedValue(undefined),
   ErrorType: {
     ACCOUNT_DISCONNECTED: "Account disconnected",
@@ -119,11 +115,13 @@ describe("cleanupInvalidTokens", () => {
         }),
       }),
     );
-    expect(addUserErrorMessage).toHaveBeenCalledWith(
-      "user_1",
-      "Account disconnected",
-      expect.stringContaining("test@example.com"),
-      logger,
+    expect(addUserErrorMessageWithNotification).toHaveBeenCalledWith(
+      expect.objectContaining({
+        userId: "user_1",
+        emailAccountId: "ea_1",
+        alreadyNotified: true,
+        errorMessage: expect.stringContaining("test@example.com"),
+      }),
     );
   });
 
@@ -149,6 +147,7 @@ describe("cleanupInvalidTokens", () => {
         userEmail: "test@example.com",
         emailAccountId: "ea_1",
         errorType: "Account disconnected",
+        disconnectedAt: expect.any(Date),
         errorMessage: expect.stringContaining("test@example.com"),
         logger,
       }),
@@ -175,7 +174,7 @@ describe("cleanupInvalidTokens", () => {
       }),
     );
     expect(sendReconnectionEmail).toHaveBeenCalled();
-    expect(addUserErrorMessage).toHaveBeenCalled();
+    expect(addUserErrorMessageWithNotification).toHaveBeenCalled();
   });
 
   it("does not skip draft cleanup when the account changed before disconnecting", async () => {
@@ -225,7 +224,7 @@ describe("cleanupInvalidTokens", () => {
       },
     });
     expect(sendReconnectionEmail).not.toHaveBeenCalled();
-    expect(addUserErrorMessage).not.toHaveBeenCalled();
+
     expect(addUserErrorMessageWithNotification).not.toHaveBeenCalled();
   });
 
