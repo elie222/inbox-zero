@@ -14825,6 +14825,10 @@ msgstr "Asistanınızla Slack üzerinden de sohbet edebilirsiniz."
 msgid "You can enable and disable early access features here."
 msgstr "Erken erişim özelliklerini buradan açıp kapatabilirsiniz."
 
+#: components/InviteMemberModal.tsx
+msgid "You can invite up to {MAX_BULK_INVITES} people at a time"
+msgstr "Aynı anda en fazla {MAX_BULK_INVITES} kişiyi davet edebilirsiniz"
+
 #: app/(app)/[emailAccountId]/settings/DeleteSection.tsx
 msgid "You can manage your subscription by clicking \"Manage Subscription\" above or going to the <0>premium page</0> and clicking \"Manage subscription\"."
 msgstr "Aboneliğinizi yukarıdaki “Aboneliği yönet” düğmesine tıklayarak veya <0>premium sayfasına</0> gidip “Aboneliği yönet”e tıklayarak yönetebilirsiniz."

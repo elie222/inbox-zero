@@ -14825,6 +14825,10 @@ msgstr "你也可以在 Slack 上与助手聊天。"
 msgid "You can enable and disable early access features here."
 msgstr "你可以在这里启用或停用抢先体验功能。"
 
+#: components/InviteMemberModal.tsx
+msgid "You can invite up to {MAX_BULK_INVITES} people at a time"
+msgstr "每次最多可邀请 {MAX_BULK_INVITES} 人"
+
 #: app/(app)/[emailAccountId]/settings/DeleteSection.tsx
 msgid "You can manage your subscription by clicking \"Manage Subscription\" above or going to the <0>premium page</0> and clicking \"Manage subscription\"."
 msgstr "你可以点击上方的“管理订阅”，或前往<0>会员页面</0>并点击“管理订阅”来管理你的订阅。"

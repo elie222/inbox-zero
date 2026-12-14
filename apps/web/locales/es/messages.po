@@ -14825,6 +14825,10 @@ msgstr "También puedes chatear con tu asistente en Slack."
 msgid "You can enable and disable early access features here."
 msgstr "Aquí puedes activar y desactivar las funciones de acceso anticipado."
 
+#: components/InviteMemberModal.tsx
+msgid "You can invite up to {MAX_BULK_INVITES} people at a time"
+msgstr "Puedes invitar a un máximo de {MAX_BULK_INVITES} personas a la vez"
+
 #: app/(app)/[emailAccountId]/settings/DeleteSection.tsx
 msgid "You can manage your subscription by clicking \"Manage Subscription\" above or going to the <0>premium page</0> and clicking \"Manage subscription\"."
 msgstr "Puedes gestionar tu suscripción haciendo clic en \"Manage Subscription\" arriba o yendo a la <0>página premium</0> y haciendo clic en \"Manage subscription\"."
