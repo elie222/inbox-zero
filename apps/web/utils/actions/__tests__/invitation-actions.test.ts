@@ -45,10 +45,14 @@ describe("createInvitationAction", () => {
     });
   });
 
-  it("rolls back failed onboarding invites and skips duplicate recipients after success", async () => {
+  it("allows retries after rollback and skips existing pending onboarding invites", async () => {
     prisma.member.findFirst.mockResolvedValue(null);
     prisma.organization.findUnique.mockResolvedValue(null);
     prisma.organization.create.mockResolvedValue({ id: "org_1" } as never);
+    prisma.invitation.findFirst
+      .mockResolvedValueOnce(null)
+      .mockResolvedValueOnce(null)
+      .mockResolvedValueOnce({ id: "other-tab" } as never);
     prisma.invitation.create
       .mockResolvedValueOnce({ id: "failed" } as never)
       .mockResolvedValueOnce({ id: "sent" } as never);
@@ -57,7 +61,7 @@ describe("createInvitationAction", () => {
     );
 
     const result = await createOrganizationAndInviteAction("ea_inviter", {
-      emails: ["failed@test.com", "sent@test.com", "SENT@test.com"],
+      emails: ["failed@test.com", "FAILED@test.com", "pending@test.com"],
       userName: "Sam",
     });
     expect(result?.data).toEqual({
@@ -68,15 +72,24 @@ describe("createInvitationAction", () => {
           success: false,
           error: "Failed to send email",
         },
-        { email: "sent@test.com", success: true },
-        { email: "sent@test.com", success: false, error: "Already invited" },
+        { email: "failed@test.com", success: true },
+        { email: "pending@test.com", success: false, error: "Already invited" },
       ],
     });
     expect(prisma.invitation.delete).toHaveBeenCalledWith({
       where: { id: "failed" },
     });
     expect(mockSendOrganizationInvitation).toHaveBeenCalledTimes(2);
-    expect(prisma.invitation.findFirst).not.toHaveBeenCalled();
+    expect(prisma.invitation.create).toHaveBeenCalledTimes(2);
+    expect(prisma.invitation.findFirst).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: {
+          organizationId: "org_1",
+          email: "pending@test.com",
+          status: "pending",
+        },
+      }),
+    );
   });
 
   it("invites members using emailAccountId as inviterId and returns per-row results", async () => {
