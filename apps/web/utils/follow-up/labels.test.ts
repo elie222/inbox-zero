@@ -392,7 +392,7 @@ describe("clearFollowUpLabel", () => {
       getLabelByName: vi
         .fn()
         .mockResolvedValue({ id: "label-123", name: "Follow-up" }),
-      deleteDraft: vi.fn().mockResolvedValue(undefined),
+      deleteDraft: vi.fn().mockResolvedValue(true),
     });
 
     prisma.threadTracker.findMany.mockResolvedValue([
@@ -417,7 +417,7 @@ describe("clearFollowUpLabel", () => {
     // Clears followUpDraftId for successfully deleted drafts
     expect(prisma.threadTracker.updateMany).toHaveBeenCalledWith({
       where: {
-        id: { in: ["tracker-1"] },
+        OR: [{ id: "tracker-1", followUpDraftId: "draft-abc" }],
       },
       data: {
         followUpDraftId: null,
@@ -459,7 +459,6 @@ describe("clearFollowUpLabel", () => {
     // Should NOT clear followUpDraftId (deletion failed)
     expect(prisma.threadTracker.updateMany).not.toHaveBeenCalledWith(
       expect.objectContaining({
-        where: { id: { in: ["tracker-1"] } },
         data: { followUpDraftId: null },
       }),
     );
@@ -489,7 +488,7 @@ describe("clearFollowUpLabel", () => {
         .mockResolvedValue({ id: "label-123", name: "Follow-up" }),
       deleteDraft: vi
         .fn()
-        .mockResolvedValueOnce(undefined)
+        .mockResolvedValueOnce(true)
         .mockRejectedValueOnce(new Error("Network failure")),
     });
 
@@ -511,7 +510,7 @@ describe("clearFollowUpLabel", () => {
     // Only tracker-1 succeeded, so only its draftId is cleared
     expect(prisma.threadTracker.updateMany).toHaveBeenCalledWith({
       where: {
-        id: { in: ["tracker-1"] },
+        OR: [{ id: "tracker-1", followUpDraftId: "draft-abc" }],
       },
       data: {
         followUpDraftId: null,
