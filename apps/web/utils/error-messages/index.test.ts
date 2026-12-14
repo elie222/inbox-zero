@@ -512,6 +512,75 @@ describe("addUserErrorMessageWithNotification", () => {
     });
   });
 
+  it.each([
+    undefined,
+    "/accounts",
+    "/one/permissions/consent",
+  ])("moves an already emailed legacy warning to its mailbox (action %s)", async (actionUrl) => {
+    const emailSentAt = "2026-01-01T00:00:00Z";
+    prisma.user.findUnique.mockResolvedValue({
+      errorMessages: {
+        [ErrorType.ACCOUNT_DISCONNECTED]: {
+          message: "Reconnect user@example.com.",
+          timestamp: emailSentAt,
+          emailSentAt,
+          ...(actionUrl && { actionUrl, actionLabel: "Reconnect account" }),
+        },
+      },
+    } as never);
+    await addUserErrorMessageWithNotification({
+      userId: "user-1",
+      userEmail: "user@example.com",
+      emailAccountId: "one",
+      errorType: ErrorType.ACCOUNT_DISCONNECTED,
+      errorMessage: "Reconnect user@example.com.",
+      logger,
+    });
+    expect(sendActionRequiredEmail).not.toHaveBeenCalled();
+    expect(prisma.user.updateMany).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({
+        data: {
+          errorMessages: {
+            "Account disconnected:one": expect.objectContaining({
+              emailSentAt,
+              actionUrl: "/one/permissions/consent",
+            }),
+          },
+        },
+      }),
+    );
+  });
+  it("does not inherit another mailbox's legacy notification", async () => {
+    const legacy = {
+      message: "Reconnect otheruser@example.com.",
+      timestamp: "now",
+      emailSentAt: "now",
+    };
+    prisma.user.findUnique.mockResolvedValue({
+      errorMessages: { [ErrorType.ACCOUNT_DISCONNECTED]: legacy },
+    } as never);
+    await addUserErrorMessageWithNotification({
+      userId: "user-1",
+      userEmail: "user@example.com",
+      emailAccountId: "one",
+      errorType: ErrorType.ACCOUNT_DISCONNECTED,
+      errorMessage: "Reconnect user@example.com.",
+      logger,
+    });
+    expect(sendActionRequiredEmail).toHaveBeenCalledTimes(1);
+    expect(prisma.user.updateMany).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        data: {
+          errorMessages: {
+            [ErrorType.ACCOUNT_DISCONNECTED]: legacy,
+            "Account disconnected:one": expect.objectContaining({
+              emailSentAt: expect.any(String),
+            }),
+          },
+        },
+      }),
+    );
+  });
   it("records a reconnection email without sending another notice", async () => {
     prisma.user.findUnique.mockResolvedValue({ errorMessages: {} } as never);
     const input = {

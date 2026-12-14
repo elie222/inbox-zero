@@ -300,33 +300,42 @@ export async function addUserErrorMessageWithNotification({
       entry.actionLabel === resolvedActionLabel;
     const claimId = crypto.randomUUID();
     const messages = await updateErrorMessages(userId, (current) => {
-      const entry = current[storageKey];
+      const legacy = current[ErrorType.ACCOUNT_DISCONNECTED];
+      const migrateLegacy =
+        errorType === ErrorType.ACCOUNT_DISCONNECTED &&
+        storageKey === disconnectedErrorKey(emailAccountId) &&
+        legacy &&
+        matchesLegacyDisconnect(legacy, emailAccountId, userEmail);
+      const entry = current[storageKey] ?? (migrateLegacy ? legacy : undefined);
+      const sentAt =
+        entry?.emailSentAt ?? (migrateLegacy ? legacy.emailSentAt : undefined);
       const canClaim =
         !alreadyNotified &&
-        !entry?.emailSentAt &&
+        !sentAt &&
         !(entry?.emailClaim && entry.emailClaim.expiresAt > Date.now());
       if (
+        !migrateLegacy &&
         !canClaim &&
         matchesNotification(entry) &&
-        (!alreadyNotified || entry.emailSentAt)
+        (!alreadyNotified || sentAt)
       )
         return;
-      return {
-        ...current,
-        [storageKey]: {
-          ...(alreadyNotified
-            ? { emailSentAt: new Date().toISOString() }
-            : entry),
-          message: errorMessage,
-          timestamp: new Date().toISOString(),
-          actionUrl: resolvedActionUrl,
-          actionLabel: resolvedActionLabel,
-          // Allow a later attempt to recover if the worker exits during delivery.
-          ...(canClaim && {
-            emailClaim: { id: claimId, expiresAt: Date.now() + 10 * 60_000 },
-          }),
-        },
+      const next = { ...current };
+      if (migrateLegacy) delete next[ErrorType.ACCOUNT_DISCONNECTED];
+      next[storageKey] = {
+        ...(alreadyNotified || sentAt
+          ? { emailSentAt: sentAt ?? new Date().toISOString() }
+          : entry),
+        message: errorMessage,
+        timestamp: new Date().toISOString(),
+        actionUrl: resolvedActionUrl,
+        actionLabel: resolvedActionLabel,
+        // Allow a later attempt to recover if the worker exits during delivery.
+        ...(canClaim && {
+          emailClaim: { id: claimId, expiresAt: Date.now() + 10 * 60_000 },
+        }),
       };
+      return next;
     });
     if (!messages) {
       logger.warn("User not found");
@@ -392,7 +401,7 @@ async function addLegacyAccountRecoveryAction(
   });
 
   const matchingDisconnectedAccounts = disconnectedAccounts.filter(
-    ({ email }) => accountError.message.includes(email),
+    ({ id, email }) => matchesLegacyDisconnect(accountError, id, email),
   );
   const action =
     matchingDisconnectedAccounts.length === 1
@@ -424,6 +433,24 @@ async function addLegacyAccountRecoveryAction(
   }
 
   return updatedErrorMessages;
+}
+
+function matchesLegacyDisconnect(
+  entry: ErrorMessageEntry,
+  emailAccountId: string,
+  email: string,
+) {
+  if (entry.actionUrl && entry.actionUrl !== "/accounts")
+    return (
+      entry.actionUrl === getAccountRecoveryAction(emailAccountId).actionUrl
+    );
+  // Older warnings identify the affected mailbox only in the displayed message.
+  return entry.message
+    .split(/\s+/)
+    .some(
+      (word) =>
+        word.replace(/[.,:;]$/, "").toLowerCase() === email.toLowerCase(),
+    );
 }
 
 function disconnectedErrorKey(emailAccountId: string) {
