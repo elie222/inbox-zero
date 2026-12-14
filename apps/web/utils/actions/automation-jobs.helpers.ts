@@ -1,3 +1,4 @@
+import { isNotFoundError } from "@/utils/prisma-helpers";
 import { SafeError } from "@/utils/error";
 import { createScopedLogger, type Logger } from "@/utils/logger";
 import prisma from "@/utils/prisma";
@@ -64,17 +65,27 @@ export async function createAutomationJob({
     fromDate: new Date(),
   });
 
-  return prisma.automationJob.create({
-    data: {
-      enabled: true,
-      name: getDefaultAutomationJobName(),
-      cronExpression,
-      prompt: prompt ?? null,
-      nextRunAt,
-      messagingChannelId: channel.id,
-      emailAccountId,
-    },
-  });
+  try {
+    return await prisma.automationJob.create({
+      data: {
+        enabled: true,
+        name: getDefaultAutomationJobName(),
+        cronExpression,
+        prompt: prompt ?? null,
+        nextRunAt,
+        messagingChannel: {
+          connect: {
+            id_emailAccountId: { id: channel.id, emailAccountId },
+            isConnected: true,
+          },
+        },
+      },
+    });
+  } catch (error) {
+    if (isNotFoundError(error))
+      throw new SafeError("Messaging channel is not connected");
+    throw error;
+  }
 }
 
 export const automationChannelSelect = {
@@ -93,32 +104,6 @@ export const automationChannelSelect = {
     },
   },
 } as const;
-
-async function getDefaultMessagingChannel(emailAccountId: string) {
-  const channels = await prisma.messagingChannel.findMany({
-    where: {
-      emailAccountId,
-      isConnected: true,
-      provider: {
-        in: SUPPORTED_AUTOMATION_MESSAGING_PROVIDERS,
-      },
-    },
-    select: automationChannelSelect,
-    orderBy: { updatedAt: "desc" },
-  });
-
-  const channel = channels.find((candidate) =>
-    isMessagingChannelOperational(candidate),
-  );
-
-  if (!channel) {
-    throw new SafeError(
-      "Connect a supported messaging channel before enabling proactive updates",
-    );
-  }
-
-  return channel;
-}
 
 export async function getAutomationMessagingChannel({
   emailAccountId,
@@ -183,3 +168,29 @@ export async function prepareAutomationMessagingChannel({
 type AutomationMessagingChannel = NonNullable<
   Awaited<ReturnType<typeof getAutomationMessagingChannel>>
 >;
+
+async function getDefaultMessagingChannel(emailAccountId: string) {
+  const channels = await prisma.messagingChannel.findMany({
+    where: {
+      emailAccountId,
+      isConnected: true,
+      provider: {
+        in: SUPPORTED_AUTOMATION_MESSAGING_PROVIDERS,
+      },
+    },
+    select: automationChannelSelect,
+    orderBy: { updatedAt: "desc" },
+  });
+
+  const channel = channels.find((candidate) =>
+    isMessagingChannelOperational(candidate),
+  );
+
+  if (!channel) {
+    throw new SafeError(
+      "Connect a supported messaging channel before enabling proactive updates",
+    );
+  }
+
+  return channel;
+}

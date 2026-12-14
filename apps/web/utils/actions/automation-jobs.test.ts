@@ -128,8 +128,15 @@ describe("automation job actions", () => {
     expect(mockUpsertSlackRoute).toHaveBeenCalledTimes(1);
     expect(prisma.automationJob.create).toHaveBeenCalledWith({
       data: expect.objectContaining({
-        messagingChannelId: CHANNEL_ID,
-        emailAccountId: "email-account-1",
+        messagingChannel: {
+          connect: {
+            id_emailAccountId: {
+              id: CHANNEL_ID,
+              emailAccountId: "email-account-1",
+            },
+            isConnected: true,
+          },
+        },
       }),
     });
   });
