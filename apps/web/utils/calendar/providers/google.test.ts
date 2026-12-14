@@ -96,8 +96,8 @@ describe("google calendar oauth", () => {
   it("skips unchanged calendars and preserves omitted fields while clearing explicit nulls", async () => {
     vi.mocked(getCalendarClientWithRefresh).mockResolvedValue("client" as any);
     vi.mocked(fetchGoogleCalendars).mockResolvedValue([
-      { id: "same", summary: "Calendar" },
-      { id: "changed", summary: "Calendar", description: null },
+      { id: "same" },
+      { id: "changed", description: null },
       { summary: "No id" },
     ]);
     vi.mocked(prisma.calendar.findMany).mockResolvedValueOnce(
@@ -129,7 +129,7 @@ describe("google calendar oauth", () => {
             calendarId: "changed",
           },
         },
-        update: expect.objectContaining({ description: null }),
+        update: { description: null },
       }),
     );
   });
@@ -185,7 +185,7 @@ describe("google calendar oauth", () => {
       isEnabled: true,
       primary: false,
     });
-    expect(virtualUpsert.update).toMatchObject({ primary: false });
+    expect(virtualUpsert.update).not.toHaveProperty("primary");
     // Re-syncing must not overwrite a user's manual toggle of isEnabled on a
     // virtual calendar.
     expect(virtualUpsert.update).not.toHaveProperty("isEnabled");

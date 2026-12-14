@@ -67,6 +67,7 @@ export function createMicrosoftCalendarProvider(
       refreshToken: string,
       emailAccountId: string,
       expiresAt: Date | null,
+      mode?: "initial" | "refresh",
     ): Promise<void> {
       const calendarClient = await getCalendarClientWithRefresh({
         accessToken,
@@ -91,6 +92,7 @@ export function createMicrosoftCalendarProvider(
             timezone: null,
             primary: calendar.isDefaultCalendar,
           })),
+          mode,
         );
 
         await autoPopulateTimezone(emailAccountId, microsoftCalendars, logger);

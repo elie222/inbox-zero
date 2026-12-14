@@ -53,6 +53,7 @@ export function createGoogleCalendarProvider(
       refreshToken: string,
       emailAccountId: string,
       expiresAt: Date | null,
+      mode?: "initial" | "refresh",
     ): Promise<void> {
       try {
         const calendarClient = await getCalendarClientWithRefresh({
@@ -78,6 +79,7 @@ export function createGoogleCalendarProvider(
             timezone: calendar.timeZone,
             primary: calendar.primary,
           })),
+          mode,
         );
 
         await autoPopulateTimezone(emailAccountId, googleCalendars, logger);

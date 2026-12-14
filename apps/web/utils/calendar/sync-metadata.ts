@@ -1,5 +1,5 @@
 import prisma from "@/utils/prisma";
-import { mapWithConcurrency } from "@/utils/async";
+import { runWithBoundedConcurrency } from "@/utils/async";
 
 type CalendarMetadata = {
   calendarId?: string | null;
@@ -12,12 +12,13 @@ type CalendarMetadata = {
 export async function syncCalendarMetadata(
   connectionId: string,
   calendars: CalendarMetadata[],
+  mode: "initial" | "refresh" = "refresh",
 ) {
   const incoming = new Map<
     string,
     {
-      name: string;
-      primary: boolean;
+      name?: string;
+      primary?: boolean;
       description?: string | null;
       timezone?: string | null;
     }
@@ -33,13 +34,32 @@ export async function syncCalendarMetadata(
     // An omitted field leaves its previous value intact, while null clears it.
     incoming.set(calendarId, {
       ...incoming.get(calendarId),
-      name: name || "Untitled Calendar",
-      primary: primary ?? false,
+      ...(name !== undefined && { name: name || "Untitled Calendar" }),
+      ...(primary !== undefined && { primary: primary ?? false }),
       ...(description !== undefined && { description }),
       ...(timezone !== undefined && { timezone }),
     });
   }
   if (!incoming.size) return;
+  const rows = [...incoming].map(([calendarId, update]) => ({
+    calendarId,
+    update,
+    create: {
+      connectionId,
+      calendarId,
+      name: "Untitled Calendar",
+      primary: false,
+      isEnabled: true,
+      ...update,
+    },
+  }));
+  if (mode === "initial") {
+    await prisma.calendar.createMany({
+      data: rows.map((row) => row.create),
+      skipDuplicates: true,
+    });
+    return;
+  }
   const stored = await prisma.calendar.findMany({
     where: { connectionId },
     select: {
@@ -53,21 +73,27 @@ export async function syncCalendarMetadata(
   const byId = new Map(
     stored.map((calendar) => [calendar.calendarId, calendar]),
   );
-  await mapWithConcurrency([...incoming], 4, async ([calendarId, data]) => {
-    const current = byId.get(calendarId);
-    if (
-      current &&
-      current.name === data.name &&
-      current.primary === data.primary &&
-      (data.description === undefined ||
-        current.description === data.description) &&
-      (data.timezone === undefined || current.timezone === data.timezone)
-    )
-      return;
-    await prisma.calendar.upsert({
-      where: { connectionId_calendarId: { connectionId, calendarId } },
-      update: data,
-      create: { connectionId, calendarId, ...data, isEnabled: true },
-    });
+  await runWithBoundedConcurrency({
+    items: rows,
+    concurrency: 4,
+    run: async ({ calendarId, update, create }) => {
+      const current = byId.get(calendarId);
+      if (
+        current &&
+        (Object.keys(update) as (keyof typeof update)[]).every(
+          (key) => current[key] === update[key],
+        )
+      )
+        return;
+      await prisma.calendar.upsert({
+        where: { connectionId_calendarId: { connectionId, calendarId } },
+        update,
+        create,
+      });
+    },
+    onBatchComplete: (batch) => {
+      for (const { result } of batch)
+        if (result.status === "rejected") throw result.reason;
+    },
   });
 }

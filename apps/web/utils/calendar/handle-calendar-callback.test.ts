@@ -135,7 +135,10 @@ describe("handleCalendarCallback", () => {
   it("creates and syncs a new connection when Google returns both tokens", async () => {
     prisma.calendarConnection.findFirst.mockResolvedValue(null);
     prisma.calendarConnection.create.mockResolvedValue(connection);
-    vi.mocked(fetchGoogleCalendars).mockResolvedValue([]);
+    vi.mocked(fetchGoogleCalendars).mockResolvedValue([
+      { id: "first", summary: "Work", primary: true },
+      { id: "first", description: "Team" },
+    ]);
 
     const response = await runCallback();
 
@@ -151,6 +154,20 @@ describe("handleCalendarCallback", () => {
       },
     });
     expect(fetchGoogleCalendars).toHaveBeenCalledOnce();
+    expect(prisma.calendar.findMany).not.toHaveBeenCalled();
+    expect(prisma.calendar.createMany).toHaveBeenCalledWith({
+      data: [
+        {
+          connectionId: connection.id,
+          calendarId: "first",
+          name: "Work",
+          primary: true,
+          description: "Team",
+          isEnabled: true,
+        },
+      ],
+      skipDuplicates: true,
+    });
     expect(response.headers.get("location")).toContain(
       "message=calendar_connected",
     );
