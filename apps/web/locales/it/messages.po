@@ -611,8 +611,7 @@ msgstr "{messageCount, plural, one {# messaggio gestito} other {# messaggi gesti
 msgid "{name} (custom)"
 msgstr "{name} (personalizzata)"
 
-#: app/(app)/[emailAccountId]/calendars/ConfigureBookingLinkDialog.tsx
-#: app/(app)/[emailAccountId]/calendars/CreateBookingLinkDialog.tsx
+#: app/(app)/[emailAccountId]/calendars/BookingLinkFields.tsx
 msgid "{option} min"
 msgstr "{option} min"
 
@@ -932,8 +931,7 @@ msgstr "✨ Usa {OPEN_VARIABLE}variabili{CLOSE_VARIABLE} per contenuti personali
 msgid "❌ None"
 msgstr "❌ Nessuna"
 
-#: app/(app)/[emailAccountId]/mail/mail-search-query.ts
-#: app/(app)/[emailAccountId]/mail/outlook-search-query.ts
+#: app/(app)/[emailAccountId]/mail/search-date-options.ts
 msgid "1 day"
 msgstr "1 giorno"
 
@@ -941,18 +939,15 @@ msgstr "1 giorno"
 msgid "1 minute"
 msgstr "1 minuto"
 
-#: app/(app)/[emailAccountId]/mail/mail-search-query.ts
-#: app/(app)/[emailAccountId]/mail/outlook-search-query.ts
+#: app/(app)/[emailAccountId]/mail/search-date-options.ts
 msgid "1 month"
 msgstr "1 mese"
 
-#: app/(app)/[emailAccountId]/mail/mail-search-query.ts
-#: app/(app)/[emailAccountId]/mail/outlook-search-query.ts
+#: app/(app)/[emailAccountId]/mail/search-date-options.ts
 msgid "1 week"
 msgstr "1 settimana"
 
-#: app/(app)/[emailAccountId]/mail/mail-search-query.ts
-#: app/(app)/[emailAccountId]/mail/outlook-search-query.ts
+#: app/(app)/[emailAccountId]/mail/search-date-options.ts
 #: app/(app)/[emailAccountId]/settings/api-key-messages.ts
 msgid "1 year"
 msgstr "1 anno"
@@ -994,8 +989,7 @@ msgstr "11-100 persone"
 msgid "12 emails archived"
 msgstr "12 email archiviate"
 
-#: app/(app)/[emailAccountId]/calendars/ConfigureBookingLinkDialog.tsx
-#: app/(app)/[emailAccountId]/calendars/CreateBookingLinkDialog.tsx
+#: app/(app)/[emailAccountId]/calendars/BookingLinkFields.tsx
 msgid "15 min intro"
 msgstr "Intro di 15 min"
 
@@ -1003,8 +997,7 @@ msgstr "Intro di 15 min"
 msgid "2 minutes"
 msgstr "2 minuti"
 
-#: app/(app)/[emailAccountId]/mail/mail-search-query.ts
-#: app/(app)/[emailAccountId]/mail/outlook-search-query.ts
+#: app/(app)/[emailAccountId]/mail/search-date-options.ts
 msgid "2 months"
 msgstr "2 mesi"
 
@@ -1012,8 +1005,7 @@ msgstr "2 mesi"
 msgid "2 months free!"
 msgstr "2 mesi gratis!"
 
-#: app/(app)/[emailAccountId]/mail/mail-search-query.ts
-#: app/(app)/[emailAccountId]/mail/outlook-search-query.ts
+#: app/(app)/[emailAccountId]/mail/search-date-options.ts
 msgid "2 weeks"
 msgstr "2 settimane"
 
@@ -1025,9 +1017,8 @@ msgstr "2-10 persone"
 msgid "2. Describe how you organize"
 msgstr "2. Descrivi come ti organizzi"
 
-#: app/(app)/[emailAccountId]/mail/mail-search-query.ts
 #: app/(app)/[emailAccountId]/mail/NewSplitDialog.tsx
-#: app/(app)/[emailAccountId]/mail/outlook-search-query.ts
+#: app/(app)/[emailAccountId]/mail/search-date-options.ts
 msgid "3 days"
 msgstr "3 giorni"
 
@@ -1051,8 +1042,7 @@ msgstr "4-24 ore"
 msgid "5 minutes"
 msgstr "5 minuti"
 
-#: app/(app)/[emailAccountId]/mail/mail-search-query.ts
-#: app/(app)/[emailAccountId]/mail/outlook-search-query.ts
+#: app/(app)/[emailAccountId]/mail/search-date-options.ts
 msgid "6 months"
 msgstr "6 mesi"
 
@@ -1288,8 +1278,7 @@ msgstr "Aggiungi server personalizzato"
 msgid "Add delay"
 msgstr "Aggiungi ritardo"
 
-#: app/(app)/[emailAccountId]/calendars/ConfigureBookingLinkDialog.tsx
-#: app/(app)/[emailAccountId]/calendars/CreateBookingLinkDialog.tsx
+#: app/(app)/[emailAccountId]/calendars/BookingLinkFields.tsx
 msgid "Add events to"
 msgstr "Aggiungi eventi a"
 
@@ -1716,6 +1705,7 @@ msgid "An error occurred while saving your settings"
 msgstr "Si è verificato un errore durante il salvataggio delle impostazioni"
 
 #: app/(app)/[emailAccountId]/assistant/BulkRunRules.tsx
+#: app/(app)/[emailAccountId]/calendars/CalendarConnections.tsx
 #: app/(app)/accounts/page.tsx
 msgid "An error occurred. Please try again."
 msgstr "Si è verificato un errore. Riprova."
@@ -2663,8 +2653,8 @@ msgstr "Annulla tutte le chiamate a cui è prenotato per partecipare."
 msgid "categories"
 msgstr "categorie"
 
+#: app/(app)/[emailAccountId]/mail/MailSearchFilters.tsx
 #: app/(app)/[emailAccountId]/mail/MailShellSidebar.tsx
-#: app/(app)/[emailAccountId]/mail/OutlookSearchFilters.tsx
 #: app/(app)/[emailAccountId]/smart-categories/page.tsx
 #: components/SideNav.tsx
 #: utils/terminology-messages.ts
@@ -4318,7 +4308,6 @@ msgstr "Modalità scura"
 #: app/(app)/[emailAccountId]/cold-email-blocker/ColdEmailList.tsx
 #: app/(app)/[emailAccountId]/cold-email-blocker/ColdEmailRejected.tsx
 #: app/(app)/[emailAccountId]/mail/MailSearchFilters.tsx
-#: app/(app)/[emailAccountId]/mail/OutlookSearchFilters.tsx
 #: components/assistant-chat/tools.tsx
 msgid "Date"
 msgstr "Data"
@@ -4328,7 +4317,6 @@ msgid "Date added"
 msgstr "Data di creazione"
 
 #: app/(app)/[emailAccountId]/mail/MailSearchFilters.tsx
-#: app/(app)/[emailAccountId]/mail/OutlookSearchFilters.tsx
 msgid "Date range"
 msgstr "Intervallo di date"
 
@@ -4359,6 +4347,7 @@ msgstr "Decisioni"
 msgid "Deep Clean"
 msgstr "Pulizia profonda"
 
+#: app/(app)/[emailAccountId]/calendars/BookingLinkFields.tsx
 #: app/(app)/[emailAccountId]/settings/ModelSection.tsx
 msgid "Default"
 msgstr "Predefinito"
@@ -4634,8 +4623,7 @@ msgstr "Descrivi cosa deve arrivare in questa scheda…"
 msgid "Description"
 msgstr "Descrizione"
 
-#: app/(app)/[emailAccountId]/calendars/ConfigureBookingLinkDialog.tsx
-#: app/(app)/[emailAccountId]/calendars/CreateBookingLinkDialog.tsx
+#: app/(app)/[emailAccountId]/calendars/BookingLinkFields.tsx
 msgid "Description (optional)"
 msgstr "Descrizione (facoltativa)"
 
@@ -4726,6 +4714,7 @@ msgstr "Disattivare tutte le regole?"
 msgid "Disable auto archive"
 msgstr "Disattiva l'archiviazione automatica"
 
+#: app/(app)/[emailAccountId]/calendars/BookingLinkFields.tsx
 #: app/(app)/config/page.tsx
 #: components/assistant-chat/tools.tsx
 msgid "Disabled"
@@ -4829,7 +4818,6 @@ msgid "Documentation sites"
 msgstr "Siti di documentazione"
 
 #: app/(app)/[emailAccountId]/mail/MailSearchFilters.tsx
-#: app/(app)/[emailAccountId]/mail/OutlookSearchFilters.tsx
 msgid "Doesn't have"
 msgstr "Non contiene"
 
@@ -5004,8 +4992,7 @@ msgstr "Scadenza"
 msgid "Duplicate"
 msgstr "Duplica"
 
-#: app/(app)/[emailAccountId]/calendars/ConfigureBookingLinkDialog.tsx
-#: app/(app)/[emailAccountId]/calendars/CreateBookingLinkDialog.tsx
+#: app/(app)/[emailAccountId]/calendars/BookingLinkFields.tsx
 msgid "Duration"
 msgstr "Durata"
 
@@ -5976,6 +5963,7 @@ msgstr "Impossibile disattivare la regola."
 msgid "Failed to discard draft"
 msgstr "Impossibile eliminare la bozza"
 
+#: app/(app)/[emailAccountId]/calendars/CalendarConnectionCard.tsx
 #: app/(app)/[emailAccountId]/channels/Channels.tsx
 #: app/(app)/[emailAccountId]/settings/ConnectedAppsSection.tsx
 #: app/(app)/[emailAccountId]/settings/McpSection.tsx
@@ -6377,8 +6365,8 @@ msgstr "Cartella creata!"
 msgid "Folder name"
 msgstr "Nome della cartella"
 
+#: app/(app)/[emailAccountId]/mail/MailSearchFilters.tsx
 #: app/(app)/[emailAccountId]/mail/MailSidebar.tsx
-#: app/(app)/[emailAccountId]/mail/OutlookSearchFilters.tsx
 msgid "Folders"
 msgstr "Cartelle"
 
@@ -6544,7 +6532,6 @@ msgstr "da"
 #: app/(app)/[emailAccountId]/compose/ComposeHeaderFields.tsx
 #: app/(app)/[emailAccountId]/mail/MailSearchFilters.tsx
 #: app/(app)/[emailAccountId]/mail/NewSplitDialog.tsx
-#: app/(app)/[emailAccountId]/mail/OutlookSearchFilters.tsx
 #: components/assistant-chat/tools.tsx
 #: components/email-list/EmailDetails.tsx
 msgid "From"
@@ -6813,7 +6800,6 @@ msgid "Great to meet you! Happy to share the brand guidelines"
 msgstr "Piacere di conoscerti! Ti condivido volentieri le linee guida del brand"
 
 #: app/(app)/[emailAccountId]/mail/MailSearchFilters.tsx
-#: app/(app)/[emailAccountId]/mail/OutlookSearchFilters.tsx
 msgid "greater than"
 msgstr "maggiore di"
 
@@ -6846,7 +6832,6 @@ msgid "Group emails together and receive them as a daily summary"
 msgstr "Raggruppa le email e ricevile in un riepilogo giornaliero"
 
 #: app/(app)/[emailAccountId]/mail/MailSearchFilters.tsx
-#: app/(app)/[emailAccountId]/mail/OutlookSearchFilters.tsx
 #: app/(app)/[emailAccountId]/mail/ThreadRow.tsx
 msgid "Has attachment"
 msgstr "Ha un allegato"
@@ -7346,10 +7331,12 @@ msgstr "Migliora le regole"
 msgid "In {typeName} list"
 msgstr "Nell'elenco {typeName}"
 
+#: app/(app)/[emailAccountId]/compose/delivery-times.ts
 #: app/(app)/[emailAccountId]/mail/snooze-command-palette.ts
 msgid "In 1 hour"
 msgstr "Tra 1 ora"
 
+#: app/(app)/[emailAccountId]/compose/delivery-times.ts
 #: app/(app)/[emailAccountId]/mail/snooze-command-palette.ts
 msgid "In 3 hours"
 msgstr "Tra 3 ore"
@@ -7679,7 +7666,7 @@ msgstr "Scorciatoie da tastiera"
 msgid "Keys created here are limited to the current inbox account."
 msgstr "Le chiavi create qui sono limitate all'account di posta corrente."
 
-#: app/(app)/[emailAccountId]/mail/OutlookSearchFilters.tsx
+#: app/(app)/[emailAccountId]/mail/MailSearchFilters.tsx
 msgid "Keywords"
 msgstr "Parole chiave"
 
@@ -8212,7 +8199,6 @@ msgid "Lemon invoices"
 msgstr "Fatture Lemon"
 
 #: app/(app)/[emailAccountId]/mail/MailSearchFilters.tsx
-#: app/(app)/[emailAccountId]/mail/OutlookSearchFilters.tsx
 msgid "less than"
 msgstr "minore di"
 
@@ -8257,8 +8243,7 @@ msgstr "Link copiato negli appunti!"
 msgid "Link to {0}"
 msgstr "Collega a {0}"
 
-#: app/(app)/[emailAccountId]/calendars/ConfigureBookingLinkDialog.tsx
-#: app/(app)/[emailAccountId]/calendars/CreateBookingLinkDialog.tsx
+#: app/(app)/[emailAccountId]/calendars/BookingLinkFields.tsx
 msgid "Link URL"
 msgstr "URL del link"
 
@@ -8407,6 +8392,7 @@ msgid "Loading..."
 msgstr "Caricamento..."
 
 #: app/(app)/[emailAccountId]/mail/MailReaderPane.tsx
+#: app/(app)/[emailAccountId]/mail/MessageActionsMenu.tsx
 msgid "Loading…"
 msgstr "Caricamento…"
 
@@ -8878,6 +8864,10 @@ msgstr "Lun"
 #: app/(app)/[emailAccountId]/settings/DigestSettingsForm.tsx
 msgid "Monday"
 msgstr "Lunedì"
+
+#: app/(app)/[emailAccountId]/compose/delivery-times.ts
+msgid "Monday morning"
+msgstr "Lunedì mattina"
 
 #: app/(app)/[emailAccountId]/stats/Stats.tsx
 msgid "Month"
@@ -10757,7 +10747,7 @@ msgstr "Ricevi le notifiche tramite {0}."
 msgid "Receive your scheduled digest in chat."
 msgstr "Ricevi in chat il riepilogo programmato."
 
-#: app/(app)/[emailAccountId]/mail/OutlookSearchFilters.tsx
+#: app/(app)/[emailAccountId]/mail/MailSearchFilters.tsx
 #: app/(app)/[emailAccountId]/stats/EmailAnalytics.tsx
 #: app/(app)/[emailAccountId]/stats/MainStatChart.tsx
 msgid "Received"
@@ -11544,7 +11534,6 @@ msgid "Scheduling for {sendAt}…"
 msgstr "Programmazione per il {sendAt}…"
 
 #: app/(app)/[emailAccountId]/mail/MailSearchFilters.tsx
-#: app/(app)/[emailAccountId]/mail/OutlookSearchFilters.tsx
 #: app/(app)/[emailAccountId]/onboarding/StepHowYouHeard.tsx
 #: lib/shortcuts/registry.ts
 msgid "Search"
@@ -11583,7 +11572,6 @@ msgid "Search mail"
 msgstr "Cerca nella posta"
 
 #: app/(app)/[emailAccountId]/mail/MailSearchFilters.tsx
-#: app/(app)/[emailAccountId]/mail/OutlookSearchFilters.tsx
 msgid "Search options"
 msgstr "Opzioni di ricerca"
 
@@ -12389,22 +12377,18 @@ msgid "Single tenant"
 msgstr "Single tenant"
 
 #: app/(app)/[emailAccountId]/mail/MailSearchFilters.tsx
-#: app/(app)/[emailAccountId]/mail/OutlookSearchFilters.tsx
 msgid "Size"
 msgstr "Dimensione"
 
 #: app/(app)/[emailAccountId]/mail/MailSearchFilters.tsx
-#: app/(app)/[emailAccountId]/mail/OutlookSearchFilters.tsx
 msgid "Size amount"
 msgstr "Valore della dimensione"
 
 #: app/(app)/[emailAccountId]/mail/MailSearchFilters.tsx
-#: app/(app)/[emailAccountId]/mail/OutlookSearchFilters.tsx
 msgid "Size comparison"
 msgstr "Confronto dimensioni"
 
 #: app/(app)/[emailAccountId]/mail/MailSearchFilters.tsx
-#: app/(app)/[emailAccountId]/mail/OutlookSearchFilters.tsx
 msgid "Size unit"
 msgstr "Unità di dimensione"
 
@@ -12501,7 +12485,7 @@ msgstr "Snippet"
 msgid "Snooze"
 msgstr "Posticipa"
 
-#: components/CommandK.tsx
+#: components/SnoozeCommandList.tsx
 msgid "Snooze until"
 msgstr "Posticipa fino a"
 
@@ -12714,7 +12698,6 @@ msgstr "oggetto"
 #: app/(app)/[emailAccountId]/assistant/group/ViewLearnedPatterns.tsx
 #: app/(app)/[emailAccountId]/compose/ComposeHeaderFields.tsx
 #: app/(app)/[emailAccountId]/mail/MailSearchFilters.tsx
-#: app/(app)/[emailAccountId]/mail/OutlookSearchFilters.tsx
 #: app/(app)/organization/[organizationId]/rules/OrgActionSteps.tsx
 #: components/assistant-chat/tools.tsx
 #: utils/action-item.ts
@@ -12866,8 +12849,7 @@ msgstr "Team"
 msgid "Teammates can read this conversation, including future replies, and leave internal comments. They can't send email from your account."
 msgstr "I colleghi possono leggere questa conversazione, comprese le risposte future, e lasciare commenti interni. Non possono inviare email dal tuo account."
 
-#: app/(app)/[emailAccountId]/calendars/ConfigureBookingLinkDialog.tsx
-#: app/(app)/[emailAccountId]/calendars/CreateBookingLinkDialog.tsx
+#: app/(app)/[emailAccountId]/calendars/BookingLinkFields.tsx
 msgid "Tell guests what to expect."
 msgstr "Spiega agli ospiti cosa aspettarsi."
 
@@ -13439,7 +13421,6 @@ msgstr "Titolo"
 #: app/(app)/[emailAccountId]/compose/ComposeContactRecipientField.tsx
 #: app/(app)/[emailAccountId]/compose/ComposeHeaderFields.tsx
 #: app/(app)/[emailAccountId]/mail/MailSearchFilters.tsx
-#: app/(app)/[emailAccountId]/mail/OutlookSearchFilters.tsx
 #: app/(app)/organization/[organizationId]/rules/OrgActionSteps.tsx
 #: components/assistant-chat/tools.tsx
 #: components/email-list/EmailDetails.tsx
@@ -13562,6 +13543,11 @@ msgstr "token"
 msgid "Tomorrow"
 msgstr "Domani"
 
+#: app/(app)/[emailAccountId]/compose/delivery-times.ts
+msgid "Tomorrow afternoon"
+msgstr "Domani pomeriggio"
+
+#: app/(app)/[emailAccountId]/compose/delivery-times.ts
 #: app/(app)/[emailAccountId]/compose/DeliveryOptions.tsx
 msgid "Tomorrow morning"
 msgstr "Domani mattina"
@@ -13645,7 +13631,7 @@ msgstr "Smistamento"
 msgid "Trials can process up to {0} past emails at a time."
 msgstr "Le prove gratuite possono elaborare fino a {0} email passate alla volta."
 
-#: components/CommandK.tsx
+#: components/SnoozeCommandList.tsx
 msgid "Try a date like tomorrow at 3pm."
 msgstr "Prova con una data come domani alle 15."
 
@@ -14606,8 +14592,7 @@ msgstr "Benvenuto nelle categorie dei mittenti"
 msgid "What do you do?"
 msgstr "Di cosa ti occupi?"
 
-#: app/(app)/[emailAccountId]/calendars/ConfigureBookingLinkDialog.tsx
-#: app/(app)/[emailAccountId]/calendars/CreateBookingLinkDialog.tsx
+#: app/(app)/[emailAccountId]/calendars/BookingLinkFields.tsx
 msgid "What guests see"
 msgstr "Cosa vedono gli ospiti"
 

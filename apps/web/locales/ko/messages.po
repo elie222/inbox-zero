@@ -611,8 +611,7 @@ msgstr "{messageCount, plural, one {메시지 #개 처리됨} other {메시지 #
 msgid "{name} (custom)"
 msgstr "{name} (사용자 지정)"
 
-#: app/(app)/[emailAccountId]/calendars/ConfigureBookingLinkDialog.tsx
-#: app/(app)/[emailAccountId]/calendars/CreateBookingLinkDialog.tsx
+#: app/(app)/[emailAccountId]/calendars/BookingLinkFields.tsx
 msgid "{option} min"
 msgstr "{option}분"
 
@@ -932,8 +931,7 @@ msgstr "✨ 개인화된 콘텐츠를 위해 {OPEN_VARIABLE}변수{CLOSE_VARIABL
 msgid "❌ None"
 msgstr "❌ 없음"
 
-#: app/(app)/[emailAccountId]/mail/mail-search-query.ts
-#: app/(app)/[emailAccountId]/mail/outlook-search-query.ts
+#: app/(app)/[emailAccountId]/mail/search-date-options.ts
 msgid "1 day"
 msgstr "1일"
 
@@ -941,18 +939,15 @@ msgstr "1일"
 msgid "1 minute"
 msgstr "1분"
 
-#: app/(app)/[emailAccountId]/mail/mail-search-query.ts
-#: app/(app)/[emailAccountId]/mail/outlook-search-query.ts
+#: app/(app)/[emailAccountId]/mail/search-date-options.ts
 msgid "1 month"
 msgstr "1개월"
 
-#: app/(app)/[emailAccountId]/mail/mail-search-query.ts
-#: app/(app)/[emailAccountId]/mail/outlook-search-query.ts
+#: app/(app)/[emailAccountId]/mail/search-date-options.ts
 msgid "1 week"
 msgstr "1주"
 
-#: app/(app)/[emailAccountId]/mail/mail-search-query.ts
-#: app/(app)/[emailAccountId]/mail/outlook-search-query.ts
+#: app/(app)/[emailAccountId]/mail/search-date-options.ts
 #: app/(app)/[emailAccountId]/settings/api-key-messages.ts
 msgid "1 year"
 msgstr "1년"
@@ -994,8 +989,7 @@ msgstr "11~100명"
 msgid "12 emails archived"
 msgstr "이메일 12개 보관됨"
 
-#: app/(app)/[emailAccountId]/calendars/ConfigureBookingLinkDialog.tsx
-#: app/(app)/[emailAccountId]/calendars/CreateBookingLinkDialog.tsx
+#: app/(app)/[emailAccountId]/calendars/BookingLinkFields.tsx
 msgid "15 min intro"
 msgstr "15분 소개"
 
@@ -1003,8 +997,7 @@ msgstr "15분 소개"
 msgid "2 minutes"
 msgstr "2분"
 
-#: app/(app)/[emailAccountId]/mail/mail-search-query.ts
-#: app/(app)/[emailAccountId]/mail/outlook-search-query.ts
+#: app/(app)/[emailAccountId]/mail/search-date-options.ts
 msgid "2 months"
 msgstr "2개월"
 
@@ -1012,8 +1005,7 @@ msgstr "2개월"
 msgid "2 months free!"
 msgstr "2개월 무료!"
 
-#: app/(app)/[emailAccountId]/mail/mail-search-query.ts
-#: app/(app)/[emailAccountId]/mail/outlook-search-query.ts
+#: app/(app)/[emailAccountId]/mail/search-date-options.ts
 msgid "2 weeks"
 msgstr "2주"
 
@@ -1025,9 +1017,8 @@ msgstr "2~10명"
 msgid "2. Describe how you organize"
 msgstr "2. 정리 방식 설명"
 
-#: app/(app)/[emailAccountId]/mail/mail-search-query.ts
 #: app/(app)/[emailAccountId]/mail/NewSplitDialog.tsx
-#: app/(app)/[emailAccountId]/mail/outlook-search-query.ts
+#: app/(app)/[emailAccountId]/mail/search-date-options.ts
 msgid "3 days"
 msgstr "3일"
 
@@ -1051,8 +1042,7 @@ msgstr "4~24시간"
 msgid "5 minutes"
 msgstr "5분"
 
-#: app/(app)/[emailAccountId]/mail/mail-search-query.ts
-#: app/(app)/[emailAccountId]/mail/outlook-search-query.ts
+#: app/(app)/[emailAccountId]/mail/search-date-options.ts
 msgid "6 months"
 msgstr "6개월"
 
@@ -1288,8 +1278,7 @@ msgstr "사용자 지정 서버 추가"
 msgid "Add delay"
 msgstr "지연 추가"
 
-#: app/(app)/[emailAccountId]/calendars/ConfigureBookingLinkDialog.tsx
-#: app/(app)/[emailAccountId]/calendars/CreateBookingLinkDialog.tsx
+#: app/(app)/[emailAccountId]/calendars/BookingLinkFields.tsx
 msgid "Add events to"
 msgstr "일정을 추가할 캘린더"
 
@@ -1716,6 +1705,7 @@ msgid "An error occurred while saving your settings"
 msgstr "설정을 저장하는 중 오류가 발생했어요"
 
 #: app/(app)/[emailAccountId]/assistant/BulkRunRules.tsx
+#: app/(app)/[emailAccountId]/calendars/CalendarConnections.tsx
 #: app/(app)/accounts/page.tsx
 msgid "An error occurred. Please try again."
 msgstr "오류가 발생했어요. 다시 시도해 주세요."
@@ -2663,8 +2653,8 @@ msgstr "예약된 모든 통화 참여를 취소해요."
 msgid "categories"
 msgstr "카테고리"
 
+#: app/(app)/[emailAccountId]/mail/MailSearchFilters.tsx
 #: app/(app)/[emailAccountId]/mail/MailShellSidebar.tsx
-#: app/(app)/[emailAccountId]/mail/OutlookSearchFilters.tsx
 #: app/(app)/[emailAccountId]/smart-categories/page.tsx
 #: components/SideNav.tsx
 #: utils/terminology-messages.ts
@@ -4318,7 +4308,6 @@ msgstr "다크 모드"
 #: app/(app)/[emailAccountId]/cold-email-blocker/ColdEmailList.tsx
 #: app/(app)/[emailAccountId]/cold-email-blocker/ColdEmailRejected.tsx
 #: app/(app)/[emailAccountId]/mail/MailSearchFilters.tsx
-#: app/(app)/[emailAccountId]/mail/OutlookSearchFilters.tsx
 #: components/assistant-chat/tools.tsx
 msgid "Date"
 msgstr "날짜"
@@ -4328,7 +4317,6 @@ msgid "Date added"
 msgstr "추가한 날짜"
 
 #: app/(app)/[emailAccountId]/mail/MailSearchFilters.tsx
-#: app/(app)/[emailAccountId]/mail/OutlookSearchFilters.tsx
 msgid "Date range"
 msgstr "날짜 범위"
 
@@ -4359,6 +4347,7 @@ msgstr "결정 사항"
 msgid "Deep Clean"
 msgstr "딥 클린"
 
+#: app/(app)/[emailAccountId]/calendars/BookingLinkFields.tsx
 #: app/(app)/[emailAccountId]/settings/ModelSection.tsx
 msgid "Default"
 msgstr "기본값"
@@ -4634,8 +4623,7 @@ msgstr "이 분할에 들어갈 내용을 설명하세요…"
 msgid "Description"
 msgstr "설명"
 
-#: app/(app)/[emailAccountId]/calendars/ConfigureBookingLinkDialog.tsx
-#: app/(app)/[emailAccountId]/calendars/CreateBookingLinkDialog.tsx
+#: app/(app)/[emailAccountId]/calendars/BookingLinkFields.tsx
 msgid "Description (optional)"
 msgstr "설명 (선택 사항)"
 
@@ -4726,6 +4714,7 @@ msgstr "모든 규칙을 비활성화할까요?"
 msgid "Disable auto archive"
 msgstr "자동 보관 끄기"
 
+#: app/(app)/[emailAccountId]/calendars/BookingLinkFields.tsx
 #: app/(app)/config/page.tsx
 #: components/assistant-chat/tools.tsx
 msgid "Disabled"
@@ -4829,7 +4818,6 @@ msgid "Documentation sites"
 msgstr "문서 사이트"
 
 #: app/(app)/[emailAccountId]/mail/MailSearchFilters.tsx
-#: app/(app)/[emailAccountId]/mail/OutlookSearchFilters.tsx
 msgid "Doesn't have"
 msgstr "포함하지 않음"
 
@@ -5004,8 +4992,7 @@ msgstr "기한"
 msgid "Duplicate"
 msgstr "복제"
 
-#: app/(app)/[emailAccountId]/calendars/ConfigureBookingLinkDialog.tsx
-#: app/(app)/[emailAccountId]/calendars/CreateBookingLinkDialog.tsx
+#: app/(app)/[emailAccountId]/calendars/BookingLinkFields.tsx
 msgid "Duration"
 msgstr "기간"
 
@@ -5976,6 +5963,7 @@ msgstr "규칙을 끄지 못했어요."
 msgid "Failed to discard draft"
 msgstr "초안을 삭제하지 못했어요"
 
+#: app/(app)/[emailAccountId]/calendars/CalendarConnectionCard.tsx
 #: app/(app)/[emailAccountId]/channels/Channels.tsx
 #: app/(app)/[emailAccountId]/settings/ConnectedAppsSection.tsx
 #: app/(app)/[emailAccountId]/settings/McpSection.tsx
@@ -6377,8 +6365,8 @@ msgstr "폴더를 만들었어요!"
 msgid "Folder name"
 msgstr "폴더 이름"
 
+#: app/(app)/[emailAccountId]/mail/MailSearchFilters.tsx
 #: app/(app)/[emailAccountId]/mail/MailSidebar.tsx
-#: app/(app)/[emailAccountId]/mail/OutlookSearchFilters.tsx
 msgid "Folders"
 msgstr "폴더"
 
@@ -6544,7 +6532,6 @@ msgstr "보낸 사람"
 #: app/(app)/[emailAccountId]/compose/ComposeHeaderFields.tsx
 #: app/(app)/[emailAccountId]/mail/MailSearchFilters.tsx
 #: app/(app)/[emailAccountId]/mail/NewSplitDialog.tsx
-#: app/(app)/[emailAccountId]/mail/OutlookSearchFilters.tsx
 #: components/assistant-chat/tools.tsx
 #: components/email-list/EmailDetails.tsx
 msgid "From"
@@ -6813,7 +6800,6 @@ msgid "Great to meet you! Happy to share the brand guidelines"
 msgstr "만나서 반가워요! 브랜드 가이드라인을 기꺼이 공유해 드릴게요"
 
 #: app/(app)/[emailAccountId]/mail/MailSearchFilters.tsx
-#: app/(app)/[emailAccountId]/mail/OutlookSearchFilters.tsx
 msgid "greater than"
 msgstr "초과"
 
@@ -6846,7 +6832,6 @@ msgid "Group emails together and receive them as a daily summary"
 msgstr "이메일을 묶어 일일 요약으로 받아 보세요"
 
 #: app/(app)/[emailAccountId]/mail/MailSearchFilters.tsx
-#: app/(app)/[emailAccountId]/mail/OutlookSearchFilters.tsx
 #: app/(app)/[emailAccountId]/mail/ThreadRow.tsx
 msgid "Has attachment"
 msgstr "첨부 파일 있음"
@@ -7346,10 +7331,12 @@ msgstr "규칙 개선"
 msgid "In {typeName} list"
 msgstr "{typeName} 목록에 있음"
 
+#: app/(app)/[emailAccountId]/compose/delivery-times.ts
 #: app/(app)/[emailAccountId]/mail/snooze-command-palette.ts
 msgid "In 1 hour"
 msgstr "1시간 후"
 
+#: app/(app)/[emailAccountId]/compose/delivery-times.ts
 #: app/(app)/[emailAccountId]/mail/snooze-command-palette.ts
 msgid "In 3 hours"
 msgstr "3시간 후"
@@ -7679,7 +7666,7 @@ msgstr "키보드 단축키"
 msgid "Keys created here are limited to the current inbox account."
 msgstr "여기서 만든 키는 현재 받은편지함 계정으로 제한돼요."
 
-#: app/(app)/[emailAccountId]/mail/OutlookSearchFilters.tsx
+#: app/(app)/[emailAccountId]/mail/MailSearchFilters.tsx
 msgid "Keywords"
 msgstr "키워드"
 
@@ -8212,7 +8199,6 @@ msgid "Lemon invoices"
 msgstr "Lemon 청구서"
 
 #: app/(app)/[emailAccountId]/mail/MailSearchFilters.tsx
-#: app/(app)/[emailAccountId]/mail/OutlookSearchFilters.tsx
 msgid "less than"
 msgstr "미만"
 
@@ -8257,8 +8243,7 @@ msgstr "링크를 클립보드에 복사했어요!"
 msgid "Link to {0}"
 msgstr "{0}에 연결"
 
-#: app/(app)/[emailAccountId]/calendars/ConfigureBookingLinkDialog.tsx
-#: app/(app)/[emailAccountId]/calendars/CreateBookingLinkDialog.tsx
+#: app/(app)/[emailAccountId]/calendars/BookingLinkFields.tsx
 msgid "Link URL"
 msgstr "링크 URL"
 
@@ -8407,6 +8392,7 @@ msgid "Loading..."
 msgstr "불러오는 중..."
 
 #: app/(app)/[emailAccountId]/mail/MailReaderPane.tsx
+#: app/(app)/[emailAccountId]/mail/MessageActionsMenu.tsx
 msgid "Loading…"
 msgstr "불러오는 중…"
 
@@ -8878,6 +8864,10 @@ msgstr "월"
 #: app/(app)/[emailAccountId]/settings/DigestSettingsForm.tsx
 msgid "Monday"
 msgstr "월요일"
+
+#: app/(app)/[emailAccountId]/compose/delivery-times.ts
+msgid "Monday morning"
+msgstr "월요일 오전"
 
 #: app/(app)/[emailAccountId]/stats/Stats.tsx
 msgid "Month"
@@ -10757,7 +10747,7 @@ msgstr "{0}(으)로 알림을 받아요."
 msgid "Receive your scheduled digest in chat."
 msgstr "예약된 요약을 채팅으로 받아 보세요."
 
-#: app/(app)/[emailAccountId]/mail/OutlookSearchFilters.tsx
+#: app/(app)/[emailAccountId]/mail/MailSearchFilters.tsx
 #: app/(app)/[emailAccountId]/stats/EmailAnalytics.tsx
 #: app/(app)/[emailAccountId]/stats/MainStatChart.tsx
 msgid "Received"
@@ -11544,7 +11534,6 @@ msgid "Scheduling for {sendAt}…"
 msgstr "{sendAt}에 예약 중…"
 
 #: app/(app)/[emailAccountId]/mail/MailSearchFilters.tsx
-#: app/(app)/[emailAccountId]/mail/OutlookSearchFilters.tsx
 #: app/(app)/[emailAccountId]/onboarding/StepHowYouHeard.tsx
 #: lib/shortcuts/registry.ts
 msgid "Search"
@@ -11583,7 +11572,6 @@ msgid "Search mail"
 msgstr "메일 검색"
 
 #: app/(app)/[emailAccountId]/mail/MailSearchFilters.tsx
-#: app/(app)/[emailAccountId]/mail/OutlookSearchFilters.tsx
 msgid "Search options"
 msgstr "검색 옵션"
 
@@ -12389,22 +12377,18 @@ msgid "Single tenant"
 msgstr "단일 테넌트"
 
 #: app/(app)/[emailAccountId]/mail/MailSearchFilters.tsx
-#: app/(app)/[emailAccountId]/mail/OutlookSearchFilters.tsx
 msgid "Size"
 msgstr "크기"
 
 #: app/(app)/[emailAccountId]/mail/MailSearchFilters.tsx
-#: app/(app)/[emailAccountId]/mail/OutlookSearchFilters.tsx
 msgid "Size amount"
 msgstr "크기 값"
 
 #: app/(app)/[emailAccountId]/mail/MailSearchFilters.tsx
-#: app/(app)/[emailAccountId]/mail/OutlookSearchFilters.tsx
 msgid "Size comparison"
 msgstr "크기 비교"
 
 #: app/(app)/[emailAccountId]/mail/MailSearchFilters.tsx
-#: app/(app)/[emailAccountId]/mail/OutlookSearchFilters.tsx
 msgid "Size unit"
 msgstr "크기 단위"
 
@@ -12501,7 +12485,7 @@ msgstr "스니펫"
 msgid "Snooze"
 msgstr "다시 알림"
 
-#: components/CommandK.tsx
+#: components/SnoozeCommandList.tsx
 msgid "Snooze until"
 msgstr "다시 알림 시각"
 
@@ -12714,7 +12698,6 @@ msgstr "제목"
 #: app/(app)/[emailAccountId]/assistant/group/ViewLearnedPatterns.tsx
 #: app/(app)/[emailAccountId]/compose/ComposeHeaderFields.tsx
 #: app/(app)/[emailAccountId]/mail/MailSearchFilters.tsx
-#: app/(app)/[emailAccountId]/mail/OutlookSearchFilters.tsx
 #: app/(app)/organization/[organizationId]/rules/OrgActionSteps.tsx
 #: components/assistant-chat/tools.tsx
 #: utils/action-item.ts
@@ -12866,8 +12849,7 @@ msgstr "팀"
 msgid "Teammates can read this conversation, including future replies, and leave internal comments. They can't send email from your account."
 msgstr "팀원은 이후 답장을 포함해 이 대화를 읽고 내부 댓글을 남길 수 있어요. 내 계정으로 이메일을 보낼 수는 없어요."
 
-#: app/(app)/[emailAccountId]/calendars/ConfigureBookingLinkDialog.tsx
-#: app/(app)/[emailAccountId]/calendars/CreateBookingLinkDialog.tsx
+#: app/(app)/[emailAccountId]/calendars/BookingLinkFields.tsx
 msgid "Tell guests what to expect."
 msgstr "게스트에게 안내할 내용을 알려 주세요."
 
@@ -13439,7 +13421,6 @@ msgstr "제목"
 #: app/(app)/[emailAccountId]/compose/ComposeContactRecipientField.tsx
 #: app/(app)/[emailAccountId]/compose/ComposeHeaderFields.tsx
 #: app/(app)/[emailAccountId]/mail/MailSearchFilters.tsx
-#: app/(app)/[emailAccountId]/mail/OutlookSearchFilters.tsx
 #: app/(app)/organization/[organizationId]/rules/OrgActionSteps.tsx
 #: components/assistant-chat/tools.tsx
 #: components/email-list/EmailDetails.tsx
@@ -13562,6 +13543,11 @@ msgstr "토큰"
 msgid "Tomorrow"
 msgstr "내일"
 
+#: app/(app)/[emailAccountId]/compose/delivery-times.ts
+msgid "Tomorrow afternoon"
+msgstr "내일 오후"
+
+#: app/(app)/[emailAccountId]/compose/delivery-times.ts
 #: app/(app)/[emailAccountId]/compose/DeliveryOptions.tsx
 msgid "Tomorrow morning"
 msgstr "내일 오전"
@@ -13645,7 +13631,7 @@ msgstr "분류"
 msgid "Trials can process up to {0} past emails at a time."
 msgstr "체험 계정은 한 번에 최대 {0}개의 과거 이메일을 처리할 수 있어요."
 
-#: components/CommandK.tsx
+#: components/SnoozeCommandList.tsx
 msgid "Try a date like tomorrow at 3pm."
 msgstr "“내일 오후 3시”처럼 날짜를 입력해 보세요."
 
@@ -14606,8 +14592,7 @@ msgstr "발신자 카테고리에 오신 것을 환영해요"
 msgid "What do you do?"
 msgstr "어떤 일을 하세요?"
 
-#: app/(app)/[emailAccountId]/calendars/ConfigureBookingLinkDialog.tsx
-#: app/(app)/[emailAccountId]/calendars/CreateBookingLinkDialog.tsx
+#: app/(app)/[emailAccountId]/calendars/BookingLinkFields.tsx
 msgid "What guests see"
 msgstr "게스트에게 보이는 내용"
 

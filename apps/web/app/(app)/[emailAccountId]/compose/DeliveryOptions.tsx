@@ -16,6 +16,7 @@ import {
   PopoverTrigger,
 } from "@/components/ui/popover";
 import { Tooltip } from "@/components/Tooltip";
+import { getSendLaterPresets } from "./delivery-times";
 
 export type DeliveryOptionsHandle = {
   open: (option: "sendLater" | "remindMe") => void;
@@ -99,22 +100,54 @@ function DeliveryTimePicker({
   const { t, i18n } = useLingui();
   const [custom, setCustom] = useState("");
   const [showCustom, setShowCustom] = useState(false);
+  const [referenceTime, setReferenceTime] = useState(() => Date.now());
   const isReminder = shortcut === "remindMe";
   const dateTimeLabel = isReminder
     ? t`Remind me date and time`
     : t`Send later date and time`;
-  const earliest = Math.max(Date.now(), after ? new Date(after).getTime() : 0);
+  const earliest = getEarliestTimestamp(referenceTime, after);
   useEffect(() => {
-    if (!open) {
+    if (open) {
+      setReferenceTime(Date.now());
+    } else {
       setCustom("");
       setShowCustom(false);
     }
   }, [open]);
   const choose = (date: Date) => {
+    const now = Date.now();
+    if (date.getTime() <= getEarliestTimestamp(now, after)) {
+      setReferenceTime(now);
+      return;
+    }
     onChange(date.toISOString());
     setShowCustom(false);
     onOpenChange(false);
   };
+  const presets = isReminder
+    ? [1, 2, 7].map((days) => {
+        const date = new Date(earliest);
+        date.setDate(date.getDate() + days);
+        date.setHours(9, 0, 0, 0);
+        let presetLabel: string;
+        if (after) {
+          presetLabel = t`${plural(days, { one: "# day after sending", other: "# days after sending" })}`;
+        } else if (days === 1) {
+          presetLabel = t`Tomorrow morning`;
+        } else {
+          presetLabel = t`${plural(days, { one: "In # day", other: "In # days" })}`;
+        }
+        return {
+          id: `days-${days}`,
+          label: presetLabel,
+          date,
+        };
+      })
+    : getSendLaterPresets(new Date(earliest)).map((preset) => ({
+        id: preset.id,
+        label: i18n._(preset.label),
+        date: preset.date,
+      }));
   return (
     <Popover
       open={open}
@@ -177,7 +210,11 @@ function DeliveryTimePicker({
               type="button"
               size="sm"
               className="w-full"
-              disabled={!custom || new Date(custom).getTime() <= earliest}
+              disabled={
+                !custom ||
+                new Date(custom).getTime() <=
+                  getEarliestTimestamp(Date.now(), after)
+              }
               onClick={() => choose(new Date(custom))}
             >
               <Trans>Set time</Trans>
@@ -190,35 +227,28 @@ function DeliveryTimePicker({
                 <Trans>Remind me if no reply</Trans>
               </p>
             )}
-            {[1, 2, 7].map((days) => {
-              const date = new Date(earliest);
-              date.setDate(date.getDate() + days);
-              date.setHours(9, 0, 0, 0);
-              return (
-                <Button
-                  key={days}
-                  type="button"
-                  variant="ghost"
-                  className="flex h-9 w-full justify-between gap-3 px-2 text-xs font-normal"
-                  onClick={() => choose(date)}
-                >
-                  <span>
-                    {after
-                      ? t`${plural(days, { one: "# day after sending", other: "# days after sending" })}`
-                      : days === 1
-                        ? t`Tomorrow morning`
-                        : t`${plural(days, { one: "In # day", other: "In # days" })}`}
-                  </span>
-                  <span className="shrink-0 text-muted-foreground">
-                    {date.toLocaleDateString(i18n.locale, {
-                      month: "short",
-                      day: "numeric",
-                    })}{" "}
-                    · 9:00
-                  </span>
-                </Button>
-              );
-            })}
+            {presets.map(({ id, label: presetLabel, date }) => (
+              <Button
+                key={id}
+                type="button"
+                variant="ghost"
+                className="flex h-9 w-full justify-between gap-3 px-2 text-xs font-normal"
+                onClick={() => choose(date)}
+              >
+                <span>{presetLabel}</span>
+                <span className="shrink-0 text-muted-foreground">
+                  {date.toLocaleDateString(i18n.locale, {
+                    month: "short",
+                    day: "numeric",
+                  })}{" "}
+                  ·{" "}
+                  {date.toLocaleTimeString(i18n.locale, {
+                    hour: "numeric",
+                    minute: "2-digit",
+                  })}
+                </span>
+              </Button>
+            ))}
             <div className="my-1 border-t" />
             <Button
               type="button"
@@ -249,4 +279,8 @@ function DeliveryTimePicker({
       </PopoverContent>
     </Popover>
   );
+}
+
+function getEarliestTimestamp(now: number, after?: string) {
+  return Math.max(now, after ? new Date(after).getTime() : 0);
 }

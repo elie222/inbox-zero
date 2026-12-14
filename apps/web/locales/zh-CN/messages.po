@@ -611,8 +611,7 @@ msgstr "{messageCount, plural, other {已处理 # 条消息}}"
 msgid "{name} (custom)"
 msgstr "{name}（自定义）"
 
-#: app/(app)/[emailAccountId]/calendars/ConfigureBookingLinkDialog.tsx
-#: app/(app)/[emailAccountId]/calendars/CreateBookingLinkDialog.tsx
+#: app/(app)/[emailAccountId]/calendars/BookingLinkFields.tsx
 msgid "{option} min"
 msgstr "{option} 分钟"
 
@@ -932,8 +931,7 @@ msgstr "✨ 使用{OPEN_VARIABLE}变量{CLOSE_VARIABLE}实现个性化内容"
 msgid "❌ None"
 msgstr "❌ 无"
 
-#: app/(app)/[emailAccountId]/mail/mail-search-query.ts
-#: app/(app)/[emailAccountId]/mail/outlook-search-query.ts
+#: app/(app)/[emailAccountId]/mail/search-date-options.ts
 msgid "1 day"
 msgstr "1 天"
 
@@ -941,18 +939,15 @@ msgstr "1 天"
 msgid "1 minute"
 msgstr "1 分钟"
 
-#: app/(app)/[emailAccountId]/mail/mail-search-query.ts
-#: app/(app)/[emailAccountId]/mail/outlook-search-query.ts
+#: app/(app)/[emailAccountId]/mail/search-date-options.ts
 msgid "1 month"
 msgstr "1 个月"
 
-#: app/(app)/[emailAccountId]/mail/mail-search-query.ts
-#: app/(app)/[emailAccountId]/mail/outlook-search-query.ts
+#: app/(app)/[emailAccountId]/mail/search-date-options.ts
 msgid "1 week"
 msgstr "1 周"
 
-#: app/(app)/[emailAccountId]/mail/mail-search-query.ts
-#: app/(app)/[emailAccountId]/mail/outlook-search-query.ts
+#: app/(app)/[emailAccountId]/mail/search-date-options.ts
 #: app/(app)/[emailAccountId]/settings/api-key-messages.ts
 msgid "1 year"
 msgstr "1 年"
@@ -994,8 +989,7 @@ msgstr "11-100 人"
 msgid "12 emails archived"
 msgstr "已归档 12 封邮件"
 
-#: app/(app)/[emailAccountId]/calendars/ConfigureBookingLinkDialog.tsx
-#: app/(app)/[emailAccountId]/calendars/CreateBookingLinkDialog.tsx
+#: app/(app)/[emailAccountId]/calendars/BookingLinkFields.tsx
 msgid "15 min intro"
 msgstr "15 分钟介绍"
 
@@ -1003,8 +997,7 @@ msgstr "15 分钟介绍"
 msgid "2 minutes"
 msgstr "2 分钟"
 
-#: app/(app)/[emailAccountId]/mail/mail-search-query.ts
-#: app/(app)/[emailAccountId]/mail/outlook-search-query.ts
+#: app/(app)/[emailAccountId]/mail/search-date-options.ts
 msgid "2 months"
 msgstr "2 个月"
 
@@ -1012,8 +1005,7 @@ msgstr "2 个月"
 msgid "2 months free!"
 msgstr "免费 2 个月！"
 
-#: app/(app)/[emailAccountId]/mail/mail-search-query.ts
-#: app/(app)/[emailAccountId]/mail/outlook-search-query.ts
+#: app/(app)/[emailAccountId]/mail/search-date-options.ts
 msgid "2 weeks"
 msgstr "2 周"
 
@@ -1025,9 +1017,8 @@ msgstr "2-10 人"
 msgid "2. Describe how you organize"
 msgstr "2. 描述你的整理方式"
 
-#: app/(app)/[emailAccountId]/mail/mail-search-query.ts
 #: app/(app)/[emailAccountId]/mail/NewSplitDialog.tsx
-#: app/(app)/[emailAccountId]/mail/outlook-search-query.ts
+#: app/(app)/[emailAccountId]/mail/search-date-options.ts
 msgid "3 days"
 msgstr "3 天"
 
@@ -1051,8 +1042,7 @@ msgstr "4-24 小时"
 msgid "5 minutes"
 msgstr "5 分钟"
 
-#: app/(app)/[emailAccountId]/mail/mail-search-query.ts
-#: app/(app)/[emailAccountId]/mail/outlook-search-query.ts
+#: app/(app)/[emailAccountId]/mail/search-date-options.ts
 msgid "6 months"
 msgstr "6 个月"
 
@@ -1288,8 +1278,7 @@ msgstr "添加自定义服务器"
 msgid "Add delay"
 msgstr "添加延迟"
 
-#: app/(app)/[emailAccountId]/calendars/ConfigureBookingLinkDialog.tsx
-#: app/(app)/[emailAccountId]/calendars/CreateBookingLinkDialog.tsx
+#: app/(app)/[emailAccountId]/calendars/BookingLinkFields.tsx
 msgid "Add events to"
 msgstr "将事件添加到"
 
@@ -1716,6 +1705,7 @@ msgid "An error occurred while saving your settings"
 msgstr "保存设置时出错"
 
 #: app/(app)/[emailAccountId]/assistant/BulkRunRules.tsx
+#: app/(app)/[emailAccountId]/calendars/CalendarConnections.tsx
 #: app/(app)/accounts/page.tsx
 msgid "An error occurred. Please try again."
 msgstr "出错了，请重试。"
@@ -2663,8 +2653,8 @@ msgstr "取消它被预订加入的每一场通话。"
 msgid "categories"
 msgstr "个分类"
 
+#: app/(app)/[emailAccountId]/mail/MailSearchFilters.tsx
 #: app/(app)/[emailAccountId]/mail/MailShellSidebar.tsx
-#: app/(app)/[emailAccountId]/mail/OutlookSearchFilters.tsx
 #: app/(app)/[emailAccountId]/smart-categories/page.tsx
 #: components/SideNav.tsx
 #: utils/terminology-messages.ts
@@ -4318,7 +4308,6 @@ msgstr "深色模式"
 #: app/(app)/[emailAccountId]/cold-email-blocker/ColdEmailList.tsx
 #: app/(app)/[emailAccountId]/cold-email-blocker/ColdEmailRejected.tsx
 #: app/(app)/[emailAccountId]/mail/MailSearchFilters.tsx
-#: app/(app)/[emailAccountId]/mail/OutlookSearchFilters.tsx
 #: components/assistant-chat/tools.tsx
 msgid "Date"
 msgstr "日期"
@@ -4328,7 +4317,6 @@ msgid "Date added"
 msgstr "添加日期"
 
 #: app/(app)/[emailAccountId]/mail/MailSearchFilters.tsx
-#: app/(app)/[emailAccountId]/mail/OutlookSearchFilters.tsx
 msgid "Date range"
 msgstr "日期范围"
 
@@ -4359,6 +4347,7 @@ msgstr "决策"
 msgid "Deep Clean"
 msgstr "深度清理"
 
+#: app/(app)/[emailAccountId]/calendars/BookingLinkFields.tsx
 #: app/(app)/[emailAccountId]/settings/ModelSection.tsx
 msgid "Default"
 msgstr "默认"
@@ -4634,8 +4623,7 @@ msgstr "描述应归入此拆分的内容…"
 msgid "Description"
 msgstr "描述"
 
-#: app/(app)/[emailAccountId]/calendars/ConfigureBookingLinkDialog.tsx
-#: app/(app)/[emailAccountId]/calendars/CreateBookingLinkDialog.tsx
+#: app/(app)/[emailAccountId]/calendars/BookingLinkFields.tsx
 msgid "Description (optional)"
 msgstr "描述（可选）"
 
@@ -4726,6 +4714,7 @@ msgstr "停用所有规则？"
 msgid "Disable auto archive"
 msgstr "关闭自动归档"
 
+#: app/(app)/[emailAccountId]/calendars/BookingLinkFields.tsx
 #: app/(app)/config/page.tsx
 #: components/assistant-chat/tools.tsx
 msgid "Disabled"
@@ -4829,7 +4818,6 @@ msgid "Documentation sites"
 msgstr "文档网站"
 
 #: app/(app)/[emailAccountId]/mail/MailSearchFilters.tsx
-#: app/(app)/[emailAccountId]/mail/OutlookSearchFilters.tsx
 msgid "Doesn't have"
 msgstr "不包含"
 
@@ -5004,8 +4992,7 @@ msgstr "截止日期"
 msgid "Duplicate"
 msgstr "复制"
 
-#: app/(app)/[emailAccountId]/calendars/ConfigureBookingLinkDialog.tsx
-#: app/(app)/[emailAccountId]/calendars/CreateBookingLinkDialog.tsx
+#: app/(app)/[emailAccountId]/calendars/BookingLinkFields.tsx
 msgid "Duration"
 msgstr "时长"
 
@@ -5976,6 +5963,7 @@ msgstr "停用规则失败。"
 msgid "Failed to discard draft"
 msgstr "舍弃草稿失败"
 
+#: app/(app)/[emailAccountId]/calendars/CalendarConnectionCard.tsx
 #: app/(app)/[emailAccountId]/channels/Channels.tsx
 #: app/(app)/[emailAccountId]/settings/ConnectedAppsSection.tsx
 #: app/(app)/[emailAccountId]/settings/McpSection.tsx
@@ -6377,8 +6365,8 @@ msgstr "文件夹已创建！"
 msgid "Folder name"
 msgstr "文件夹名称"
 
+#: app/(app)/[emailAccountId]/mail/MailSearchFilters.tsx
 #: app/(app)/[emailAccountId]/mail/MailSidebar.tsx
-#: app/(app)/[emailAccountId]/mail/OutlookSearchFilters.tsx
 msgid "Folders"
 msgstr "文件夹"
 
@@ -6544,7 +6532,6 @@ msgstr "来自"
 #: app/(app)/[emailAccountId]/compose/ComposeHeaderFields.tsx
 #: app/(app)/[emailAccountId]/mail/MailSearchFilters.tsx
 #: app/(app)/[emailAccountId]/mail/NewSplitDialog.tsx
-#: app/(app)/[emailAccountId]/mail/OutlookSearchFilters.tsx
 #: components/assistant-chat/tools.tsx
 #: components/email-list/EmailDetails.tsx
 msgid "From"
@@ -6813,7 +6800,6 @@ msgid "Great to meet you! Happy to share the brand guidelines"
 msgstr "很高兴认识你！很乐意分享品牌规范"
 
 #: app/(app)/[emailAccountId]/mail/MailSearchFilters.tsx
-#: app/(app)/[emailAccountId]/mail/OutlookSearchFilters.tsx
 msgid "greater than"
 msgstr "大于"
 
@@ -6846,7 +6832,6 @@ msgid "Group emails together and receive them as a daily summary"
 msgstr "将邮件归为一组，并以每日摘要的形式接收"
 
 #: app/(app)/[emailAccountId]/mail/MailSearchFilters.tsx
-#: app/(app)/[emailAccountId]/mail/OutlookSearchFilters.tsx
 #: app/(app)/[emailAccountId]/mail/ThreadRow.tsx
 msgid "Has attachment"
 msgstr "有附件"
@@ -7346,10 +7331,12 @@ msgstr "优化规则"
 msgid "In {typeName} list"
 msgstr "在{typeName}列表中"
 
+#: app/(app)/[emailAccountId]/compose/delivery-times.ts
 #: app/(app)/[emailAccountId]/mail/snooze-command-palette.ts
 msgid "In 1 hour"
 msgstr "1 小时后"
 
+#: app/(app)/[emailAccountId]/compose/delivery-times.ts
 #: app/(app)/[emailAccountId]/mail/snooze-command-palette.ts
 msgid "In 3 hours"
 msgstr "3 小时后"
@@ -7679,7 +7666,7 @@ msgstr "键盘快捷键"
 msgid "Keys created here are limited to the current inbox account."
 msgstr "在此创建的密钥仅限于当前收件箱账号。"
 
-#: app/(app)/[emailAccountId]/mail/OutlookSearchFilters.tsx
+#: app/(app)/[emailAccountId]/mail/MailSearchFilters.tsx
 msgid "Keywords"
 msgstr "关键词"
 
@@ -8212,7 +8199,6 @@ msgid "Lemon invoices"
 msgstr "Lemon 发票"
 
 #: app/(app)/[emailAccountId]/mail/MailSearchFilters.tsx
-#: app/(app)/[emailAccountId]/mail/OutlookSearchFilters.tsx
 msgid "less than"
 msgstr "小于"
 
@@ -8257,8 +8243,7 @@ msgstr "链接已复制到剪贴板！"
 msgid "Link to {0}"
 msgstr "链接到 {0}"
 
-#: app/(app)/[emailAccountId]/calendars/ConfigureBookingLinkDialog.tsx
-#: app/(app)/[emailAccountId]/calendars/CreateBookingLinkDialog.tsx
+#: app/(app)/[emailAccountId]/calendars/BookingLinkFields.tsx
 msgid "Link URL"
 msgstr "链接 URL"
 
@@ -8407,6 +8392,7 @@ msgid "Loading..."
 msgstr "加载中..."
 
 #: app/(app)/[emailAccountId]/mail/MailReaderPane.tsx
+#: app/(app)/[emailAccountId]/mail/MessageActionsMenu.tsx
 msgid "Loading…"
 msgstr "加载中…"
 
@@ -8878,6 +8864,10 @@ msgstr "周一"
 #: app/(app)/[emailAccountId]/settings/DigestSettingsForm.tsx
 msgid "Monday"
 msgstr "星期一"
+
+#: app/(app)/[emailAccountId]/compose/delivery-times.ts
+msgid "Monday morning"
+msgstr "周一上午"
 
 #: app/(app)/[emailAccountId]/stats/Stats.tsx
 msgid "Month"
@@ -10757,7 +10747,7 @@ msgstr "通过 {0} 接收通知。"
 msgid "Receive your scheduled digest in chat."
 msgstr "在聊天中接收你的定时摘要。"
 
-#: app/(app)/[emailAccountId]/mail/OutlookSearchFilters.tsx
+#: app/(app)/[emailAccountId]/mail/MailSearchFilters.tsx
 #: app/(app)/[emailAccountId]/stats/EmailAnalytics.tsx
 #: app/(app)/[emailAccountId]/stats/MainStatChart.tsx
 msgid "Received"
@@ -11544,7 +11534,6 @@ msgid "Scheduling for {sendAt}…"
 msgstr "正在设为 {sendAt} 发送…"
 
 #: app/(app)/[emailAccountId]/mail/MailSearchFilters.tsx
-#: app/(app)/[emailAccountId]/mail/OutlookSearchFilters.tsx
 #: app/(app)/[emailAccountId]/onboarding/StepHowYouHeard.tsx
 #: lib/shortcuts/registry.ts
 msgid "Search"
@@ -11583,7 +11572,6 @@ msgid "Search mail"
 msgstr "搜索邮件"
 
 #: app/(app)/[emailAccountId]/mail/MailSearchFilters.tsx
-#: app/(app)/[emailAccountId]/mail/OutlookSearchFilters.tsx
 msgid "Search options"
 msgstr "搜索选项"
 
@@ -12389,22 +12377,18 @@ msgid "Single tenant"
 msgstr "单租户"
 
 #: app/(app)/[emailAccountId]/mail/MailSearchFilters.tsx
-#: app/(app)/[emailAccountId]/mail/OutlookSearchFilters.tsx
 msgid "Size"
 msgstr "大小"
 
 #: app/(app)/[emailAccountId]/mail/MailSearchFilters.tsx
-#: app/(app)/[emailAccountId]/mail/OutlookSearchFilters.tsx
 msgid "Size amount"
 msgstr "大小数值"
 
 #: app/(app)/[emailAccountId]/mail/MailSearchFilters.tsx
-#: app/(app)/[emailAccountId]/mail/OutlookSearchFilters.tsx
 msgid "Size comparison"
 msgstr "大小比较"
 
 #: app/(app)/[emailAccountId]/mail/MailSearchFilters.tsx
-#: app/(app)/[emailAccountId]/mail/OutlookSearchFilters.tsx
 msgid "Size unit"
 msgstr "大小单位"
 
@@ -12501,7 +12485,7 @@ msgstr "片段"
 msgid "Snooze"
 msgstr "稍后提醒"
 
-#: components/CommandK.tsx
+#: components/SnoozeCommandList.tsx
 msgid "Snooze until"
 msgstr "稍后提醒时间"
 
@@ -12714,7 +12698,6 @@ msgstr "主题"
 #: app/(app)/[emailAccountId]/assistant/group/ViewLearnedPatterns.tsx
 #: app/(app)/[emailAccountId]/compose/ComposeHeaderFields.tsx
 #: app/(app)/[emailAccountId]/mail/MailSearchFilters.tsx
-#: app/(app)/[emailAccountId]/mail/OutlookSearchFilters.tsx
 #: app/(app)/organization/[organizationId]/rules/OrgActionSteps.tsx
 #: components/assistant-chat/tools.tsx
 #: utils/action-item.ts
@@ -12866,8 +12849,7 @@ msgstr "团队"
 msgid "Teammates can read this conversation, including future replies, and leave internal comments. They can't send email from your account."
 msgstr "队友可以阅读此会话（包括之后的回复）并留下内部评论，但不能通过你的账号发送邮件。"
 
-#: app/(app)/[emailAccountId]/calendars/ConfigureBookingLinkDialog.tsx
-#: app/(app)/[emailAccountId]/calendars/CreateBookingLinkDialog.tsx
+#: app/(app)/[emailAccountId]/calendars/BookingLinkFields.tsx
 msgid "Tell guests what to expect."
 msgstr "告诉参会者会议会有哪些安排。"
 
@@ -13439,7 +13421,6 @@ msgstr "标题"
 #: app/(app)/[emailAccountId]/compose/ComposeContactRecipientField.tsx
 #: app/(app)/[emailAccountId]/compose/ComposeHeaderFields.tsx
 #: app/(app)/[emailAccountId]/mail/MailSearchFilters.tsx
-#: app/(app)/[emailAccountId]/mail/OutlookSearchFilters.tsx
 #: app/(app)/organization/[organizationId]/rules/OrgActionSteps.tsx
 #: components/assistant-chat/tools.tsx
 #: components/email-list/EmailDetails.tsx
@@ -13562,6 +13543,11 @@ msgstr "令牌"
 msgid "Tomorrow"
 msgstr "明天"
 
+#: app/(app)/[emailAccountId]/compose/delivery-times.ts
+msgid "Tomorrow afternoon"
+msgstr "明天下午"
+
+#: app/(app)/[emailAccountId]/compose/delivery-times.ts
 #: app/(app)/[emailAccountId]/compose/DeliveryOptions.tsx
 msgid "Tomorrow morning"
 msgstr "明天上午"
@@ -13645,7 +13631,7 @@ msgstr "分流"
 msgid "Trials can process up to {0} past emails at a time."
 msgstr "试用期内一次最多可处理 {0} 封过往邮件。"
 
-#: components/CommandK.tsx
+#: components/SnoozeCommandList.tsx
 msgid "Try a date like tomorrow at 3pm."
 msgstr "试试像“明天下午 3 点”这样的日期。"
 
@@ -14606,8 +14592,7 @@ msgstr "欢迎使用发件人类别"
 msgid "What do you do?"
 msgstr "你从事什么工作？"
 
-#: app/(app)/[emailAccountId]/calendars/ConfigureBookingLinkDialog.tsx
-#: app/(app)/[emailAccountId]/calendars/CreateBookingLinkDialog.tsx
+#: app/(app)/[emailAccountId]/calendars/BookingLinkFields.tsx
 msgid "What guests see"
 msgstr "嘉宾看到的内容"
 
