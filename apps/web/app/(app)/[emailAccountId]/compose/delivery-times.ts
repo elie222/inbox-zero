@@ -7,7 +7,7 @@ const deliveryTimeSchema = z.string().datetime({ offset: true });
 const SEND_LATER_MORNING_HOUR = 8;
 const SEND_LATER_AFTERNOON_HOUR = 13;
 
-export type SendLaterPreset = {
+type SendLaterPreset = {
   id: string;
   label: MessageDescriptor;
   date: Date;

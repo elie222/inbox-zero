@@ -100,22 +100,54 @@ function DeliveryTimePicker({
   const { t, i18n } = useLingui();
   const [custom, setCustom] = useState("");
   const [showCustom, setShowCustom] = useState(false);
+  const [referenceTime, setReferenceTime] = useState(() => Date.now());
   const isReminder = shortcut === "remindMe";
   const dateTimeLabel = isReminder
     ? t`Remind me date and time`
     : t`Send later date and time`;
-  const earliest = Math.max(Date.now(), after ? new Date(after).getTime() : 0);
+  const earliest = getEarliestTimestamp(referenceTime, after);
   useEffect(() => {
-    if (!open) {
+    if (open) {
+      setReferenceTime(Date.now());
+    } else {
       setCustom("");
       setShowCustom(false);
     }
   }, [open]);
   const choose = (date: Date) => {
+    const now = Date.now();
+    if (date.getTime() <= getEarliestTimestamp(now, after)) {
+      setReferenceTime(now);
+      return;
+    }
     onChange(date.toISOString());
     setShowCustom(false);
     onOpenChange(false);
   };
+  const presets = isReminder
+    ? [1, 2, 7].map((days) => {
+        const date = new Date(earliest);
+        date.setDate(date.getDate() + days);
+        date.setHours(9, 0, 0, 0);
+        let presetLabel: string;
+        if (after) {
+          presetLabel = t`${plural(days, { one: "# day after sending", other: "# days after sending" })}`;
+        } else if (days === 1) {
+          presetLabel = t`Tomorrow morning`;
+        } else {
+          presetLabel = t`${plural(days, { one: "In # day", other: "In # days" })}`;
+        }
+        return {
+          id: `days-${days}`,
+          label: presetLabel,
+          date,
+        };
+      })
+    : getSendLaterPresets(new Date(earliest)).map((preset) => ({
+        id: preset.id,
+        label: i18n._(preset.label),
+        date: preset.date,
+      }));
   return (
     <Popover
       open={open}
@@ -191,27 +223,7 @@ function DeliveryTimePicker({
                 <Trans>Remind me if no reply</Trans>
               </p>
             )}
-            {(isReminder
-              ? [1, 2, 7].map((days) => {
-                  const date = new Date(earliest);
-                  date.setDate(date.getDate() + days);
-                  date.setHours(9, 0, 0, 0);
-                  return {
-                    id: `days-${days}`,
-                    label: after
-                      ? t`${plural(days, { one: "# day after sending", other: "# days after sending" })}`
-                      : days === 1
-                        ? t`Tomorrow morning`
-                        : t`${plural(days, { one: "In # day", other: "In # days" })}`,
-                    date,
-                  };
-                })
-              : getSendLaterPresets(new Date(earliest)).map((preset) => ({
-                  id: preset.id,
-                  label: i18n._(preset.label),
-                  date: preset.date,
-                }))
-            ).map(({ id, label: presetLabel, date }) => (
+            {presets.map(({ id, label: presetLabel, date }) => (
               <Button
                 key={id}
                 type="button"
@@ -263,4 +275,8 @@ function DeliveryTimePicker({
       </PopoverContent>
     </Popover>
   );
+}
+
+function getEarliestTimestamp(now: number, after?: string) {
+  return Math.max(now, after ? new Date(after).getTime() : 0);
 }

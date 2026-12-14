@@ -76,12 +76,38 @@ describe("send later presets", () => {
     const now = new Date(2026, 8, 8, 10, 30, 0, 0);
     const presets = getSendLaterPresets(now);
 
-    expect(presets.map((p) => ({ id: p.id, date: p.date }))).toEqual([
-      { id: "in-1-hour", date: new Date(2026, 8, 8, 11, 30, 0, 0) },
-      { id: "in-3-hours", date: new Date(2026, 8, 8, 13, 30, 0, 0) },
-      { id: "tomorrow-morning", date: new Date(2026, 8, 9, 8, 0, 0, 0) },
-      { id: "tomorrow-afternoon", date: new Date(2026, 8, 9, 13, 0, 0, 0) },
-      { id: "monday-morning", date: new Date(2026, 8, 14, 8, 0, 0, 0) },
+    expect(
+      presets.map((p) => ({
+        id: p.id,
+        label: p.label.message,
+        date: p.date,
+      })),
+    ).toEqual([
+      {
+        id: "in-1-hour",
+        label: "In 1 hour",
+        date: new Date(2026, 8, 8, 11, 30, 0, 0),
+      },
+      {
+        id: "in-3-hours",
+        label: "In 3 hours",
+        date: new Date(2026, 8, 8, 13, 30, 0, 0),
+      },
+      {
+        id: "tomorrow-morning",
+        label: "Tomorrow morning",
+        date: new Date(2026, 8, 9, 8, 0, 0, 0),
+      },
+      {
+        id: "tomorrow-afternoon",
+        label: "Tomorrow afternoon",
+        date: new Date(2026, 8, 9, 13, 0, 0, 0),
+      },
+      {
+        id: "monday-morning",
+        label: "Monday morning",
+        date: new Date(2026, 8, 14, 8, 0, 0, 0),
+      },
     ]);
   });
 
@@ -90,11 +116,33 @@ describe("send later presets", () => {
     const now = new Date(2026, 8, 13, 10, 0, 0, 0);
     const presets = getSendLaterPresets(now);
 
-    expect(presets.map((p) => ({ id: p.id, date: p.date }))).toEqual([
-      { id: "in-1-hour", date: new Date(2026, 8, 13, 11, 0, 0, 0) },
-      { id: "in-3-hours", date: new Date(2026, 8, 13, 13, 0, 0, 0) },
-      { id: "tomorrow-morning", date: new Date(2026, 8, 14, 8, 0, 0, 0) },
-      { id: "tomorrow-afternoon", date: new Date(2026, 8, 14, 13, 0, 0, 0) },
+    expect(
+      presets.map((p) => ({
+        id: p.id,
+        label: p.label.message,
+        date: p.date,
+      })),
+    ).toEqual([
+      {
+        id: "in-1-hour",
+        label: "In 1 hour",
+        date: new Date(2026, 8, 13, 11, 0, 0, 0),
+      },
+      {
+        id: "in-3-hours",
+        label: "In 3 hours",
+        date: new Date(2026, 8, 13, 13, 0, 0, 0),
+      },
+      {
+        id: "tomorrow-morning",
+        label: "Tomorrow morning",
+        date: new Date(2026, 8, 14, 8, 0, 0, 0),
+      },
+      {
+        id: "tomorrow-afternoon",
+        label: "Tomorrow afternoon",
+        date: new Date(2026, 8, 14, 13, 0, 0, 0),
+      },
     ]);
   });
 
