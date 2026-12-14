@@ -51,13 +51,14 @@ export function CalendarConnections() {
           }
           return updated;
         },
-        { optimisticData: updated, rollbackOnError: true },
+        { optimisticData: updated, rollbackOnError: true, revalidate: true },
       );
     } catch {
       toastError({ description });
-      return;
+    } finally {
+      // A lost response can mask a successful write. SWR refreshes calendars on both outcomes.
+      await revalidate(bookingLinksKey);
     }
-    await revalidate(bookingLinksKey);
   }
 
   const connections = data?.connections || [];

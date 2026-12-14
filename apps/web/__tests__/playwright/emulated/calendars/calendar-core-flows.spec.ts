@@ -99,6 +99,40 @@ test("rolls back availability when the calendar update fails", async ({
   ).toBeVisible();
 });
 
+test("refreshes availability when a successful save loses its response", async ({
+  page,
+}) => {
+  await openCalendars(page);
+  await page
+    .getByRole("button", { name: "1 of 1 calendars selected for availability" })
+    .click();
+  const toggle = page
+    .getByRole("button", { name: /of 1 calendars selected for availability/ })
+    .locator("..")
+    .getByRole("switch");
+  await page.route("**/calendars*", async (route) => {
+    const request = route.request();
+    if (
+      !request.headers()["next-action"] ||
+      !request.postData()?.includes("calendarId")
+    )
+      return route.continue();
+    await route.fetch();
+    await route.abort();
+  });
+  await toggle.click();
+  await expect(
+    page
+      .getByText("An error occurred. Please try again.", { exact: true })
+      .last(),
+  ).toBeVisible();
+  await expect(toggle).toBeEnabled();
+  await expect(toggle).not.toBeChecked();
+  expect(await getCalendarTestState()).toMatchObject({
+    calendarEnabled: false,
+  });
+});
+
 test("persists the booking link and scheduling timezone", async ({ page }) => {
   test.setTimeout(360_000);
   await openCalendars(page);
