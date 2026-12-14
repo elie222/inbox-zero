@@ -138,13 +138,34 @@ export async function clearAccountDisconnectedErrorIfResolved({
   userId: string;
   logger: Logger;
 }): Promise<void> {
-  let disconnectedAccounts: number;
   try {
-    disconnectedAccounts = await prisma.emailAccount.count({
-      where: {
-        userId,
-        account: { disconnectedAt: { not: null } },
-      },
+    await updateErrorMessages(userId, async (current) => {
+      const keys = Object.keys(current).filter(
+        (key) =>
+          key === ErrorType.ACCOUNT_DISCONNECTED ||
+          key.startsWith(`${ErrorType.ACCOUNT_DISCONNECTED}:`),
+      );
+      if (!keys.length) return;
+      const disconnected = await prisma.emailAccount.findMany({
+        where: { userId, account: { disconnectedAt: { not: null } } },
+        select: { id: true },
+      });
+      const activeKeys = new Set(
+        disconnected.map((account) => disconnectedErrorKey(account.id)),
+      );
+      const next = { ...current };
+      let changed = false;
+      for (const key of keys) {
+        if (
+          key === ErrorType.ACCOUNT_DISCONNECTED
+            ? disconnected.length > 0
+            : activeKeys.has(key)
+        )
+          continue;
+        delete next[key];
+        changed = true;
+      }
+      if (changed) return next;
     });
   } catch (error) {
     logger.error("Error checking account disconnected errors:", {
@@ -152,16 +173,7 @@ export async function clearAccountDisconnectedErrorIfResolved({
       error,
     });
     captureException(error, { extra: { userId } });
-    return;
   }
-
-  if (disconnectedAccounts > 0) return;
-
-  await clearSpecificErrorMessages({
-    userId,
-    errorTypes: [ErrorType.ACCOUNT_DISCONNECTED],
-    logger,
-  });
 }
 
 // Callers must confirm the account's watch is healthy before calling this.
@@ -252,7 +264,10 @@ export async function addUserErrorMessageWithNotification({
   emailAccountId,
   errorType,
   errorMessage,
-  storageKey = errorType,
+  storageKey = errorType === ErrorType.ACCOUNT_DISCONNECTED
+    ? disconnectedErrorKey(emailAccountId)
+    : errorType,
+  alreadyNotified = false,
   actionUrl,
   actionLabel,
   logger,
@@ -263,6 +278,7 @@ export async function addUserErrorMessageWithNotification({
   errorType: PersistedErrorType;
   errorMessage: string;
   storageKey?: string;
+  alreadyNotified?: boolean;
   actionUrl?: string;
   actionLabel?: string;
   logger: Logger;
@@ -286,13 +302,21 @@ export async function addUserErrorMessageWithNotification({
     const messages = await updateErrorMessages(userId, (current) => {
       const entry = current[storageKey];
       const canClaim =
+        !alreadyNotified &&
         !entry?.emailSentAt &&
         !(entry?.emailClaim && entry.emailClaim.expiresAt > Date.now());
-      if (!canClaim && matchesNotification(entry)) return;
+      if (
+        !canClaim &&
+        matchesNotification(entry) &&
+        (!alreadyNotified || entry.emailSentAt)
+      )
+        return;
       return {
         ...current,
         [storageKey]: {
-          ...entry,
+          ...(alreadyNotified
+            ? { emailSentAt: new Date().toISOString() }
+            : entry),
           message: errorMessage,
           timestamp: new Date().toISOString(),
           actionUrl: resolvedActionUrl,
@@ -402,10 +426,16 @@ async function addLegacyAccountRecoveryAction(
   return updatedErrorMessages;
 }
 
-// Only retry the pure JSON edit. Sending mail must stay outside the retry loop.
+function disconnectedErrorKey(emailAccountId: string) {
+  return `${ErrorType.ACCOUNT_DISCONNECTED}:${emailAccountId}`;
+}
+
+// Only retry side-effect-free edits. Sending mail must stay outside the retry loop.
 async function updateErrorMessages(
   userId: string,
-  edit: (current: ErrorMessages) => ErrorMessages | undefined,
+  edit: (
+    current: ErrorMessages,
+  ) => ErrorMessages | undefined | Promise<ErrorMessages | undefined>,
 ) {
   for (let attempt = 0; attempt < 8; attempt++) {
     const user = await prisma.user.findUnique({
@@ -414,7 +444,7 @@ async function updateErrorMessages(
     });
     if (!user) return null;
     const current = (user.errorMessages ?? {}) as ErrorMessages;
-    const next = edit(current);
+    const next = await edit(current);
     if (!next) return current;
     const result = await prisma.user.updateMany({
       where: {

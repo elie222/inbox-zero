@@ -50,6 +50,20 @@ describe.skipIf(!process.env.RUN_DB_TESTS)(
         two: expect.objectContaining({ emailSentAt: expect.any(String) }),
       });
     });
+    it("notifies each disconnected mailbox once", async () => {
+      for (const emailAccountId of ["one", "two", "one"]) {
+        await addUserErrorMessageWithNotification({
+          ...input,
+          emailAccountId,
+          errorType: ErrorType.ACCOUNT_DISCONNECTED,
+        });
+      }
+      expect(sendActionRequiredEmail).toHaveBeenCalledTimes(2);
+      expect(await messages()).toMatchObject({
+        "Account disconnected:one": { emailSentAt: expect.any(String) },
+        "Account disconnected:two": { emailSentAt: expect.any(String) },
+      });
+    });
     it("recovers a claim left behind by an interrupted worker", async () => {
       await prisma.user.update({
         where: { id: userId },
