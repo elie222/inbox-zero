@@ -17,7 +17,7 @@ vi.mock("@/utils/outlook/calendar-client", () => ({
 
 vi.mock("@/utils/prisma", () => ({
   default: {
-    calendar: { upsert: vi.fn() },
+    calendar: { findMany: vi.fn().mockResolvedValue([]), upsert: vi.fn() },
     calendarConnection: { update: vi.fn() },
   },
 }));

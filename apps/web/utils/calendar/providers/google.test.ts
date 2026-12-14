@@ -29,7 +29,7 @@ vi.mock("@/utils/gmail/oauth", () => ({
 
 vi.mock("@/utils/prisma", () => ({
   default: {
-    calendar: { upsert: vi.fn() },
+    calendar: { findMany: vi.fn().mockResolvedValue([]), upsert: vi.fn() },
     calendarConnection: { update: vi.fn() },
   },
 }));
@@ -93,6 +93,46 @@ describe("google calendar oauth", () => {
     expect(verifyIdToken).not.toHaveBeenCalled();
   });
 
+  it("skips unchanged calendars and preserves omitted fields while clearing explicit nulls", async () => {
+    vi.mocked(getCalendarClientWithRefresh).mockResolvedValue("client" as any);
+    vi.mocked(fetchGoogleCalendars).mockResolvedValue([
+      { id: "same", summary: "Calendar" },
+      { id: "changed", summary: "Calendar", description: null },
+      { summary: "No id" },
+    ]);
+    vi.mocked(prisma.calendar.findMany).mockResolvedValueOnce(
+      ["same", "changed"].map((calendarId) => ({
+        calendarId,
+        name: "Calendar",
+        description: "Notes",
+        timezone: "UTC",
+        primary: false,
+        isEnabled: false,
+      })) as never,
+    );
+    await createGoogleCalendarProvider(logger).syncCalendars(
+      "connection-id",
+      "access-token",
+      "refresh-token",
+      "email-account-id",
+      null,
+    );
+    expect(prisma.calendar.findMany).toHaveBeenCalledWith(
+      expect.objectContaining({ where: { connectionId: "connection-id" } }),
+    );
+    expect(prisma.calendar.upsert).toHaveBeenCalledTimes(1);
+    expect(prisma.calendar.upsert).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: {
+          connectionId_calendarId: {
+            connectionId: "connection-id",
+            calendarId: "changed",
+          },
+        },
+        update: expect.objectContaining({ description: null }),
+      }),
+    );
+  });
   it("syncs Google calendars enabled by default while preserving user toggles on update", async () => {
     vi.mocked(getCalendarClientWithRefresh).mockResolvedValue(
       "calendar-client" as any,

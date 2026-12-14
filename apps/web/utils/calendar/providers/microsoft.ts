@@ -1,3 +1,4 @@
+import { syncCalendarMetadata } from "@/utils/calendar/sync-metadata";
 import { env } from "@/env";
 import prisma from "@/utils/prisma";
 import type { Logger } from "@/utils/logger";
@@ -81,33 +82,16 @@ export function createMicrosoftCalendarProvider(
           logger,
         );
 
-        for (const microsoftCalendar of microsoftCalendars) {
-          if (!microsoftCalendar.id) continue;
-
-          await prisma.calendar.upsert({
-            where: {
-              connectionId_calendarId: {
-                connectionId,
-                calendarId: microsoftCalendar.id,
-              },
-            },
-            update: {
-              name: microsoftCalendar.name || "Untitled Calendar",
-              description: microsoftCalendar.description,
-              timezone: null,
-              primary: microsoftCalendar.isDefaultCalendar ?? false,
-            },
-            create: {
-              connectionId,
-              calendarId: microsoftCalendar.id,
-              name: microsoftCalendar.name || "Untitled Calendar",
-              description: microsoftCalendar.description,
-              timezone: null,
-              primary: microsoftCalendar.isDefaultCalendar ?? false,
-              isEnabled: true,
-            },
-          });
-        }
+        await syncCalendarMetadata(
+          connectionId,
+          microsoftCalendars.map((calendar) => ({
+            calendarId: calendar.id,
+            name: calendar.name,
+            description: calendar.description,
+            timezone: null,
+            primary: calendar.isDefaultCalendar,
+          })),
+        );
 
         await autoPopulateTimezone(emailAccountId, microsoftCalendars, logger);
       } catch (error) {
