@@ -20,6 +20,7 @@ describe("booking calendar helpers", () => {
       {
         provider: "google",
         label: "Enabled calendar",
+        disabled: false,
         value: "enabled-calendar-id",
       },
     ]);

@@ -1,6 +1,8 @@
 "use client";
 
 import Image from "next/image";
+import { useSWRConfig } from "swr";
+import { bookingLinksKey } from "@/hooks/useBookingLinks";
 import { plural } from "@lingui/core/macro";
 import { Trans, useLingui } from "@lingui/react/macro";
 import { Button } from "@/components/ui/button";
@@ -70,6 +72,7 @@ export function CalendarConnectionCard({
   const { t } = useLingui();
   const { emailAccountId } = useAccount();
   const { data, mutate } = useCalendars();
+  const { mutate: revalidate } = useSWRConfig();
   const [optimisticUpdates, setOptimisticUpdates] = useState<
     Record<string, boolean>
   >({});
@@ -94,6 +97,11 @@ export function CalendarConnectionCard({
     useAction(disconnectCalendarAction.bind(null, emailAccountId));
   const { execute: executeToggle } = useAction(
     toggleCalendarAction.bind(null, emailAccountId),
+    {
+      onSuccess: async () => {
+        await revalidate(bookingLinksKey);
+      },
+    },
   );
 
   const handleDisconnect = async () => {

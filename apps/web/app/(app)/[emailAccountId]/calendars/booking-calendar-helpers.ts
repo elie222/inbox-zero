@@ -35,6 +35,7 @@ export function getVideoLocationLabel(
 export function getCalendarOptions(
   data: BookingLinkCalendarData | undefined,
   i18n: I18n,
+  selectedId?: string | null,
 ) {
   if (!data) return [];
   const emailCounts = countBy(data.calendarConnections, ({ email }) =>
@@ -42,7 +43,7 @@ export function getCalendarOptions(
   );
   return data.calendarConnections.flatMap(({ calendars, email, provider }) =>
     calendars
-      .filter((calendar) => calendar.isEnabled)
+      .filter((calendar) => calendar.isEnabled || calendar.id === selectedId)
       .map((calendar) => {
         const name = calendar.primary
           ? t(i18n)`${calendar.name} (Primary)`
@@ -53,6 +54,7 @@ export function getCalendarOptions(
             : name;
         return {
           value: calendar.id,
+          disabled: !calendar.isEnabled,
           provider,
           label:
             emailCounts[email.toLowerCase()] > 1

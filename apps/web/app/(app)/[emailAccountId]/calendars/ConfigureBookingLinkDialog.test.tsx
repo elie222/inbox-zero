@@ -93,6 +93,36 @@ describe("ConfigureBookingLinkDialog", () => {
     );
   });
 
+  it("keeps the saved video setting visible when the pinned calendar is disabled", () => {
+    const data = bookingLinksData();
+    data.calendarConnections[0].calendars[0].isEnabled = false;
+    mockUseBookingLinks.mockReturnValue({
+      data: { ...data, defaultDestinationCalendarId: null },
+    });
+    const link = data.bookingLinks[0];
+    render(
+      <ConfigureBookingLinkDialog
+        link={link}
+        onClose={vi.fn()}
+        onSaved={vi.fn()}
+      />,
+    );
+    const toggle = screen.getByRole("switch", {
+      name: "Toggle video conferencing",
+    });
+    expect(toggle.getAttribute("aria-checked")).toBe("true");
+    expect(
+      screen.getByText("Add Google Meet to calendar events."),
+    ).toBeTruthy();
+    expect(screen.getByRole("combobox").textContent).toContain("Disabled");
+    fireEvent.click(toggle);
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    expect(mockUpdate).toHaveBeenCalledWith({
+      id: link.id,
+      locationType: BookingLinkLocationType.CUSTOM,
+    });
+  });
+
   it("keeps the automatic destination when editing a title", () => {
     const link = {
       ...bookingLinksData().bookingLinks[0],

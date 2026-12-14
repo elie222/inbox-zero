@@ -118,8 +118,14 @@ export function BookingLinkFields({
           </SelectTrigger>
           <SelectContent>
             {calendarOptions.map((option) => (
-              <SelectItem key={option.value} value={option.value}>
-                {option.label}
+              <SelectItem
+                key={option.value}
+                value={option.value}
+                disabled={option.disabled}
+              >
+                {option.disabled
+                  ? `${t`Disabled`} · ${option.label}`
+                  : option.label}
               </SelectItem>
             ))}
           </SelectContent>
@@ -157,7 +163,11 @@ export function useBookingLinkForm(
   const { i18n } = useLingui();
   const [edits, setEdits] = useState<Partial<BookingLinkValues>>({});
   const draft = { ...initial, ...edits };
-  const calendarOptions = getCalendarOptions(data, i18n);
+  const calendarOptions = getCalendarOptions(
+    data,
+    i18n,
+    draft.destinationCalendarId,
+  );
   const defaultCalendar = calendarOptions.find(
     (option) => option.value === data?.defaultDestinationCalendarId,
   );
