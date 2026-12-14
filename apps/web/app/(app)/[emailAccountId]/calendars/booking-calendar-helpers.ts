@@ -1,5 +1,7 @@
 import type { I18n } from "@lingui/core";
 import { t } from "@lingui/core/macro";
+import countBy from "lodash/countBy";
+import upperFirst from "lodash/upperFirst";
 import { BookingLinkLocationType } from "@/generated/prisma/enums";
 
 export type BookingLinkCalendarData = {
@@ -35,6 +37,9 @@ export function getCalendarOptions(
   i18n: I18n,
 ) {
   if (!data) return [];
+  const emailCounts = countBy(data.calendarConnections, ({ email }) =>
+    email.toLowerCase(),
+  );
   return data.calendarConnections.flatMap(({ calendars, email, provider }) =>
     calendars
       .filter((calendar) => calendar.isEnabled)
@@ -42,13 +47,17 @@ export function getCalendarOptions(
         const name = calendar.primary
           ? t(i18n)`${calendar.name} (Primary)`
           : calendar.name;
+        const label =
+          data.calendarConnections.length > 1 && calendar.name !== email
+            ? `${email} · ${name}`
+            : name;
         return {
           value: calendar.id,
           provider,
           label:
-            data.calendarConnections.length > 1 && calendar.name !== email
-              ? `${email} · ${name}`
-              : name,
+            emailCounts[email.toLowerCase()] > 1
+              ? `${upperFirst(provider)} · ${label}`
+              : label,
         };
       }),
   );

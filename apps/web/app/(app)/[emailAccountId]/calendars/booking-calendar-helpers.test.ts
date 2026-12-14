@@ -25,6 +25,25 @@ describe("booking calendar helpers", () => {
     ]);
   });
 
+  it.each([
+    "Work",
+    "user@example.com",
+  ])("distinguishes matching %s calendars across providers", (name) => {
+    const data = {
+      defaultDestinationCalendarId: null,
+      calendarConnections: ["google", "microsoft"].map((provider) => ({
+        provider,
+        email: "user@example.com",
+        calendars: [
+          { id: `${provider}-id`, isEnabled: true, primary: true, name },
+        ],
+      })),
+    };
+    const options = getCalendarOptions(data, i18n);
+    expect(options[0].label).toMatch(/^Google · user@example\.com/);
+    expect(options[1].label).toMatch(/^Microsoft · user@example\.com/);
+  });
+
   it("does not fall back to disabled calendars", () => {
     const data = calendarData({
       calendars: [
