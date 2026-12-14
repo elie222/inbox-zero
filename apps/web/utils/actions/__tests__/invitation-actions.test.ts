@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import prisma from "@/utils/__mocks__/prisma";
 import {
+  createOrganizationAndInviteAction,
   handleInvitationAction,
   inviteMembersAction,
 } from "@/utils/actions/organization";
@@ -42,6 +43,40 @@ describe("createInvitationAction", () => {
       email: "test@test.com",
       account: { userId: "u1", provider: "google" },
     });
+  });
+
+  it("rolls back failed onboarding invites and skips duplicate recipients after success", async () => {
+    prisma.member.findFirst.mockResolvedValue(null);
+    prisma.organization.findUnique.mockResolvedValue(null);
+    prisma.organization.create.mockResolvedValue({ id: "org_1" } as never);
+    prisma.invitation.create
+      .mockResolvedValueOnce({ id: "failed" } as never)
+      .mockResolvedValueOnce({ id: "sent" } as never);
+    mockSendOrganizationInvitation.mockRejectedValueOnce(
+      new Error("delivery failed"),
+    );
+
+    const result = await createOrganizationAndInviteAction("ea_inviter", {
+      emails: ["failed@test.com", "sent@test.com", "SENT@test.com"],
+      userName: "Sam",
+    });
+    expect(result?.data).toEqual({
+      organizationId: "org_1",
+      results: [
+        {
+          email: "failed@test.com",
+          success: false,
+          error: "Failed to send email",
+        },
+        { email: "sent@test.com", success: true },
+        { email: "sent@test.com", success: false, error: "Already invited" },
+      ],
+    });
+    expect(prisma.invitation.delete).toHaveBeenCalledWith({
+      where: { id: "failed" },
+    });
+    expect(mockSendOrganizationInvitation).toHaveBeenCalledTimes(2);
+    expect(prisma.invitation.findFirst).not.toHaveBeenCalled();
   });
 
   it("invites members using emailAccountId as inviterId and returns per-row results", async () => {
