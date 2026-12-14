@@ -27,6 +27,15 @@ vi.mock("@/utils/unsubscribe", () => ({
   createUnsubscribeToken: vi.fn(),
 }));
 
+beforeEach(() => {
+  prisma.user.updateMany.mockImplementation(async ({ data }) => {
+    prisma.user.findUnique.mockResolvedValue({
+      errorMessages: data.errorMessages,
+    } as never);
+    return { count: 1 };
+  });
+});
+
 describe("getUserErrorMessages", () => {
   beforeEach(() => {
     vi.clearAllMocks();
@@ -46,8 +55,8 @@ describe("getUserErrorMessages", () => {
     const result = await getUserErrorMessages("user-1");
 
     expect(result).toBeNull();
-    expect(prisma.user.update).toHaveBeenCalledWith({
-      where: { id: "user-1" },
+    expect(prisma.user.updateMany).toHaveBeenCalledWith({
+      where: expect.objectContaining({ id: "user-1" }),
       data: { errorMessages: {} },
     });
   });
@@ -71,8 +80,8 @@ describe("getUserErrorMessages", () => {
     const result = await getUserErrorMessages("user-1");
 
     expect(result).toEqual({ [ErrorType.INVALID_AI_MODEL]: apiKeyError });
-    expect(prisma.user.update).toHaveBeenCalledWith({
-      where: { id: "user-1" },
+    expect(prisma.user.updateMany).toHaveBeenCalledWith({
+      where: expect.objectContaining({ id: "user-1" }),
       data: { errorMessages: { [ErrorType.INVALID_AI_MODEL]: apiKeyError } },
     });
   });
@@ -92,7 +101,7 @@ describe("getUserErrorMessages", () => {
     const result = await getUserErrorMessages("user-1");
 
     expect(result).toEqual(errorMessages);
-    expect(prisma.user.update).not.toHaveBeenCalled();
+    expect(prisma.user.updateMany).not.toHaveBeenCalled();
   });
 
   it("persists the matching account link on a legacy disconnect error", async () => {
@@ -243,7 +252,7 @@ describe("clearAccountDisconnectedErrorIfResolved", () => {
         account: { disconnectedAt: { not: null } },
       },
     });
-    expect(prisma.user.update).not.toHaveBeenCalled();
+    expect(prisma.user.updateMany).not.toHaveBeenCalled();
   });
 
   it("clears the disconnect error when no accounts remain disconnected", async () => {
@@ -266,8 +275,8 @@ describe("clearAccountDisconnectedErrorIfResolved", () => {
       logger,
     });
 
-    expect(prisma.user.update).toHaveBeenCalledWith({
-      where: { id: "user-1" },
+    expect(prisma.user.updateMany).toHaveBeenCalledWith({
+      where: expect.objectContaining({ id: "user-1" }),
       data: {
         errorMessages: {
           [ErrorType.INVALID_AI_MODEL]: {
@@ -318,8 +327,8 @@ describe("clearWatchErrorsIfResolved", () => {
     });
 
     expect(prisma.emailAccount.count).not.toHaveBeenCalled();
-    expect(prisma.user.update).toHaveBeenCalledWith({
-      where: { id: "user-1" },
+    expect(prisma.user.updateMany).toHaveBeenCalledWith({
+      where: expect.objectContaining({ id: "user-1" }),
       data: {
         errorMessages: {
           [watchLapsedErrorKey("email-account-2")]: {
@@ -357,8 +366,8 @@ describe("addUserErrorMessageWithNotification", () => {
     });
 
     expect(sendActionRequiredEmail).toHaveBeenCalledTimes(1);
-    expect(prisma.user.update).toHaveBeenCalledWith({
-      where: { id: "user-1" },
+    expect(prisma.user.updateMany).toHaveBeenCalledWith({
+      where: expect.objectContaining({ id: "user-1" }),
       data: {
         errorMessages: {
           [ErrorType.EMAIL_WATCH_LAPSED]: expect.objectContaining({
@@ -395,7 +404,7 @@ describe("addUserErrorMessageWithNotification", () => {
     });
 
     expect(sendActionRequiredEmail).not.toHaveBeenCalled();
-    expect(prisma.user.update).not.toHaveBeenCalled();
+    expect(prisma.user.updateMany).not.toHaveBeenCalled();
   });
 
   it("updates the stored message without re-sending when the message text changes", async () => {
@@ -419,8 +428,8 @@ describe("addUserErrorMessageWithNotification", () => {
     });
 
     expect(sendActionRequiredEmail).not.toHaveBeenCalled();
-    expect(prisma.user.update).toHaveBeenCalledWith({
-      where: { id: "user-1" },
+    expect(prisma.user.updateMany).toHaveBeenCalledWith({
+      where: expect.objectContaining({ id: "user-1" }),
       data: {
         errorMessages: {
           [ErrorType.EMAIL_WATCH_LAPSED]: expect.objectContaining({
@@ -454,8 +463,8 @@ describe("addUserErrorMessageWithNotification", () => {
     });
 
     expect(sendActionRequiredEmail).toHaveBeenCalledTimes(1);
-    expect(prisma.user.update).toHaveBeenCalledWith({
-      where: { id: "user-1" },
+    expect(prisma.user.updateMany).toHaveBeenCalledWith({
+      where: expect.objectContaining({ id: "user-1" }),
       data: {
         errorMessages: {
           [watchLapsedErrorKey("email-account-1")]: {
@@ -492,8 +501,8 @@ describe("addUserErrorMessageWithNotification", () => {
         }),
       }),
     );
-    expect(prisma.user.update).toHaveBeenCalledWith({
-      where: { id: "user-1" },
+    expect(prisma.user.updateMany).toHaveBeenCalledWith({
+      where: expect.objectContaining({ id: "user-1" }),
       data: {
         errorMessages: {
           [ErrorType.ACCOUNT_DISCONNECTED]: expect.objectContaining({

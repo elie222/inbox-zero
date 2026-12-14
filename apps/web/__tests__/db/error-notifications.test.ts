@@ -1,0 +1,107 @@
+import { afterAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { sendActionRequiredEmail } from "@inboxzero/transactional-email";
+import { createTestLogger } from "@/__tests__/helpers";
+import {
+  addUserErrorMessageWithNotification,
+  clearSpecificErrorMessages,
+  ErrorType,
+} from "@/utils/error-messages";
+import prisma from "@/utils/prisma";
+
+vi.mock("@inboxzero/transactional-email", () => ({
+  sendActionRequiredEmail: vi.fn(),
+}));
+vi.mock("@/utils/unsubscribe", () => ({
+  createUnsubscribeToken: vi.fn(async () => "test"),
+}));
+
+const userId = "error-notifications-db-user";
+const logger = createTestLogger();
+const input = {
+  userId,
+  userEmail: "error-notifications@example.org",
+  emailAccountId: "test-account",
+  errorType: ErrorType.EMAIL_WATCH_LAPSED,
+  errorMessage: "Watch stopped",
+  logger,
+};
+
+describe.skipIf(!process.env.RUN_DB_TESTS)(
+  "error notification delivery",
+  () => {
+    beforeEach(async () => {
+      vi.clearAllMocks();
+      await cleanup();
+      await prisma.user.create({
+        data: { id: userId, email: input.userEmail },
+      });
+    });
+    afterAll(cleanup);
+
+    it("claims one send per key and preserves concurrent errors", async () => {
+      await Promise.all(
+        ["one", "two", "one", "two"].map((storageKey) =>
+          addUserErrorMessageWithNotification({ ...input, storageKey }),
+        ),
+      );
+      expect(sendActionRequiredEmail).toHaveBeenCalledTimes(2);
+      expect(await messages()).toEqual({
+        one: expect.objectContaining({ emailSentAt: expect.any(String) }),
+        two: expect.objectContaining({ emailSentAt: expect.any(String) }),
+      });
+    });
+    it("recovers a claim left behind by an interrupted worker", async () => {
+      await prisma.user.update({
+        where: { id: userId },
+        data: {
+          errorMessages: {
+            [input.errorType]: {
+              message: input.errorMessage,
+              timestamp: new Date().toISOString(),
+              emailClaim: { id: "stale", expiresAt: Date.now() - 1 },
+            },
+          },
+        },
+      });
+      await addUserErrorMessageWithNotification(input);
+      expect(sendActionRequiredEmail).toHaveBeenCalledTimes(1);
+      expect(await messages()).toMatchObject({
+        [input.errorType]: { emailSentAt: expect.any(String) },
+      });
+    });
+    it("allows a retry after a failed send", async () => {
+      vi.mocked(sendActionRequiredEmail).mockRejectedValueOnce(
+        new Error("delivery failed"),
+      );
+      await addUserErrorMessageWithNotification(input);
+      await addUserErrorMessageWithNotification(input);
+      expect(sendActionRequiredEmail).toHaveBeenCalledTimes(2);
+      expect(await messages()).toMatchObject({
+        [input.errorType]: { emailSentAt: expect.any(String) },
+      });
+    });
+    it("does not resurrect a cleared error when delivery completes", async () => {
+      vi.mocked(sendActionRequiredEmail).mockImplementationOnce(async () => {
+        await clearSpecificErrorMessages({
+          userId,
+          errorTypes: [input.errorType],
+          logger,
+        });
+        return;
+      });
+      await addUserErrorMessageWithNotification(input);
+      expect(await messages()).toEqual({});
+    });
+  },
+);
+async function messages() {
+  return (
+    await prisma.user.findUniqueOrThrow({
+      where: { id: userId },
+      select: { errorMessages: true },
+    })
+  ).errorMessages;
+}
+async function cleanup() {
+  await prisma.user.deleteMany({ where: { id: userId } });
+}
