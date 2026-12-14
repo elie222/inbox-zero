@@ -301,17 +301,19 @@ describe("syncOrganizationRuleToMembers", () => {
         }),
       )
       .mockResolvedValueOnce({} as never);
-    prisma.rule.findFirst.mockResolvedValueOnce({
-      ...copy,
-      organizationRuleMemberEnabled: false,
-    } as never);
     await syncOrganizationRuleToMembers({
       organizationRuleId: "org-rule-1",
       logger,
     });
-    expect(prisma.rule.update).toHaveBeenLastCalledWith({
-      where: expect.objectContaining({ organizationRuleMemberEnabled: false }),
-      data: expect.objectContaining({ enabled: false }),
+    expect(prisma.$transaction).toHaveBeenCalledTimes(1);
+    expect(prisma.rule.updateMany).toHaveBeenCalledWith({
+      where: {
+        id: copy.id,
+        emailAccountId: copy.emailAccountId,
+        organizationRuleId: "org-rule-1",
+        organizationRuleMemberEnabled: false,
+      },
+      data: { enabled: false },
     });
   });
 

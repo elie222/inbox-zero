@@ -477,32 +477,37 @@ async function materializeMemberRuleCopy({
       emailAccountId,
       organizationRuleId: organizationRule.id,
     };
-    const update = (memberEnabled: boolean | null) =>
-      prisma.rule.update({
-        where: { ...where, organizationRuleMemberEnabled: memberEnabled },
+    const updateData = {
+      ...data,
+      actions: { deleteMany: {}, createMany: { data: actionsCreateData } },
+    };
+    try {
+      return await prisma.rule.update({
+        where: {
+          ...where,
+          organizationRuleMemberEnabled: existing.organizationRuleMemberEnabled,
+        },
         data: {
-          ...data,
+          ...updateData,
           enabled: computeMemberRuleEnabled({
             orgEnabled: organizationRule.enabled,
-            memberEnabled: memberEnabled ?? true,
+            memberEnabled: existing.organizationRuleMemberEnabled ?? true,
           }),
-          actions: {
-            deleteMany: {},
-            createMany: { data: actionsCreateData },
-          },
         },
       });
-    try {
-      return await update(existing.organizationRuleMemberEnabled);
     } catch (error) {
       if (!isNotFoundError(error)) throw error;
-      // A member may have changed their preference since the batch read.
-      const current = await prisma.rule.findFirst({
-        where,
-        select: { organizationRuleMemberEnabled: true },
-      });
-      if (!current) throw error;
-      return update(current.organizationRuleMemberEnabled);
+      // A concurrent toggle invalidated the snapshot. Hold the row lock while applying the live opt-out.
+      return prisma.$transaction([
+        prisma.rule.update({
+          where,
+          data: { ...updateData, enabled: organizationRule.enabled },
+        }),
+        prisma.rule.updateMany({
+          where: { ...where, organizationRuleMemberEnabled: false },
+          data: { enabled: false },
+        }),
+      ]);
     }
   };
 
