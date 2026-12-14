@@ -30,6 +30,7 @@ type ErrorMessageEntry = {
   message: string;
   timestamp: string;
   emailSentAt?: string;
+  disconnectedAt?: string;
   emailClaim?: { id: string; expiresAt: number };
   actionUrl?: string;
   actionLabel?: string;
@@ -148,22 +149,32 @@ export async function clearAccountDisconnectedErrorIfResolved({
           key.startsWith(`${ErrorType.ACCOUNT_DISCONNECTED}:`),
       );
       if (!keys.length) return;
-      const disconnected = await prisma.emailAccount.findMany({
-        where: { userId, account: { disconnectedAt: { not: null } } },
-        select: { id: true },
+      const accounts = await prisma.emailAccount.findMany({
+        where: { userId },
+        select: {
+          id: true,
+          email: true,
+          account: { select: { disconnectedAt: true } },
+        },
       });
       const activeKeys = new Set(
-        disconnected.map((account) => disconnectedErrorKey(account.id)),
+        accounts
+          .filter(({ account }) => account?.disconnectedAt)
+          .map(({ id }) => disconnectedErrorKey(id)),
       );
+      const legacy = current[ErrorType.ACCOUNT_DISCONNECTED];
+      if (legacy && activeKeys.size) {
+        const matches = accounts.filter(({ id, email }) =>
+          matchesLegacyDisconnect(legacy, id, email),
+        );
+        // Keep ambiguous legacy warnings until all mailboxes have recovered.
+        if (matches.length !== 1 || matches[0].account?.disconnectedAt)
+          activeKeys.add(ErrorType.ACCOUNT_DISCONNECTED);
+      }
       const next = { ...current };
       let changed = false;
       for (const key of keys) {
-        if (
-          key === ErrorType.ACCOUNT_DISCONNECTED
-            ? disconnected.length > 0
-            : activeKeys.has(key)
-        )
-          continue;
+        if (activeKeys.has(key)) continue;
         delete next[key];
         changed = true;
       }
@@ -270,6 +281,7 @@ export async function addUserErrorMessageWithNotification({
     ? disconnectedErrorKey(emailAccountId)
     : errorType,
   alreadyNotified = false,
+  disconnectedAt,
   actionUrl,
   actionLabel,
   logger,
@@ -281,6 +293,7 @@ export async function addUserErrorMessageWithNotification({
   errorMessage: string;
   storageKey?: string;
   alreadyNotified?: boolean;
+  disconnectedAt?: Date;
   actionUrl?: string;
   actionLabel?: string;
   logger: Logger;
@@ -300,6 +313,7 @@ export async function addUserErrorMessageWithNotification({
       entry?.message === errorMessage &&
       entry.actionUrl === resolvedActionUrl &&
       entry.actionLabel === resolvedActionLabel;
+    const incident = disconnectedAt?.toISOString();
     const claimId = crypto.randomUUID();
     const messages = await updateErrorMessages(userId, (current) => {
       const legacy = current[ErrorType.ACCOUNT_DISCONNECTED];
@@ -308,9 +322,20 @@ export async function addUserErrorMessageWithNotification({
         storageKey === disconnectedErrorKey(emailAccountId) &&
         legacy &&
         matchesLegacyDisconnect(legacy, emailAccountId, userEmail);
-      const entry = current[storageKey] ?? (migrateLegacy ? legacy : undefined);
-      const sentAt =
-        entry?.emailSentAt ?? (migrateLegacy ? legacy.emailSentAt : undefined);
+      const previous =
+        current[storageKey] ?? (migrateLegacy ? legacy : undefined);
+      // Only the transition from connected to disconnected supplies a new incident.
+      if (
+        incident &&
+        previous?.disconnectedAt &&
+        previous.disconnectedAt > incident
+      )
+        return;
+      const entry =
+        incident && previous?.disconnectedAt !== incident
+          ? undefined
+          : previous;
+      const sentAt = entry?.emailSentAt;
       const canClaim =
         !alreadyNotified &&
         !sentAt &&
@@ -328,6 +353,7 @@ export async function addUserErrorMessageWithNotification({
         ...(alreadyNotified || sentAt
           ? { emailSentAt: sentAt ?? new Date().toISOString() }
           : entry),
+        ...(incident && { disconnectedAt: incident }),
         message: errorMessage,
         timestamp: new Date().toISOString(),
         actionUrl: resolvedActionUrl,

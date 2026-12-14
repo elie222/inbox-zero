@@ -1,3 +1,4 @@
+import { clearAccountDisconnectedErrorIfResolved } from "@/utils/error-messages";
 import { NextRequest } from "next/server";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import prisma from "@/utils/__mocks__/prisma";
@@ -42,6 +43,9 @@ vi.mock("@/utils/middleware", async () => {
 });
 
 vi.mock("@/utils/prisma");
+vi.mock("@/utils/error-messages", () => ({
+  clearAccountDisconnectedErrorIfResolved: vi.fn(),
+}));
 
 vi.mock("@/utils/error", async (importActual) => {
   const actual = await importActual<typeof import("@/utils/error")>();
@@ -542,6 +546,9 @@ describe("outlook linking callback route", () => {
 
     const response = await GET(
       createRequest("http://localhost:3000/api/outlook/linking/callback"),
+    );
+    expect(clearAccountDisconnectedErrorIfResolved).toHaveBeenCalledWith(
+      expect.objectContaining({ userId: "user-123" }),
     );
 
     expect(response.headers.get("location")).toContain(

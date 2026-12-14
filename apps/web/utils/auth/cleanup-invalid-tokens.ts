@@ -111,13 +111,14 @@ export async function cleanupInvalidTokens({
     return;
   }
 
+  const disconnectedAt = new Date();
   const updated = await prisma.account.updateMany({
     where: {
       id: emailAccount.accountId,
       updatedAt: account.updatedAt,
       disconnectedAt: null,
     },
-    data: { ...clearedCredentials, disconnectedAt: new Date() },
+    data: { ...clearedCredentials, disconnectedAt },
   });
 
   if (updated.count === 0) {
@@ -152,6 +153,7 @@ export async function cleanupInvalidTokens({
     errorType: ErrorType.ACCOUNT_DISCONNECTED,
     errorMessage,
     alreadyNotified: sentReconnectionEmail,
+    disconnectedAt,
     logger,
   });
 

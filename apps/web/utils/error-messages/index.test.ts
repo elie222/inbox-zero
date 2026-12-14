@@ -274,7 +274,13 @@ describe("clearAccountDisconnectedErrorIfResolved", () => {
         [ErrorType.ACCOUNT_DISCONNECTED]: warning,
       },
     } as never);
-    prisma.emailAccount.findMany.mockResolvedValue([{ id: "two" }] as never);
+    prisma.emailAccount.findMany.mockResolvedValue([
+      {
+        id: "two",
+        email: "two@example.org",
+        account: { disconnectedAt: new Date() },
+      },
+    ] as never);
     await clearAccountDisconnectedErrorIfResolved({ userId: "user-1", logger });
     expect(prisma.user.updateMany).toHaveBeenCalledWith(
       expect.objectContaining({
@@ -284,6 +290,36 @@ describe("clearAccountDisconnectedErrorIfResolved", () => {
             [ErrorType.ACCOUNT_DISCONNECTED]: warning,
           },
         },
+      }),
+    );
+  });
+  it("clears a recovered mailbox's legacy warning while another remains disconnected", async () => {
+    const other = { message: "Reconnect two@example.org", timestamp: "now" };
+    prisma.user.findUnique.mockResolvedValue({
+      errorMessages: {
+        [ErrorType.ACCOUNT_DISCONNECTED]: {
+          message: "Reconnect one@example.org",
+          timestamp: "now",
+        },
+        "Account disconnected:two": other,
+      },
+    } as never);
+    prisma.emailAccount.findMany.mockResolvedValue([
+      {
+        id: "one",
+        email: "one@example.org",
+        account: { disconnectedAt: null },
+      },
+      {
+        id: "two",
+        email: "two@example.org",
+        account: { disconnectedAt: new Date() },
+      },
+    ] as never);
+    await clearAccountDisconnectedErrorIfResolved({ userId: "user-1", logger });
+    expect(prisma.user.updateMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: { errorMessages: { "Account disconnected:two": other } },
       }),
     );
   });
@@ -627,6 +663,44 @@ describe("addUserErrorMessageWithNotification", () => {
         data: {
           errorMessages: {
             [ErrorType.ACCOUNT_DISCONNECTED]: legacy,
+            "Account disconnected:one": expect.objectContaining({
+              emailSentAt: expect.any(String),
+            }),
+          },
+        },
+      }),
+    );
+  });
+  it.each([
+    "Account disconnected",
+    "Account disconnected:one",
+  ])("sends once for a new disconnect despite a stale %s warning", async (key) => {
+    const input = {
+      userId: "user-1",
+      userEmail: "user@example.com",
+      emailAccountId: "one",
+      errorType: ErrorType.ACCOUNT_DISCONNECTED,
+      errorMessage: "Reconnect user@example.com.",
+      disconnectedAt: new Date("2026-07-10T00:00:00Z"),
+      logger,
+    };
+    prisma.user.findUnique.mockResolvedValue({
+      errorMessages: {
+        [key]: {
+          message: input.errorMessage,
+          actionUrl: "/one/permissions/consent",
+          timestamp: "2026-07-01T00:00:00Z",
+          emailSentAt: "2026-07-01T00:00:00Z",
+        },
+      },
+    } as never);
+    await addUserErrorMessageWithNotification(input);
+    await addUserErrorMessageWithNotification(input);
+    expect(sendActionRequiredEmail).toHaveBeenCalledTimes(1);
+    expect(prisma.user.updateMany).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        data: {
+          errorMessages: {
             "Account disconnected:one": expect.objectContaining({
               emailSentAt: expect.any(String),
             }),

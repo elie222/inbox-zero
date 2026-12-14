@@ -147,6 +147,7 @@ describe("cleanupInvalidTokens", () => {
         userEmail: "test@example.com",
         emailAccountId: "ea_1",
         errorType: "Account disconnected",
+        disconnectedAt: expect.any(Date),
         errorMessage: expect.stringContaining("test@example.com"),
         logger,
       }),
