@@ -96,7 +96,7 @@ describe("google calendar oauth", () => {
   it("skips unchanged calendars and preserves omitted fields while clearing explicit nulls", async () => {
     vi.mocked(getCalendarClientWithRefresh).mockResolvedValue("client" as any);
     vi.mocked(fetchGoogleCalendars).mockResolvedValue([
-      { id: "same" },
+      { id: "same", summary: "Calendar", primary: false, timeZone: "UTC" },
       { id: "changed", description: null },
       { summary: "No id" },
     ]);
