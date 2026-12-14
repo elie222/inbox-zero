@@ -3,6 +3,7 @@ import { sendActionRequiredEmail } from "@inboxzero/transactional-email";
 import { createTestLogger } from "@/__tests__/helpers";
 import {
   addUserErrorMessageWithNotification,
+  clearAccountDisconnectedErrorIfResolved,
   clearSpecificErrorMessages,
   ErrorType,
 } from "@/utils/error-messages";
@@ -57,6 +58,7 @@ describe.skipIf(!process.env.RUN_DB_TESTS)(
           userId,
           provider: "google",
           providerAccountId: input.emailAccountId,
+          disconnectedAt,
         },
       });
       await prisma.emailAccount.create({
@@ -73,19 +75,50 @@ describe.skipIf(!process.env.RUN_DB_TESTS)(
         disconnectedAt,
       };
       await addUserErrorMessageWithNotification(notice);
-      await prisma.account.update({
-        where: { id: account.id },
-        data: { disconnectedAt: new Date(disconnectedAt.getTime() + 1000) },
-      });
-      await addUserErrorMessageWithNotification(notice);
-      expect(sendActionRequiredEmail).not.toHaveBeenCalled();
-      expect(await messages()).toBeNull();
-      await prisma.account.update({
-        where: { id: account.id },
-        data: { disconnectedAt },
-      });
-      await addUserErrorMessageWithNotification(notice);
+      const key = "Account disconnected:test-account";
       expect(sendActionRequiredEmail).toHaveBeenCalledTimes(1);
+      expect(await messages()).toMatchObject({
+        [key]: {
+          disconnectedAt: disconnectedAt.toISOString(),
+          emailSentAt: expect.any(String),
+        },
+      });
+
+      await prisma.account.update({
+        where: { id: account.id },
+        data: { disconnectedAt: null },
+      });
+      await clearAccountDisconnectedErrorIfResolved({ userId, logger });
+      await addUserErrorMessageWithNotification(notice);
+      expect(await messages()).toEqual({});
+      expect(sendActionRequiredEmail).toHaveBeenCalledTimes(1);
+
+      const nextDisconnect = new Date(disconnectedAt.getTime() + 1000);
+      await prisma.account.update({
+        where: { id: account.id },
+        data: { disconnectedAt: nextDisconnect },
+      });
+      await addUserErrorMessageWithNotification(notice);
+      expect(await messages()).toEqual({});
+      expect(sendActionRequiredEmail).toHaveBeenCalledTimes(1);
+
+      await addUserErrorMessageWithNotification({
+        ...notice,
+        disconnectedAt: nextDisconnect,
+      });
+      const latest = await messages();
+      expect(latest).toMatchObject({
+        [key]: {
+          disconnectedAt: nextDisconnect.toISOString(),
+          emailSentAt: expect.any(String),
+        },
+      });
+      await addUserErrorMessageWithNotification({
+        ...notice,
+        errorMessage: "Stale warning",
+      });
+      expect(await messages()).toEqual(latest);
+      expect(sendActionRequiredEmail).toHaveBeenCalledTimes(2);
     });
     it("notifies each disconnected mailbox once", async () => {
       for (const emailAccountId of ["one", "two", "one"]) {

@@ -170,14 +170,13 @@ describe("mergeAccount", () => {
             account: { disconnectedAt: new Date() },
           },
         ] as never);
+      const errorMessages = {
+        "Account disconnected:moved": warning,
+        "Account disconnected:other": other,
+      };
       prisma.user.findUnique
         .mockResolvedValueOnce({ email: "other@example.com" } as never)
-        .mockResolvedValueOnce({
-          errorMessages: {
-            "Account disconnected:moved": warning,
-            "Account disconnected:other": other,
-          },
-        } as never);
+        .mockResolvedValueOnce({ errorMessages } as never);
       prisma.user.updateMany.mockResolvedValueOnce({ count: 1 });
       prisma.$transaction.mockImplementation((ops) => Promise.resolve(ops));
       await mergeAccount({
@@ -189,7 +188,7 @@ describe("mergeAccount", () => {
         logger,
       });
       expect(prisma.user.updateMany).toHaveBeenCalledWith({
-        where: expect.objectContaining({ id: "source" }),
+        where: { id: "source", errorMessages: { equals: errorMessages } },
         data: { errorMessages: { "Account disconnected:other": other } },
       });
     });
