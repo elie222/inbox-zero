@@ -588,8 +588,15 @@ describe("chat settings tools", () => {
         name: "Scheduled check-ins",
         cronExpression: "0 9,14 * * 1-5",
         prompt: null,
-        messagingChannelId: "c000000000000000000000000",
-        emailAccountId: "email-account-1",
+        messagingChannel: {
+          connect: {
+            id_emailAccountId: {
+              id: "c000000000000000000000000",
+              emailAccountId: "email-account-1",
+            },
+            isConnected: true,
+          },
+        },
       }),
     });
   });

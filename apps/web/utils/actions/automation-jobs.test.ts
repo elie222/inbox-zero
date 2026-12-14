@@ -102,6 +102,45 @@ describe("automation job actions", () => {
     expect(prisma.automationJob.create).not.toHaveBeenCalled();
   });
 
+  it("creates a job from one account-scoped channel lookup", async () => {
+    prisma.messagingChannel.findUnique.mockResolvedValueOnce(
+      createSlackChannel({ routes: [] }),
+    );
+    prisma.automationJob.findUnique.mockResolvedValue(null);
+    const result = await saveAutomationJobAction("email-account-1" as any, {
+      cronExpression: "0 9 * * 1-5",
+      messagingChannelId: CHANNEL_ID,
+      scheduledCheckInsTargetId: "C999",
+      prompt: null,
+    });
+    expect(result?.serverError).toBeUndefined();
+    expect(prisma.messagingChannel.findUnique).toHaveBeenCalledTimes(1);
+    expect(prisma.messagingChannel.findUnique).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: {
+          id_emailAccountId: {
+            id: CHANNEL_ID,
+            emailAccountId: "email-account-1",
+          },
+        },
+      }),
+    );
+    expect(mockUpsertSlackRoute).toHaveBeenCalledTimes(1);
+    expect(prisma.automationJob.create).toHaveBeenCalledWith({
+      data: expect.objectContaining({
+        messagingChannel: {
+          connect: {
+            id_emailAccountId: {
+              id: CHANNEL_ID,
+              emailAccountId: "email-account-1",
+            },
+            isConnected: true,
+          },
+        },
+      }),
+    });
+  });
+
   it("persists a staged Slack destination only on save", async () => {
     prisma.messagingChannel.findUnique.mockResolvedValue(
       createSlackChannel({
