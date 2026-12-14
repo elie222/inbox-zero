@@ -1,8 +1,12 @@
 "use client";
 
 import Image from "next/image";
+import { useSWRConfig } from "swr";
+import { bookingLinksKey } from "@/hooks/useBookingLinks";
 import { plural } from "@lingui/core/macro";
 import { Trans, useLingui } from "@lingui/react/macro";
+import { toastError } from "@/components/Toast";
+import { getActionErrorMessage } from "@/utils/error";
 import { Button } from "@/components/ui/button";
 import {
   Card,
@@ -70,6 +74,7 @@ export function CalendarConnectionCard({
   const { t } = useLingui();
   const { emailAccountId } = useAccount();
   const { data, mutate } = useCalendars();
+  const { mutate: revalidate } = useSWRConfig();
   const [optimisticUpdates, setOptimisticUpdates] = useState<
     Record<string, boolean>
   >({});
@@ -91,19 +96,32 @@ export function CalendarConnectionCard({
   })}`;
 
   const { execute: executeDisconnect, isExecuting: isDisconnecting } =
-    useAction(disconnectCalendarAction.bind(null, emailAccountId));
+    useAction(disconnectCalendarAction.bind(null, emailAccountId), {
+      onSuccess: async () => {
+        await Promise.all([mutate(), revalidate(bookingLinksKey)]);
+      },
+      onError: ({ error }) => {
+        toastError({
+          description: getActionErrorMessage(error, t`Failed to disconnect`),
+        });
+      },
+    });
   const { execute: executeToggle } = useAction(
     toggleCalendarAction.bind(null, emailAccountId),
+    {
+      onSuccess: async () => {
+        await revalidate(bookingLinksKey);
+      },
+    },
   );
 
-  const handleDisconnect = async () => {
+  const handleDisconnect = () => {
     if (
       confirm(
         t`Are you sure you want to disconnect this calendar? This will remove all associated calendars.`,
       )
     ) {
       executeDisconnect({ connectionId: connection.id });
-      mutate();
     }
   };
 

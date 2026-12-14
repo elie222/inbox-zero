@@ -129,7 +129,7 @@ describe("createCalendarEvent", () => {
             isConnected: true,
           },
         },
-        orderBy: [{ primary: "desc" }, { createdAt: "asc" }],
+        orderBy: [{ primary: "desc" }, { createdAt: "asc" }, { id: "asc" }],
       }),
     );
     expect(providerMocks.createEvent).toHaveBeenCalledWith(

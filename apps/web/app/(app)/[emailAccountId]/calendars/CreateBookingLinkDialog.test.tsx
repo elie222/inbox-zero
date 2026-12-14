@@ -57,8 +57,10 @@ describe("CreateBookingLinkDialog", () => {
 
 function calendarData(): BookingLinkCalendarData {
   return {
+    defaultDestinationCalendarId: "primary-calendar-id",
     calendarConnections: [
       {
+        email: "user@example.com",
         provider: "google",
         calendars: [
           {

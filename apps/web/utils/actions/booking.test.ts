@@ -304,6 +304,25 @@ describe("booking actions", () => {
     expect(prisma.bookingLink.update).not.toHaveBeenCalled();
   });
 
+  it("enables video on the default provider without pinning a calendar", async () => {
+    prisma.bookingLink.findFirst.mockResolvedValue({
+      id: "booking-link-id",
+      locationType: BookingLinkLocationType.CUSTOM,
+      destinationCalendar: null,
+    } as never);
+    prisma.calendar.findFirst.mockResolvedValue({
+      id: "primary",
+      connection: { provider: "microsoft" },
+    } as never);
+    await updateBookingLinkAction("email-account-id", {
+      id: "booking-link-id",
+      locationType: BookingLinkLocationType.GOOGLE_MEET,
+    });
+    const data = prisma.bookingLink.update.mock.calls[0]?.[0].data;
+    expect(data?.locationType).toBe(BookingLinkLocationType.MICROSOFT_TEAMS);
+    expect(data).not.toHaveProperty("destinationCalendarId");
+  });
+
   it("normalizes requested provider video to the destination calendar provider", async () => {
     prisma.bookingLink.findFirst.mockResolvedValue({
       id: "booking-link-id",

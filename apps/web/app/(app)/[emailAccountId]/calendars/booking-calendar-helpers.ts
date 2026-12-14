@@ -1,13 +1,13 @@
 import type { I18n } from "@lingui/core";
 import { t } from "@lingui/core/macro";
+import countBy from "lodash/countBy";
+import upperFirst from "lodash/upperFirst";
 import { BookingLinkLocationType } from "@/generated/prisma/enums";
-import {
-  getProviderVideoLocationType,
-  isProviderVideoLocationType,
-} from "@/utils/booking/location";
 
 export type BookingLinkCalendarData = {
+  defaultDestinationCalendarId: string | null;
   calendarConnections: Array<{
+    email: string;
     provider: string;
     calendars: Array<{
       id: string;
@@ -19,37 +19,6 @@ export type BookingLinkCalendarData = {
 };
 
 export const DURATION_OPTIONS = [15, 30, 45, 60];
-
-export function getSelectedCalendarProvider(
-  data: BookingLinkCalendarData | undefined,
-  destinationCalendarId: string,
-) {
-  const calendars =
-    data?.calendarConnections.flatMap((connection) =>
-      connection.calendars.map((calendar) => ({
-        id: calendar.id,
-        isEnabled: calendar.isEnabled,
-        primary: calendar.primary,
-        provider: connection.provider,
-      })),
-    ) ?? [];
-
-  if (destinationCalendarId) {
-    return (
-      calendars.find((calendar) => calendar.id === destinationCalendarId)
-        ?.provider ?? null
-    );
-  }
-
-  return (
-    calendars.find((calendar) => calendar.isEnabled && calendar.primary)
-      ?.provider ??
-    calendars.find((calendar) => calendar.isEnabled)?.provider ??
-    null
-  );
-}
-
-export { getProviderVideoLocationType, isProviderVideoLocationType };
 
 export function getVideoLocationLabel(
   locationType: BookingLinkLocationType | null,
@@ -63,42 +32,35 @@ export function getVideoLocationLabel(
   return null;
 }
 
-export function getDefaultDestinationCalendarId(
-  data: BookingLinkCalendarData | undefined,
-) {
-  const calendars = getCalendars(data);
-
-  return (
-    calendars.find((calendar) => calendar.isEnabled && calendar.primary)?.id ??
-    calendars.find((calendar) => calendar.isEnabled)?.id ??
-    calendars[0]?.id ??
-    ""
-  );
-}
-
 export function getCalendarOptions(
   data: BookingLinkCalendarData | undefined,
   i18n: I18n,
+  selectedId?: string | null,
 ) {
-  return getCalendars(data).map((calendar) => ({
-    label: calendar.primary
-      ? t(i18n)`${calendar.name} (Primary)`
-      : calendar.name,
-    value: calendar.id,
-  }));
-}
-
-function getCalendars(data: BookingLinkCalendarData | undefined) {
-  return (
-    data?.calendarConnections.flatMap((connection) =>
-      connection.calendars
-        .filter((calendar) => calendar.isEnabled)
-        .map((calendar) => ({
-          id: calendar.id,
-          isEnabled: calendar.isEnabled,
-          name: calendar.name,
-          primary: calendar.primary,
-        })),
-    ) ?? []
+  if (!data) return [];
+  const emailCounts = countBy(data.calendarConnections, ({ email }) =>
+    email.toLowerCase(),
+  );
+  return data.calendarConnections.flatMap(({ calendars, email, provider }) =>
+    calendars
+      .filter((calendar) => calendar.isEnabled || calendar.id === selectedId)
+      .map((calendar) => {
+        const name = calendar.primary
+          ? t(i18n)`${calendar.name} (Primary)`
+          : calendar.name;
+        const label =
+          data.calendarConnections.length > 1 && calendar.name !== email
+            ? `${email} · ${name}`
+            : name;
+        return {
+          value: calendar.id,
+          disabled: !calendar.isEnabled,
+          provider,
+          label:
+            emailCounts[email.toLowerCase()] > 1
+              ? `${upperFirst(provider)} · ${label}`
+              : label,
+        };
+      }),
   );
 }
