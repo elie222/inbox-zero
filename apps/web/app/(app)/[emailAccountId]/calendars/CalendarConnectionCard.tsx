@@ -23,10 +23,7 @@ import {
 } from "lucide-react";
 import { CalendarList } from "./CalendarList";
 import { useAction } from "next-safe-action/hooks";
-import {
-  disconnectCalendarAction,
-  toggleCalendarAction,
-} from "@/utils/actions/calendar";
+import { disconnectCalendarAction } from "@/utils/actions/calendar";
 import { useAccount } from "@/providers/EmailAccountProvider";
 import { useCalendars } from "@/hooks/useCalendars";
 import { useState } from "react";
@@ -49,6 +46,8 @@ type CalendarConnection = GetCalendarsResponse["connections"][0];
 
 interface CalendarConnectionCardProps {
   connection: CalendarConnection;
+  isToggling: boolean;
+  onToggleCalendar: (calendarId: string, isEnabled: boolean) => void;
 }
 
 const getProviderInfo = (provider: string) => {
@@ -70,25 +69,21 @@ const getProviderInfo = (provider: string) => {
 
 export function CalendarConnectionCard({
   connection,
+  isToggling,
+  onToggleCalendar,
 }: CalendarConnectionCardProps) {
   const { t } = useLingui();
   const { emailAccountId } = useAccount();
-  const { data, mutate } = useCalendars();
+  const { mutate } = useCalendars();
   const { mutate: revalidate } = useSWRConfig();
-  const [optimisticUpdates, setOptimisticUpdates] = useState<
-    Record<string, boolean>
-  >({});
   const [isOpen, setIsOpen] = useState(false);
 
   const providerInfo = getProviderInfo(connection.provider);
 
   const calendars = connection.calendars || [];
-  const enabledCalendars = calendars.filter((cal) => {
-    const optimisticValue = optimisticUpdates[cal.id];
-    return optimisticValue !== undefined ? optimisticValue : cal.isEnabled;
-  });
-
-  const enabledCount = enabledCalendars.length;
+  const enabledCount = calendars.filter(
+    (calendar) => calendar.isEnabled,
+  ).length;
   // English keeps "calendars" for one too: e2e specs select "1 of 1 calendars".
   const selectedSummary = t`${plural(calendars.length, {
     one: `${enabledCount} of # calendars selected for availability`,
@@ -106,15 +101,6 @@ export function CalendarConnectionCard({
         });
       },
     });
-  const { execute: executeToggle } = useAction(
-    toggleCalendarAction.bind(null, emailAccountId),
-    {
-      onSuccess: async () => {
-        await revalidate(bookingLinksKey);
-      },
-    },
-  );
-
   const handleDisconnect = () => {
     if (
       confirm(
@@ -122,49 +108,6 @@ export function CalendarConnectionCard({
       )
     ) {
       executeDisconnect({ connectionId: connection.id });
-    }
-  };
-
-  const handleToggleCalendar = async (
-    calendarId: string,
-    isEnabled: boolean,
-  ) => {
-    setOptimisticUpdates((prev) => ({ ...prev, [calendarId]: isEnabled }));
-
-    if (data) {
-      mutate(
-        {
-          ...data,
-          connections: data.connections.map((conn) =>
-            conn.id === connection.id
-              ? {
-                  ...conn,
-                  calendars:
-                    conn.calendars?.map((cal) =>
-                      cal.id === calendarId ? { ...cal, isEnabled } : cal,
-                    ) || [],
-                }
-              : conn,
-          ),
-        },
-        false,
-      );
-    }
-
-    try {
-      executeToggle({ calendarId, isEnabled });
-
-      setOptimisticUpdates((prev) => {
-        const { [calendarId]: _, ...rest } = prev;
-        return rest;
-      });
-    } catch {
-      setOptimisticUpdates((prev) => {
-        const { [calendarId]: _, ...rest } = prev;
-        return rest;
-      });
-    } finally {
-      mutate();
     }
   };
 
@@ -203,7 +146,7 @@ export function CalendarConnectionCard({
                 <Button
                   type="button"
                   aria-label={t`Calendar options`}
-                  disabled={isDisconnecting}
+                  disabled={isDisconnecting || isToggling}
                   variant="ghostMuted"
                   size="iconSm"
                 >
@@ -245,14 +188,9 @@ export function CalendarConnectionCard({
             </CollapsibleTrigger>
             <CollapsibleContent className="mt-4 space-y-4">
               <CalendarList
-                calendars={calendars.map((cal) => ({
-                  ...cal,
-                  isEnabled:
-                    optimisticUpdates[cal.id] !== undefined
-                      ? optimisticUpdates[cal.id]
-                      : cal.isEnabled,
-                }))}
-                onToggleCalendar={handleToggleCalendar}
+                calendars={calendars}
+                disabled={isToggling || isDisconnecting}
+                onToggleCalendar={onToggleCalendar}
               />
             </CollapsibleContent>
           </Collapsible>

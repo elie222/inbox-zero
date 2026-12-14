@@ -50,6 +50,55 @@ test("changes which Google calendar is used for availability", async ({
   ).toBeVisible({ timeout: 120_000 });
 });
 
+test("rolls back availability when the calendar update fails", async ({
+  page,
+}) => {
+  await openCalendars(page);
+  const summary = page.getByRole("button", {
+    name: "1 of 1 calendars selected for availability",
+  });
+  await summary.click();
+  const toggle = page
+    .getByRole("button", { name: /of 1 calendars selected for availability/ })
+    .locator("..")
+    .getByRole("switch");
+  await expect(toggle).toBeChecked();
+  let release!: () => void;
+  const pending = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  await page.route("**/calendars*", async (route) => {
+    const request = route.request();
+    if (
+      !request.headers()["next-action"] ||
+      !request.postData()?.includes("calendarId")
+    )
+      return route.continue();
+    await pending;
+    await route.abort();
+  });
+  try {
+    await toggle.click();
+    await expect(toggle).not.toBeChecked();
+    await expect(toggle).toBeDisabled();
+    await expect(
+      page.getByRole("button", {
+        name: "0 of 1 calendars selected for availability",
+      }),
+    ).toBeVisible();
+  } finally {
+    release();
+  }
+  await expect(toggle).toBeChecked();
+  await expect(toggle).toBeEnabled();
+  await expect(summary).toBeVisible();
+  await expect(
+    page
+      .getByText("An error occurred. Please try again.", { exact: true })
+      .last(),
+  ).toBeVisible();
+});
+
 test("persists the booking link and scheduling timezone", async ({ page }) => {
   test.setTimeout(360_000);
   await openCalendars(page);
