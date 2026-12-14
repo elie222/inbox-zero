@@ -156,9 +156,6 @@ function GeneralTab({ link, onClose, onSaved }: BookingLinkDialogProps) {
 
     try {
       const { videoEnabled, ...changes } = form.edits;
-      if (!link.destinationCalendarId && form.values.destinationCalendarId) {
-        changes.destinationCalendarId = form.values.destinationCalendarId;
-      }
       const result = await updateLink({
         id: link.id,
         ...changes,

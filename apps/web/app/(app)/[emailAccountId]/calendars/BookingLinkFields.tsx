@@ -18,7 +18,6 @@ import { VideoConferencingItem } from "./VideoConferencingItem";
 import {
   DURATION_OPTIONS,
   getCalendarOptions,
-  getDefaultDestinationCalendarId,
   getSelectedCalendarProvider,
   getVideoLocationLabel,
   type BookingLinkCalendarData,
@@ -104,13 +103,13 @@ export function BookingLinkFields({
         <Label name="destinationCalendarId" label={t`Add events to`} />
         <Select
           name="destinationCalendarId"
-          value={values.destinationCalendarId}
+          value={values.destinationCalendarId ?? ""}
           onValueChange={(destinationCalendarId) =>
             update({ destinationCalendarId })
           }
         >
           <SelectTrigger className="mt-1">
-            <SelectValue />
+            <SelectValue placeholder={t`Default`} />
           </SelectTrigger>
           <SelectContent>
             {calendarOptions.map((option) => (
@@ -153,14 +152,12 @@ export function useBookingLinkForm(
   const { i18n } = useLingui();
   const [edits, setEdits] = useState<Partial<BookingLinkValues>>({});
   const draft = { ...initial, ...edits };
-  const destinationCalendarId =
-    draft.destinationCalendarId ?? getDefaultDestinationCalendarId(data);
   const videoLocationType = getProviderVideoLocationType(
-    getSelectedCalendarProvider(data, destinationCalendarId),
+    getSelectedCalendarProvider(data, draft.destinationCalendarId ?? ""),
   );
   return {
     edits,
-    values: { ...draft, destinationCalendarId },
+    values: draft,
     calendarOptions: getCalendarOptions(data, i18n),
     videoLocationType,
     update: (patch: Partial<BookingLinkValues>) =>

@@ -99,10 +99,20 @@ export const updateBookingLinkAction = actionClient
             emailAccountId,
             destinationCalendarId: parsedInput.destinationCalendarId,
           });
-    const destinationCalendarProvider =
+    let destinationCalendarProvider =
       destinationCalendarId === undefined
         ? bookingLink.destinationCalendar?.connection.provider
         : destinationCalendarId?.provider;
+    if (
+      destinationCalendarId === undefined &&
+      !bookingLink.destinationCalendar &&
+      parsedInput.locationType &&
+      isProviderVideoLocationType(parsedInput.locationType)
+    ) {
+      destinationCalendarProvider = (
+        await getOwnedDestinationCalendar({ emailAccountId })
+      )?.provider;
+    }
     const locationType = getUpdatedLocationType({
       currentLocationType: bookingLink.locationType,
       requestedLocationType: parsedInput.locationType,

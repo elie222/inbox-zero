@@ -63,7 +63,7 @@ describe("ConfigureBookingLinkDialog", () => {
     });
   });
 
-  it("saves the displayed default calendar for a link without a destination", () => {
+  it("keeps the automatic destination when editing a title", () => {
     const link = {
       ...bookingLinksData().bookingLinks[0],
       destinationCalendarId: null,
@@ -76,11 +76,12 @@ describe("ConfigureBookingLinkDialog", () => {
         onSaved={vi.fn()}
       />,
     );
-    fireEvent.click(screen.getByRole("button", { name: "Save" }));
-    expect(mockUpdate).toHaveBeenCalledWith({
-      id: link.id,
-      destinationCalendarId: "calendar-id",
+    expect(screen.getByRole("combobox").textContent).toContain("Default");
+    fireEvent.change(screen.getByLabelText("What guests see"), {
+      target: { value: "Workshop" },
     });
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    expect(mockUpdate).toHaveBeenCalledWith({ id: link.id, title: "Workshop" });
   });
 
   it.each([
