@@ -690,10 +690,7 @@ export class OutlookProvider implements EmailProvider {
     });
   }
 
-  async getDraft(
-    draftId: string,
-    options?: { includeAttachments?: boolean },
-  ): Promise<ParsedMessage | null> {
+  async getDraft(draftId: string, options?: { includeAttachments?: boolean }) {
     return getDraft({
       client: this.client,
       draftId,

@@ -33,7 +33,12 @@ export async function getDraft({
   ]);
   if (!draft) return null;
 
-  return convertMessage(draft.message, draft.folderIds, categoryMap);
+  return {
+    ...convertMessage(draft.message, draft.folderIds, categoryMap),
+    draftVersion: draft.folderIds.drafts
+      ? draftVersionFromMessage(draft.message)
+      : undefined,
+  };
 }
 
 export async function getDraftReference({

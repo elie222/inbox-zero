@@ -1,3 +1,4 @@
+import { cleanupFollowUpDrafts } from "@/utils/follow-up/cleanup-drafts";
 import { after } from "next/server";
 import { ActionType, DraftEmailStatus } from "@/generated/prisma/enums";
 import type { ParsedMessage } from "@/utils/types";
@@ -458,36 +459,15 @@ export async function cleanupThreadAIDrafts({
       select: {
         id: true,
         followUpDraftId: true,
+        followUpDraftContent: true,
       },
     });
 
-    if (followUpTrackers.length > 0) {
-      logger.info("Found follow-up drafts to cleanup", {
-        count: followUpTrackers.length,
-      });
-
-      for (const tracker of followUpTrackers) {
-        if (!tracker.followUpDraftId) continue;
-
-        try {
-          await provider.deleteDraft(tracker.followUpDraftId);
-          await prisma.threadTracker.update({
-            where: { id: tracker.id },
-            data: { followUpDraftId: null },
-          });
-          logger.info("Deleted follow-up draft", {
-            trackerId: tracker.id,
-            draftId: tracker.followUpDraftId,
-          });
-        } catch (error) {
-          logger.error("Error deleting follow-up draft", {
-            trackerId: tracker.id,
-            draftId: tracker.followUpDraftId,
-            error,
-          });
-        }
-      }
-    }
+    await cleanupFollowUpDrafts({
+      trackers: followUpTrackers,
+      provider,
+      logger,
+    });
 
     logger.info("Completed cleanup of AI drafts for thread");
   } catch (error) {

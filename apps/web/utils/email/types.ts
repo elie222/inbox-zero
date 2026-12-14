@@ -288,7 +288,7 @@ export interface EmailProvider {
   getDraft(
     draftId: string,
     options?: { includeAttachments?: boolean },
-  ): Promise<ParsedMessage | null>;
+  ): Promise<(ParsedMessage & { draftVersion?: string }) | null>;
   getDraftAttachments(draftId: string): Promise<DraftAttachmentsResult | null>;
   getDraftReferenceForMessage(
     messageId: string,
