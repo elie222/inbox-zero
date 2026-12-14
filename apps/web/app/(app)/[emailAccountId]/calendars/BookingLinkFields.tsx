@@ -33,26 +33,6 @@ export type BookingLinkValues = {
   description: string;
 };
 
-export function useBookingLinkForm(
-  data: BookingLinkCalendarData | undefined,
-  initial: BookingLinkValues,
-) {
-  const { i18n } = useLingui();
-  const [draft, setDraft] = useState(initial);
-  const destinationCalendarId =
-    draft.destinationCalendarId ?? getDefaultDestinationCalendarId(data);
-  const videoLocationType = getProviderVideoLocationType(
-    getSelectedCalendarProvider(data, destinationCalendarId),
-  );
-  return {
-    values: { ...draft, destinationCalendarId },
-    calendarOptions: getCalendarOptions(data, i18n),
-    videoLocationType,
-    update: (patch: Partial<BookingLinkValues>) =>
-      setDraft((current) => ({ ...current, ...patch })),
-  };
-}
-
 export function BookingLinkFields({
   form,
   slugPlaceholder,
@@ -164,4 +144,26 @@ export function BookingLinkFields({
       />
     </div>
   );
+}
+
+export function useBookingLinkForm(
+  data: BookingLinkCalendarData | undefined,
+  initial: BookingLinkValues,
+) {
+  const { i18n } = useLingui();
+  const [edits, setEdits] = useState<Partial<BookingLinkValues>>({});
+  const draft = { ...initial, ...edits };
+  const destinationCalendarId =
+    draft.destinationCalendarId ?? getDefaultDestinationCalendarId(data);
+  const videoLocationType = getProviderVideoLocationType(
+    getSelectedCalendarProvider(data, destinationCalendarId),
+  );
+  return {
+    edits,
+    values: { ...draft, destinationCalendarId },
+    calendarOptions: getCalendarOptions(data, i18n),
+    videoLocationType,
+    update: (patch: Partial<BookingLinkValues>) =>
+      setEdits((current) => ({ ...current, ...patch })),
+  };
 }

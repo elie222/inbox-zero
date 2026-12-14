@@ -36,15 +36,17 @@ type BookingLink = NonNullable<
 >["bookingLinks"][number];
 type ConfigureBookingLinkTab = "general" | "advanced";
 
+type BookingLinkDialogProps = {
+  link: BookingLink;
+  onClose: () => void;
+  onSaved: () => void;
+};
+
 export function ConfigureBookingLinkDialog({
   link,
   onClose,
   onSaved,
-}: {
-  link: BookingLink;
-  onClose: () => void;
-  onSaved: () => void;
-}) {
+}: BookingLinkDialogProps) {
   const { t } = useLingui();
   const [tab, setTab] = useState<ConfigureBookingLinkTab>("general");
 
@@ -77,8 +79,12 @@ export function ConfigureBookingLinkDialog({
         </div>
       }
     >
-      {tab === "general" && <GeneralTab link={link} onSaved={onSaved} />}
-      {tab === "advanced" && <AdvancedTab link={link} onSaved={onSaved} />}
+      {tab === "general" && (
+        <GeneralTab link={link} onClose={onClose} onSaved={onSaved} />
+      )}
+      {tab === "advanced" && (
+        <AdvancedTab link={link} onClose={onClose} onSaved={onSaved} />
+      )}
     </BookingLinkDialog>
   );
 }
@@ -108,20 +114,14 @@ function TabButton({
   );
 }
 
-function GeneralTab({
-  link,
-  onSaved,
-}: {
-  link: BookingLink;
-  onSaved: () => void;
-}) {
+function GeneralTab({ link, onClose, onSaved }: BookingLinkDialogProps) {
   const { t } = useLingui();
   const { emailAccountId } = useAccount();
   const { data } = useBookingLinks();
 
-  const [minimumNoticeHours, setMinimumNoticeHours] = useState(() =>
-    formatHours(link.minimumNoticeMinutes / 60),
-  );
+  const [noticeDraft, setMinimumNoticeHours] = useState<string>();
+  const minimumNoticeHours =
+    noticeDraft ?? formatHours(link.minimumNoticeMinutes / 60);
   const form = useBookingLinkForm(data, {
     title: link.title,
     slug: link.slug,
@@ -156,26 +156,17 @@ function GeneralTab({
     }
 
     try {
-      const {
-        values: { videoEnabled, ...values },
-        videoLocationType,
-      } = form;
-      const nextLocationType =
-        videoEnabled && videoLocationType
-          ? videoLocationType
-          : isProviderVideoLocationType(link.locationType)
-            ? BookingLinkLocationType.CUSTOM
-            : link.locationType;
-      const nextLocationValue = isProviderVideoLocationType(nextLocationType)
-        ? null
-        : link.locationValue;
-
+      const { videoEnabled, ...changes } = form.edits;
       const result = await updateLink({
         id: link.id,
-        ...values,
-        minimumNoticeMinutes,
-        locationType: nextLocationType,
-        locationValue: nextLocationValue,
+        ...changes,
+        ...(noticeDraft !== undefined && { minimumNoticeMinutes }),
+        ...(videoEnabled !== undefined && {
+          locationType:
+            videoEnabled && form.videoLocationType
+              ? form.videoLocationType
+              : BookingLinkLocationType.CUSTOM,
+        }),
       });
       if (hasActionResultError(result)) return;
 
@@ -194,7 +185,6 @@ function GeneralTab({
   return (
     <>
       <BookingLinkFields form={form} slugPlaceholder="elie">
-        {" "}
         <Item variant="outline">
           <ItemContent>
             <ItemTitle>
@@ -222,18 +212,12 @@ function GeneralTab({
           </ItemActions>
         </Item>
       </BookingLinkFields>
-      <DialogFooter onSaved={onSaved} onSave={handleSave} loading={isSaving} />
+      <DialogFooter onClose={onClose} onSave={handleSave} loading={isSaving} />
     </>
   );
 }
 
-function AdvancedTab({
-  link,
-  onSaved,
-}: {
-  link: BookingLink;
-  onSaved: () => void;
-}) {
+function AdvancedTab({ link, onClose, onSaved }: BookingLinkDialogProps) {
   const { t } = useLingui();
   const { emailAccountId } = useAccount();
   const { executeAsync: deleteLink, isExecuting: isDeleting } = useAction(
@@ -300,7 +284,7 @@ function AdvancedTab({
       </div>
 
       <BookingLinkDialogFooter>
-        <Button variant="outline" onClick={onSaved}>
+        <Button variant="outline" onClick={onClose}>
           <Trans>Close</Trans>
         </Button>
       </BookingLinkDialogFooter>
@@ -308,17 +292,17 @@ function AdvancedTab({
   );
 }
 function DialogFooter({
-  onSaved,
+  onClose,
   onSave,
   loading,
 }: {
-  onSaved: () => void;
+  onClose: () => void;
   onSave: () => void;
   loading: boolean;
 }) {
   return (
     <BookingLinkDialogFooter>
-      <Button variant="outline" onClick={onSaved}>
+      <Button variant="outline" onClick={onClose}>
         <Trans>Cancel</Trans>
       </Button>
       <Button onClick={onSave} loading={loading}>
