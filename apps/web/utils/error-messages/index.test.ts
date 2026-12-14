@@ -1,3 +1,5 @@
+import { isDeepStrictEqual } from "node:util";
+import { Prisma } from "@/generated/prisma/client";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import prisma from "@/utils/__mocks__/prisma";
 import { sendActionRequiredEmail } from "@inboxzero/transactional-email";
@@ -28,7 +30,17 @@ vi.mock("@/utils/unsubscribe", () => ({
 }));
 
 beforeEach(() => {
-  prisma.user.updateMany.mockImplementation(async ({ data }) => {
+  prisma.user.updateMany.mockImplementation(async ({ data, where }) => {
+    const current = await prisma.user.findUnique({
+      where: { id: "user-1" },
+      select: { errorMessages: true },
+    });
+    if (
+      !isDeepStrictEqual(where?.errorMessages, {
+        equals: current?.errorMessages ?? Prisma.AnyNull,
+      })
+    )
+      return { count: 0 };
     prisma.user.findUnique.mockResolvedValue({
       errorMessages: data.errorMessages,
     } as never);
@@ -56,7 +68,14 @@ describe("getUserErrorMessages", () => {
 
     expect(result).toBeNull();
     expect(prisma.user.updateMany).toHaveBeenCalledWith({
-      where: expect.objectContaining({ id: "user-1" }),
+      where: {
+        id: "user-1",
+        errorMessages: {
+          equals: expect.objectContaining({
+            [ErrorType.TRIAL_AI_LIMIT_REACHED]: expect.any(Object),
+          }),
+        },
+      },
       data: { errorMessages: {} },
     });
   });
@@ -81,7 +100,14 @@ describe("getUserErrorMessages", () => {
 
     expect(result).toEqual({ [ErrorType.INVALID_AI_MODEL]: apiKeyError });
     expect(prisma.user.updateMany).toHaveBeenCalledWith({
-      where: expect.objectContaining({ id: "user-1" }),
+      where: {
+        id: "user-1",
+        errorMessages: {
+          equals: expect.objectContaining({
+            [ErrorType.TRIAL_AI_LIMIT_REACHED]: expect.any(Object),
+          }),
+        },
+      },
       data: { errorMessages: { [ErrorType.INVALID_AI_MODEL]: apiKeyError } },
     });
   });

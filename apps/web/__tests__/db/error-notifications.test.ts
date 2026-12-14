@@ -80,6 +80,23 @@ describe.skipIf(!process.env.RUN_DB_TESTS)(
         [input.errorType]: { emailSentAt: expect.any(String) },
       });
     });
+    it("does not mark a replacement as sent when the original delivery finishes", async () => {
+      const replacement = { ...input, errorMessage: "Updated warning" };
+      vi.mocked(sendActionRequiredEmail).mockImplementationOnce(async () => {
+        await addUserErrorMessageWithNotification(replacement);
+      });
+      await addUserErrorMessageWithNotification(input);
+      expect(await messages()).toEqual({
+        [input.errorType]: {
+          message: replacement.errorMessage,
+          timestamp: expect.any(String),
+          actionLabel: expect.any(String),
+          actionUrl: expect.any(String),
+        },
+      });
+      await addUserErrorMessageWithNotification(replacement);
+      expect(sendActionRequiredEmail).toHaveBeenCalledTimes(2);
+    });
     it("does not resurrect a cleared error when delivery completes", async () => {
       vi.mocked(sendActionRequiredEmail).mockImplementationOnce(async () => {
         await clearSpecificErrorMessages({

@@ -278,19 +278,17 @@ export async function addUserErrorMessageWithNotification({
     const resolvedActionUrl = actionUrl ?? defaultAction.actionUrl;
     const resolvedActionLabel = actionLabel ?? defaultAction.actionLabel;
 
+    const matchesNotification = (entry: ErrorMessageEntry | undefined) =>
+      entry?.message === errorMessage &&
+      entry.actionUrl === resolvedActionUrl &&
+      entry.actionLabel === resolvedActionLabel;
     const claimId = crypto.randomUUID();
     const messages = await updateErrorMessages(userId, (current) => {
       const entry = current[storageKey];
       const canClaim =
         !entry?.emailSentAt &&
         !(entry?.emailClaim && entry.emailClaim.expiresAt > Date.now());
-      if (
-        !canClaim &&
-        entry?.message === errorMessage &&
-        entry.actionUrl === resolvedActionUrl &&
-        entry.actionLabel === resolvedActionLabel
-      )
-        return;
+      if (!canClaim && matchesNotification(entry)) return;
       return {
         ...current,
         [storageKey]: {
@@ -306,7 +304,11 @@ export async function addUserErrorMessageWithNotification({
         },
       };
     });
-    if (messages?.[storageKey]?.emailClaim?.id !== claimId) return;
+    if (!messages) {
+      logger.warn("User not found");
+      return;
+    }
+    if (messages[storageKey]?.emailClaim?.id !== claimId) return;
     let emailSentAt: string | undefined;
     try {
       const unsubscribeToken = await createUnsubscribeToken({
@@ -336,7 +338,13 @@ export async function addUserErrorMessageWithNotification({
       const entry = current[storageKey];
       if (entry?.emailClaim?.id !== claimId) return;
       const { emailClaim, ...rest } = entry;
-      return { ...current, [storageKey]: { ...rest, emailSentAt } };
+      return {
+        ...current,
+        [storageKey]: {
+          ...rest,
+          ...(emailSentAt && matchesNotification(entry) && { emailSentAt }),
+        },
+      };
     });
   } catch (error) {
     logger.error("Error in addUserErrorMessageWithNotification", { error });
