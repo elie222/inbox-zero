@@ -14827,7 +14827,7 @@ msgstr "여기에서 얼리 액세스 기능을 켜고 끌 수 있어요."
 
 #: components/InviteMemberModal.tsx
 msgid "You can invite up to {MAX_BULK_INVITES} people at a time"
-msgstr "한 번에 최대 {MAX_BULK_INVITES}명까지 초대할 수 있습니다"
+msgstr "한 번에 최대 {MAX_BULK_INVITES}명까지 초대할 수 있어요"
 
 #: app/(app)/[emailAccountId]/settings/DeleteSection.tsx
 msgid "You can manage your subscription by clicking \"Manage Subscription\" above or going to the <0>premium page</0> and clicking \"Manage subscription\"."
