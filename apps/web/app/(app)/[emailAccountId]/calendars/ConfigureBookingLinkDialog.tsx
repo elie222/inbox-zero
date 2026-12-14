@@ -29,7 +29,6 @@ import { BookingLinkLocationType } from "@/generated/prisma/enums";
 import { cn } from "@/utils";
 import { isProviderVideoLocationType } from "@/utils/booking/location";
 import { BookingLinkFields, useBookingLinkForm } from "./BookingLinkFields";
-import { getDefaultDestinationCalendarId } from "./booking-calendar-helpers";
 
 type BookingLink = NonNullable<
   ReturnType<typeof useBookingLinks>["data"]
@@ -122,13 +121,13 @@ function GeneralTab({ link, onClose, onSaved }: BookingLinkDialogProps) {
   const [noticeDraft, setMinimumNoticeHours] = useState<string>();
   const minimumNoticeHours =
     noticeDraft ?? formatHours(link.minimumNoticeMinutes / 60);
+  const hadVideo = isProviderVideoLocationType(link.locationType);
   const form = useBookingLinkForm(data, {
     title: link.title,
     slug: link.slug,
     durationMinutes: link.durationMinutes,
-    destinationCalendarId:
-      link.destinationCalendarId ?? getDefaultDestinationCalendarId(data),
-    videoEnabled: isProviderVideoLocationType(link.locationType),
+    destinationCalendarId: link.destinationCalendarId,
+    videoEnabled: hadVideo,
     description: link.description ?? "",
   });
 
@@ -157,16 +156,20 @@ function GeneralTab({ link, onClose, onSaved }: BookingLinkDialogProps) {
 
     try {
       const { videoEnabled, ...changes } = form.edits;
+      if (!link.destinationCalendarId && form.values.destinationCalendarId) {
+        changes.destinationCalendarId = form.values.destinationCalendarId;
+      }
       const result = await updateLink({
         id: link.id,
         ...changes,
         ...(noticeDraft !== undefined && { minimumNoticeMinutes }),
-        ...(videoEnabled !== undefined && {
-          locationType:
-            videoEnabled && form.videoLocationType
-              ? form.videoLocationType
-              : BookingLinkLocationType.CUSTOM,
-        }),
+        ...(videoEnabled !== undefined &&
+          videoEnabled !== hadVideo && {
+            locationType:
+              videoEnabled && form.videoLocationType
+                ? form.videoLocationType
+                : BookingLinkLocationType.CUSTOM,
+          }),
       });
       if (hasActionResultError(result)) return;
 

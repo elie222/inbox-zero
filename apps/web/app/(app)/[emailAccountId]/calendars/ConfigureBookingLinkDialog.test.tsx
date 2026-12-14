@@ -35,6 +35,7 @@ afterEach(() => {
 
 describe("ConfigureBookingLinkDialog", () => {
   beforeEach(() => {
+    mockUpdate.mockReset().mockResolvedValue({ data: { success: true } });
     mockUseAccount.mockReturnValue({ emailAccountId: "email-account-id" });
     mockUseBookingLinks.mockReturnValue({ data: bookingLinksData() });
   });
@@ -42,7 +43,6 @@ describe("ConfigureBookingLinkDialog", () => {
   it("keeps local edits while refreshed fields stay out of the update", () => {
     const link = bookingLinksData().bookingLinks[0];
     const props = { onClose: vi.fn(), onSaved: vi.fn() };
-    mockUpdate.mockResolvedValue({ data: { success: true } });
     const { rerender } = render(
       <ConfigureBookingLinkDialog {...props} link={link} />,
     );
@@ -61,6 +61,48 @@ describe("ConfigureBookingLinkDialog", () => {
       id: link.id,
       title: "Office hours",
     });
+  });
+
+  it("saves the displayed default calendar for a link without a destination", () => {
+    const link = {
+      ...bookingLinksData().bookingLinks[0],
+      destinationCalendarId: null,
+      destinationCalendar: null,
+    };
+    render(
+      <ConfigureBookingLinkDialog
+        link={link}
+        onClose={vi.fn()}
+        onSaved={vi.fn()}
+      />,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    expect(mockUpdate).toHaveBeenCalledWith({
+      id: link.id,
+      destinationCalendarId: "calendar-id",
+    });
+  });
+
+  it.each([
+    BookingLinkLocationType.PHONE,
+    BookingLinkLocationType.IN_PERSON,
+  ])("preserves %s when video is toggled on and back off", (locationType) => {
+    const link = { ...bookingLinksData().bookingLinks[0], locationType };
+    render(
+      <ConfigureBookingLinkDialog
+        link={link}
+        onClose={vi.fn()}
+        onSaved={vi.fn()}
+      />,
+    );
+    const toggle = screen.getByRole("switch", {
+      name: "Toggle video conferencing",
+    });
+    fireEvent.click(toggle);
+    expect(toggle.getAttribute("aria-checked")).toBe("true");
+    fireEvent.click(toggle);
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    expect(mockUpdate).toHaveBeenCalledWith({ id: link.id });
   });
 
   it.each([
