@@ -1,3 +1,4 @@
+import { createUnsubscribeToken } from "@/utils/unsubscribe";
 import { isDeepStrictEqual } from "node:util";
 import { Prisma } from "@/generated/prisma/client";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -384,6 +385,59 @@ describe("addUserErrorMessageWithNotification", () => {
     vi.clearAllMocks();
   });
 
+  it("renews a slow worker's claim when no other worker has taken it", async () => {
+    prisma.user.findUnique.mockResolvedValue({ errorMessages: {} } as never);
+    vi.useFakeTimers({ toFake: ["Date"] });
+    try {
+      vi.mocked(createUnsubscribeToken).mockImplementationOnce(async () => {
+        vi.setSystemTime(Date.now() + 11 * 60_000);
+        return "token";
+      });
+      await addUserErrorMessageWithNotification({
+        userId: "user-1",
+        userEmail: "user@example.com",
+        emailAccountId: "one",
+        errorType: ErrorType.MAILBOX_FULL,
+        errorMessage: "Mailbox full",
+        logger,
+      });
+      expect(sendActionRequiredEmail).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+  it("skips delivery if another worker takes over during token creation", async () => {
+    prisma.user.findUnique.mockResolvedValue({ errorMessages: {} } as never);
+    const input = {
+      userId: "user-1",
+      userEmail: "user@example.com",
+      emailAccountId: "one",
+      errorType: ErrorType.MAILBOX_FULL,
+      errorMessage: "Mailbox full",
+      logger,
+    };
+    vi.useFakeTimers({ toFake: ["Date"] });
+    try {
+      vi.mocked(createUnsubscribeToken)
+        .mockImplementationOnce(async () => {
+          vi.setSystemTime(Date.now() + 11 * 60_000);
+          await addUserErrorMessageWithNotification(input);
+          return "stale-token";
+        })
+        .mockResolvedValueOnce("new-token");
+      await addUserErrorMessageWithNotification(input);
+      expect(sendActionRequiredEmail).toHaveBeenCalledTimes(1);
+      expect(sendActionRequiredEmail).toHaveBeenCalledWith(
+        expect.objectContaining({
+          emailProps: expect.objectContaining({
+            unsubscribeToken: "new-token",
+          }),
+        }),
+      );
+    } finally {
+      vi.useRealTimers();
+    }
+  });
   it("sends the notification email on the first occurrence and records emailSentAt", async () => {
     prisma.user.findUnique.mockResolvedValue({ errorMessages: {} } as any);
 

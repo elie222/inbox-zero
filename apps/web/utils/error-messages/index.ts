@@ -24,6 +24,8 @@ export const ErrorType = {
   ANTHROPIC_INSUFFICIENT_BALANCE: "Anthropic insufficient balance",
 } as const;
 
+const EMAIL_CLAIM_MS = 10 * 60_000;
+
 type ErrorMessageEntry = {
   message: string;
   timestamp: string;
@@ -332,7 +334,7 @@ export async function addUserErrorMessageWithNotification({
         actionLabel: resolvedActionLabel,
         // Allow a later attempt to recover if the worker exits during delivery.
         ...(canClaim && {
-          emailClaim: { id: claimId, expiresAt: Date.now() + 10 * 60_000 },
+          emailClaim: { id: claimId, expiresAt: Date.now() + EMAIL_CLAIM_MS },
         }),
       };
       return next;
@@ -348,22 +350,44 @@ export async function addUserErrorMessageWithNotification({
         emailAccountId,
       });
 
-      await sendActionRequiredEmail({
-        from: env.RESEND_FROM_EMAIL,
-        to: userEmail,
-        emailProps: {
-          baseUrl: env.NEXT_PUBLIC_BASE_URL,
-          email: userEmail,
-          unsubscribeToken,
-          errorType: config.label,
-          errorMessage,
-          actionUrl: resolvedActionUrl,
-          actionLabel: resolvedActionLabel,
-        },
+      // Token creation can outlast the lease or race with a cleared warning.
+      const latest = await updateErrorMessages(userId, (current) => {
+        const entry = current[storageKey];
+        const claim = entry?.emailClaim;
+        if (
+          claim?.id !== claimId ||
+          claim.expiresAt > Date.now() + EMAIL_CLAIM_MS / 2
+        )
+          return;
+        return {
+          ...current,
+          [storageKey]: {
+            ...entry,
+            emailClaim: { id: claimId, expiresAt: Date.now() + EMAIL_CLAIM_MS },
+          },
+        };
       });
+      const pending = latest?.[storageKey];
+      const claim = pending?.emailClaim;
+      if (claim?.id !== claimId || claim.expiresAt <= Date.now()) return;
+      if (matchesNotification(pending)) {
+        await sendActionRequiredEmail({
+          from: env.RESEND_FROM_EMAIL,
+          to: userEmail,
+          emailProps: {
+            baseUrl: env.NEXT_PUBLIC_BASE_URL,
+            email: userEmail,
+            unsubscribeToken,
+            errorType: config.label,
+            errorMessage,
+            actionUrl: resolvedActionUrl,
+            actionLabel: resolvedActionLabel,
+          },
+        });
 
-      emailSentAt = new Date().toISOString();
-      logger.info("Sent action required email", { errorType });
+        emailSentAt = new Date().toISOString();
+        logger.info("Sent action required email", { errorType });
+      }
     } catch (error) {
       logger.error("Failed to send action required email", { error });
     }
