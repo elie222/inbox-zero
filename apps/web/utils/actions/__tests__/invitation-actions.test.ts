@@ -6,6 +6,11 @@ import {
   inviteMembersAction,
 } from "@/utils/actions/organization";
 
+import {
+  createOrganizationAndInviteBody,
+  MAX_BULK_INVITES,
+} from "@/utils/actions/organization.validation";
+
 const { mockEnv, mockSendOrganizationInvitation } = vi.hoisted(() => ({
   mockEnv: {
     AUTO_ENABLE_ORG_ANALYTICS: false,
@@ -45,6 +50,21 @@ describe("createInvitationAction", () => {
     });
   });
 
+  it("enforces the same batch limit during onboarding", () => {
+    const emails = Array.from(
+      { length: MAX_BULK_INVITES },
+      (_, i) => `member${i}@test.com`,
+    );
+    expect(createOrganizationAndInviteBody.safeParse({ emails }).success).toBe(
+      true,
+    );
+    expect(
+      createOrganizationAndInviteBody.safeParse({
+        emails: [...emails, "extra@test.com"],
+      }).success,
+    ).toBe(false);
+  });
+
   it("allows retries after rollback and skips existing pending onboarding invites", async () => {
     prisma.member.findFirst.mockResolvedValue(null);
     prisma.organization.findUnique.mockResolvedValue(null);
@@ -61,7 +81,12 @@ describe("createInvitationAction", () => {
     );
 
     const result = await createOrganizationAndInviteAction("ea_inviter", {
-      emails: ["failed@test.com", "FAILED@test.com", "pending@test.com"],
+      emails: [
+        "failed@test.com",
+        "FAILED@test.com",
+        "pending@test.com",
+        "failed@test.com",
+      ],
       userName: "Sam",
     });
     expect(result?.data).toEqual({
@@ -74,6 +99,7 @@ describe("createInvitationAction", () => {
         },
         { email: "failed@test.com", success: true },
         { email: "pending@test.com", success: false, error: "Already invited" },
+        { email: "failed@test.com", success: false, error: "Already invited" },
       ],
     });
     expect(prisma.invitation.delete).toHaveBeenCalledWith({

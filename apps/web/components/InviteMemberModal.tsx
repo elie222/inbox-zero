@@ -287,6 +287,13 @@ function CreateOrgAndInviteForm({
       return;
     }
 
+    if (emails.length > MAX_BULK_INVITES) {
+      toastError({
+        description: t`You can invite up to ${MAX_BULK_INVITES} people at a time`,
+      });
+      return;
+    }
+
     setIsSubmitting(true);
 
     const result = await createOrganizationAndInviteAction(emailAccountId, {

@@ -14825,6 +14825,10 @@ msgstr "Slack でもアシスタントとチャットできます。"
 msgid "You can enable and disable early access features here."
 msgstr "ここでアーリーアクセス機能の有効/無効を切り替えられます。"
 
+#: components/InviteMemberModal.tsx
+msgid "You can invite up to {MAX_BULK_INVITES} people at a time"
+msgstr "一度に招待できるのは最大{MAX_BULK_INVITES}人です"
+
 #: app/(app)/[emailAccountId]/settings/DeleteSection.tsx
 msgid "You can manage your subscription by clicking \"Manage Subscription\" above or going to the <0>premium page</0> and clicking \"Manage subscription\"."
 msgstr "上の「サブスクリプションを管理」をクリックするか、<0>プレミアムページ</0>で「サブスクリプションを管理」をクリックして、サブスクリプションを管理できます。"

@@ -530,12 +530,19 @@ export const createOrganizationAndInviteAction = actionClient
       const inviterName = emailAccount.name || emailAccount.email;
       const results: { email: string; success: boolean; error?: string }[] = [];
 
+      const sent = new Set<string>();
       for (const email of emails) {
-        const pending = await prisma.invitation.findFirst({
-          where: { organizationId: organization.id, email, status: "pending" },
-          select: { id: true },
-        });
-        if (pending) {
+        const alreadyInvited =
+          sent.has(email) ||
+          (await prisma.invitation.findFirst({
+            where: {
+              organizationId: organization.id,
+              email,
+              status: "pending",
+            },
+            select: { id: true },
+          }));
+        if (alreadyInvited) {
           results.push({ email, success: false, error: "Already invited" });
           continue;
         }
@@ -548,6 +555,7 @@ export const createOrganizationAndInviteAction = actionClient
           organizationName: orgName,
           inviterName,
         });
+        if (result.success) sent.add(email);
         results.push(result);
       }
 
