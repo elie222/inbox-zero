@@ -210,7 +210,11 @@ function DeliveryTimePicker({
               type="button"
               size="sm"
               className="w-full"
-              disabled={!custom || new Date(custom).getTime() <= earliest}
+              disabled={
+                !custom ||
+                new Date(custom).getTime() <=
+                  getEarliestTimestamp(Date.now(), after)
+              }
               onClick={() => choose(new Date(custom))}
             >
               <Trans>Set time</Trans>
