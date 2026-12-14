@@ -1,3 +1,4 @@
+import { canDeleteFollowUpDraft } from "@/utils/follow-up/cleanup-drafts";
 import type { ExecutedAction } from "@/generated/prisma/client";
 import prisma from "@/utils/prisma";
 import { ActionType, DraftEmailStatus } from "@/generated/prisma/enums";
@@ -110,27 +111,18 @@ export async function cleanupAIDraftsForAccount({
         continue;
       }
 
-      if (
-        action.trackerId &&
-        (draftDetails.hasAttachment ||
-          draftDetails.attachments?.length ||
-          draftDetails.inline?.length)
-      ) {
-        await stopFollowUpDraftCleanup(action);
-        skippedModified++;
-        continue;
-      }
-
-      const hasBody = !!(draftDetails.textPlain || draftDetails.textHtml);
-      const isUnmodified =
-        hasBody && action.content
-          ? isDraftUnmodified({
+      const isUnmodified = action.trackerId
+        ? canDeleteFollowUpDraft(draftDetails, action.content, logger)
+        : !!(
+            action.content &&
+            (draftDetails.textPlain || draftDetails.textHtml) &&
+            isDraftUnmodified({
               originalContent: action.content,
               currentDraft: draftDetails,
               logger,
-              includeLinks: !!action.trackerId,
+              includeLinks: false,
             })
-          : false;
+          );
 
       if (!isUnmodified) {
         // Without the original content we can't tell, so it stays a candidate.

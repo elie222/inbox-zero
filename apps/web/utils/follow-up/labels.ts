@@ -157,6 +157,7 @@ export async function clearFollowUpLabel({
         messageId: true,
         followUpAppliedAt: true,
         followUpDraftId: true,
+        followUpDraftContent: true,
         followUpNotifications: true,
         resolved: true,
       },

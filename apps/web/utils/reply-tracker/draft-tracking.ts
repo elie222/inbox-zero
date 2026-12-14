@@ -459,6 +459,7 @@ export async function cleanupThreadAIDrafts({
       select: {
         id: true,
         followUpDraftId: true,
+        followUpDraftContent: true,
       },
     });
 
