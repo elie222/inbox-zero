@@ -18,17 +18,16 @@ import {
 import {
   buildMailSearchQuery,
   parseMailSearchQuery,
-  DATE_WITHIN_OPTIONS,
   SEARCH_IN_OPTIONS,
   toCommonMailSearchFields,
   type MailSearchFields,
 } from "@/app/(app)/[emailAccountId]/mail/mail-search-query";
-
 import {
   buildOutlookSearchQuery,
-  parseOutlookSearchQuery,
   OUTLOOK_SEARCH_IN_OPTIONS,
+  parseOutlookSearchQuery,
 } from "./outlook-search-query";
+import { DATE_WITHIN_OPTIONS } from "./search-date-options";
 
 export function MailSearchFiltersForm({
   filterDraft,

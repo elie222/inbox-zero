@@ -5,8 +5,7 @@ import {
   unquoteSearchValue,
 } from "@/utils/tokenize-search-query";
 import { parseOutlookSearchToken } from "@/utils/outlook/thread-search-query";
-
-import { DATE_WITHIN_OPTIONS, type DateWithin } from "./mail-search-query";
+import { DATE_WITHIN_OPTIONS, type DateWithin } from "./search-date-options";
 
 export const OUTLOOK_SEARCH_IN_OPTIONS = [
   { value: "all", name: msg`All Mail` },
