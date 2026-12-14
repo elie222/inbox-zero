@@ -204,7 +204,7 @@ describe("syncOrganizationRuleToMembers", () => {
   });
 
   it("creates one member copy per member with org link and member opt-in", async () => {
-    prisma.rule.findFirst.mockResolvedValue(null as never);
+    prisma.rule.findMany.mockResolvedValueOnce([]);
     prisma.rule.create.mockResolvedValue({} as never);
 
     await syncOrganizationRuleToMembers({
@@ -212,6 +212,7 @@ describe("syncOrganizationRuleToMembers", () => {
       logger,
     });
 
+    expect(prisma.rule.findMany).toHaveBeenCalledTimes(1);
     expect(prisma.rule.create).toHaveBeenCalledTimes(2);
 
     const createData = prisma.rule.create.mock.calls[0]?.[0]?.data as Record<
@@ -228,7 +229,7 @@ describe("syncOrganizationRuleToMembers", () => {
   });
 
   it("copies only portable action fields, never provider-specific ids", async () => {
-    prisma.rule.findFirst.mockResolvedValue(null as never);
+    prisma.rule.findMany.mockResolvedValueOnce([]);
     prisma.rule.create.mockResolvedValue({} as never);
 
     await syncOrganizationRuleToMembers({
@@ -253,10 +254,13 @@ describe("syncOrganizationRuleToMembers", () => {
     prisma.member.findMany.mockResolvedValue([
       { emailAccountId: "ea-1" },
     ] as never);
-    prisma.rule.findFirst.mockResolvedValue({
-      id: "member-rule-1",
-      organizationRuleMemberEnabled: false,
-    } as never);
+    prisma.rule.findMany.mockResolvedValueOnce([
+      {
+        emailAccountId: "ea-1",
+        id: "member-rule-1",
+        organizationRuleMemberEnabled: false,
+      },
+    ] as never);
     prisma.rule.update.mockResolvedValue({} as never);
 
     await syncOrganizationRuleToMembers({
@@ -270,11 +274,57 @@ describe("syncOrganizationRuleToMembers", () => {
       data: Record<string, unknown>;
     };
     expect(updateArgs.where).toEqual({
+      organizationRuleMemberEnabled: false,
+      organizationRuleId: "org-rule-1",
       id: "member-rule-1",
       emailAccountId: "ea-1",
     });
-    expect(updateArgs.data.organizationRuleMemberEnabled).toBe(false);
+    expect(updateArgs.data).not.toHaveProperty("organizationRuleMemberEnabled");
     expect(updateArgs.data.enabled).toBe(false);
+  });
+
+  it("recomputes enabled if a member opts out after the batch read", async () => {
+    prisma.member.findMany.mockResolvedValue([
+      { emailAccountId: "ea-1" },
+    ] as never);
+    const copy = {
+      id: "member-rule-1",
+      emailAccountId: "ea-1",
+      organizationRuleMemberEnabled: true,
+    };
+    prisma.rule.findMany.mockResolvedValueOnce([copy] as never);
+    prisma.rule.update
+      .mockRejectedValueOnce(
+        new Prisma.PrismaClientKnownRequestError("changed", {
+          code: "P2025",
+          clientVersion: "test",
+        }),
+      )
+      .mockResolvedValueOnce({} as never);
+    prisma.rule.updateMany.mockResolvedValueOnce({ count: 1 });
+    prisma.$transaction.mockImplementationOnce(async (operations) =>
+      Promise.all(operations as Promise<unknown>[]),
+    );
+    await syncOrganizationRuleToMembers({
+      organizationRuleId: "org-rule-1",
+      logger,
+    });
+    expect(prisma.$transaction).toHaveBeenCalledTimes(1);
+    const operations = prisma.$transaction.mock.calls[0]?.[0];
+    if (!Array.isArray(operations))
+      throw new Error("Expected an array transaction");
+    expect(operations).toHaveLength(2);
+    expect(operations[0]).toBe(prisma.rule.update.mock.results[1]?.value);
+    expect(operations[1]).toBe(prisma.rule.updateMany.mock.results[0]?.value);
+    expect(prisma.rule.updateMany).toHaveBeenCalledWith({
+      where: {
+        id: copy.id,
+        emailAccountId: copy.emailAccountId,
+        organizationRuleId: "org-rule-1",
+        organizationRuleMemberEnabled: false,
+      },
+      data: { enabled: false },
+    });
   });
 
   it("disables the copy when the org rule is disabled", async () => {
@@ -284,7 +334,7 @@ describe("syncOrganizationRuleToMembers", () => {
     prisma.member.findMany.mockResolvedValue([
       { emailAccountId: "ea-1" },
     ] as never);
-    prisma.rule.findFirst.mockResolvedValue(null as never);
+    prisma.rule.findMany.mockResolvedValueOnce([]);
     prisma.rule.create.mockResolvedValue({} as never);
 
     await syncOrganizationRuleToMembers({
@@ -304,7 +354,7 @@ describe("syncOrganizationRuleToMembers", () => {
     prisma.member.findMany.mockResolvedValue([
       { emailAccountId: "ea-1" },
     ] as never);
-    prisma.rule.findFirst.mockResolvedValue(null as never);
+    prisma.rule.findMany.mockResolvedValueOnce([]);
 
     const nameConflict = new Prisma.PrismaClientKnownRequestError("dup", {
       code: "P2002",
@@ -337,7 +387,7 @@ describe("syncOrganizationRulesForNewMember", () => {
       orgRule({ id: "org-rule-1", name: "Invoices" }),
       orgRule({ id: "org-rule-2", name: "Newsletters" }),
     ] as never);
-    prisma.rule.findFirst.mockResolvedValue(null as never);
+    prisma.rule.findMany.mockResolvedValueOnce([]);
     prisma.rule.create.mockResolvedValue({} as never);
 
     await syncOrganizationRulesForNewMember({
@@ -346,6 +396,7 @@ describe("syncOrganizationRulesForNewMember", () => {
       logger,
     });
 
+    expect(prisma.rule.findMany).toHaveBeenCalledTimes(1);
     expect(prisma.rule.create).toHaveBeenCalledTimes(2);
     const ruleIds = prisma.rule.create.mock.calls.map(
       (call) => (call[0]?.data as Record<string, unknown>).organizationRuleId,
