@@ -22,15 +22,19 @@ export async function cleanupFollowUpDrafts({
   const completed: { id: string; followUpDraftId: string }[] = [];
   let deleted = 0;
   for (const { id, followUpDraftId, followUpDraftContent } of trackers) {
-    if (!followUpDraftId || !followUpDraftContent) continue;
+    if (!followUpDraftId) continue;
     try {
       const draft = await provider.getDraft(followUpDraftId, {
         includeAttachments: true,
       });
       if (draft) {
-        if (!canDeleteFollowUpDraft(draft, followUpDraftContent, logger))
+        if (
+          !draft.draftVersion ||
+          !canDeleteFollowUpDraft(draft, followUpDraftContent, logger)
+        )
           continue;
-        if (!(await provider.deleteDraft(followUpDraftId))) continue;
+        if (!(await provider.deleteDraft(followUpDraftId, draft.draftVersion)))
+          continue;
         deleted++;
       }
       completed.push({ id, followUpDraftId });

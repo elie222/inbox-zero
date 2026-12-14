@@ -394,7 +394,7 @@ describe("clearFollowUpLabel", () => {
     { textPlain: "Original" },
   ])("keeps edited drafts and refused deletes tracked: %o", async (draft) => {
     const provider = createMockEmailProvider({
-      getDraft: vi.fn().mockResolvedValue(draft),
+      getDraft: vi.fn().mockResolvedValue({ ...draft, draftVersion: "v1" }),
       deleteDraft: vi.fn().mockResolvedValue(false),
     });
     prisma.threadTracker.findMany.mockResolvedValue([
@@ -427,7 +427,9 @@ describe("clearFollowUpLabel", () => {
       getLabelByName: vi
         .fn()
         .mockResolvedValue({ id: "label-123", name: "Follow-up" }),
-      getDraft: vi.fn().mockResolvedValue({ textPlain: "Original" }),
+      getDraft: vi
+        .fn()
+        .mockResolvedValue({ textPlain: "Original", draftVersion: "v1" }),
       deleteDraft: vi.fn().mockResolvedValue(true),
     });
 
@@ -450,7 +452,7 @@ describe("clearFollowUpLabel", () => {
       logger,
     });
 
-    expect(mockProvider.deleteDraft).toHaveBeenCalledWith("draft-abc");
+    expect(mockProvider.deleteDraft).toHaveBeenCalledWith("draft-abc", "v1");
     // Clears followUpDraftId for successfully deleted drafts
     expect(prisma.threadTracker.updateMany).toHaveBeenCalledWith({
       where: {
@@ -473,7 +475,9 @@ describe("clearFollowUpLabel", () => {
       getLabelByName: vi
         .fn()
         .mockResolvedValue({ id: "label-123", name: "Follow-up" }),
-      getDraft: vi.fn().mockResolvedValue({ textPlain: "Original" }),
+      getDraft: vi
+        .fn()
+        .mockResolvedValue({ textPlain: "Original", draftVersion: "v1" }),
       deleteDraft: vi.fn().mockRejectedValue(new Error("Draft not found")),
     });
 
@@ -496,7 +500,7 @@ describe("clearFollowUpLabel", () => {
       logger,
     });
 
-    expect(mockProvider.deleteDraft).toHaveBeenCalledWith("draft-abc");
+    expect(mockProvider.deleteDraft).toHaveBeenCalledWith("draft-abc", "v1");
     // Should NOT clear followUpDraftId (deletion failed)
     expect(prisma.threadTracker.updateMany).not.toHaveBeenCalledWith(
       expect.objectContaining({
@@ -527,7 +531,9 @@ describe("clearFollowUpLabel", () => {
       getLabelByName: vi
         .fn()
         .mockResolvedValue({ id: "label-123", name: "Follow-up" }),
-      getDraft: vi.fn().mockResolvedValue({ textPlain: "Original" }),
+      getDraft: vi
+        .fn()
+        .mockResolvedValue({ textPlain: "Original", draftVersion: "v1" }),
       deleteDraft: vi
         .fn()
         .mockResolvedValueOnce(true)
@@ -555,8 +561,16 @@ describe("clearFollowUpLabel", () => {
       logger,
     });
 
-    expect(mockProvider.deleteDraft).toHaveBeenNthCalledWith(1, "draft-abc");
-    expect(mockProvider.deleteDraft).toHaveBeenNthCalledWith(2, "draft-def");
+    expect(mockProvider.deleteDraft).toHaveBeenNthCalledWith(
+      1,
+      "draft-abc",
+      "v1",
+    );
+    expect(mockProvider.deleteDraft).toHaveBeenNthCalledWith(
+      2,
+      "draft-def",
+      "v1",
+    );
     // Only tracker-1 succeeded, so only its draftId is cleared
     expect(prisma.threadTracker.updateMany).toHaveBeenCalledWith({
       where: {

@@ -144,7 +144,13 @@ export async function cleanupAIDraftsForAccount({
         continue;
       }
 
-      const wasDeleted = await provider.deleteDraft(action.draftId);
+      if (action.trackerId && !draftDetails.draftVersion) {
+        errors++;
+        continue;
+      }
+      const wasDeleted = action.trackerId
+        ? await provider.deleteDraft(action.draftId, draftDetails.draftVersion)
+        : await provider.deleteDraft(action.draftId);
       // A refused delete leaves a draft the user may still send, and sent-draft
       // tracking skips cleaned-up drafts.
       if (!wasDeleted) {

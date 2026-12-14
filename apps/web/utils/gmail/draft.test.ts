@@ -1,3 +1,4 @@
+import { parseMessage } from "@/utils/gmail/message";
 import { describe, expect, it, vi, type Mock } from "vitest";
 import type { gmail_v1 } from "@googleapis/gmail";
 import {
@@ -27,8 +28,6 @@ describe("gmail/draft", () => {
       },
     } as any;
 
-    const { parseMessage } = await import("@/utils/gmail/message");
-
     (parseMessage as Mock).mockReturnValueOnce({
       id: "m-1",
       threadId: "t-1",
@@ -54,8 +53,6 @@ describe("gmail/draft", () => {
         },
       },
     } as any;
-
-    const { parseMessage } = await import("@/utils/gmail/message");
 
     (parseMessage as Mock).mockReturnValueOnce({
       id: "m-1",
@@ -136,7 +133,6 @@ describe("gmail/draft", () => {
       },
     } as any;
 
-    const { parseMessage } = await import("@/utils/gmail/message");
     (parseMessage as Mock).mockReturnValueOnce({
       id: "m-1",
       threadId: "t-1",
@@ -147,6 +143,23 @@ describe("gmail/draft", () => {
     expect(draftsDelete).not.toHaveBeenCalled();
   });
 
+  it("refuses to delete a draft whose embedded message changed", async () => {
+    const remove = vi.fn();
+    const gmail = {
+      users: {
+        drafts: {
+          get: vi.fn().mockResolvedValue({ data: { message: { id: "new" } } }),
+          delete: remove,
+        },
+      },
+    } as unknown as gmail_v1.Gmail;
+    vi.mocked(parseMessage).mockReturnValueOnce({
+      id: "new",
+      labelIds: [GmailLabel.DRAFT],
+    } as never);
+    await expect(deleteDraft(gmail, "r-1", "old")).resolves.toBe(false);
+    expect(remove).not.toHaveBeenCalled();
+  });
   it("deleteDraft calls drafts.delete when getDraft returns a real draft", async () => {
     const draftsDelete = vi.fn().mockResolvedValue({ status: 204 });
     const gmail = {
@@ -160,7 +173,6 @@ describe("gmail/draft", () => {
       },
     } as any;
 
-    const { parseMessage } = await import("@/utils/gmail/message");
     (parseMessage as Mock).mockReturnValueOnce({
       id: "m-1",
       threadId: "t-1",

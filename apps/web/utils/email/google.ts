@@ -1015,7 +1015,7 @@ export class GmailProvider implements EmailProvider {
     });
   }
 
-  async getDraft(draftId: string): Promise<ParsedMessage | null> {
+  async getDraft(draftId: string) {
     return getDraft(draftId, this.client);
   }
 
@@ -1024,8 +1024,8 @@ export class GmailProvider implements EmailProvider {
     return draftId ? { id: draftId } : null;
   }
 
-  async deleteDraft(draftId: string): Promise<boolean> {
-    return deleteDraft(this.client, draftId);
+  async deleteDraft(draftId: string, version?: string): Promise<boolean> {
+    return deleteDraft(this.client, draftId, version);
   }
 
   async sendDraft(
