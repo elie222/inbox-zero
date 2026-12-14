@@ -1,40 +1,19 @@
-import { Link, Section, Text } from "@react-email/components";
+import { Section, Text } from "@react-email/components";
 import { BookingEmailLayout } from "./components/booking-email-layout";
+import {
+  GuestBookingDetails,
+  type GuestBookingDetailsProps,
+} from "./components/booking-details";
 
-export type GuestBookingRescheduledEmailProps = {
-  cancelUrl: string;
-  rescheduleUrl: string;
-  eventTitle: string;
-  formattedTime: string;
+export type GuestBookingRescheduledEmailProps = GuestBookingDetailsProps & {
   previousFormattedTime: string;
   guestName: string;
-  hostName: string;
-  location?: string | null;
-  dateMonth?: string;
-  dateDay?: string;
-  dateWeekday?: string;
-  timeRange?: string;
-  timezoneLabel?: string;
-  meetingLink?: string | null;
 };
 
-export default function GuestBookingRescheduledEmail({
-  cancelUrl,
-  rescheduleUrl,
-  eventTitle,
-  formattedTime,
-  previousFormattedTime,
-  guestName,
-  hostName,
-  location,
-  dateMonth,
-  dateDay,
-  dateWeekday,
-  timeRange,
-  timezoneLabel,
-  meetingLink,
-}: GuestBookingRescheduledEmailProps) {
-  const meetingTitle = `${eventTitle} with ${hostName}`;
+export default function GuestBookingRescheduledEmail(
+  props: GuestBookingRescheduledEmailProps,
+) {
+  const { guestName, formattedTime, hostName, previousFormattedTime } = props;
   return (
     <BookingEmailLayout
       headline={`Your meeting with ${hostName} was rescheduled`}
@@ -56,94 +35,7 @@ export default function GuestBookingRescheduledEmail({
         Here are the new details:
       </Text>
 
-      <Section className="mb-5 overflow-hidden rounded-2xl border border-gray-200">
-        <Section className="bg-[#FAFBFD] px-6 py-4">
-          <table>
-            <tr>
-              {dateMonth && dateDay ? (
-                <td className="pr-4">
-                  <Section className="w-[60px] rounded-xl border border-gray-200 bg-white py-1.5 text-center">
-                    <Text className="m-0 text-[10px] font-semibold uppercase tracking-wider text-red-600">
-                      {dateMonth}
-                    </Text>
-                    <Text className="m-0 text-[22px] font-semibold leading-none text-gray-900">
-                      {dateDay}
-                    </Text>
-                    {dateWeekday ? (
-                      <Text className="m-0 mt-1 text-[10px] text-gray-500">
-                        {dateWeekday}
-                      </Text>
-                    ) : null}
-                  </Section>
-                </td>
-              ) : null}
-              <td>
-                <Text className="m-0 text-[16px] font-medium tracking-tight text-gray-900">
-                  {meetingTitle}
-                </Text>
-                {timeRange || timezoneLabel ? (
-                  <Text className="m-0 mt-1 text-[13px] text-gray-600">
-                    {[timeRange, timezoneLabel].filter(Boolean).join(" · ")}
-                  </Text>
-                ) : (
-                  <Text className="m-0 mt-1 text-[13px] text-gray-600">
-                    {formattedTime}
-                  </Text>
-                )}
-              </td>
-            </tr>
-          </table>
-        </Section>
-
-        {meetingLink || location ? (
-          <Section className="px-6 py-3">
-            {meetingLink ? (
-              <Text className="m-0 mb-1 text-[13px] text-gray-700">
-                Join meeting:{" "}
-                <Link
-                  href={meetingLink}
-                  className="font-mono text-[12px] text-blue-600 underline"
-                >
-                  {meetingLink}
-                </Link>
-              </Text>
-            ) : null}
-            {location && !meetingLink ? (
-              <Text className="m-0 text-[13px] text-gray-700">
-                Location: <strong>{location}</strong>
-              </Text>
-            ) : null}
-          </Section>
-        ) : null}
-      </Section>
-
-      <Section className="mb-6">
-        {meetingLink ? (
-          <Link
-            href={meetingLink}
-            className="mb-2 mr-2 inline-block rounded-md bg-gray-900 px-4 py-2 text-[13px] font-medium text-white no-underline"
-          >
-            Join meeting
-          </Link>
-        ) : null}
-        <Link
-          href={rescheduleUrl}
-          className="mb-2 mr-2 inline-block rounded-md border border-gray-200 bg-white px-4 py-2 text-[13px] font-medium text-gray-700 no-underline"
-        >
-          Reschedule
-        </Link>
-        <Link
-          href={cancelUrl}
-          className="mb-2 mr-2 inline-block rounded-md border border-gray-200 bg-white px-4 py-2 text-[13px] font-medium text-gray-700 no-underline"
-        >
-          Cancel
-        </Link>
-      </Section>
-
-      <Text className="m-0 mb-1 text-[14px] text-gray-700">See you soon,</Text>
-      <Text className="m-0 text-[14px] font-medium text-gray-900">
-        {hostName}
-      </Text>
+      <GuestBookingDetails {...props} />
     </BookingEmailLayout>
   );
 }
