@@ -31,7 +31,7 @@ it("finds static accessible names and regexes across specs and helpers", () => {
     writeFileSync(join(cwd, "helper.ts"), 'page.getByTitle("Send");');
     writeFileSync(
       join(cwd, "unsafe\nname.ts"),
-      "page.getByText(/Send|\u001b[2J]/);",
+      "page.getByText(/Send|\u001b[2J]\u{1d173}/);",
     );
     const output = execFileSync(
       process.execPath,
@@ -43,7 +43,7 @@ it("finds static accessible names and regexes across specs and helpers", () => {
       { cwd, encoding: "utf8", timeout: 10_000 },
     );
     expect(output).toContain(
-      "unsafe\\u000aname.ts:1: getByText /Send|\\u001b[2J]/",
+      "unsafe\\u000aname.ts:1: getByText /Send|\\u001b[2J]\\u{1d173}/",
     );
     expect(
       output
