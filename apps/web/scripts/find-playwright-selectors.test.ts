@@ -98,8 +98,13 @@ it("bounds regex evaluation and reports incomplete results", () => {
 });
 
 it("continues past unreadable paths and matches non-exact Unicode role names", () => {
-  const cwd = mkdtempSync(join(tmpdir(), "selector-paths-"));
+  const fixture = mkdtempSync(join(tmpdir(), "selector-paths-"));
+  const cwd = join(fixture, "specs");
   try {
+    mkdirSync(cwd);
+    writeFileSync(join(fixture, "outside.ts"), 'page.getByText("Straße");');
+    symlinkSync("../outside.ts", join(cwd, "external.ts"));
+    symlinkSync("valid.ts", join(cwd, "alias.ts"));
     mkdirSync(join(cwd, "broken\nfile.ts"));
     symlinkSync("missing", join(cwd, "dangling\u001b.ts"));
     writeFileSync(
@@ -120,10 +125,14 @@ it("continues past unreadable paths and matches non-exact Unicode role names", (
       { cwd, encoding: "utf8", timeout: 5000 },
     );
     expect(result.status).toBe(1);
+    expect(result.stderr).toContain("external.ts");
     expect(result.stderr).toContain("broken\\u000afile.ts");
     expect(result.stderr).toContain("dangling\\u001b.ts");
-    expect(result.stdout.trim()).toBe('valid.ts:1: getByRole "STRASSE"');
+    expect(result.stdout.trim().split("\n")).toEqual([
+      'alias.ts:1: getByRole "STRASSE"',
+      'valid.ts:1: getByRole "STRASSE"',
+    ]);
   } finally {
-    rmSync(cwd, { recursive: true, force: true });
+    rmSync(fixture, { recursive: true, force: true });
   }
 });

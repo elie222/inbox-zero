@@ -1,7 +1,8 @@
-import { globSync, lstatSync, readFileSync } from "node:fs";
-import { join } from "node:path";
+import { globSync, readFileSync, realpathSync, statSync } from "node:fs";
+import { isAbsolute, join, relative, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { createContext, Script } from "node:vm";
+import { isMainThread, Worker } from "node:worker_threads";
 import ts from "typescript";
 
 const [
@@ -25,63 +26,96 @@ const textLocators = new Set([
   "getByText",
   "getByTitle",
 ]);
-for (const file of globSync("**/*.{ts,tsx,js,mjs}", { cwd: root }).sort()) {
-  const path = join(root, file);
-  let contents;
-  try {
-    if (lstatSync(path).isFile()) contents = readFileSync(path, "utf8");
-  } catch {
-    // Avoid printing raw filesystem errors that include untrusted paths.
-  }
-  if (contents === undefined) {
-    console.error(
-      `${escapeControls(file)}: unreadable or non-regular file. Results are incomplete.`,
-    );
+if (isMainThread) {
+  // A per-pattern timeout alone lets a long series of slow patterns stall lookup.
+  const worker = new Worker(new URL(import.meta.url), {
+    argv: process.argv.slice(2),
+  });
+  const timer = setTimeout(() => {
+    console.error("Selector scan exceeded 10 seconds. Results are incomplete.");
     process.exitCode = 1;
-    continue;
-  }
-  const source = ts.createSourceFile(file, contents, ts.ScriptTarget.Latest);
-  visit(source);
+    worker.terminate();
+  }, 10_000);
+  worker.on("error", () => {
+    console.error("Selector scan failed. Results are incomplete.");
+    process.exitCode = 1;
+  });
+  worker.on("exit", (code) => {
+    clearTimeout(timer);
+    if (code) process.exitCode = 1;
+  });
+} else {
+  scan();
+}
 
-  function visit(node) {
-    if (
-      ts.isCallExpression(node) &&
-      ts.isPropertyAccessExpression(node.expression)
-    ) {
-      const method = node.expression.name.text;
-      const [first, second] = node.arguments;
-      const options = method === "filter" ? first : second;
-      let value;
-      if (method === "getByRole") value = option(options, "name");
-      if (method === "filter" || method === "locator") {
-        value = option(options, "hasText");
+function scan() {
+  const base = realpathSync(root);
+  for (const file of globSync("**/*.{ts,tsx,js,mjs}", { cwd: base }).sort()) {
+    let contents;
+    try {
+      const path = realpathSync(join(base, file));
+      const rel = relative(base, path);
+      if (
+        !isAbsolute(rel) &&
+        rel !== ".." &&
+        !rel.startsWith(`..${sep}`) &&
+        statSync(path).isFile()
+      ) {
+        contents = readFileSync(path, "utf8");
       }
-      if (textLocators.has(method)) value = first;
-      if (value) {
-        const match = matches(
-          value,
-          method,
-          option(options, "exact")?.kind === ts.SyntaxKind.TrueKeyword,
-        );
-        if (match !== false) {
-          const { line } = source.getLineAndCharacterOfPosition(
-            value.getStart(source),
+    } catch {
+      // Avoid printing raw filesystem errors that include untrusted paths.
+    }
+    if (contents === undefined) {
+      console.error(
+        `${escapeControls(file)}: unreadable, external or non-regular file. Results are incomplete.`,
+      );
+      process.exitCode = 1;
+      continue;
+    }
+    const source = ts.createSourceFile(file, contents, ts.ScriptTarget.Latest);
+    visit(source);
+
+    function visit(node) {
+      if (
+        ts.isCallExpression(node) &&
+        ts.isPropertyAccessExpression(node.expression)
+      ) {
+        const method = node.expression.name.text;
+        const [first, second] = node.arguments;
+        const options = method === "filter" ? first : second;
+        let value;
+        if (method === "getByRole") value = option(options, "name");
+        if (method === "filter" || method === "locator") {
+          value = option(options, "hasText");
+        }
+        if (textLocators.has(method)) value = first;
+        if (value) {
+          const match = matches(
+            value,
+            method,
+            option(options, "exact")?.kind === ts.SyntaxKind.TrueKeyword,
           );
-          const location = `${escapeControls(file)}:${line + 1}`;
-          if (match === null) {
-            console.error(
-              `${location}: invalid or timed-out regex. Results are incomplete.`,
+          if (match !== false) {
+            const { line } = source.getLineAndCharacterOfPosition(
+              value.getStart(source),
             );
-            process.exitCode = 1;
-          } else {
-            console.log(
-              `${location}: ${method} ${escapeControls(value.getText(source))}`,
-            );
+            const location = `${escapeControls(file)}:${line + 1}`;
+            if (match === null) {
+              console.error(
+                `${location}: invalid or timed-out regex. Results are incomplete.`,
+              );
+              process.exitCode = 1;
+            } else {
+              console.log(
+                `${location}: ${method} ${escapeControls(value.getText(source))}`,
+              );
+            }
           }
         }
       }
+      ts.forEachChild(node, visit);
     }
-    ts.forEachChild(node, visit);
   }
 }
 
