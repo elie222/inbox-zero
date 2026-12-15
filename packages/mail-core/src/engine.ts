@@ -72,6 +72,8 @@ const LOW_PRIORITY_CATCH_UP_INTERVAL_MS = 10 * 60_000;
 // A sync request (a provider push, the tab coming back) refreshes them only
 // when they have not run recently, so a burst of pushes stays cheap.
 const LOW_PRIORITY_REQUESTED_MIN_INTERVAL_MS = 2 * 60_000;
+// Discovery can omit a valid folder when a child listing fails.
+const MISSING_SCOPE_PROBE_MS = 6 * 60 * 60_000;
 const MAX_MAILBOX_WINDOW_PAGES = 40;
 // Change history replays oldest first. A stream still behind after this many
 // pages, such as one reopened after days away, takes the provider's newest
@@ -422,6 +424,13 @@ export function createMailEngine(input: {
         if (syncing) {
           for (const stream of streams) {
             if (gate.lowPriorityStreams.has(stream.streamId)) continue;
+            const deferred = gate.pendingStreamDeferrals.get(stream.streamId);
+            if (
+              deferred?.checkpoint === stream.checkpoint &&
+              deferred.probeAtMs !== undefined &&
+              deferred.probeAtMs > nowMs
+            )
+              continue;
             const caughtUpAtMs =
               gate.streamCaughtUpAtMs.get(stream.streamId) ?? gate.createdAtMs;
             oldestCaughtUpAtMs = Math.min(
@@ -438,7 +447,7 @@ export function createMailEngine(input: {
             : undefined;
           return (
             pending?.checkpoint === stream.checkpoint &&
-            pending.retryAtMs > nowMs
+            (pending.probeAtMs ?? pending.retryAtMs) > nowMs
           );
         };
         return {
@@ -782,7 +791,7 @@ export function createMailEngine(input: {
               requestId: `${work.jobId}-reset`,
               scopeId: changes.scopeId,
             });
-          } else {
+          } else if (changes.status !== "paused" || !changes.scopeMissing) {
             await noteConnection(work.session.accountId, changes.status);
           }
         } finally {
@@ -1244,6 +1253,8 @@ export function createMailEngine(input: {
       account.streams.map((stream) => [stream.streamId, stream]),
     );
     for (const scope of discoveredScopes ?? []) {
+      const deferred = idleGate.pendingStreamDeferrals.get(scope.id);
+      if (deferred) deferred.probeAtMs = undefined;
       if (!streamsById.has(scope.id)) {
         idleGate.activeBootstrapScopes.set(scope.id, scope);
         streamsById.set(scope.id, {
@@ -1295,13 +1306,15 @@ export function createMailEngine(input: {
       if (pendingDeferral) {
         if (
           pendingDeferral.checkpoint === stream.checkpoint &&
-          runtime.nowMs() < pendingDeferral.retryAtMs
+          runtime.nowMs() <
+            (pendingDeferral.probeAtMs ?? pendingDeferral.retryAtMs)
         ) {
           if (pendingDeferral.state === "retry") {
             await persistStreamDeferral({
               idleGate,
               stream,
               retryAtMs: pendingDeferral.retryAtMs,
+              probeAtMs: pendingDeferral.probeAtMs,
               errors: deferralErrors,
             });
           }
@@ -1534,6 +1547,9 @@ export function createMailEngine(input: {
           idleGate,
           stream,
           retryAtMs: nowMs + changes.retryAfterMs,
+          probeAtMs: changes.scopeMissing
+            ? nowMs + Math.max(MISSING_SCOPE_PROBE_MS, changes.retryAfterMs)
+            : undefined,
           errors: deferralErrors,
         });
         if (signal.aborted) return null;
@@ -1542,7 +1558,10 @@ export function createMailEngine(input: {
         stream.streamId,
         nowMs + streamCatchUpInterval(idleGate, stream.streamId),
       );
-      await noteConnection(session.accountId, changes.status);
+      // Losing one folder says nothing about the account connection.
+      if (changes.status !== "paused" || !changes.scopeMissing) {
+        await noteConnection(session.accountId, changes.status);
+      }
     }
     return null;
   }
@@ -1551,16 +1570,19 @@ export function createMailEngine(input: {
     idleGate,
     stream,
     retryAtMs,
+    probeAtMs,
     errors,
   }: {
     idleGate: IdleCatchUpGate;
     stream: AccountSyncState["streams"][number];
     retryAtMs: number;
+    probeAtMs?: number;
     errors: unknown[];
   }) {
     const deferral: StreamDeferral = {
       checkpoint: stream.checkpoint,
       retryAtMs,
+      probeAtMs,
       state: "writing",
     };
     idleGate.pendingStreamDeferrals.set(stream.streamId, deferral);
@@ -1939,6 +1961,7 @@ type CheckStamp = { atMs: number; requestCount: number };
 type StreamDeferral = {
   checkpoint: string | null;
   retryAtMs: number;
+  probeAtMs?: number;
   state: "writing" | "stored" | "retry";
 };
 

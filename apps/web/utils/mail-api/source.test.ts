@@ -1,3 +1,8 @@
+import {
+  changesBatchResultSchema,
+  MAIL_PROTOCOL_VERSION,
+} from "@inboxzero/mail-core/protocol/mail-http";
+import { OutlookSyncFolderUnavailableError } from "@/utils/outlook/errors";
 import { mailHealthLogger } from "@/utils/email/mail-health";
 import { describe, expect, it, vi } from "vitest";
 import {
@@ -353,6 +358,46 @@ describe("createEmailProviderMailboxSource", () => {
     });
     expect(warn.mock.calls).toEqual([diagnostic]);
     expect(getMessagesWithPagination).not.toHaveBeenCalled();
+  });
+
+  it("preserves missing folder recovery through the batch wire format", async () => {
+    const source = createEmailProviderMailboxSource({
+      accountId: "acc-1",
+      provider: {
+        name: "microsoft",
+        async getMailboxSyncPage() {
+          throw new OutlookSyncFolderUnavailableError();
+        },
+      } as unknown as EmailProvider,
+    });
+    const requestId = "r1";
+    const [result] = await source.readChangesBatch({
+      session: { accountId: "acc-1", generation: "g1" },
+      reads: [
+        {
+          requestId,
+          position: {
+            streamId: "projects",
+            generation: "g1",
+            checkpoint: "old",
+          },
+        },
+      ],
+      pageSize: 20,
+      signal: new AbortController().signal,
+    });
+    const protocolVersion = MAIL_PROTOCOL_VERSION;
+    const response = changesBatchResultSchema.parse({
+      protocolVersion,
+      requestId,
+      results: [{ ...result, protocolVersion, requestId }],
+    });
+    expect(response.results[0]).toMatchObject({
+      status: "paused",
+      reason: "unavailable",
+      retryAfterMs: 600_000,
+      scopeMissing: true,
+    });
   });
 
   it("honors Retry-After on Outlook folder changes", async () => {

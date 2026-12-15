@@ -54,6 +54,7 @@ export type SyncReadResult =
   | {
       status: "paused";
       retryAfterMs: number;
+      scopeMissing?: true;
       reason: "throttled" | "unavailable";
     }
   | { status: "blocked_auth" };

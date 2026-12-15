@@ -453,6 +453,87 @@ describe("engine bootstrap coverage", () => {
     await engine.close();
   });
 
+  it.each([
+    "rediscovery",
+    "safety probe",
+  ])("resumes a missing folder from its checkpoint on %s", async (recovery) => {
+    let now = 1000;
+    const custom = {
+      id: "projects",
+      kind: "folder",
+      folderId: "projects",
+    } as const;
+    const scopes: ScopeDescriptor[] = [
+      { id: "inbox", kind: "folder", folderId: "inbox" },
+      custom,
+    ];
+    const reads: string[] = [];
+    let missing = true;
+    const store = await createSqliteMailStore(createNodeSqliteDriver());
+    await store.ensureAccount({
+      accountId: "acc-1",
+      provider: "microsoft",
+      generation: "g1",
+    });
+    const engine = createMailEngine({
+      store,
+      source: {
+        ...slowBootstrapSource({ onBootstrap() {}, onEnumerate() {}, scopes }),
+        async readChanges({ position, session, requestId }) {
+          reads.push(position.streamId);
+          if (position.streamId === "projects") {
+            expect(position.checkpoint).toBe("enumerated");
+            if (missing)
+              return {
+                status: "paused",
+                reason: "unavailable",
+                retryAfterMs: 600_000,
+                scopeMissing: true,
+              };
+          }
+          return {
+            status: "page",
+            page: {
+              session,
+              requestId,
+              from: position,
+              to: position,
+              changes: [],
+              requiredHydration: [],
+              roundComplete: true,
+            },
+          };
+        },
+      },
+      executor: uncertainExecutor(),
+      runtime: createHostRuntime({ nowMs: () => now }),
+    });
+    try {
+      await engine.runUntil(now + 1000);
+      now += 61_000;
+      await engine.runUntil(now + 1000);
+      expect(reads.splice(0)).toEqual(["inbox", "projects"]);
+      scopes.pop();
+      now += 600_000;
+      await engine.requestSync(["acc-1"]);
+      await engine.runUntil(now + 1000);
+      expect(reads.splice(0)).toEqual(["inbox"]);
+      expect(await engine.getSyncFreshness()).toMatchObject([
+        { connection: "ready", streamsPaused: 1, oldestStreamCaughtUpAgeMs: 0 },
+      ]);
+      missing = false;
+      if (recovery === "rediscovery") scopes.push(custom);
+      now += recovery === "rediscovery" ? 600_000 : 6 * 60 * 60_000;
+      await engine.runUntil(now + 1000);
+      expect(reads).toEqual(["inbox", "projects"]);
+      expect(await engine.getSyncFreshness()).toMatchObject([
+        { connection: "ready", streamsPaused: 0 },
+      ]);
+    } finally {
+      await engine.close();
+    }
+  });
+
   it("honors a folder's retry delay across an engine restart", async () => {
     let now = 1000;
     const scopes: ScopeDescriptor[] = [
