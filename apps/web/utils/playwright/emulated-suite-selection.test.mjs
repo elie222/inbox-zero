@@ -265,6 +265,14 @@ describe("emulated Playwright suite selection", () => {
     });
   });
 
+  const sendLaterTargets = [
+    "__tests__/playwright/emulated/mail/compose-and-reply.spec.ts",
+    "__tests__/playwright/emulated/mail/composer-editing.spec.ts",
+    "__tests__/playwright/emulated/mail/latency-compose.spec.ts",
+    "__tests__/playwright/emulated/mail/scheduled-replies.spec.ts",
+    "__tests__/playwright/emulated/mail/send-later/presets.spec.ts",
+  ];
+
   test.each([
     "DeliveryOptions.tsx",
     "delivery-times.ts",
@@ -274,18 +282,16 @@ describe("emulated Playwright suite selection", () => {
       appRoot,
     );
     expect(selection.runFullSuite).toBe(false);
-    expect(selection.targetFiles.sort()).toEqual([
-      "__tests__/playwright/emulated/mail/compose-and-reply.spec.ts",
-      "__tests__/playwright/emulated/mail/latency-compose.spec.ts",
-      "__tests__/playwright/emulated/mail/scheduled-replies.spec.ts",
-      "__tests__/playwright/emulated/mail/send-later/presets.spec.ts",
-    ]);
+    expect(selection.targetFiles.sort()).toEqual(sendLaterTargets);
   });
 
-  test("keeps all mail coverage when a Send later target is missing", () => {
+  test("keeps all mail coverage when one Send later target is missing", () => {
     withFeatureFixture((root, write) => {
       const file = "app/(app)/[emailAccountId]/compose/DeliveryOptions.tsx";
       write(file, "");
+      for (const target of sendLaterTargets) {
+        if (!target.endsWith("/composer-editing.spec.ts")) write(target, "");
+      }
       expect(
         selectChangedPlaywrightTargets(`apps/web/${file}`, root).targetFiles,
       ).toEqual(["__tests__/playwright/emulated/mail"]);
@@ -293,19 +299,19 @@ describe("emulated Playwright suite selection", () => {
   });
 
   test("includes changes outside Send later alongside the focused specs", () => {
+    const settings =
+      "__tests__/playwright/emulated/settings/settings-dialog.spec.ts";
     const selection = selectChangedPlaywrightTargets(
       [
         "apps/web/app/(app)/[emailAccountId]/compose/delivery-times.ts",
-        "apps/web/__tests__/playwright/emulated/settings/settings-dialog.spec.ts",
+        `apps/web/${settings}`,
       ].join("\n"),
       appRoot,
     );
-    expect(selection.targetFiles).toEqual(
-      expect.arrayContaining([
-        "__tests__/playwright/emulated/mail/send-later/presets.spec.ts",
-        "__tests__/playwright/emulated/settings/settings-dialog.spec.ts",
-      ]),
-    );
+    expect(selection.targetFiles.sort()).toEqual([
+      ...sendLaterTargets,
+      settings,
+    ]);
   });
 
   test("keeps compose changes in the mail area", () => {

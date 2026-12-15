@@ -79,6 +79,7 @@ const sharedFeatureMappings = [
     targets: [
       "mail/send-later/presets.spec.ts",
       "mail/scheduled-replies.spec.ts",
+      "mail/composer-editing.spec.ts",
       "mail/compose-and-reply.spec.ts",
       "mail/latency-compose.spec.ts",
     ],
