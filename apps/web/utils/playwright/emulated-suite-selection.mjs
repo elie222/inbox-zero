@@ -73,6 +73,18 @@ const sharedAppEntryFiles = [
 const sharedFeatureMappings = [
   {
     files: [
+      "app/(app)/[emailAccountId]/compose/DeliveryOptions.tsx",
+      "app/(app)/[emailAccountId]/compose/delivery-times.ts",
+    ],
+    targets: [
+      "mail/send-later/presets.spec.ts",
+      "mail/scheduled-replies.spec.ts",
+      "mail/compose-and-reply.spec.ts",
+      "mail/latency-compose.spec.ts",
+    ],
+  },
+  {
+    files: [
       "components/CommandK.tsx",
       "hooks/useCommandPaletteCommands.ts",
       "store/command-palette.ts",

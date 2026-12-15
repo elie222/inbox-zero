@@ -208,6 +208,10 @@
     "components/email-list/EmailThread.tsx",
     "components/email-list/EmailMessage.tsx"
   ],
+  "send-later/presets.spec.ts": [
+    "app/(app)/[emailAccountId]/compose/DeliveryOptions.tsx",
+    "app/(app)/[emailAccountId]/compose/delivery-times.ts"
+  ],
   "scheduled-replies.spec.ts": [
     "components/email-list/ThreadDeliveryStatus.tsx",
     "components/email-list/EmailThread.tsx",

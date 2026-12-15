@@ -265,6 +265,49 @@ describe("emulated Playwright suite selection", () => {
     });
   });
 
+  test.each([
+    "DeliveryOptions.tsx",
+    "delivery-times.ts",
+  ])("focuses Send later coverage for %s", (file) => {
+    const selection = selectChangedPlaywrightTargets(
+      `apps/web/app/(app)/[emailAccountId]/compose/${file}`,
+      appRoot,
+    );
+    expect(selection.runFullSuite).toBe(false);
+    expect(selection.targetFiles.sort()).toEqual([
+      "__tests__/playwright/emulated/mail/compose-and-reply.spec.ts",
+      "__tests__/playwright/emulated/mail/latency-compose.spec.ts",
+      "__tests__/playwright/emulated/mail/scheduled-replies.spec.ts",
+      "__tests__/playwright/emulated/mail/send-later/presets.spec.ts",
+    ]);
+  });
+
+  test("keeps all mail coverage when a Send later target is missing", () => {
+    withFeatureFixture((root, write) => {
+      const file = "app/(app)/[emailAccountId]/compose/DeliveryOptions.tsx";
+      write(file, "");
+      expect(
+        selectChangedPlaywrightTargets(`apps/web/${file}`, root).targetFiles,
+      ).toEqual(["__tests__/playwright/emulated/mail"]);
+    });
+  });
+
+  test("includes changes outside Send later alongside the focused specs", () => {
+    const selection = selectChangedPlaywrightTargets(
+      [
+        "apps/web/app/(app)/[emailAccountId]/compose/delivery-times.ts",
+        "apps/web/__tests__/playwright/emulated/settings/settings-dialog.spec.ts",
+      ].join("\n"),
+      appRoot,
+    );
+    expect(selection.targetFiles).toEqual(
+      expect.arrayContaining([
+        "__tests__/playwright/emulated/mail/send-later/presets.spec.ts",
+        "__tests__/playwright/emulated/settings/settings-dialog.spec.ts",
+      ]),
+    );
+  });
+
   test("keeps compose changes in the mail area", () => {
     const selection = selectChangedPlaywrightTargets(
       "apps/web/app/(app)/[emailAccountId]/compose/ComposeEmailForm.tsx",
