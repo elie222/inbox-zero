@@ -53,7 +53,7 @@ for (const file of result.stdout.split("\0").filter(Boolean)) {
     for (const [offset, line] of body
       .split(/\r\n|[\r\n\u2028\u2029]/)
       .entries()) {
-      if (/^[\s*/]*(?:eslint-disable|@ts-ignore|@ts-nocheck)\b/.test(line)) {
+      if (/^[\s*/]*(?:eslint-disable\b|@ts-ignore|@ts-nocheck\b)/.test(line)) {
         lines.add(firstLine + offset);
       }
     }

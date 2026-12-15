@@ -49,6 +49,8 @@ it("rejects disabled checks in tracked code while allowing strings and JSX text"
         "/*\f@ts-ignore */",
         "//\u00a0@ts-ignore",
         "///\u3000@ts-nocheck",
+        "// @ts-ignored",
+        "/* @ts-ignoreX */",
       ].join("\n"),
     );
     execFileSync("git", ["add", "root.config.ts"], { cwd });
@@ -71,6 +73,8 @@ it("rejects disabled checks in tracked code while allowing strings and JSX text"
       "root.config.ts:9",
       "root.config.ts:10",
       "root.config.ts:11",
+      "root.config.ts:12",
+      "root.config.ts:13",
     ]);
   } finally {
     rmSync(cwd, { recursive: true, force: true });
