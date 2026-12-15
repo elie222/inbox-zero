@@ -47,6 +47,8 @@ test("checks referenced files, relative links and workspace commands in a fresh 
     "// Run: EVAL_MODELS=all pnpm -F inbox-zero-ai test-ai",
     "// Run: pnpm -F inbox-zero-ai test-ai",
     "// Run in apps/web: pnpm test-ai",
+    "// Run in CI: pnpm install",
+    "// Run in the repo root: pnpm -F inbox-zero-ai test-ai",
     "// pnpm scripts take --filter",
     "// EVAL_MODELS=all pnpm runs the whole eval suite",
     "// NODE_ENV=production pnpm builds are slower",
@@ -115,10 +117,11 @@ test("checks referenced files, relative links and workspace commands in a fresh 
   assert.equal(ambiguous.status, 0);
   assert.match(ambiguous.stderr, /SKILL\.md:1: possible unknown pnpm script tset/);
   assert.match(ambiguous.stderr, /SKILL\.md:2: possible unknown pnpm script tset/);
-  writeFileSync(guide, "// Run in missing: pnpm -F inbox-zero-ai test-ai");
-  assert.match(run().stderr, /unknown reference missing/);
+  writeFileSync(guide, "// Run in ./missing: pnpm -F inbox-zero-ai test-ai");
+  assert.match(run().stderr, /unknown reference \.\/missing/);
   const examples = [
     "// Run in .: pnpm tset",
+    "// Run in CI: pnpm tset",
     "// Run in apps/web: pnpm tset",
     "// Run:pnpm tset foo bar --watch",
     "// Run: pnpm tset foo bar --watch",

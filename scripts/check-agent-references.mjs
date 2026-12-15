@@ -73,7 +73,9 @@ for (const file of documents) {
     const comment = example.match(/^\/\/\s*(?:([^:]+?):\s*(?=pnpm |[A-Z_]+=))?/);
     const label = comment?.[1]?.trim();
     const body = example.slice(comment?.[0].length ?? 0);
-    const directory = label?.match(/^Run in\s+(.+)$/i)?.[1];
+    const context = label?.match(/^Run in\s+(.+)$/i)?.[1];
+    // A bare context such as "CI" does not change the working directory.
+    const directory = context?.includes("/") ? context : undefined;
     const cwd = directory && posix.normalize(directory).replace(/\/$/, "");
     const localScripts = directory && cwd !== "." ? workspaces.get(`./${cwd}`) : rootScripts;
     const explicit = label && (/^Run(?: with)?$/i.test(label) || /^[A-Z_]+=/.test(body));
@@ -88,7 +90,7 @@ for (const file of documents) {
       // Bare comments can be prose. Only explicit examples block CI.
       if (
         comment &&
-        !directory &&
+        !context &&
         !explicit &&
         !match.startsWith("`") &&
         !workspace &&
