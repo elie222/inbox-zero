@@ -33,7 +33,7 @@
         "noDocumentCookie": "off",
         "noConstantBinaryExpressions": "off",
         "noBitwiseOperators": "off",
-        "noTsIgnore": "off",
+        "noTsIgnore": "error",
         "useIterableCallbackReturn": "off",
         "noUnknownAtRules": "off",
         "noAlert": "off",

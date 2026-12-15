@@ -50,7 +50,9 @@ jobs:
 
       - name: Run lint check
         if: matrix.shard == 1
-        run: pnpm check
+        run: |
+          pnpm check
+          node apps/web/scripts/check-suppressions.js
 
       - name: Type check packages
         if: matrix.shard == 1

@@ -1,4 +1,3 @@
-/* eslint-disable no-process-env */
 import * as Sentry from "@sentry/nextjs";
 import { beforeSend, beforeSendTransaction } from "@/utils/sentry-scrub";
 
