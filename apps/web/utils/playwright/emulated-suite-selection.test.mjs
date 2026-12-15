@@ -6,11 +6,128 @@ import {
   fullSuites,
   selectChangedPlaywrightTargets,
 } from "./emulated-suite-selection.mjs";
-import { expandPlaywrightTargets } from "./emulated-suite-targets.mjs";
+import {
+  assignPlaywrightProviders,
+  batchPlaywrightTargets,
+  expandPlaywrightTargets,
+} from "./emulated-suite-targets.mjs";
 
 const appRoot = path.resolve(import.meta.dirname, "../..");
 
 describe("emulated Playwright suite selection", () => {
+  test.each([
+    {
+      files: ["outlook/mailbox-sync.ts", "outlook/mailbox-sync.test.ts"],
+      suites: ["mail"],
+    },
+    {
+      files: [
+        "email/microsoft.ts",
+        "outlook/message.ts",
+        "outlook/page-token.ts",
+        "outlook/folders.ts",
+        "outlook/assistant-search.ts",
+      ],
+      suites: ["mail", "automation", "chat"],
+    },
+    {
+      files: [
+        "actions/assistant-chat-confirmation.ts",
+        "ai/assistant/chat-inbox-tools.ts",
+      ],
+      suites: ["chat", "channels"],
+    },
+    {
+      files: [
+        "actions/automation-jobs.ts",
+        "actions/automation-jobs.helpers.ts",
+      ],
+      suites: ["automation", "channels", "chat", "settings"],
+    },
+    {
+      files: ["organizations/rules.ts"],
+      suites: ["automation", "channels", "chat", "settings"],
+    },
+  ])("keeps browser coverage for isolated backend changes to $files", ({
+    files,
+    suites,
+  }) => {
+    const selection = selectChangedPlaywrightTargets(
+      files.map((file) => `apps/web/utils/${file}`).join("\n"),
+      appRoot,
+    );
+    expect(selection.runFullSuite).toBe(false);
+    expect(selection.targetFiles.sort()).toEqual(
+      suites.map((suite) => `__tests__/playwright/emulated/${suite}`).sort(),
+    );
+  });
+
+  test("preserves every Microsoft batch and shared Google scenarios for Outlook pagination", () => {
+    const selection = selectChangedPlaywrightTargets(
+      "apps/web/utils/outlook/page-token.ts\napps/web/utils/email/microsoft.ts",
+      appRoot,
+    );
+    const batches = batchPlaywrightTargets(
+      expandPlaywrightTargets(selection.targetFiles, appRoot),
+    );
+    const selected = assignPlaywrightProviders(
+      batches,
+      selection.googleMailSpecs,
+    );
+    const microsoft = (batch) => batch.provider === "microsoft";
+    expect(selected.filter(microsoft)).toEqual(
+      assignPlaywrightProviders(batches).filter(microsoft),
+    );
+    const google = selected
+      .filter(({ provider }) => provider === "google")
+      .flatMap(({ paths }) => paths);
+    expect(google).toContain(
+      "__tests__/playwright/emulated/mail/search.spec.ts",
+    );
+    expect(google).toContain(
+      "__tests__/playwright/emulated/chat/mail-screen.spec.ts",
+    );
+    expect(google).not.toContain(
+      "__tests__/playwright/emulated/mail/compose-and-reply.spec.ts",
+    );
+    expect(
+      assignPlaywrightProviders(batches, ["mail/missing.spec.ts"]),
+    ).toEqual(assignPlaywrightProviders(batches));
+  });
+
+  test.each([
+    "apps/web/utils/outlook/unrecognized.ts",
+    "apps/web/utils/outlook/oauth.ts",
+    "apps/web/components/SideNavWithTopNav.tsx",
+    "apps/web/utils/actions/assistant-chat-confirmation.ts",
+    "apps/web/__tests__/playwright/emulated/chat/mail-screen.spec.ts",
+    "packages/unknown/src/file.ts",
+  ])("keeps normal shared coverage for a mixed Outlook change with %s", (other) => {
+    const selection = selectChangedPlaywrightTargets(
+      `apps/web/utils/email/microsoft.ts\n${other}`,
+      appRoot,
+    );
+    expect(selection.googleMailSpecs).toBeUndefined();
+    if (!selection.runFullSuite) {
+      expect(selection.targetFiles).toEqual(
+        expect.arrayContaining(
+          fullSuites.map((suite) => `__tests__/playwright/emulated/${suite}`),
+        ),
+      );
+    }
+  });
+
+  test("falls back when a mapped backend file was deleted", () => {
+    withFeatureFixture((root) => {
+      expect(
+        selectChangedPlaywrightTargets(
+          "apps/web/utils/email/microsoft.ts",
+          root,
+        ).runFullSuite,
+      ).toBe(true);
+    });
+  });
+
   test.each([
     "packages/mail-core/src/engine.ts",
     "packages/mail-sqlite/src/store.ts",
@@ -103,31 +220,29 @@ describe("emulated Playwright suite selection", () => {
     ]);
   });
 
-  test("adds both team-comment flows for feature, schema and lifecycle changes on top of the existing selection", () => {
-    for (const file of [
-      "apps/web/utils/team-comments/access.ts",
-      "apps/web/prisma/schema.prisma",
-      "apps/web/prisma/migrations/20261006120000_team_comments/migration.sql",
-      "apps/web/utils/actions/organization.ts",
-      "apps/web/utils/actions/user.ts",
-      "apps/web/utils/user/delete.ts",
-    ]) {
-      const selection = selectChangedPlaywrightTargets(file, appRoot);
-      expect(selection.targetFiles).toEqual(
-        expect.arrayContaining([
-          "__tests__/playwright/emulated/mail/team-comments-access.spec.ts",
-          "__tests__/playwright/emulated/mail/team-comments.spec.ts",
-        ]),
+  test.each([
+    "apps/web/utils/team-comments/access.ts",
+    "apps/web/prisma/schema.prisma",
+    "apps/web/prisma/migrations/20261006120000_team_comments/migration.sql",
+    "apps/web/utils/actions/organization.ts",
+    "apps/web/utils/actions/user.ts",
+    "apps/web/utils/user/delete.ts",
+  ])("adds both team-comment flows to the existing selection for %s", (file) => {
+    const selection = selectChangedPlaywrightTargets(file, appRoot);
+    expect(selection.targetFiles).toEqual(
+      expect.arrayContaining([
+        "__tests__/playwright/emulated/mail/team-comments-access.spec.ts",
+        "__tests__/playwright/emulated/mail/team-comments.spec.ts",
+      ]),
+    );
+    if (
+      file.endsWith("organization.ts") ||
+      file.endsWith("user.ts") ||
+      file.endsWith("delete.ts")
+    ) {
+      expect(selection.targetFiles).toContain(
+        "__tests__/playwright/emulated/mail",
       );
-      if (
-        file.endsWith("organization.ts") ||
-        file.endsWith("user.ts") ||
-        file.endsWith("delete.ts")
-      ) {
-        expect(selection.targetFiles).toContain(
-          "__tests__/playwright/emulated/mail",
-        );
-      }
     }
   });
 

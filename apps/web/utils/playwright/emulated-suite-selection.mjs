@@ -99,6 +99,59 @@ const sharedFeatureMappings = [
   },
 ];
 
+// The shared layout imports both mail providers through auth and server actions
+// through the sidebar. Only bypass that graph for a single known backend area.
+const outlookMailFiles = [
+  "utils/email/microsoft.ts",
+  "utils/outlook/backfill-recent-messages.ts",
+  "utils/outlook/batch.ts",
+  "utils/outlook/contact.ts",
+  "utils/outlook/local-mail-sync.ts",
+  "utils/outlook/mailbox-sync.ts",
+  "utils/outlook/message.ts",
+  "utils/outlook/thread-helpers.ts",
+  "utils/outlook/thread.ts",
+];
+
+const backendAreas = [
+  { files: outlookMailFiles, suites: ["mail"], googleMailSpecs: [] },
+  {
+    // Folder selection also appears in rule actions, and chat uses Outlook search.
+    files: [
+      ...outlookMailFiles,
+      "utils/outlook/assistant-search.ts",
+      "utils/outlook/folders.ts",
+      "utils/outlook/page-token.ts",
+    ],
+    suites: ["mail", "automation", "chat"],
+    // Page-token validation and folder UI are shared with Google mail.
+    googleMailSpecs: [
+      "mail/search.spec.ts",
+      "mail/split-tabs.spec.ts",
+      "mail/navigation-and-views.spec.ts",
+      "mail/manual-label.spec.ts",
+    ],
+  },
+  {
+    files: [
+      "utils/actions/assistant-chat-confirmation.ts",
+      "utils/ai/assistant/chat-inbox-tools.ts",
+    ],
+    suites: ["chat", "channels"],
+  },
+  {
+    files: [
+      "utils/actions/automation-jobs.ts",
+      "utils/actions/automation-jobs.helpers.ts",
+    ],
+    suites: ["automation", "channels", "chat", "settings"],
+  },
+  {
+    files: ["utils/organizations/rules.ts"],
+    suites: ["automation", "channels", "chat", "settings"],
+  },
+];
+
 const directSuiteMappings = [
   ["app/(app)/premium/", ["billing"]],
   ["app/(landing)/welcome-upgrade/", ["billing"]],
@@ -173,6 +226,29 @@ export function selectChangedPlaywrightTargets(changedFilesInput, appRoot) {
       runFullSuite: true,
       reason: `${highRiskFile.repoPath} affects shared Playwright infrastructure.`,
       targetFiles: [],
+    };
+  }
+
+  const runtimeFiles = changedFiles.filter(
+    ({ repoPath }) =>
+      !/^apps\/web\/(?:utils|__tests__\/eval)\/.*\.test\.tsx?$/.test(repoPath),
+  );
+  const backendArea =
+    runtimeFiles.length &&
+    backendAreas.find(({ files }) =>
+      runtimeFiles.every(
+        ({ repoPath, appPath }) =>
+          repoPath.startsWith("apps/web/") &&
+          files.includes(appPath) &&
+          existsSync(path.join(appRoot, appPath)),
+      ),
+    );
+  if (backendArea) {
+    return {
+      runFullSuite: false,
+      reason: `Isolated backend changes covered by: ${backendArea.suites.join(", ")}.`,
+      targetFiles: backendArea.suites.map(getPlaywrightTargetPath),
+      googleMailSpecs: backendArea.googleMailSpecs,
     };
   }
 

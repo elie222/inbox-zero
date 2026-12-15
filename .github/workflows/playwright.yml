@@ -142,7 +142,7 @@ jobs:
             [[ -n "$BASE_SHA" ]] &&
             [[ "$BASE_SHA" != "0000000000000000000000000000000000000000" ]]; then
             git fetch --no-tags --depth=1 origin "$BASE_SHA"
-            git diff --name-only --diff-filter=ACMRD "$BASE_SHA" "$GITHUB_SHA" \
+            git diff --name-only --no-renames "$BASE_SHA" "$GITHUB_SHA" \
               > "$changed_files_path"
             grep '^apps/web/__tests__/playwright/' "$changed_files_path" | \
               sed 's#^apps/web/##' > "$changed_test_files_path" || true
