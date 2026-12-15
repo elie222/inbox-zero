@@ -24,34 +24,37 @@ export function extractHtmlContentIds(html: string): Set<string> {
     }
 
     if (isTagStart(lower, lt, "style")) {
-      const end = lower.indexOf("</style", lt + 6);
-      if (end === -1) break;
-      const close = lower.indexOf(">", end + 7);
+      const close = findClosingTagEnd(lower, lt + 6, "style");
       if (close === -1) break;
       pos = close + 1;
       continue;
     }
 
     if (isTagStart(lower, lt, "script")) {
-      const end = lower.indexOf("</script", lt + 7);
-      if (end === -1) break;
-      const close = lower.indexOf(">", end + 8);
+      const close = findClosingTagEnd(lower, lt + 7, "script");
       if (close === -1) break;
       pos = close + 1;
       continue;
     }
 
     if (isTagStart(lower, lt, "img")) {
-      const gt = lower.indexOf(">", lt + 4);
+      const gt = findTagEnd(lower, lt + 4);
       if (gt === -1) break;
       const src = extractSrcAttribute(lower, lt + 4, gt);
       if (src) {
         const decoded = decodeHtmlEntities(src).trim();
-        if (decoded.startsWith("cid:")) {
+        if (decoded.toLowerCase().startsWith("cid:")) {
           const normalized = normalizeContentId(decoded);
           if (normalized) contentIds.add(normalized);
         }
       }
+      pos = gt + 1;
+      continue;
+    }
+
+    if (isHtmlTagOpener(lower, lt)) {
+      const gt = findTagEnd(lower, lt + 1);
+      if (gt === -1) break;
       pos = gt + 1;
       continue;
     }
@@ -97,6 +100,51 @@ function isTagStart(lower: string, lt: number, tag: string): boolean {
   if (after >= lower.length) return false;
   const ch = lower.charCodeAt(after);
   return ch === 62 || ch === 47 || ch <= 32; // '>' | '/' | whitespace
+}
+
+function isHtmlTagOpener(lower: string, lt: number): boolean {
+  const next = lower.charCodeAt(lt + 1);
+  return (
+    (next >= 97 && next <= 122) || // a-z
+    next === 47 || // /
+    next === 33 || // !
+    next === 63 // ?
+  );
+}
+
+function findClosingTagEnd(lower: string, from: number, tag: string): number {
+  const needle = `</${tag}`;
+  let searchFrom = from;
+  while (searchFrom < lower.length) {
+    const idx = lower.indexOf(needle, searchFrom);
+    if (idx === -1) return -1;
+    const after = idx + needle.length;
+    if (after < lower.length) {
+      const ch = lower.charCodeAt(after);
+      if (ch === 62 || ch === 47 || ch <= 32) {
+        return lower.indexOf(">", after);
+      }
+    }
+    searchFrom = after;
+  }
+  return -1;
+}
+
+function findTagEnd(lower: string, start: number): number {
+  let quote = 0;
+  for (let i = start; i < lower.length; i++) {
+    const ch = lower.charCodeAt(i);
+    if (quote !== 0) {
+      if (ch === quote) quote = 0;
+      continue;
+    }
+    if (ch === 34 || ch === 39) {
+      quote = ch;
+      continue;
+    }
+    if (ch === 62) return i;
+  }
+  return -1;
 }
 
 function extractSrcAttribute(

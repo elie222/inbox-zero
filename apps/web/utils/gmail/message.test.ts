@@ -293,7 +293,7 @@ describe("parseMessage", () => {
             mimeType: "text/html",
             body: {
               data: Buffer.from(
-                '<!-- cid:screenshot@inboxzero.local --><a href="cid:screenshot@inboxzero.local">link</a>',
+                '<!-- cid:screenshot@inboxzero.local --><style>/* </stylesheet> */ <img src="cid:screenshot@inboxzero.local"></style><div title=\'<img src="cid:screenshot@inboxzero.local">\'><a href="cid:screenshot@inboxzero.local">link</a></div>',
               ).toString("base64url"),
             },
           },
@@ -316,7 +316,7 @@ describe("parseMessage", () => {
             mimeType: "text/html",
             body: {
               data: Buffer.from(
-                '<p>İstanbul</p><img src="cid:screenshot&#64;inboxzero.local">',
+                '<p>İstanbul</p><img title="a > b" src="&#67;ID:screenshot&#64;inboxzero.local">',
               ).toString("base64url"),
             },
           },
