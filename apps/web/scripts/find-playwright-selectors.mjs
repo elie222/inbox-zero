@@ -67,23 +67,21 @@ function scan() {
   parentPort.postMessage(files);
   for (const [index, file] of files.entries()) {
     let contents;
+    let reason = "unreadable, external or non-regular file";
     try {
       const path = realpathSync(join(base, file));
       const rel = relative(base, path);
-      if (
-        !isAbsolute(rel) &&
-        rel !== ".." &&
-        !rel.startsWith(`..${sep}`) &&
-        statSync(path).isFile()
-      ) {
-        contents = readFileSync(path, "utf8");
+      if (!isAbsolute(rel) && rel !== ".." && !rel.startsWith(`..${sep}`)) {
+        const stat = statSync(path);
+        if (stat.size > 1024 * 1024) reason = "exceeds 1 MiB";
+        else if (stat.isFile()) contents = readFileSync(path, "utf8");
       }
     } catch {
       // Avoid printing raw filesystem errors that include untrusted paths.
     }
     if (contents === undefined) {
       console.error(
-        `${escapeControls(file)}: unreadable, external or non-regular file. Results are incomplete.`,
+        `${escapeControls(file)}: ${reason}. Results are incomplete.`,
       );
       process.exitCode = 1;
       parentPort.postMessage(index + 1);

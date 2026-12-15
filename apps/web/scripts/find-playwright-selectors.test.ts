@@ -74,6 +74,31 @@ it("finds static accessible names and regexes across specs and helpers", () => {
   }
 });
 
+it("reports oversized sources and continues scanning later files", () => {
+  const cwd = mkdtempSync(join(tmpdir(), "selector-size-"));
+  try {
+    const selector = 'page.getByText("Send");';
+    writeFileSync(join(cwd, "large.ts"), selector.padEnd(1024 * 1024 + 1));
+    writeFileSync(join(cwd, "small.ts"), selector);
+    const result = spawnSync(
+      process.execPath,
+      [
+        join(process.cwd(), "scripts/find-playwright-selectors.mjs"),
+        "Send",
+        cwd,
+      ],
+      { cwd, encoding: "utf8", timeout: 5000 },
+    );
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain(
+      "large.ts: exceeds 1 MiB. Results are incomplete.",
+    );
+    expect(result.stdout.trim()).toBe('small.ts:1: getByText "Send"');
+  } finally {
+    rmSync(cwd, { recursive: true, force: true });
+  }
+});
+
 it("bounds regex evaluation and reports incomplete results", () => {
   const cwd = mkdtempSync(join(tmpdir(), "selector-timeout-"));
   try {
