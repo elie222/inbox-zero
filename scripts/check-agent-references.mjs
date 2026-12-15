@@ -1,6 +1,6 @@
 import { execFileSync } from "node:child_process";
-import { readFileSync } from "node:fs";
-import { posix } from "node:path";
+import { lstatSync, readFileSync, realpathSync } from "node:fs";
+import { posix, resolve } from "node:path";
 import { chdir } from "node:process";
 import { fileURLToPath } from "node:url";
 
@@ -50,7 +50,7 @@ const documents = [...files].filter((file) =>
 );
 
 for (const file of documents) {
-  const lines = readFileSync(file, "utf8").split("\n");
+  const lines = readCheckoutFile(file).split("\n");
   for (const [index, line] of lines.entries()) {
     // Only literal repository paths. Templates use <placeholders>.
     for (const [, path] of line.matchAll(
@@ -126,8 +126,17 @@ function getCommandLine(line, file, index) {
   return line;
 }
 
+function readCheckoutFile(path) {
+  const stat = lstatSync(path);
+  if (!stat.isFile() || realpathSync(path) !== resolve(path)) {
+    throw new Error(`Expected a regular checkout file: ${path}`);
+  }
+  if (stat.size > 1024 * 1024) throw new Error(`File exceeds 1 MiB: ${path}`);
+  return readFileSync(path, "utf8");
+}
+
 function readPackage(path) {
-  const pkg = JSON.parse(readFileSync(path, "utf8"));
+  const pkg = JSON.parse(readCheckoutFile(path));
   pkg.scripts ??= {};
   if (files.has(posix.join(posix.dirname(path), "server.js"))) {
     pkg.scripts.start ??= "node server.js";

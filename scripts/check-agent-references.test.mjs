@@ -5,6 +5,7 @@ import {
   mkdirSync,
   mkdtempSync,
   rmSync,
+  symlinkSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
@@ -18,6 +19,7 @@ test("checks referenced files, relative links and workspace commands in a fresh 
   const run = () =>
     spawnSync(process.execPath, ["scripts/check-agent-references.mjs"], {
       cwd,
+      timeout: 10000,
       encoding: "utf8",
     });
   git("init", "-q");
@@ -144,4 +146,25 @@ test("checks referenced files, relative links and workspace commands in a fresh 
   assert.match(broken.stderr, /SKILL\.md:5: unknown reference inbox-typo/);
   assert.match(broken.stderr, /SKILL\.md:6: unknown reference inbox-typo/);
   assert.match(broken.stderr, /SKILL\.md:7: unknown reference inbox-typo/);
+
+  git("mv", "apps/web/renamed.tsx", "apps/web/page.tsx");
+  writeFileSync(guide, valid);
+  assert.equal(run().status, 0);
+  for (const [file, target] of [
+    ["AGENTS.md", ".claude/skills/testing.md"],
+    ["apps/web/package.json", "../../package.json"],
+  ]) {
+    const path = join(cwd, file);
+    rmSync(path, { force: true });
+    symlinkSync(target, path);
+    git("add", file);
+    const result = run();
+    assert.equal(result.status, 1);
+    assert.ok(result.stderr.includes(`Expected a regular checkout file: ${file}`));
+    git("rm", "-qf", file);
+  }
+  writeFileSync(guide, "x".repeat(1024 * 1024 + 1));
+  const oversized = run();
+  assert.equal(oversized.status, 1);
+  assert.match(oversized.stderr, /File exceeds 1 MiB: .*SKILL\.md/);
 });
