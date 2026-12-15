@@ -3274,7 +3274,7 @@ msgstr "选择哪些规则发送通知，以及发送到哪里。"
 
 #: app/(app)/premium/Pricing.tsx
 msgid "Choose your plan"
-msgstr "选择您的套餐"
+msgstr "选择你的套餐"
 
 #: app/(app)/[emailAccountId]/clean/history/page.tsx
 msgid "Clean History"

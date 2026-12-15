@@ -3274,7 +3274,7 @@ msgstr "Choisis quelles règles envoient des notifications et où elles sont env
 
 #: app/(app)/premium/Pricing.tsx
 msgid "Choose your plan"
-msgstr "Choisissez votre forfait"
+msgstr "Choisis ton forfait"
 
 #: app/(app)/[emailAccountId]/clean/history/page.tsx
 msgid "Clean History"
