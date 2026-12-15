@@ -73,16 +73,22 @@ for (const file of documents) {
     const comment = example.match(/^\/\/\s*(?:([^:]+?):\s*(?=pnpm |[A-Z_]+=))?/);
     const label = comment?.[1]?.trim();
     const body = example.slice(comment?.[0].length ?? 0);
-    const directory = label?.match(/^Run in (?:\.\/)?((?:apps|packages)\/[\w.-]+)\/?$/i)?.[1];
+    const directory = label?.match(/^Run in\s+(.+)$/i)?.[1];
+    const cwd = directory && posix.normalize(directory).replace(/\/$/, "");
+    const localScripts = directory && cwd !== "." ? workspaces.get(`./${cwd}`) : rootScripts;
     const explicit = label && (/^Run(?: with)?$/i.test(label) || /^[A-Z_]+=/.test(body));
     const commandLine = body.replace(/^(?:[A-Z_]+=[^ ]+ +)+/, "");
-    for (const [match, filter, run, command] of commandLine.matchAll(
+    for (const [match, workspace, run, command] of commandLine.matchAll(
       /(?:^|`)pnpm (?:(?:-F |--filter[ =])([@\w./-]+) )?(run(?:-script)? )?([a-z][\w:-]*)\b/g,
     )) {
-      const workspace = filter ?? (directory && `./${directory}`);
+      if (!localScripts) {
+        report(file, index, directory);
+        continue;
+      }
       // Bare comments can be prose. Only explicit examples block CI.
       if (
         comment &&
+        !directory &&
         !explicit &&
         !match.startsWith("`") &&
         !workspace &&
@@ -99,16 +105,14 @@ for (const file of documents) {
         }
         continue;
       }
-      const scripts = workspace ? workspaces.get(workspace) : rootScripts;
+      const scripts = workspace ? workspaces.get(workspace) : localScripts;
       if (!scripts) {
         report(file, index, workspace);
         continue;
       }
       if (!run && command === "restart") {
         // pnpm restart uses the working directory regardless of the filter.
-        const localScripts = directory ? workspaces.get(`./${directory}`) : rootScripts;
         if (
-          !localScripts ||
           !Object.hasOwn(localScripts, "stop") ||
           !Object.hasOwn(localScripts, "start")
         ) {
