@@ -2281,11 +2281,11 @@ export class OutlookProvider implements EmailProvider {
       // Preserve earlier results only while resuming the same Graph page.
       if (resumePageIndex !== 0) skippedThreadIds.clear();
       for (const thread of threads.slice(0, maxResults)) {
-        skippedThreadIds.add(thread.id);
+        if (threadFirstPageIndex.get(thread.id) === resumePageIndex) {
+          skippedThreadIds.add(thread.id);
+        }
       }
-      const skipThreadIds = [...skippedThreadIds].filter(
-        (id) => threadFirstPageIndex.get(id) === resumePageIndex,
-      );
+      const skipThreadIds = [...skippedThreadIds];
 
       nextPageToken = skipThreadIds.length
         ? encodeOutlookThreadPageToken({

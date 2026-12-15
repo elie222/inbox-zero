@@ -1778,7 +1778,10 @@ describe("OutlookProvider.getThreadsWithQuery", () => {
     ]);
   });
 
-  it("drains a buffered Graph page across multiple resumptions without replaying threads", async () => {
+  it.each([
+    false,
+    true,
+  ])("drains a buffered Graph page without replaying threads (temporarily missing first thread: %s)", async (temporarilyMissing) => {
     getFolderIdsMock.mockResolvedValue({
       inbox: "folder-inbox",
       archive: "folder-archive",
@@ -1791,6 +1794,7 @@ describe("OutlookProvider.getThreadsWithQuery", () => {
       new Map([["To Reply", "label-to-reply"]]),
     );
 
+    let visibleThreads = ["a", "b", "c"];
     const client = createMockOutlookClient([], {
       responsesByApiPath: {
         "/me/messages": {
@@ -1804,30 +1808,19 @@ describe("OutlookProvider.getThreadsWithQuery", () => {
           "@odata.nextLink":
             "https://graph.microsoft.com/v1.0/me/messages?$skiptoken=page-2",
         },
-        "https://graph.microsoft.com/v1.0/me/messages?$skiptoken=page-2": {
-          value: [
-            createMessage({
-              id: "message-second-page-a",
-              conversationId: "thread-second-page-a",
-              categories: ["To Reply"],
-              parentFolderId: "folder-inbox",
-            }),
-            createMessage({
-              id: "message-second-page-b",
-              conversationId: "thread-second-page-b",
-              categories: ["To Reply"],
-              parentFolderId: "folder-inbox",
-            }),
-            createMessage({
-              id: "message-second-page-c",
-              conversationId: "thread-second-page-c",
-              categories: ["To Reply"],
-              parentFolderId: "folder-inbox",
-            }),
-          ],
-          "@odata.nextLink":
-            "https://graph.microsoft.com/v1.0/me/messages?$skiptoken=page-3",
-        },
+        "https://graph.microsoft.com/v1.0/me/messages?$skiptoken=page-2":
+          () => ({
+            value: visibleThreads.map((id) =>
+              createMessage({
+                id: `message-second-page-${id}`,
+                conversationId: `thread-second-page-${id}`,
+                categories: ["To Reply"],
+                parentFolderId: "folder-inbox",
+              }),
+            ),
+            "@odata.nextLink":
+              "https://graph.microsoft.com/v1.0/me/messages?$skiptoken=page-3",
+          }),
         "https://graph.microsoft.com/v1.0/me/messages?$skiptoken=page-3": {
           value: [],
         },
@@ -1845,6 +1838,7 @@ describe("OutlookProvider.getThreadsWithQuery", () => {
     ]);
     expect(firstPage.nextPageToken).toContain("outlook-threads:");
 
+    if (temporarilyMissing) visibleThreads = ["b", "c"];
     const secondPage = await provider.getThreadsWithQuery({
       query: { labelIds: ["label-to-reply"] },
       maxResults: 1,
@@ -1855,6 +1849,7 @@ describe("OutlookProvider.getThreadsWithQuery", () => {
       "thread-second-page-b",
     ]);
     expect(secondPage.nextPageToken).toContain("outlook-threads:");
+    visibleThreads = ["a", "b", "c"];
     const thirdPage = await provider.getThreadsWithQuery({
       query: { labelIds: ["label-to-reply"] },
       maxResults: 1,
