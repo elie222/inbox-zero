@@ -116,6 +116,7 @@ describe("engine catch-up after a long gap", () => {
       connection: "ready",
       streams: 1,
       streamsPaused: 0,
+      oldestPausedStreamCaughtUpAgeMs: null,
     };
 
     expect(await engine.getSyncFreshness()).toEqual([

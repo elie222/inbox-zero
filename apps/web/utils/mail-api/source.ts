@@ -291,6 +291,9 @@ export function createEmailProviderMailboxSource(input: {
             status: "paused",
             reason: "unavailable",
             retryAfterMs: 10 * 60_000,
+            ...(position.streamId !== "primary" && {
+              missingScopePriority: error.priority,
+            }),
           };
         }
         if (

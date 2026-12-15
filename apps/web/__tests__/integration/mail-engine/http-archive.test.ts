@@ -15,6 +15,7 @@ import {
   createGmailTestHarness,
   createOutlookTestHarness,
 } from "@/__tests__/integration/helpers";
+import { OutlookSyncFolderUnavailableError } from "@/utils/outlook/errors";
 import type { EmailProvider } from "@/utils/email/types";
 
 vi.mock("server-only", () => ({}));
@@ -129,6 +130,54 @@ describe.skipIf(!RUN_INTEGRATION_TESTS)(
             retryable: interrupted,
           },
         });
+      }
+    });
+
+    it.each([
+      "low",
+      "high",
+      "unknown",
+    ] as const)("preserves %s missing folder recovery through the batch route", async (priority) => {
+      const { accountId, provider } = harnessState;
+      harnessState.provider = {
+        name: "microsoft",
+        async getMailboxSyncPage() {
+          throw new OutlookSyncFolderUnavailableError(priority);
+        },
+      } as unknown as EmailProvider;
+      try {
+        const request = vi.fn(createRouteRequest(accountId));
+        const source = createBackendMailboxSource({ accountId, request });
+        const results = await source.readChangesBatch({
+          session: { accountId, generation: "g1" },
+          reads: [
+            {
+              requestId: "r1",
+              position: {
+                streamId: "projects",
+                generation: "g1",
+                checkpoint: "old",
+              },
+            },
+          ],
+          pageSize: 20,
+          signal: new AbortController().signal,
+        });
+        expect(request).toHaveBeenCalledExactlyOnceWith(
+          expect.objectContaining({
+            path: `/api/mail/v1/accounts/${accountId}/changes/batch`,
+          }),
+        );
+        expect(results).toMatchObject([
+          {
+            status: "paused",
+            reason: "unavailable",
+            retryAfterMs: 600_000,
+            missingScopePriority: priority,
+          },
+        ]);
+      } finally {
+        harnessState.provider = provider;
       }
     });
 
