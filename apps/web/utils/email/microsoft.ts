@@ -2173,8 +2173,9 @@ export class OutlookProvider implements EmailProvider {
     };
 
     const localPageState = parseOutlookThreadPageToken(options.pageToken);
-    let nextPageTokenToFetch =
-      localPageState?.pageToken ?? (options.pageToken || undefined);
+    let nextPageTokenToFetch = localPageState
+      ? localPageState.pageToken
+      : options.pageToken || undefined;
     const pagination = new GraphPagination(nextPageTokenToFetch);
     let nextPageToken: string | undefined;
     const collectedMessages: Message[] = [];
@@ -2264,8 +2265,8 @@ export class OutlookProvider implements EmailProvider {
       logger: this.logger,
     });
 
-    if (localPageState?.skipThreadIds.length) {
-      const skippedThreadIds = new Set(localPageState.skipThreadIds);
+    const skippedThreadIds = new Set(localPageState?.skipThreadIds);
+    if (skippedThreadIds.size) {
       threads = threads.filter((thread) => {
         const firstPageIndex = threadFirstPageIndex.get(thread.id);
         return !(firstPageIndex === 0 && skippedThreadIds.has(thread.id));
@@ -2277,12 +2278,14 @@ export class OutlookProvider implements EmailProvider {
         threadFirstPageIndex.get(threads[maxResults]!.id) ??
         fetchedPages.length - 1;
       const resumePage = fetchedPages[resumePageIndex];
-      const skipThreadIds = threads
-        .slice(0, maxResults)
-        .filter(
-          (thread) => threadFirstPageIndex.get(thread.id) === resumePageIndex,
-        )
-        .map((thread) => thread.id);
+      // Preserve earlier results only while resuming the same Graph page.
+      if (resumePageIndex !== 0) skippedThreadIds.clear();
+      for (const thread of threads.slice(0, maxResults)) {
+        skippedThreadIds.add(thread.id);
+      }
+      const skipThreadIds = [...skippedThreadIds].filter(
+        (id) => threadFirstPageIndex.get(id) === resumePageIndex,
+      );
 
       nextPageToken = skipThreadIds.length
         ? encodeOutlookThreadPageToken({

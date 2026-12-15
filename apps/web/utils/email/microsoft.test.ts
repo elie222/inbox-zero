@@ -1778,7 +1778,7 @@ describe("OutlookProvider.getThreadsWithQuery", () => {
     ]);
   });
 
-  it("returns a resumable token when a buffered page has more matches than fit in maxResults", async () => {
+  it("drains a buffered Graph page across multiple resumptions without replaying threads", async () => {
     getFolderIdsMock.mockResolvedValue({
       inbox: "folder-inbox",
       archive: "folder-archive",
@@ -1818,6 +1818,12 @@ describe("OutlookProvider.getThreadsWithQuery", () => {
               categories: ["To Reply"],
               parentFolderId: "folder-inbox",
             }),
+            createMessage({
+              id: "message-second-page-c",
+              conversationId: "thread-second-page-c",
+              categories: ["To Reply"],
+              parentFolderId: "folder-inbox",
+            }),
           ],
           "@odata.nextLink":
             "https://graph.microsoft.com/v1.0/me/messages?$skiptoken=page-3",
@@ -1848,7 +1854,16 @@ describe("OutlookProvider.getThreadsWithQuery", () => {
     expect(secondPage.threads.map((thread) => thread.id)).toEqual([
       "thread-second-page-b",
     ]);
-    expect(secondPage.nextPageToken).toBe(
+    expect(secondPage.nextPageToken).toContain("outlook-threads:");
+    const thirdPage = await provider.getThreadsWithQuery({
+      query: { labelIds: ["label-to-reply"] },
+      maxResults: 1,
+      pageToken: secondPage.nextPageToken,
+    });
+    expect(thirdPage.threads.map((thread) => thread.id)).toEqual([
+      "thread-second-page-c",
+    ]);
+    expect(thirdPage.nextPageToken).toBe(
       "https://graph.microsoft.com/v1.0/me/messages?$skiptoken=page-3",
     );
   });
