@@ -205,11 +205,6 @@ describe("email utils", () => {
         "Contact invalid@@example.com (hello@example.com).",
         "hello@example.com",
       ],
-      [
-        "address following a long non-address display name",
-        `${"name-".repeat(5000)} hello@example.com`,
-        "hello@example.com",
-      ],
       ["plain Gmail address", "john.doe@gmail.com", "john.doe@gmail.com"],
       [
         "nested angle brackets",
@@ -290,6 +285,16 @@ describe("email utils", () => {
         "user@sub.domain-name.com",
       ],
     ];
+
+    it("skips a long malformed address without repeatedly scanning its prefix", () => {
+      const header = `${"name-".repeat(12_000)}@invalid hello@example.com`;
+      // Use CPU time so a paused CI worker doesn't consume the budget.
+      const start = process.cpuUsage();
+      const address = extractEmailAddress(header);
+      const elapsed = process.cpuUsage(start);
+      expect(address).toBe("hello@example.com");
+      expect(elapsed.user + elapsed.system).toBeLessThan(500_000);
+    });
 
     it.each(cases)("handles %s", (_caseName, input, expected) => {
       expect(extractEmailAddress(input)).toBe(expected);
