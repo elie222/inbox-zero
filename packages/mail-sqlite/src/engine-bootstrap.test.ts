@@ -552,6 +552,7 @@ describe("engine bootstrap coverage", () => {
 
   it.each([
     "unknown",
+    "non-inbox",
     "low",
     "high",
   ] as const)("handles a saved folder omitted after restart with %s provider priority", async (priority) => {
@@ -612,7 +613,10 @@ describe("engine bootstrap coverage", () => {
       expect(reads.splice(0)).toEqual(["inbox", "saved"]);
       expect(await engine.getSyncFreshness()).toMatchObject([
         {
-          connection: priority === "low" ? "ready" : "offline",
+          connection:
+            priority === "low" || priority === "non-inbox"
+              ? "ready"
+              : "offline",
           streamsPaused: 1,
         },
       ]);
@@ -631,7 +635,10 @@ describe("engine bootstrap coverage", () => {
       );
       expect(await engine.getSyncFreshness()).toMatchObject([
         {
-          connection: priority === "low" ? "ready" : "offline",
+          connection:
+            priority === "low" || priority === "non-inbox"
+              ? "ready"
+              : "offline",
         },
       ]);
     } finally {

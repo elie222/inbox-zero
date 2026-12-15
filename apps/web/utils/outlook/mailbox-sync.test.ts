@@ -249,6 +249,7 @@ describe("getOutlookMailboxSyncPage", () => {
 
   it.each([
     { folderId: "custom-folder", priority: "unknown" },
+    { folderId: "custom-folder", priority: "non-inbox" },
     { folderId: "inbox-folder-id", priority: "high" },
     { folderId: "custom-folder", priority: "low" },
   ])("reports $priority priority when Graph also rejects the fresh delta request", async ({
@@ -258,13 +259,14 @@ describe("getOutlookMailboxSyncPage", () => {
     const savedLink = DELTA_LINK.replace("/inbox/", `/${folderId}/`);
     const freshPath = `/me/mailFolders/${folderId}/messages/delta`;
     const { client, requestedUrls } = createGraphClient({
-      "/me/mailFolders/inbox": { id: "inbox-folder-id" },
+      "/me/mailFolders/inbox":
+        priority === "unknown" ? {} : { id: "inbox-folder-id" },
       "/me/mailFolders/drafts": { id: "drafts-id" },
       "/me/mailFolders/archive": { id: "archive-id" },
       "/me/mailFolders/sentitems": { id: "sent-id" },
       "/me/mailFolders/deleteditems": { id: "trash-id" },
       "/me/mailFolders/junkemail":
-        priority === "unknown" ? {} : { id: "spam-id" },
+        priority === "non-inbox" ? {} : { id: "spam-id" },
       [savedLink]: Object.assign(new Error("Sync folder not found"), {
         code: "ErrorSyncFolderNotFound",
         statusCode: 404,
@@ -297,6 +299,105 @@ describe("getOutlookMailboxSyncPage", () => {
     });
     expect(requestedUrls.slice(0, 2)).toEqual([savedLink, freshPath]);
     expect(requestedUrls).toContain("/me/mailFolders/inbox");
+  });
+
+  it.each([
+    "high",
+    "low",
+  ] as const)("recovers a saved %s priority without another folder lookup", async (priority) => {
+    const folderId = priority === "high" ? "inbox-id" : "custom-id";
+    const savedLink = DELTA_LINK.replace("/inbox/", `/${folderId}/`);
+    const freshPath = `/me/mailFolders/${folderId}/messages/delta`;
+    const { cursor } = buildOutlookMailboxSyncPage({
+      response: { value: [], "@odata.deltaLink": savedLink },
+      after: "2026-07-01T00:00:00.000Z",
+      folderId,
+      wasSnapshot: true,
+      reset: true,
+      categoryMap: new Map(),
+      folderIds: {
+        inbox: "inbox-id",
+        drafts: "drafts-id",
+        archive: "archive-id",
+        sentitems: "sent-id",
+        deleteditems: "trash-id",
+        junkemail: "spam-id",
+      },
+    });
+    const { client, requestedUrls } = createGraphClient({
+      [savedLink]: Object.assign(new Error("missing"), {
+        code: "ErrorSyncFolderNotFound",
+        statusCode: 404,
+      }),
+      [freshPath]: Object.assign(new Error("missing"), { statusCode: 404 }),
+    });
+    vi.spyOn(client, "getFolderIdCache").mockReturnValue(null);
+    await expect(
+      getOutlookMailboxSyncPage({
+        client,
+        logger,
+        cursor,
+        folderId,
+        limit: 20,
+      }),
+    ).rejects.toMatchObject({
+      name: OutlookSyncFolderUnavailableError.name,
+      priority,
+    });
+    expect(requestedUrls).toEqual([savedLink, freshPath]);
+  });
+
+  it.each([
+    "deadline",
+    "cancellation",
+  ])("preserves a confirmed folder failure on lookup %s unless cancelled", async (trigger) => {
+    const controller = new AbortController();
+    const deadline = new AbortController();
+    using _timeout = vi
+      .spyOn(AbortSignal, "timeout")
+      .mockReturnValue(deadline.signal);
+    const folderId = "opaque-id";
+    const savedLink = DELTA_LINK.replace("/inbox/", `/${folderId}/`);
+    const { client, requestedUrls } = createGraphClient({
+      [savedLink]: Object.assign(new Error("missing"), {
+        code: "ErrorSyncFolderNotFound",
+        statusCode: 404,
+      }),
+      [`/me/mailFolders/${folderId}/messages/delta`]: Object.assign(
+        new Error("missing"),
+        { statusCode: 404 },
+      ),
+      "/me/mailFolders/inbox": new Promise(() => {}),
+    });
+    vi.spyOn(client, "getFolderIdCache").mockReturnValue(null);
+    const read = getOutlookMailboxSyncPage({
+      client,
+      logger,
+      folderId,
+      limit: 20,
+      signal: controller.signal,
+      cursor: encodeMailboxSyncCursor({
+        version: 1,
+        provider: "microsoft",
+        deltaLink: savedLink,
+        after: "2026-07-01T00:00:00.000Z",
+        folderId,
+        snapshot: false,
+      }),
+    });
+    await vi.waitFor(() =>
+      expect(requestedUrls).toContain("/me/mailFolders/inbox"),
+    );
+    if (trigger === "cancellation") {
+      controller.abort();
+      await expect(read).rejects.toBe(controller.signal.reason);
+    } else {
+      deadline.abort(new DOMException("deadline", "TimeoutError"));
+      await expect(read).rejects.toMatchObject({
+        name: OutlookSyncFolderUnavailableError.name,
+        priority: "unknown",
+      });
+    }
   });
 
   it.each([

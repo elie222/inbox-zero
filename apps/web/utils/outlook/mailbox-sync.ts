@@ -103,6 +103,7 @@ export async function getOutlookMailboxSyncPage({
       after: decoded.after,
       folderId: decoded.folderId ?? folderId,
       wasSnapshot: decoded.snapshot,
+      previousPriority: decoded.folderPriority,
       reset: false,
       categoryMap,
       folderIds,
@@ -137,15 +138,40 @@ export async function getOutlookMailboxSyncPage({
       const timeout = AbortSignal.timeout(FOLDER_RECOVERY_TIMEOUT_MS);
       recoverySignal = signal ? AbortSignal.any([signal, timeout]) : timeout;
     }
-    return readInitialPage({
+    const resolvedFolderId = decoded.folderId ?? folderId ?? "inbox";
+    const initial = {
       client,
       logger,
       after: new Date(decoded.after),
-      folderId: decoded.folderId ?? folderId,
+      folderId: resolvedFolderId,
       limit,
       signal: recoverySignal,
       recoveringMissingFolder: folderNotFound,
-    });
+      previousPriority: decoded.folderPriority,
+    };
+    if (!recoverySignal) return getInitialPage(initial);
+    try {
+      return await withAbort(recoverySignal, () => getInitialPage(initial));
+    } catch (failure) {
+      if (!(failure instanceof OutlookSyncFolderUnavailableError))
+        throw failure;
+      signal?.throwIfAborted();
+      if (failure.priority !== "unknown") throw failure;
+      // Legacy checkpoints may lack a priority. A slow lookup must not
+      // undo the confirmed 404 and put the stream on a fast retry loop.
+      let ids: Record<string, string>;
+      try {
+        ids = await withAbort(recoverySignal, () =>
+          getFolderIds(client, logger, { signal: recoverySignal }),
+        );
+      } catch {
+        signal?.throwIfAborted();
+        throw failure;
+      }
+      throw new OutlookSyncFolderUnavailableError(
+        folderPriority(resolvedFolderId, ids),
+      );
+    }
   }
 }
 
@@ -157,6 +183,7 @@ export function buildOutlookMailboxSyncPage({
   reset,
   categoryMap,
   folderIds = {},
+  previousPriority,
 }: {
   response: DeltaResponse;
   after: string;
@@ -165,6 +192,7 @@ export function buildOutlookMailboxSyncPage({
   reset: boolean;
   categoryMap: Map<string, string>;
   folderIds?: Record<string, string>;
+  previousPriority?: "high" | "low";
 }): MailboxSyncPage {
   const nextLink = response["@odata.nextLink"];
   const deltaLink = response["@odata.deltaLink"];
@@ -199,12 +227,15 @@ export function buildOutlookMailboxSyncPage({
     ];
   });
 
+  const priority = folderId ? folderPriority(folderId, folderIds) : "unknown";
   return {
     cursor: encodeMailboxSyncCursor({
       version: 1,
       provider: "microsoft",
       deltaLink: continuationLink,
       ...(folderId ? { folderId } : {}),
+      folderPriority:
+        priority === "high" || priority === "low" ? priority : previousPriority,
       after,
       snapshot: Boolean(nextLink) && wasSnapshot,
     }),
@@ -224,6 +255,7 @@ async function getInitialPage({
   limit,
   signal,
   recoveringMissingFolder,
+  previousPriority,
 }: {
   client: OutlookClient;
   logger: Logger;
@@ -232,6 +264,7 @@ async function getInitialPage({
   limit: number;
   signal?: AbortSignal;
   recoveringMissingFolder?: boolean;
+  previousPriority?: "high" | "low";
 }) {
   const resolvedFolderId = folderId ?? "inbox";
   const snapshotResponse = await readSyncRequest<DeltaResponse>(
@@ -247,13 +280,10 @@ async function getInitialPage({
         .header("Prefer", `IdType="ImmutableId", odata.maxpagesize=${limit}`),
     logger,
     signal,
-  ).catch(async (error: unknown) => {
+  ).catch((error: unknown) => {
     if (recoveringMissingFolder && extractErrorInfo(error).status === 404) {
       throw new OutlookSyncFolderUnavailableError(
-        missingFolderPriority(
-          resolvedFolderId,
-          await getFolderIds(client, logger, { signal }),
-        ),
+        previousPriority ?? "unknown",
       );
     }
     throw error;
@@ -274,6 +304,7 @@ async function getInitialPage({
     after: after.toISOString(),
     folderId: resolvedFolderId,
     wasSnapshot: true,
+    previousPriority,
     reset: true,
     categoryMap,
     folderIds,
@@ -387,17 +418,14 @@ async function getSyncMessage({
   }
 }
 
-async function readInitialPage(input: Parameters<typeof getInitialPage>[0]) {
-  const { signal } = input;
-  if (!signal) return getInitialPage(input);
-
+async function withAbort<T>(signal: AbortSignal, read: () => Promise<T>) {
   signal.throwIfAborted();
   // Lookup retry waits can outlive the HTTP request they were retrying.
   const { promise, reject } = Promise.withResolvers<never>();
   const onAbort = () => reject(signal.reason);
   signal.addEventListener("abort", onAbort, { once: true });
   try {
-    return await Promise.race([getInitialPage(input), promise]);
+    return await Promise.race([read(), promise]);
   } finally {
     signal.removeEventListener("abort", onAbort);
   }
@@ -440,11 +468,11 @@ function mailboxSyncDiagnosticCode(code: string | undefined) {
   }
 }
 
-function missingFolderPriority(folderId: string, ids: Record<string, string>) {
+function folderPriority(folderId: string, ids: Record<string, string>) {
   // A partial cache can confirm a system folder but cannot rule one out.
   const names = Object.values(WELL_KNOWN_FOLDERS);
   if (names.some((name) => name === folderId || ids[name] === folderId))
     return "high";
   if (names.every((name) => ids[name])) return "low";
-  return "unknown";
+  return ids.inbox ? "non-inbox" : "unknown";
 }

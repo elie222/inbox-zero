@@ -1544,13 +1544,17 @@ export function createMailEngine(input: {
         await persistStreamDeferral({
           idleGate,
           stream,
-          schedule: isMissingCustomFolder(idleGate, stream.streamId, changes)
-            ? {
-                kind: "missing",
-                retryAtMs,
-                probeAtMs: Math.max(nowMs + MISSING_SCOPE_PROBE_MS, retryAtMs),
-              }
-            : { kind: "retry", retryAtMs },
+          schedule:
+            missingFolderPolicy(idleGate, stream.streamId, changes) === "defer"
+              ? {
+                  kind: "missing",
+                  retryAtMs,
+                  probeAtMs: Math.max(
+                    nowMs + MISSING_SCOPE_PROBE_MS,
+                    retryAtMs,
+                  ),
+                }
+              : { kind: "retry", retryAtMs },
           errors: deferralErrors,
         });
         if (signal.aborted) return null;
@@ -1914,7 +1918,11 @@ export function createMailEngine(input: {
     changes: SyncReadResult,
   ) {
     if (
-      isMissingCustomFolder(idleCatchUpGates.get(accountId), streamId, changes)
+      missingFolderPolicy(
+        idleCatchUpGates.get(accountId),
+        streamId,
+        changes,
+      ) !== "report"
     )
       return;
     await noteConnection(accountId, changes.status);
@@ -1969,17 +1977,19 @@ type StreamSchedule =
   | { kind: "retry"; retryAtMs: number }
   | { kind: "missing"; retryAtMs: number; probeAtMs: number };
 
-function isMissingCustomFolder(
+function missingFolderPolicy(
   gate: IdleCatchUpGate | undefined,
   streamId: string,
   changes: SyncReadResult,
 ) {
   if (changes.status !== "paused" || !changes.missingScopePriority)
-    return false;
+    return "report";
   const known = gate?.streamPriorities.get(streamId);
-  // A system-folder identification from either source takes precedence.
-  if (known === "high" || changes.missingScopePriority === "high") return false;
-  return known === "low" || changes.missingScopePriority === "low";
+  const priority = changes.missingScopePriority;
+  if (known === "high" || priority === "high") return "report";
+  if (known === "low" || priority === "low") return "defer";
+  // A partial lookup can rule out Inbox without ruling out other system folders.
+  return priority === "non-inbox" ? "retry" : "report";
 }
 
 function streamWakeTime(schedule: StreamSchedule) {

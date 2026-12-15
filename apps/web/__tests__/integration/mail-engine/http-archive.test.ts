@@ -133,12 +133,17 @@ describe.skipIf(!RUN_INTEGRATION_TESTS)(
       }
     });
 
-    it("preserves missing folder recovery through the batch route", async () => {
+    it.each([
+      "low",
+      "non-inbox",
+      "high",
+      "unknown",
+    ] as const)("preserves %s missing folder recovery through the batch route", async (priority) => {
       const { accountId, provider } = harnessState;
       harnessState.provider = {
         name: "microsoft",
         async getMailboxSyncPage() {
-          throw new OutlookSyncFolderUnavailableError("low");
+          throw new OutlookSyncFolderUnavailableError(priority);
         },
       } as unknown as EmailProvider;
       try {
@@ -169,7 +174,7 @@ describe.skipIf(!RUN_INTEGRATION_TESTS)(
             status: "paused",
             reason: "unavailable",
             retryAfterMs: 600_000,
-            missingScopePriority: "low",
+            missingScopePriority: priority,
           },
         ]);
       } finally {
