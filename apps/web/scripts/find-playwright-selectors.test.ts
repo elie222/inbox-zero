@@ -1,5 +1,11 @@
 import { execFileSync, spawnSync } from "node:child_process";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import {
+  mkdirSync,
+  mkdtempSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, it } from "vitest";
@@ -86,6 +92,37 @@ it("bounds regex evaluation and reports incomplete results", () => {
     expect(result.status).toBe(1);
     expect(result.stderr).toContain("slow.ts:1");
     expect(result.stdout).toContain("slow.ts:2");
+  } finally {
+    rmSync(cwd, { recursive: true, force: true });
+  }
+});
+
+it("continues past unreadable paths and matches non-exact Unicode role names", () => {
+  const cwd = mkdtempSync(join(tmpdir(), "selector-paths-"));
+  try {
+    mkdirSync(join(cwd, "broken\nfile.ts"));
+    symlinkSync("missing", join(cwd, "dangling\u001b.ts"));
+    writeFileSync(
+      join(cwd, "valid.ts"),
+      [
+        'page.getByRole("button", { name: "STRASSE" });',
+        'page.getByRole("button", { name: "STRASSE", exact: true });',
+        'page.getByText("STRASSE");',
+      ].join("\n"),
+    );
+    const result = spawnSync(
+      process.execPath,
+      [
+        join(process.cwd(), "scripts/find-playwright-selectors.mjs"),
+        "Straße",
+        cwd,
+      ],
+      { cwd, encoding: "utf8", timeout: 5000 },
+    );
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain("broken\\u000afile.ts");
+    expect(result.stderr).toContain("dangling\\u001b.ts");
+    expect(result.stdout.trim()).toBe('valid.ts:1: getByRole "STRASSE"');
   } finally {
     rmSync(cwd, { recursive: true, force: true });
   }

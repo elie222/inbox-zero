@@ -1,4 +1,4 @@
-import { globSync, readFileSync } from "node:fs";
+import { globSync, lstatSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { createContext, Script } from "node:vm";
@@ -26,11 +26,21 @@ const textLocators = new Set([
   "getByTitle",
 ]);
 for (const file of globSync("**/*.{ts,tsx,js,mjs}", { cwd: root }).sort()) {
-  const source = ts.createSourceFile(
-    file,
-    readFileSync(join(root, file), "utf8"),
-    ts.ScriptTarget.Latest,
-  );
+  const path = join(root, file);
+  let contents;
+  try {
+    if (lstatSync(path).isFile()) contents = readFileSync(path, "utf8");
+  } catch {
+    // Avoid printing raw filesystem errors that include untrusted paths.
+  }
+  if (contents === undefined) {
+    console.error(
+      `${escapeControls(file)}: unreadable or non-regular file. Results are incomplete.`,
+    );
+    process.exitCode = 1;
+    continue;
+  }
+  const source = ts.createSourceFile(file, contents, ts.ScriptTarget.Latest);
   visit(source);
 
   function visit(node) {
@@ -109,9 +119,10 @@ function matches(node, method, exact) {
   const expected = attribute ? node.text : normalize(node.text);
   if (!expected) return false;
   const actual = attribute ? label : normalize(label);
-  return exact
-    ? actual === expected
-    : actual.toLowerCase().includes(expected.toLowerCase());
+  if (exact) return actual === expected;
+  if (method === "getByRole")
+    return actual.toUpperCase().includes(expected.toUpperCase());
+  return actual.toLowerCase().includes(expected.toLowerCase());
 }
 
 function escapeControls(text) {
