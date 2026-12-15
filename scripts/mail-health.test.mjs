@@ -35,8 +35,16 @@ test("quiet sync logs neither imply an outage nor mask other signals", () => {
   assert.equal(healthExitCode({ ...quiet, syncEvents: 1 }), 0);
   assert.equal(healthExitCode({ ...quiet, syncEvents: 1, syncErrors: 1 }), 0);
   assert.equal(healthExitCode({ ...quiet, syncEvents: 1, syncErrors: 1, syncServerErrors: 1 }), 1);
-  assert.equal(healthExitCode({ ...quiet, providerUnavailable: 1 }), 1);
-  assert.equal(healthExitCode({ ...quiet, heldSendDuplicateAttempts: 1 }), 1);
+  for (const signal of [
+    "paginationStalls",
+    "followUpStalls",
+    "incompleteSenderListings",
+    "providerUnavailable",
+    "heldSendDuplicateAttempts",
+  ]) {
+    assert.equal(healthExitCode({ ...quiet, [signal]: 1 }), 1, signal);
+    assert.equal(healthExitCode({ ...quiet, syncEvents: 1, [signal]: 1 }), 1, signal);
+  }
 });
 
 test("Axiom counts only matching production events", {
