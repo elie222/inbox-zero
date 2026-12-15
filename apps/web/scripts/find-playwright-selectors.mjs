@@ -54,7 +54,13 @@ for (const file of globSync("**/*.{ts,tsx,js,mjs}", { cwd: root }).sort()) {
         const { line } = source.getLineAndCharacterOfPosition(
           value.getStart(source),
         );
-        console.log(`${file}:${line + 1}: ${method} ${value.getText(source)}`);
+        const result = `${file}:${line + 1}: ${method} ${value.getText(source)}`;
+        console.log(
+          result.replace(
+            /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu,
+            (char) => `\\u${char.codePointAt(0).toString(16).padStart(4, "0")}`,
+          ),
+        );
       }
     }
     ts.forEachChild(node, visit);
