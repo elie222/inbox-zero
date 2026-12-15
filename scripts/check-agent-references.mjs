@@ -35,6 +35,8 @@ for (const file of files) {
   }
 }
 const rootScripts = readPackage("package.json").scripts;
+// Filtered start requires a declared script even when the package has server.js.
+if (files.has("server.js")) rootScripts.start ??= "node server.js";
 const workspaces = new Map();
 for (const file of files) {
   if (/^(apps|packages)\/[^/]+\/package\.json$/.test(file)) {
@@ -77,8 +79,11 @@ for (const file of documents) {
         continue;
       }
       if (!run && command === "restart") {
-        // pnpm restart runs stop and start. Only the restart script is optional.
-        if (!Object.hasOwn(scripts, "stop") || !Object.hasOwn(scripts, "start")) {
+        // pnpm 12 runs restart at the root even with -F. Explicit run restart honors the filter.
+        if (
+          !Object.hasOwn(rootScripts, "stop") ||
+          !Object.hasOwn(rootScripts, "start")
+        ) {
           report(file, index, command);
         }
         continue;
@@ -138,9 +143,6 @@ function readCheckoutFile(path) {
 function readPackage(path) {
   const pkg = JSON.parse(readCheckoutFile(path));
   pkg.scripts ??= {};
-  if (files.has(posix.join(posix.dirname(path), "server.js"))) {
-    pkg.scripts.start ??= "node server.js";
-  }
   return pkg;
 }
 

@@ -77,17 +77,28 @@ test("checks referenced files, relative links and workspace commands in a fresh 
   assert.match(missing.stderr, /unknown reference stop/);
   assert.match(missing.stderr, /unknown reference restart/);
   writeFileSync(join(cwd, "server.js"), "");
-  git("add", "server.js");
+  writeFileSync(join(cwd, "apps/web/server.js"), "");
+  git("add", "server.js", "apps/web/server.js");
+  writeFileSync(guide, "pnpm start\npnpm -F inbox-zero-ai start");
+  const filtered = run();
+  assert.match(filtered.stderr, /SKILL\.md:2: unknown reference start/);
+  assert.doesNotMatch(filtered.stderr, /SKILL\.md:1:/);
+
+  writeFileSync(join(cwd, "package.json"), '{"scripts":{"stop":"echo stop"}}');
+  writeFileSync(guide, "pnpm start\npnpm --filter inbox-zero-ai restart");
+  assert.equal(run().status, 0);
+  writeFileSync(guide, "pnpm -F inbox-zero-ai run restart");
+  assert.match(run().stderr, /unknown reference restart/);
+
+  writeFileSync(join(cwd, "package.json"), '{"scripts":{}}');
   writeFileSync(
     join(cwd, "apps/web/package.json"),
-    '{"name":"inbox-zero-ai","scripts":{"test-ai":"vitest","stop":"echo stop","start":"echo start"}}',
+    '{"name":"inbox-zero-ai","scripts":{"test-ai":"vitest","stop":"echo stop","start":"echo start","restart":"echo restart"}}',
   );
-  writeFileSync(guide, "pnpm start\npnpm -F inbox-zero-ai restart");
-  assert.equal(run().status, 0);
-  writeFileSync(guide, "pnpm -F inbox-zero-ai run restart\npnpm stop");
-  const explicit = run();
-  assert.match(explicit.stderr, /unknown reference restart/);
-  assert.match(explicit.stderr, /unknown reference stop/);
+  writeFileSync(guide, "pnpm -F inbox-zero-ai run restart\npnpm -F inbox-zero-ai restart");
+  const lifecycle = run();
+  assert.match(lifecycle.stderr, /SKILL\.md:2: unknown reference restart/);
+  assert.doesNotMatch(lifecycle.stderr, /SKILL\.md:1:/);
   writeFileSync(guide, valid.replace("testing.md#", "testing.md/#"));
   assert.match(run().stderr, /unknown reference \.\.\/testing\.md\//);
   writeFileSync(
