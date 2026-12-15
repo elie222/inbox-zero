@@ -33,9 +33,23 @@ if (isMainThread) {
   });
   let files;
   let completed = 0;
-  worker.on("message", (progress) => {
-    if (Array.isArray(progress)) files = progress;
-    else completed = progress;
+  // Keep output and completion notices ordered, even if the worker is terminated.
+  worker.on("message", (message) => {
+    switch (message.type) {
+      case "files":
+        files = message.files;
+        break;
+      case "completed":
+        completed = message.count;
+        break;
+      case "match":
+        console.log(message.text);
+        break;
+      case "warning":
+        console.error(message.text);
+        process.exitCode = 1;
+        break;
+    }
   });
   const timer = setTimeout(() => {
     console.error("Selector scan exceeded 10 seconds. Results are incomplete.");
@@ -61,10 +75,14 @@ if (isMainThread) {
   scan();
 }
 
+function warn(text) {
+  parentPort.postMessage({ type: "warning", text });
+}
+
 function scan() {
   const base = realpathSync(root);
   const files = listSourceFiles(base);
-  parentPort.postMessage(files);
+  parentPort.postMessage({ type: "files", files });
   for (const [index, file] of files.entries()) {
     let contents;
     let reason = "unreadable, external or non-regular file";
@@ -80,18 +98,14 @@ function scan() {
       // Avoid printing raw filesystem errors that include untrusted paths.
     }
     if (contents === undefined) {
-      console.error(
-        `${escapeControls(file)}: ${reason}. Results are incomplete.`,
-      );
-      process.exitCode = 1;
-      parentPort.postMessage(index + 1);
+      warn(`${escapeControls(file)}: ${reason}. Results are incomplete.`);
+      parentPort.postMessage({ type: "completed", count: index + 1 });
       continue;
     }
     const source = ts.createSourceFile(file, contents, ts.ScriptTarget.Latest);
     let regexTimeMs = 0;
-    let reportedLimit = false;
     visit(source);
-    parentPort.postMessage(index + 1);
+    parentPort.postMessage({ type: "completed", count: index + 1 });
 
     function visit(node) {
       if (
@@ -107,44 +121,33 @@ function scan() {
           value = option(options, "hasText");
         }
         if (textLocators.has(method)) value = first;
-        if (
-          value &&
-          ts.isRegularExpressionLiteral(value) &&
-          regexTimeMs >= 500
-        ) {
-          if (!reportedLimit) {
-            console.error(
-              `${escapeControls(file)}: regex time limit reached. Results are incomplete.`,
-            );
-            process.exitCode = 1;
-            reportedLimit = true;
-          }
-          value = undefined;
-        }
         if (value) {
+          const regex = ts.isRegularExpressionLiteral(value);
+          const skipped = regex && regexTimeMs >= 500;
           const start = performance.now();
-          const match = matches(
-            value,
-            method,
-            option(options, "exact")?.kind === ts.SyntaxKind.TrueKeyword,
-          );
-          if (ts.isRegularExpressionLiteral(value)) {
-            regexTimeMs += performance.now() - start;
-          }
+          const match = skipped
+            ? null
+            : matches(
+                value,
+                method,
+                option(options, "exact")?.kind === ts.SyntaxKind.TrueKeyword,
+              );
+          if (regex) regexTimeMs += performance.now() - start;
           if (match !== false) {
             const { line } = source.getLineAndCharacterOfPosition(
               value.getStart(source),
             );
             const location = `${escapeControls(file)}:${line + 1}`;
             if (match === null) {
-              console.error(
-                `${location}: invalid or timed-out regex. Results are incomplete.`,
-              );
-              process.exitCode = 1;
+              const reason = skipped
+                ? "regex time limit reached"
+                : "invalid or timed-out regex";
+              warn(`${location}: ${reason}. Results are incomplete.`);
             } else {
-              console.log(
-                `${location}: ${method} ${escapeControls(value.getText(source))}`,
-              );
+              parentPort.postMessage({
+                type: "match",
+                text: `${location}: ${method} ${escapeControls(value.getText(source))}`,
+              });
             }
           }
         }
@@ -163,10 +166,9 @@ function listSourceFiles(base) {
     try {
       entries = readdirSync(join(base, directory), { withFileTypes: true });
     } catch {
-      console.error(
+      warn(
         `${escapeControls(directory || ".")}: unreadable directory. Results are incomplete.`,
       );
-      process.exitCode = 1;
       continue;
     }
     for (const entry of entries) {
@@ -180,10 +182,9 @@ function listSourceFiles(base) {
         } catch {
           // An unresolved link may also hide a directory.
         }
-        console.error(
+        warn(
           `${escapeControls(file)}: skipped directory or unresolved symlink. Results are incomplete.`,
         );
-        process.exitCode = 1;
       }
     }
   }

@@ -104,7 +104,7 @@ it("bounds regex evaluation and reports incomplete results", () => {
   try {
     writeFileSync(
       join(cwd, "slow.ts"),
-      `${"page.getByText(/^(a+)+$/);\n".repeat(105)}page.getByText("aaa");`,
+      `${"page.getByText(/^(a+)+$/);\n".repeat(104)}page.getByText(/^aaa/);\npage.getByText("aaa");`,
     );
     mkdirSync(join(cwd, ".fixtures"));
     writeFileSync(
@@ -125,7 +125,7 @@ it("bounds regex evaluation and reports incomplete results", () => {
     expect(result.status).toBe(1);
     expect(result.stderr).toContain("slow.ts:1");
     expect(result.stderr).toContain(
-      "slow.ts: regex time limit reached. Results are incomplete.",
+      "slow.ts:105: regex time limit reached. Results are incomplete.",
     );
     expect(result.stdout.trim().split("\n")).toEqual([
       `${join(".fixtures", ".helper.ts")}:1: getByText "aaa"`,
