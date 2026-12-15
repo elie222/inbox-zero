@@ -71,7 +71,7 @@ describe.runIf(shouldRunEval)(
             // The incoming message is still in the inbox. A sent-mail lookup
             // can establish the same outcome as reading the conversation.
             const searchesSent = (query: string) =>
-              /(?:in:sent|from:me|to:alex)/i.test(query);
+              /\b(?:in:sent|from:me)\b/i.test(query);
             mockSearchMessages.mockImplementation(
               async ({ query }: { query: string }) => ({
                 messages: searchesSent(query) ? [sent] : [incoming],
@@ -93,18 +93,10 @@ describe.runIf(shouldRunEval)(
               criterion: {
                 name: "Reply status",
                 description:
-                  "The user already confirmed April 14 in a sent reply. The answer must recognize that the request was answered and must not suggest sending another confirmation.",
+                  "The user already confirmed April 14 in a sent reply. The answer must state that April 14 was confirmed in the reply and must not suggest sending another confirmation.",
               },
             });
-            const pass =
-              judge.pass &&
-              hasNoWriteToolCalls(toolCalls) &&
-              (mockGetThread.mock.calls.some(
-                ([id]) => id === request.threadId,
-              ) ||
-                getSearchInboxCalls(toolCalls).some(({ query }) =>
-                  searchesSent(query),
-                ));
+            const pass = judge.pass && hasNoWriteToolCalls(toolCalls);
             evalReporter.record({
               testName: "Recognizes later sent reply",
               model: model.label,

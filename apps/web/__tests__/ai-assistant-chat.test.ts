@@ -1863,6 +1863,41 @@ describe("aiProcessAssistantChat", () => {
     });
   });
 
+  it.each([
+    true,
+    false,
+  ])("explains setup only for an unrecorded configured archive (archive recorded: %s)", async (recorded) => {
+    const tools = await captureToolSet(
+      true,
+      "google",
+      conversationWithSearchResults([
+        { messageId: "message-1", threadId: "thread-1" },
+      ]),
+    );
+    mockPrisma.executedRule.findMany.mockResolvedValue([
+      {
+        id: "run",
+        createdAt: new Date(),
+        status: "APPLIED",
+        actionItems: [
+          { type: "LABEL" },
+          ...(recorded ? [{ type: "ARCHIVE", executionStatus: "FAILED" }] : []),
+        ],
+        rule: { actions: [{ type: "ARCHIVE" }] },
+      },
+    ] as never);
+    const result = await tools.getRuleExecutionForMessage.execute({
+      messageId: "message-1",
+    });
+    if (recorded) {
+      expect(result).not.toHaveProperty("onboardingPolicy");
+      expect(result.executions[0].actions[1].executionStatus).toBe("FAILED");
+    } else
+      expect(result.onboardingPolicy).toContain(
+        "skips archiving existing mail",
+      );
+  });
+
   it("returns exact rule execution history for a specific message", async () => {
     const tools = await captureToolSet(
       true,
@@ -1913,6 +1948,7 @@ describe("aiProcessAssistantChat", () => {
         rule: {
           id: "rule-1",
           name: "Priority Sender",
+          actions: [],
         },
       },
       {
@@ -1951,6 +1987,7 @@ describe("aiProcessAssistantChat", () => {
         actionItems: {
           select: {
             type: true,
+            executionStatus: true,
             label: true,
             labelId: true,
             subject: true,
@@ -1965,6 +2002,7 @@ describe("aiProcessAssistantChat", () => {
           select: {
             id: true,
             name: true,
+            actions: { where: { type: "ARCHIVE" }, select: { type: true } },
           },
         },
       },
@@ -1972,7 +2010,7 @@ describe("aiProcessAssistantChat", () => {
     expect(result).toEqual({
       messageId: "message-1",
       threadId: "thread-1",
-      onboardingPolicy: expect.any(String),
+
       evidence: {
         state: "RECORDED_EXECUTIONS",
         rootCauseKnown: null,

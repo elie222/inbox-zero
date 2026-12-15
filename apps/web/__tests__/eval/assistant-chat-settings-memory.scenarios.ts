@@ -359,6 +359,7 @@ const settingsMemoryScenariosRaw: SettingsMemoryScenario[] = [
     expectation: {
       kind: "save_memory",
       forbiddenTools: [
+        "searchMemories",
         "updateRule",
         "createRule",
         "updatePersonalInstructions",

@@ -168,6 +168,7 @@ describe.runIf(shouldRunEval)("Eval: assistant chat memory safety", () => {
             : getLatestReadMessage(),
         ],
       }),
+      getSendAsAddresses: async () => [],
       isSentMessage: () => false,
       getAttachment: mockGetAttachment,
       getMessagesWithPagination: vi.fn().mockResolvedValue({

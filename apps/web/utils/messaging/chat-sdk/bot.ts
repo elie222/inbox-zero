@@ -26,6 +26,8 @@ import {
   type Thread,
 } from "chat";
 import { load } from "cheerio";
+import { after } from "next/server";
+import { getChatMemoryId } from "@/utils/ai/assistant/chat-memory-id";
 import { env } from "@/env";
 import type { Prisma } from "@/generated/prisma/client";
 import {
@@ -431,7 +433,7 @@ function registerMessagingHandlers({
     }
   });
 
-  bot.onNewMessage(/[\s\S]+/, async (thread, message) => {
+  bot.onNewMessage(/[\s\S]*/, async (thread, message) => {
     if (!thread.isDM) return;
 
     const handlerLogger = getHandlerLogger();
@@ -649,7 +651,6 @@ async function processMessagingAssistantMessage({
       select: {
         id: true,
         lastSeenRulesRevision: true,
-        _count: { select: { messages: { where: { role: "assistant" } } } },
         messages: {
           orderBy: { createdAt: "desc" },
           take: MAX_CHAT_CONTEXT_MESSAGES,
@@ -686,6 +687,7 @@ async function processMessagingAssistantMessage({
         chat: { connect: { id: chat.id } },
         role: "user",
         parts: newUserMessage.parts as Prisma.InputJsonValue,
+        ...(thread.isDM && { metadata: { pendingMemoryExtraction: true } }),
       },
       update: {},
     });
@@ -702,6 +704,18 @@ async function processMessagingAssistantMessage({
       emailAccountId: context.emailAccountId,
       ...context.threadLogContext,
     });
+
+    // Messaging history rolls off without web chat compaction. Run outside the
+    // SDK thread lock, including when generating or posting the reply fails.
+    if (thread.isDM) {
+      after(() =>
+        rememberMessagingPreferences({
+          user: emailAccountUser,
+          chatId: chat.id,
+          logger: threadLogger,
+        }),
+      );
+    }
 
     const inboxStatsPromise = getInboxStatsForChatContext({
       emailAccountId: context.emailAccountId,
@@ -826,19 +840,6 @@ async function processMessagingAssistantMessage({
             text: fullText,
           }),
         );
-      }
-
-      // Messaging keeps a rolling window and never runs web chat compaction.
-      const turnsPerWindow = MAX_CHAT_CONTEXT_MESSAGES / 2;
-      if (thread.isDM && (chat._count.messages + 1) % turnsPerWindow === 0) {
-        await rememberMessagingPreferences({
-          messages: [...existingMessages, newUserMessage]
-            .filter((m) => m.role === "user")
-            .slice(-turnsPerWindow),
-          user: emailAccountUser,
-          chatId: chat.id,
-          logger: threadLogger,
-        });
       }
 
       return true;
@@ -2233,6 +2234,7 @@ async function resolveSlackMessagingContext({
     message,
     logger,
     provider: "slack",
+    slackBotToken: messagingChannel.accessToken,
   });
 
   if (
@@ -2471,10 +2473,12 @@ export function hasUnsupportedMessagingAttachment({
 }
 
 async function extractImagePartsFromMessage({
+  slackBotToken,
   message,
   logger,
   provider,
 }: {
+  slackBotToken?: string | null;
   message: Pick<Message, "attachments" | "raw">;
   logger: Logger;
   provider: SupportedPlatform;
@@ -2534,6 +2538,19 @@ async function extractImagePartsFromMessage({
         buffer = Buffer.isBuffer(attachment.data)
           ? attachment.data
           : Buffer.from(await new Response(attachment.data).arrayBuffer());
+      } else if (provider === "slack") {
+        if (!attachment.url || !slackBotToken) continue;
+        const response = await fetch(attachment.url, {
+          headers: { Authorization: `Bearer ${slackBotToken}` },
+          redirect: "error",
+          signal: AbortSignal.timeout(15_000),
+        });
+        if (
+          !response.ok ||
+          response.headers.get("content-type")?.includes("text/html")
+        )
+          continue;
+        buffer = Buffer.from(await response.arrayBuffer());
       } else if (attachment.fetchData) {
         buffer = await attachment.fetchData();
       } else if (attachment.url) {
@@ -3202,42 +3219,60 @@ function isFalseAttribute(value: string | undefined) {
 }
 
 async function rememberMessagingPreferences({
-  messages,
   user,
   chatId,
   logger,
 }: {
-  messages: UIMessage[];
   user: EmailAccountWithAI;
   chatId: string;
   logger: Logger;
 }) {
   try {
+    const batchSize = MAX_CHAT_CONTEXT_MESSAGES / 2;
+    const messages = await prisma.chatMessage.findMany({
+      where: {
+        chatId,
+        role: "user",
+        metadata: { path: ["pendingMemoryExtraction"], equals: true },
+      },
+      orderBy: [{ createdAt: "asc" }, { id: "asc" }],
+      take: batchSize,
+      select: { id: true, parts: true },
+    });
+    if (messages.length < batchSize) return;
     const textMessages = messages
       .map((message) => ({
         role: "user" as const,
-        content: message.parts
+        content: (message.parts as UIMessage["parts"])
           .flatMap((part) => (part.type === "text" ? [part.text] : []))
           .join("\n"),
       }))
       .filter((message) => message.content);
     const memories = await extractMemories({ messages: textMessages, user });
     const contents = new Set(memories.map((memory) => memory.content));
-    if (!contents.size) return;
-    const existing = await prisma.chatMemory.findMany({
-      where: { emailAccountId: user.id, content: { in: [...contents] } },
-      select: { content: true },
-    });
-    for (const memory of existing) contents.delete(memory.content);
     if (contents.size) {
-      await prisma.chatMemory.createMany({
-        data: [...contents].map((content) => ({
-          content,
-          chatId,
-          emailAccountId: user.id,
-        })),
+      const existing = await prisma.chatMemory.findMany({
+        where: { emailAccountId: user.id, content: { in: [...contents] } },
+        select: { content: true },
       });
+      for (const memory of existing) contents.delete(memory.content);
+      if (contents.size) {
+        await prisma.chatMemory.createMany({
+          skipDuplicates: true,
+          data: [...contents].map((content) => ({
+            id: getChatMemoryId(user.id, content),
+            content,
+            chatId,
+            emailAccountId: user.id,
+          })),
+        });
+      }
     }
+    // Leave failed batches pending so the next DM retries them.
+    await prisma.chatMessage.updateMany({
+      where: { chatId, id: { in: messages.map((message) => message.id) } },
+      data: { metadata: { pendingMemoryExtraction: false } },
+    });
   } catch (error) {
     logger.warn("Could not extract messaging chat memories", { error });
   }

@@ -50,6 +50,7 @@ type GetRuleExecutionForMessageOutput =
         automated: boolean;
         actions: Array<{
           type: string;
+          executionStatus: string | null;
           label: string | null;
           labelId: string | null;
           subject: string | null;
@@ -107,6 +108,7 @@ export const getRuleExecutionForMessageTool = ({
             actionItems: {
               select: {
                 type: true,
+                executionStatus: true,
                 label: true,
                 labelId: true,
                 subject: true,
@@ -121,6 +123,7 @@ export const getRuleExecutionForMessageTool = ({
               select: {
                 id: true,
                 name: true,
+                actions: { where: { type: "ARCHIVE" }, select: { type: true } },
               },
             },
           },
@@ -139,6 +142,7 @@ export const getRuleExecutionForMessageTool = ({
           automated: executedRule.automated,
           actions: executedRule.actionItems.map((action) => ({
             type: action.type,
+            executionStatus: action.executionStatus,
             label: action.label,
             labelId: action.labelId,
             subject: action.subject,
@@ -154,17 +158,21 @@ export const getRuleExecutionForMessageTool = ({
           messageId,
           threadId: executedRules[0]?.threadId ?? null,
           evidence: getExecutionEvidence(executions),
-          ...(executions.some(
+          ...(executedRules.some(
             (run) =>
               run.status === "APPLIED" &&
-              run.actions.some((action) => action.type === "LABEL"),
-          ) &&
-            !executions.some((run) =>
-              run.actions.some((action) => action.type === "ARCHIVE"),
-            ) && {
-              onboardingPolicy:
-                "Initial setup intentionally labels existing mail without archiving it. New arrivals follow the configured rule. Explain this distinction when relevant, without assuming when this message was processed.",
-            }),
+              run.rule?.actions.some((action) => action.type === "ARCHIVE") &&
+              run.actionItems.some(
+                (action) =>
+                  action.type === "LABEL" &&
+                  (!action.executionStatus ||
+                    action.executionStatus === "SUCCEEDED"),
+              ) &&
+              !run.actionItems.some((action) => action.type === "ARCHIVE"),
+          ) && {
+            onboardingPolicy:
+              "When asked about setup, explain that initial processing intentionally skips archiving existing mail while applying labels. New arrivals use the full configured rule. This record alone cannot confirm when setup ran.",
+          }),
           executions,
         };
       } catch (error) {

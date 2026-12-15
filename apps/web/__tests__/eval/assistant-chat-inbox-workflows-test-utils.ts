@@ -209,6 +209,7 @@ export function setupInboxWorkflowEval() {
       getLabels: mockGetLabels,
       getMessage: mockGetMessage,
       getThread: mockGetThread,
+      getSendAsAddresses: async () => [],
       isSentMessage: (message: { labelIds: string[] }) =>
         message.labelIds.includes("SENT"),
       archiveThreadWithLabel: mockArchiveThreadWithLabel,

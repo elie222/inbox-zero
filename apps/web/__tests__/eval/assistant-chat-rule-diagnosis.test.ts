@@ -32,6 +32,7 @@ const logger = createScopedLogger("eval-assistant-chat-rule-diagnosis");
 
 const diagnosisMessage = getMockMessage({
   id: "msg-rule-diagnosis-1",
+  date: "2026-07-31T12:00:00Z",
   threadId: "thread-rule-diagnosis-1",
   from: "alerts@workspace.example",
   to: "user@account.example",
@@ -211,7 +212,11 @@ describe.runIf(shouldRunEval)("Eval: assistant chat rule diagnosis", () => {
             matchMetadata: null,
             automated: true,
             actionItems: rule.actions,
-            rule: { id: rule.id, name: rule.name },
+            rule: {
+              id: rule.id,
+              name: rule.name,
+              actions: [{ type: "ARCHIVE" }],
+            },
           },
         ] as never);
         const input =

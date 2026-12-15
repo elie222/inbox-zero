@@ -83,7 +83,7 @@ describe("chat inbox tools", () => {
 
   it("shows later sent replies when reading an older inbox message", async () => {
     const incoming = {
-      ...getMockMessage(),
+      ...getMockMessage({ from: "sender@example.com" }),
       id: "request",
       threadId: "conversation",
       internalDate: "1700000000000",
@@ -95,9 +95,22 @@ describe("chat inbox tools", () => {
       textPlain: "Booked for Tuesday.",
       textHtml: "",
     };
-    const getThread = vi.fn().mockResolvedValue({ messages: [incoming, sent] });
+    const moved = {
+      ...sent,
+      id: "moved",
+      headers: { ...sent.headers, from: TEST_EMAIL },
+    };
+    const alias = {
+      ...sent,
+      id: "alias",
+      headers: { ...sent.headers, from: "User <alias@example.com>" },
+    };
+    const getThread = vi
+      .fn()
+      .mockResolvedValue({ messages: [incoming, sent, moved, alias] });
     vi.mocked(createEmailProvider).mockResolvedValue({
       getMessage: async () => incoming,
+      getSendAsAddresses: async () => [{ email: "alias@example.com" }],
       getThread,
       isSentMessage: (message: ParsedMessage) => message.id === "reply",
     } as never);
@@ -121,6 +134,8 @@ describe("chat inbox tools", () => {
         messages: [
           { messageId: "request", sent: false },
           { messageId: "reply", sent: true, content: "Booked for Tuesday." },
+          { messageId: "moved", sent: true },
+          { messageId: "alias", sent: true },
         ],
       },
     });

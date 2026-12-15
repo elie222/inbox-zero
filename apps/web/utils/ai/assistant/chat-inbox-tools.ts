@@ -1,3 +1,4 @@
+import { getSendAsEmails, isSentByUser } from "@/utils/email/send-as";
 import { type InferUITool, tool } from "ai";
 import { z } from "zod";
 import type { Logger } from "@/utils/logger";
@@ -803,6 +804,7 @@ export const readEmailTool = ({
           messageId: message.id,
           threadId: message.threadId,
           thread: await readThreadContext({
+            email,
             emailProvider,
             message,
             logger,
@@ -2231,11 +2233,13 @@ const THREAD_ACTION_TOTAL_KEYS: Partial<Record<ManageInboxAction, string>> = {
 };
 
 async function readThreadContext({
+  email,
   emailProvider,
   message,
   logger,
   abortSignal,
 }: {
+  email: string;
   emailProvider: EmailProvider;
   message: ParsedMessage;
   logger: Logger;
@@ -2248,13 +2252,23 @@ async function readThreadContext({
     });
     if (!messages.length) return { unavailable: true };
     const recent = messages.slice(-20);
+    const aliases = await getSendAsEmails({
+      provider: emailProvider,
+      userEmail: email,
+      logger,
+    });
+    const userEmails = [email, ...aliases];
     return {
       omittedEarlierMessages: messages.length - recent.length,
       messages: recent.map((item) => {
         const excerpt = getEmailForLLM(item, { maxLength: 1000 });
         return {
           messageId: item.id,
-          sent: emailProvider.isSentMessage(item),
+          sent: isSentByUser({
+            message: item,
+            userEmails,
+            provider: emailProvider,
+          }),
           from: excerpt.from,
           date: item.internalDate ? excerpt.date?.toISOString() : item.date,
           content: item.id === message.id ? undefined : excerpt.content,
