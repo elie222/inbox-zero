@@ -387,6 +387,7 @@ describe.skipIf(!RUN_INTEGRATION_TESTS)(
             attachments?: Array<{
               name?: string;
               isInline?: boolean;
+              contentType?: string;
               contentId?: string;
             }>;
           }>;
@@ -401,6 +402,7 @@ describe.skipIf(!RUN_INTEGRATION_TESTS)(
             if (attachment.name !== "agenda.txt") continue;
 
             attachment.isInline = true;
+            attachment.contentType = "image/png";
             attachment.contentId = projectsFileAttachmentContentId
               ? "agenda-image"
               : undefined;

@@ -14,6 +14,10 @@ import { isIgnoredSender } from "@/utils/filter-ignored-senders";
 import parse from "gmail-api-parse-message";
 import { withGmailRetry } from "@/utils/gmail/retry";
 import type { Logger } from "@/utils/logger";
+import {
+  extractHtmlContentIds,
+  isEmbeddedInlineAttachment,
+} from "@/utils/attachments/inline";
 import { getEmbeddedGmailAttachmentDescriptors } from "./attachment";
 import { gmailMessageBodies } from "./message-bodies";
 
@@ -51,10 +55,42 @@ export function parseMessage(
     ...(parsed.inline ?? []),
   ].filter((part) => part.attachmentId);
   parts.push(...getEmbeddedGmailAttachmentDescriptors(message.payload));
-  const inlineAttachments = parts.filter(isInlineAttachment);
-  const attachments = parts.filter(
-    (attachment) => !isInlineAttachment(attachment),
-  );
+  let htmlContentIds: Set<string> | undefined;
+  const isInline = (
+    attachment: NonNullable<ParsedMessage["attachments"]>[number],
+  ) => {
+    const inline = hasInlineDisposition(attachment);
+    if (!inline) return false;
+    if (!htmlContentIds && parsed.textHtml) {
+      htmlContentIds = extractHtmlContentIds(parsed.textHtml);
+    }
+    return isEmbeddedInlineAttachment({
+      inline,
+      mimeType: attachment.mimeType,
+      contentId: attachment.headers["content-id"],
+      html: parsed.textHtml,
+      text: parsed.textPlain,
+      htmlContentIds,
+    });
+  };
+  const inlineAttachments = parts.filter(isInline);
+  const attachments = parts
+    .filter((attachment) => !isInline(attachment))
+    .map((attachment) => {
+      if (
+        !attachment.headers["content-disposition"] &&
+        attachment.headers["content-id"]
+      ) {
+        return {
+          ...attachment,
+          headers: {
+            ...attachment.headers,
+            "content-disposition": "inline",
+          },
+        };
+      }
+      return attachment;
+    });
 
   return {
     ...parsed,
@@ -285,7 +321,7 @@ function isMessage(
   return !!message.id && !!message.threadId;
 }
 
-function isInlineAttachment(
+function hasInlineDisposition(
   attachment: NonNullable<ParsedMessage["attachments"]>[number],
 ) {
   const disposition = attachment.headers["content-disposition"]

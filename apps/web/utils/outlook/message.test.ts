@@ -147,7 +147,8 @@ describe("convertMessage", () => {
         },
       ],
     });
-    expect(result.inline[0].headers["content-id"]).toBe("");
+    expect(result.inline).toEqual([]);
+    expect(result.attachments?.[0]?.headers["content-id"]).toBe("");
   });
   it.each([
     [
@@ -285,6 +286,96 @@ describe("convertMessage", () => {
         }),
       }),
     ]);
+  });
+
+  it("keeps inline-disposition PDFs in attachments even when Graph marks them inline", () => {
+    const message: Message = {
+      id: "msg-pdf",
+      conversationId: "thread-456",
+      hasAttachments: false,
+      body: { contentType: "html", content: "<p>See attached</p>" },
+      attachments: [
+        {
+          id: "inline-pdf",
+          name: "statement.pdf",
+          contentType: "application/pdf",
+          contentId: "pdf-cid",
+          size: 4096,
+          isInline: true,
+        },
+      ],
+    };
+
+    const result = convertMessage(message, {});
+
+    expect(result.attachments).toEqual([
+      expect.objectContaining({
+        attachmentId: "inline-pdf",
+        filename: "statement.pdf",
+        mimeType: "application/pdf",
+        headers: expect.objectContaining({
+          "content-disposition": "inline",
+        }),
+      }),
+    ]);
+    expect(result.inline).toEqual([]);
+    expect(result.hasAttachment).toBe(true);
+  });
+
+  it("keeps unreferenced inline images in attachments when HTML does not reference their cid", () => {
+    const message: Message = {
+      id: "msg-img",
+      conversationId: "thread-456",
+      body: { contentType: "html", content: "<p>Plain body</p>" },
+      attachments: [
+        {
+          id: "unreferenced-img",
+          name: "photo.png",
+          contentType: "image/png",
+          contentId: "unused-cid",
+          size: 2048,
+          isInline: true,
+        },
+      ],
+    };
+
+    const result = convertMessage(message, {});
+
+    expect(result.attachments).toEqual([
+      expect.objectContaining({
+        attachmentId: "unreferenced-img",
+        filename: "photo.png",
+      }),
+    ]);
+    expect(result.inline).toEqual([]);
+  });
+
+  it("keeps inline images in attachments when the HTML body is empty", () => {
+    const message: Message = {
+      id: "msg-empty-html",
+      conversationId: "thread-456",
+      body: { contentType: "html", content: "" },
+      attachments: [
+        {
+          id: "empty-body-img",
+          name: "photo.png",
+          contentType: "image/png",
+          contentId: "unused-cid",
+          size: 2048,
+          isInline: true,
+        },
+      ],
+    };
+
+    const result = convertMessage(message, {});
+
+    expect(result.attachments).toEqual([
+      expect.objectContaining({
+        attachmentId: "empty-body-img",
+        filename: "photo.png",
+      }),
+    ]);
+    expect(result.inline).toEqual([]);
   });
 
   describe("category ID mapping", () => {

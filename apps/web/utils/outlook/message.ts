@@ -1,4 +1,8 @@
 import type { ProviderMailboxSearch } from "@/utils/email/types";
+import {
+  extractHtmlContentIds,
+  isEmbeddedInlineAttachment,
+} from "@/utils/attachments/inline";
 import { CALENDAR_INVITATION_LIMITS } from "@/utils/calendar/invitations/constants";
 import { isSameCalendarInvitation } from "@/utils/calendar/invitations/content";
 import { escapeSearchValue } from "@/utils/outlook/search-escape";
@@ -1135,6 +1139,13 @@ export function convertMessage(
     labelIds,
   }));
 
+  const textPlain = bodyType === "text" ? bodyContent : undefined;
+  const textHtml = bodyType === "html" ? bodyContent : undefined;
+  const { attachments, inline } = partitionOutlookAttachments(
+    message.attachments,
+    { html: textHtml, text: textPlain },
+  );
+
   return {
     isMeetingInvitation:
       "@odata.type" in message &&
@@ -1145,8 +1156,8 @@ export function convertMessage(
     threadId: message.conversationId || "",
     externalUrl: message.webLink || undefined,
     snippet: message.bodyPreview || "",
-    textPlain: bodyType === "text" ? bodyContent : undefined,
-    textHtml: bodyType === "html" ? bodyContent : undefined,
+    textPlain,
+    textHtml,
     bodyContentType: bodyType,
     headers: {
       from:
@@ -1176,9 +1187,10 @@ export function convertMessage(
     parentFolderType,
     internalDate: date,
     historyId: "",
-    inline: convertInlineAttachments(message.attachments),
-    attachments: convertAttachments(message.attachments),
-    hasAttachment: message.hasAttachments ?? undefined,
+    inline,
+    attachments,
+    hasAttachment:
+      (attachments?.length ?? 0) > 0 || (message.hasAttachments ?? undefined),
     conversationIndex: message.conversationIndex,
     rawRecipients: {
       from: message.from,
@@ -1214,55 +1226,64 @@ function normalizeInboxSection(value: unknown): ParsedMessage["inboxSection"] {
   return value === "focused" || value === "other" ? value : null;
 }
 
-function convertAttachments(
+function partitionOutlookAttachments(
   graphAttachments: GraphAttachment[] | undefined | null,
-): Attachment[] | undefined {
+  body: { html?: string; text?: string },
+): {
+  attachments: Attachment[] | undefined;
+  inline: ParsedMessage["inline"];
+} {
   if (!graphAttachments || graphAttachments.length === 0) {
-    return;
+    return { attachments: undefined, inline: [] };
   }
 
-  return graphAttachments
-    .filter((attachment) => !attachment.isInline)
-    .map((attachment) => ({
+  let htmlContentIds: Set<string> | undefined;
+  const attachments: Attachment[] = [];
+  const inline: ParsedMessage["inline"] = [];
+
+  for (const attachment of graphAttachments) {
+    const contentId =
+      ("contentId" in attachment && typeof attachment.contentId === "string"
+        ? attachment.contentId
+        : undefined) || "";
+    const mimeType = attachment.contentType || "application/octet-stream";
+    const parsed: Attachment = {
       filename: attachment.name || "",
-      mimeType: attachment.contentType || "application/octet-stream",
+      mimeType,
       size: attachment.size || 0,
       attachmentId: attachment.id || "",
       headers: {
         "content-type": attachment.contentType || "",
+        "content-disposition": attachment.isInline ? "inline" : "attachment",
         "content-description": "",
         "content-transfer-encoding": "",
-        "content-id": "",
+        "content-id": contentId,
       },
-    }));
-}
+    };
+    const isGraphInline = Boolean(attachment.isInline);
+    if (isGraphInline && !htmlContentIds && body.html) {
+      htmlContentIds = extractHtmlContentIds(body.html);
+    }
+    if (
+      isEmbeddedInlineAttachment({
+        inline: isGraphInline,
+        mimeType,
+        contentId,
+        html: body.html,
+        text: body.text,
+        htmlContentIds,
+      })
+    ) {
+      inline.push(parsed);
+    } else {
+      attachments.push(parsed);
+    }
+  }
 
-function convertInlineAttachments(
-  graphAttachments: GraphAttachment[] | undefined | null,
-): ParsedMessage["inline"] {
-  if (!graphAttachments) return [];
-
-  return graphAttachments
-    .filter((attachment) => attachment.isInline)
-    .map((attachment) => {
-      const contentId =
-        ("contentId" in attachment && typeof attachment.contentId === "string"
-          ? attachment.contentId
-          : undefined) || "";
-
-      return {
-        filename: attachment.name || "",
-        mimeType: attachment.contentType || "application/octet-stream",
-        size: attachment.size || 0,
-        attachmentId: attachment.id || "",
-        headers: {
-          "content-type": attachment.contentType || "",
-          "content-description": "",
-          "content-transfer-encoding": "",
-          "content-id": contentId,
-        },
-      };
-    });
+  return {
+    attachments: attachments.length ? attachments : undefined,
+    inline,
+  };
 }
 
 function logWellKnownFolderFetchError(

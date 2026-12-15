@@ -205,8 +205,16 @@ export function getEmbeddedGmailAttachmentDescriptors(
     ?.split(";", 1)[0]
     ?.trim()
     .toLowerCase();
+  const mimeType =
+    payload.mimeType.split(";", 1)[0]?.trim().toLowerCase() ?? "";
+  const isBodyPart =
+    (mimeType === "text/plain" || mimeType === "text/html") &&
+    !payload.filename &&
+    disposition !== "attachment";
+  if (isBodyPart) return [];
   const cid = headers.get("content-id");
-  if (!cid && disposition !== "attachment") return [];
+  const isNamedInline = disposition === "inline" && Boolean(payload.filename);
+  if (!cid && disposition !== "attachment" && !isNamedInline) return [];
   const size = Buffer.byteLength(payload.body.data, "base64url");
   if (size > maximumEmbeddedBytes) return [];
   return [
@@ -218,7 +226,8 @@ export function getEmbeddedGmailAttachmentDescriptors(
       headers: {
         "content-id": cid ?? "",
         "content-type": headers.get("content-type") ?? payload.mimeType,
-        "content-disposition": headers.get("content-disposition") ?? "",
+        "content-disposition":
+          headers.get("content-disposition") ?? (cid ? "inline" : ""),
         "content-description": headers.get("content-description") ?? "",
         "content-transfer-encoding":
           headers.get("content-transfer-encoding") ?? "",

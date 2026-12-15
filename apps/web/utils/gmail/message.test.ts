@@ -138,6 +138,296 @@ describe("parseMessage", () => {
 
     expect(message.hasAttachment).toBe(false);
   });
+
+  it("keeps inline-disposition PDFs in the downloadable attachment list", () => {
+    const inlinePdf = {
+      attachmentId: "inline-pdf",
+      filename: "invoice.pdf",
+      headers: {
+        "content-description": "",
+        "content-disposition": 'inline; filename="invoice.pdf"',
+        "content-id": "<invoice@apple.local>",
+        "content-transfer-encoding": "base64",
+        "content-type": "application/pdf",
+      },
+      mimeType: "application/pdf",
+      size: 42_000,
+    };
+
+    const message = parseMessage({
+      attachments: [],
+      inline: [inlinePdf],
+      headers: { date: "", subject: "" },
+      id: "message-pdf",
+      threadId: "thread-1",
+      payload: {
+        mimeType: "multipart/mixed",
+        parts: [
+          {
+            mimeType: "text/html",
+            body: {
+              data: Buffer.from("<p>See attached PDF</p>").toString(
+                "base64url",
+              ),
+            },
+          },
+        ],
+      },
+    } as never);
+
+    expect(message.attachments).toEqual([inlinePdf]);
+    expect(message.inline).toEqual([]);
+    expect(message.hasAttachment).toBe(true);
+  });
+
+  it("keeps unreferenced inline images in the downloadable attachment list", () => {
+    const message = parseMessage({
+      attachments: [],
+      inline: [inlineImage],
+      headers: { date: "", subject: "" },
+      id: "message-img",
+      threadId: "thread-1",
+      payload: {
+        mimeType: "multipart/mixed",
+        parts: [
+          {
+            mimeType: "text/html",
+            body: {
+              data: Buffer.from("<p>No cid image here</p>").toString(
+                "base64url",
+              ),
+            },
+          },
+        ],
+      },
+    } as never);
+
+    expect(message.attachments).toEqual([inlineImage]);
+    expect(message.inline).toEqual([]);
+    expect(message.hasAttachment).toBe(true);
+  });
+
+  it("includes small embedded Gmail PDFs with inline disposition", () => {
+    const pdfBytes = Buffer.from("%PDF-1.4\n");
+    const message = parseMessage({
+      id: "message-embedded-pdf",
+      threadId: "thread-1",
+      headers: { date: "", subject: "" },
+      payload: {
+        partId: "",
+        mimeType: "multipart/mixed",
+        parts: [
+          {
+            partId: "0",
+            mimeType: "text/plain",
+            body: { data: Buffer.from("Attached").toString("base64url") },
+          },
+          {
+            partId: "1",
+            mimeType: "application/pdf",
+            filename: "small.pdf",
+            headers: [
+              {
+                name: "Content-Disposition",
+                value: 'inline; filename="small.pdf"',
+              },
+            ],
+            body: {
+              data: pdfBytes.toString("base64url"),
+              size: pdfBytes.length,
+            },
+          },
+        ],
+      },
+    } as never);
+
+    expect(message.attachments).toEqual([
+      expect.objectContaining({
+        attachmentId: "gmail-part:1",
+        filename: "small.pdf",
+        mimeType: "application/pdf",
+      }),
+    ]);
+    expect(message.inline).toEqual([]);
+    expect(message.hasAttachment).toBe(true);
+  });
+
+  it("does not expose an unnamed multipart/related HTML body part with a Content-ID as an attachment", () => {
+    const message = parseMessage({
+      id: "message-related-html",
+      threadId: "thread-1",
+      headers: { date: "", subject: "" },
+      payload: {
+        partId: "",
+        mimeType: "multipart/related",
+        parts: [
+          {
+            partId: "0",
+            mimeType: "text/html",
+            headers: [{ name: "Content-ID", value: "<root-html@example.com>" }],
+            body: {
+              data: Buffer.from("<p>Hello world</p>").toString("base64url"),
+              size: 18,
+            },
+          },
+        ],
+      },
+    } as never);
+
+    expect(message.attachments).toBeUndefined();
+    expect(message.inline).toEqual([]);
+    expect(message.hasAttachment).toBe(false);
+  });
+
+  it("only treats inline images as embedded when referenced by an img src attribute", () => {
+    const withCommentAndLink = parseMessage({
+      attachments: [],
+      inline: [inlineImage],
+      headers: { date: "", subject: "" },
+      id: "message-cid-outside-img",
+      threadId: "thread-1",
+      payload: {
+        mimeType: "multipart/mixed",
+        parts: [
+          {
+            mimeType: "text/html",
+            body: {
+              data: Buffer.from(
+                '<!-- cid:screenshot@inboxzero.local --><style>/* </stylesheet> */ <img src="cid:screenshot@inboxzero.local"></style><div title=\'<img src="cid:screenshot@inboxzero.local">\'><a href="cid:screenshot@inboxzero.local">link</a></div>',
+              ).toString("base64url"),
+            },
+          },
+        ],
+      },
+    } as never);
+    expect(withCommentAndLink.attachments).toEqual([inlineImage]);
+    expect(withCommentAndLink.inline).toEqual([]);
+
+    const withEntityEncodedImg = parseMessage({
+      attachments: [],
+      inline: [inlineImage],
+      headers: { date: "", subject: "" },
+      id: "message-cid-entity-img",
+      threadId: "thread-1",
+      payload: {
+        mimeType: "multipart/mixed",
+        parts: [
+          {
+            mimeType: "text/html",
+            body: {
+              data: Buffer.from(
+                '<p>İstanbul</p><img title="a > b" src="&#67;ID:screenshot&#64;inboxzero.local">',
+              ).toString("base64url"),
+            },
+          },
+        ],
+      },
+    } as never);
+    expect(withEntityEncodedImg.attachments).toBeUndefined();
+    expect(withEntityEncodedImg.inline).toEqual([inlineImage]);
+  });
+
+  it("keeps inline SVG images downloadable since inline preview only renders raster images", () => {
+    const inlineSvg = {
+      ...inlineImage,
+      attachmentId: "inline-svg",
+      filename: "diagram.svg",
+      mimeType: "image/svg+xml",
+    };
+    const message = parseMessage({
+      attachments: [],
+      inline: [inlineSvg],
+      headers: { date: "", subject: "" },
+      id: "message-inline-svg",
+      threadId: "thread-1",
+      payload: {
+        mimeType: "multipart/mixed",
+        parts: [
+          {
+            mimeType: "text/html",
+            body: {
+              data: Buffer.from(
+                '<img src="cid:screenshot@inboxzero.local">',
+              ).toString("base64url"),
+            },
+          },
+        ],
+      },
+    } as never);
+
+    expect(message.attachments).toEqual([inlineSvg]);
+    expect(message.inline).toEqual([]);
+  });
+
+  it("marks promoted Gmail cid parts without Content-Disposition as inline so Drive filing excludes them", () => {
+    const svgBytes = Buffer.from("<svg></svg>");
+    const message = parseMessage({
+      id: "message-cid-no-disp",
+      threadId: "thread-1",
+      headers: { date: "", subject: "" },
+      payload: {
+        partId: "",
+        mimeType: "multipart/related",
+        parts: [
+          {
+            partId: "0",
+            mimeType: "text/html",
+            body: {
+              data: Buffer.from('<img src="cid:logo@example.com">').toString(
+                "base64url",
+              ),
+            },
+          },
+          {
+            partId: "1",
+            mimeType: "image/svg+xml",
+            filename: "logo.svg",
+            headers: [{ name: "Content-ID", value: "<logo@example.com>" }],
+            body: {
+              data: svgBytes.toString("base64url"),
+              size: svgBytes.length,
+            },
+          },
+        ],
+      },
+    } as never);
+
+    expect(message.attachments).toEqual([
+      expect.objectContaining({
+        attachmentId: "gmail-part:1",
+        headers: expect.objectContaining({
+          "content-disposition": "inline",
+        }),
+      }),
+    ]);
+  });
+
+  it("scans unterminated style and img tags in linear time", () => {
+    const pathologicalHtml = `${"<style>".repeat(10_000)}${"<img src='x' ".repeat(10_000)}`;
+    const start = performance.now();
+    const message = parseMessage({
+      attachments: [],
+      inline: [inlineImage],
+      headers: { date: "", subject: "" },
+      id: "message-pathological",
+      threadId: "thread-1",
+      payload: {
+        mimeType: "multipart/mixed",
+        parts: [
+          {
+            mimeType: "text/html",
+            body: {
+              data: Buffer.from(pathologicalHtml).toString("base64url"),
+            },
+          },
+        ],
+      },
+    } as never);
+    const elapsedMs = performance.now() - start;
+
+    expect(message.attachments).toEqual([inlineImage]);
+    expect(elapsedMs).toBeLessThan(200);
+  });
 });
 
 describe("getMessagesBatch", () => {
