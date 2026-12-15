@@ -200,6 +200,16 @@ describe("email utils", () => {
         "john.doe@gmail.com",
       ],
       ["simple email", "hello@example.com", "hello@example.com"],
+      [
+        "address surrounded by punctuation after a malformed token",
+        "Contact invalid@@example.com (hello@example.com).",
+        "hello@example.com",
+      ],
+      [
+        "address following a long non-address display name",
+        `${"name-".repeat(5000)} hello@example.com`,
+        "hello@example.com",
+      ],
       ["plain Gmail address", "john.doe@gmail.com", "john.doe@gmail.com"],
       [
         "nested angle brackets",
