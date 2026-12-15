@@ -1,4 +1,3 @@
-/* eslint-disable no-process-env */
 import { createEnv } from "@t3-oss/env-nextjs";
 import { z } from "zod";
 import { buildLegacyLlmsEnv, optionalEnvValue } from "@/env-legacy-llms";

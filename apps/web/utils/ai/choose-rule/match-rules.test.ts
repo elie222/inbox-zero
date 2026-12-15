@@ -1987,6 +1987,9 @@ function getRule(overrides: Partial<RuleWithActions> = {}): RuleWithActions {
     automate,
     runOnThreads,
     emailAccountId,
+    organizationRuleId: overrides.organizationRuleId ?? null,
+    organizationRuleMemberEnabled:
+      overrides.organizationRuleMemberEnabled ?? null,
     conditionalOperator,
     instructions,
     groupId,
@@ -3025,30 +3028,24 @@ describe("findMatchingRules - Integration Tests", () => {
   it("matchesStaticRule: catches RegExp construction error and returns false", () => {
     const rule = getRule({ from: "trigger-error" });
     const message = getMessage({
-      headers: getHeaders({ from: "any@example.com" }),
+      headers: getHeaders({ from: "trigger-error@example.com" }),
     });
 
-    const OriginalRegExp = RegExp;
-    // Monkeypatch RegExp to throw for our specific pattern
-    // Only for this test; restore afterwards
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    (globalThis as any).RegExp = ((pattern: string) => {
-      if (pattern.includes("trigger-error")) {
-        throw new Error("synthetic error");
-      }
-      // Delegate to original
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      return new (OriginalRegExp as any)(pattern);
-    }) as unknown as RegExpConstructor;
+    expect(matchesStaticRule(rule, message, logger)).toBe(true);
+    const original = globalThis.RegExp;
+    globalThis.RegExp = new Proxy(original, {
+      construct(target, args) {
+        if (String(args[0]).includes("trigger-error")) {
+          throw new Error("synthetic error");
+        }
+        return Reflect.construct(target, args);
+      },
+    });
 
     try {
-      const matched = matchesStaticRule(rule as any, message as any, logger);
-      expect(matched).toBe(false);
+      expect(matchesStaticRule(rule, message, logger)).toBe(false);
     } finally {
-      // restore
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      (globalThis as any).RegExp =
-        OriginalRegExp as unknown as RegExpConstructor;
+      globalThis.RegExp = original;
     }
   });
 

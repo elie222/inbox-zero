@@ -1,4 +1,3 @@
-/* eslint-disable no-process-env */
 type LegacyLlmEnv = Record<string, string | undefined>;
 
 type LegacyLlmsEnv = {
