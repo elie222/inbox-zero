@@ -81,9 +81,17 @@ function getCommandLine(line) {
   if (tool !== "pnpm" || !script) return line;
   if (script === "run" || /[:-]/.test(script) || !args.length) return command;
   if (body !== command && args.length === 1) return command;
-  // Flags can follow positional arguments. A lone dash can also mark prose.
-  if (args.some((arg) => arg !== "-" && arg.startsWith("-"))) return command;
-  return args.every((arg) => arg === "-" || /[./]/.test(arg)) ? command : line;
+  // A flag inside a sentence is ambiguous. Recognize leading options and
+  // trailing switches after paths, stdin or one positional argument.
+  const isOption = (arg) => arg !== "-" && arg.startsWith("-");
+  if (isOption(args[0])) return command;
+  const words = args.filter(
+    (arg) => arg !== "-" && !isOption(arg) && !/[./]/.test(arg),
+  );
+  if (!words.length || (words.length === 1 && isOption(args.at(-1)))) {
+    return command;
+  }
+  return line;
 }
 
 function readPackage(path) {
