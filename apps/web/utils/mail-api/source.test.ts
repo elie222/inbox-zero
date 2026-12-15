@@ -1,3 +1,4 @@
+import { mailHealthLogger } from "@/utils/email/mail-health";
 import { describe, expect, it, vi } from "vitest";
 import {
   compactMailboxSyncMessage,
@@ -288,15 +289,48 @@ describe("createEmailProviderMailboxSource", () => {
     });
   });
 
-  it("does not replace a failed delta cursor with a mailbox list page token", async () => {
+  it("does not count a malformed enumeration token as an outage", async () => {
+    using warn = vi.spyOn(mailHealthLogger, "warn");
+    const source = createEmailProviderMailboxSource({
+      accountId: "acc-1",
+      provider: { name: "google" } as unknown as EmailProvider,
+    });
+    const result = await source.enumerate({
+      session: { accountId: "acc-1", generation: "g1" },
+      requestId: "r1",
+      signal: new AbortController().signal,
+      bootstrapId: "mailbox",
+      page: "invalid json",
+      pageSize: 25,
+    });
+    expect(result.status).toBe("paused");
+    expect(warn).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["provider down", ["Mail sync provider unavailable"]],
+    [
+      "Outlook pagination returned an invalid or repeated page",
+      [
+        "Mail sync provider unavailable",
+        {
+          errorMessage:
+            "Outlook pagination returned an invalid or repeated page",
+        },
+      ],
+    ],
+  ] as const)("preserves a failed delta cursor and logs only safe diagnostics for %s", async (message, diagnostic) => {
     const getMessagesWithPagination = vi.fn();
+    using warn = vi.spyOn(mailHealthLogger, "warn");
     const source = createEmailProviderMailboxSource({
       accountId: "acc-1",
       provider: {
         name: "google",
         localMailSyncStrategy: "history",
         async getMailboxSyncPage() {
-          throw new Error("provider down");
+          throw Object.assign(new Error(message), {
+            statusCode: message === "provider down" ? 503 : undefined,
+          });
         },
         getMessagesWithPagination,
       } as unknown as EmailProvider,
@@ -317,6 +351,7 @@ describe("createEmailProviderMailboxSource", () => {
       retryAfterMs: 1000,
       reason: "unavailable",
     });
+    expect(warn.mock.calls).toEqual([diagnostic]);
     expect(getMessagesWithPagination).not.toHaveBeenCalled();
   });
 

@@ -63,8 +63,10 @@ import { GET as getCapabilities } from "@/app/api/mail/v1/accounts/[accountId]/c
 import { POST as postScopes } from "@/app/api/mail/v1/accounts/[accountId]/scopes/route";
 import { POST as postBootstrap } from "@/app/api/mail/v1/accounts/[accountId]/bootstrap/route";
 import { POST as postEnumeration } from "@/app/api/mail/v1/accounts/[accountId]/enumeration/route";
+import { POST as postBatch } from "@/app/api/mail/v1/accounts/[accountId]/changes/batch/route";
 import { POST as postChanges } from "@/app/api/mail/v1/accounts/[accountId]/changes/route";
 import { POST as postHydration } from "@/app/api/mail/v1/accounts/[accountId]/hydration/route";
+import { POST as postSearch } from "@/app/api/mail/v1/accounts/[accountId]/search/route";
 import { POST as postMembership } from "@/app/api/mail/v1/accounts/[accountId]/conversation-membership/route";
 import {
   POST as inspectOperation,
@@ -94,6 +96,42 @@ describe.skipIf(!RUN_INTEGRATION_TESTS)(
   "mail engine HTTP-mediated archive slice",
   { timeout: 60_000 },
   () => {
+    it.each([
+      "scopes",
+      "bootstrap",
+      "enumeration",
+      "changes",
+      "changes/batch",
+      "hydration",
+      "conversation-membership",
+      "search",
+    ])("distinguishes interrupted reads from invalid JSON on %s", async (resource) => {
+      const accountId = harnessState.accountId;
+      for (const body of ["{", "null", "unreadable"]) {
+        const request = new NextRequest(
+          `http://localhost/api/mail/v1/accounts/${accountId}/${resource}`,
+          {
+            method: "POST",
+            body,
+            headers: { "content-type": "application/json" },
+          },
+        );
+        if (body === "unreadable")
+          vi.spyOn(request, "json").mockRejectedValueOnce(
+            new TypeError("terminated"),
+          );
+        const response = await dispatchMailV1(request, accountId);
+        const interrupted = body === "unreadable";
+        expect(response.status).toBe(interrupted ? 503 : 400);
+        expect(await response.json()).toMatchObject({
+          error: {
+            code: interrupted ? "unavailable" : "invalid",
+            retryable: interrupted,
+          },
+        });
+      }
+    });
+
     it("archives Gmail mail through /api/mail/v1 into real SQLite", async () => {
       const email = "engine-gmail-http@example.com";
       const accountId = "gmail-http-engine";
@@ -311,12 +349,17 @@ async function dispatchMailV1(request: NextRequest, accountId: string) {
   if (request.method === "POST" && resource === "enumeration") {
     return postEnumeration(request, context);
   }
+  if (request.method === "POST" && resource === "changes/batch") {
+    return postBatch(request, context);
+  }
   if (request.method === "POST" && resource === "changes") {
     return postChanges(request, context);
   }
   if (request.method === "POST" && resource === "hydration") {
     return postHydration(request, context);
   }
+  if (request.method === "POST" && resource === "search")
+    return postSearch(request, context);
   if (request.method === "POST" && resource === "conversation-membership") {
     return postMembership(request, context);
   }

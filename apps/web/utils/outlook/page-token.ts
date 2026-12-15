@@ -55,6 +55,9 @@ export const microsoftGraphPageTokenSchema = z
   .nullish()
   .refine(isAllowedMicrosoftGraphPageToken, { message: "Invalid page token" });
 
+export const GRAPH_PAGINATION_ERROR =
+  "Outlook pagination returned an invalid or repeated page";
+
 // Keep one instance per enumeration. A partial search can stop at a stalled
 // cursor, but a complete read must fail before acting on incomplete results.
 export class GraphPagination {
@@ -86,9 +89,7 @@ export class GraphPagination {
     if (!candidate) return;
     const link = resolveMicrosoftGraphNextLink(candidate);
     if (!link || !this.next(link)) {
-      throw new Error(
-        "Outlook pagination returned an invalid or repeated page",
-      );
+      throw new Error(GRAPH_PAGINATION_ERROR);
     }
     return link;
   }

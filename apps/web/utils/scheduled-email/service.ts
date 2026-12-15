@@ -327,6 +327,7 @@ export async function processScheduledEmail(
       include: { account: true },
     });
     const outcome = await executeDurableEmailSend({
+      heldForUndo: row.heldForUndo,
       logger,
       emailAccountId: row.emailAccountId,
       provider: account.account.provider,

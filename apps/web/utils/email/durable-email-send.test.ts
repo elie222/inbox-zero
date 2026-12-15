@@ -1,3 +1,4 @@
+import { mailHealthLogger } from "@/utils/email/mail-health";
 import { createHash } from "node:crypto";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import prisma from "@/utils/__mocks__/prisma";
@@ -117,7 +118,12 @@ describe("executeDurableEmailSend", () => {
 
   // An earlier dispatch may have delivered the email but not removed its
   // draft; a repeated dispatch finishes that cleanup.
-  it("retries draft cleanup when the send was already delivered", async () => {
+  it.each([
+    true,
+    false,
+  ])("retries draft cleanup and reports only held replays (held=%s)", async (heldForUndo) => {
+    const logger = createScopedLogger("test");
+    using warn = vi.spyOn(mailHealthLogger, "warn");
     const provider = createMockEmailProvider();
     const replacing = {
       ...input,
@@ -140,7 +146,8 @@ describe("executeDurableEmailSend", () => {
     } as never);
 
     const outcome = await executeDurableEmailSend({
-      logger: createScopedLogger("test"),
+      logger,
+      heldForUndo,
       emailAccountId: "account",
       getEmailProvider: async () => provider,
       input: replacing,
@@ -148,6 +155,10 @@ describe("executeDurableEmailSend", () => {
     });
 
     expect(outcome.status).toBe("already_applied");
+    expect(provider.sendEmailWithHtml).not.toHaveBeenCalled();
+    expect(warn.mock.calls).toEqual(
+      heldForUndo ? [["Suppressed duplicate held send attempt"]] : [],
+    );
     expect(discardDraftReplacedBySend).toHaveBeenCalledWith({
       emailAccountId: "account",
       sessionId: "session-1",
