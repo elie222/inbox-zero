@@ -11,7 +11,21 @@ const files = new Set(
     maxBuffer: 16 * 1024 * 1024,
   }).split("\0"),
 );
-const pnpmCommands = new Set(["add", "dlx", "exec", "i", "install", "setup"]);
+// Commands and aliases from pnpm 12.18.0 help. This job runs before dependencies are installed.
+const pnpmCommands = new Set(
+  `access add adduser approve approve-builds audit bin bugs c cache cat-file
+cat-index change ci clean clean-install completion config create dedupe deploy
+deprecate dislink dist-tag dist-tags dlx docs doctor env exec fetch find
+find-hash get help home i ic ignored-builds import info init install
+install-clean install-test issues it la lane licences licenses link list ll ln
+login logout ls m multi outdated owner owners pack pack-app patch patch-commit
+patch-remove peers permissions ping pipeline pkg prefix profile prune publish
+purge rb rebuild recursive remove repo restart rm root rt run run-script
+runtime s sbom se search self-update set set-script setup shim show ss stage
+star stars start stop store t tasks team test token tst un undeprecate uni
+uninstall unlink unpublish unstar up update upgrade v version view whoami why
+with`.split(/\s+/),
+);
 const directories = new Set();
 for (const file of files) {
   let dir = posix.dirname(file);
@@ -55,7 +69,7 @@ for (const file of documents) {
     }
     const commandLine = getCommandLine(line.trim(), file, index);
     for (const [, workspace, run, command] of commandLine.matchAll(
-      /(?:^|`)pnpm (?:(?:-F |--filter[ =])([@\w./-]+) )?(run )?([a-z][\w:-]*)\b/g,
+      /(?:^|`)pnpm (?:(?:-F |--filter[ =])([@\w./-]+) )?(run(?:-script)? )?([a-z][\w:-]*)\b/g,
     )) {
       const scripts = workspace ? workspaces.get(workspace) : rootScripts;
       if (!scripts) {
@@ -88,7 +102,7 @@ function getCommandLine(line, file, index) {
   const words = args.filter(
     (arg) => arg !== "-" && !isOption(arg) && !/[./]/.test(arg),
   );
-  if (!words.length || (words.length === 1 && isOption(args.at(-1)))) {
+  if (!words.length || (words.length === 1 && args.at(-1).startsWith("-"))) {
     return command;
   }
   // Ambiguous comments should surface typos without blocking CI on prose.

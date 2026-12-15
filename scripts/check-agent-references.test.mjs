@@ -55,6 +55,10 @@ test("checks referenced files, relative links and workspace commands in a fresh 
     "// pnpm scripts take --filter and -F flags",
     "// pnpm commands such as --filter target one workspace",
     "// pnpm docs describe flags such as --filter",
+    "// pnpm why react --recursive",
+    "// pnpm list react --json",
+    "// pnpm ls react --json",
+    "// pnpm tst src/utils/example.test.ts --coverage",
     "// pnpm i",
     "// pnpm setup",
     "[Web](../../../apps/web/)",
@@ -78,12 +82,13 @@ test("checks referenced files, relative links and workspace commands in a fresh 
     "// Run: pnpm tset foo bar --watch",
     "// pnpm tset --run",
     "// pnpm tset unit --run",
+    "// pnpm tset unit -",
     "// pnpm tset - unit --run",
     "// pnpm missingstdin -",
     "// pnpm badpipe - --flag",
     "// pnpm typo src/file.test.ts",
     "// MODE=all pnpm missing unit",
-    "// pnpm tst src/utils/example.test.ts --coverage",
+    "// pnpm testtypo src/utils/example.test.ts --coverage",
     "// MODE=all pnpm buildci apps/web --turbo",
     "// pnpm checkk apps/web packages/utils",
   ];
@@ -105,11 +110,11 @@ test("checks referenced files, relative links and workspace commands in a fresh 
     valid
       .replace("testing.md", "missing.md")
       .replaceAll("inbox-zero-ai", "inbox-typo")
-      .concat("\n// pnpm tests\n// MODE=all pnpm buildci\npnpm run install\npnpm -F inbox-zero-ai run exec\n[Gone](../gone/)"),
+      .concat("\n// pnpm tests\n// MODE=all pnpm buildci\npnpm run install\npnpm run-script why\npnpm -F inbox-zero-ai run exec\n[Gone](../gone/)"),
   );
   const broken = run();
   assert.equal(broken.status, 1);
-  for (const reference of ["tests", "buildci", "install", "exec", "../gone/"]) {
+  for (const reference of ["tests", "buildci", "install", "why", "exec", "../gone/"]) {
     assert.ok(broken.stderr.includes(`unknown reference ${reference}`), broken.stderr);
   }
   assert.match(
