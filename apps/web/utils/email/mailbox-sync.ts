@@ -22,7 +22,6 @@ const microsoftCursorSchema = z.object({
   provider: z.literal("microsoft"),
   deltaLink: z.string().url(),
   folderId: z.string().min(1).optional(),
-  folderPriority: z.enum(["high", "low"]).optional(),
   after: z.string().datetime(),
   snapshot: z.boolean(),
 });

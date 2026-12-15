@@ -249,10 +249,10 @@ describe("getOutlookMailboxSyncPage", () => {
 
   it.each([
     { folderId: "custom-folder", priority: "unknown" },
-    { folderId: "custom-folder", priority: "non-inbox" },
+    { folderId: "sent-id", priority: "unknown" },
     { folderId: "inbox-folder-id", priority: "high" },
     { folderId: "custom-folder", priority: "low" },
-  ])("reports $priority priority when Graph also rejects the fresh delta request", async ({
+  ])("uses provider priority $priority for $folderId after a second 404", async ({
     folderId,
     priority,
   }) => {
@@ -260,13 +260,15 @@ describe("getOutlookMailboxSyncPage", () => {
     const freshPath = `/me/mailFolders/${folderId}/messages/delta`;
     const { client, requestedUrls } = createGraphClient({
       "/me/mailFolders/inbox":
-        priority === "unknown" ? {} : { id: "inbox-folder-id" },
+        folderId === "custom-folder" && priority === "unknown"
+          ? {}
+          : { id: "inbox-folder-id" },
       "/me/mailFolders/drafts": { id: "drafts-id" },
       "/me/mailFolders/archive": { id: "archive-id" },
-      "/me/mailFolders/sentitems": { id: "sent-id" },
+      "/me/mailFolders/sentitems":
+        folderId === "sent-id" ? {} : { id: "sent-id" },
       "/me/mailFolders/deleteditems": { id: "trash-id" },
-      "/me/mailFolders/junkemail":
-        priority === "non-inbox" ? {} : { id: "spam-id" },
+      "/me/mailFolders/junkemail": { id: "spam-id" },
       [savedLink]: Object.assign(new Error("Sync folder not found"), {
         code: "ErrorSyncFolderNotFound",
         statusCode: 404,
@@ -278,18 +280,20 @@ describe("getOutlookMailboxSyncPage", () => {
     });
 
     vi.spyOn(client, "getFolderIdCache").mockReturnValue(null);
+    const checkpoint = {
+      version: 1,
+      provider: "microsoft",
+      deltaLink: savedLink,
+      after: "2026-07-01T00:00:00.000Z",
+      folderId,
+      snapshot: false,
+      folderPriority: priority === "low" ? "high" : "low",
+    } as const;
     await expect(
       getOutlookMailboxSyncPage({
         client,
         logger,
-        cursor: encodeMailboxSyncCursor({
-          version: 1,
-          provider: "microsoft",
-          deltaLink: savedLink,
-          after: "2026-07-01T00:00:00.000Z",
-          folderId,
-          snapshot: false,
-        }),
+        cursor: encodeMailboxSyncCursor(checkpoint),
         folderId,
         limit: 20,
       }),
@@ -299,52 +303,6 @@ describe("getOutlookMailboxSyncPage", () => {
     });
     expect(requestedUrls.slice(0, 2)).toEqual([savedLink, freshPath]);
     expect(requestedUrls).toContain("/me/mailFolders/inbox");
-  });
-
-  it.each([
-    "high",
-    "low",
-  ] as const)("recovers a saved %s priority without another folder lookup", async (priority) => {
-    const folderId = priority === "high" ? "inbox-id" : "custom-id";
-    const savedLink = DELTA_LINK.replace("/inbox/", `/${folderId}/`);
-    const freshPath = `/me/mailFolders/${folderId}/messages/delta`;
-    const { cursor } = buildOutlookMailboxSyncPage({
-      response: { value: [], "@odata.deltaLink": savedLink },
-      after: "2026-07-01T00:00:00.000Z",
-      folderId,
-      wasSnapshot: true,
-      reset: true,
-      categoryMap: new Map(),
-      folderIds: {
-        inbox: "inbox-id",
-        drafts: "drafts-id",
-        archive: "archive-id",
-        sentitems: "sent-id",
-        deleteditems: "trash-id",
-        junkemail: "spam-id",
-      },
-    });
-    const { client, requestedUrls } = createGraphClient({
-      [savedLink]: Object.assign(new Error("missing"), {
-        code: "ErrorSyncFolderNotFound",
-        statusCode: 404,
-      }),
-      [freshPath]: Object.assign(new Error("missing"), { statusCode: 404 }),
-    });
-    vi.spyOn(client, "getFolderIdCache").mockReturnValue(null);
-    await expect(
-      getOutlookMailboxSyncPage({
-        client,
-        logger,
-        cursor,
-        folderId,
-        limit: 20,
-      }),
-    ).rejects.toMatchObject({
-      name: OutlookSyncFolderUnavailableError.name,
-      priority,
-    });
-    expect(requestedUrls).toEqual([savedLink, freshPath]);
   });
 
   it.each([

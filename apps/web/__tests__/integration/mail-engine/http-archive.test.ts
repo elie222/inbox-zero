@@ -135,7 +135,6 @@ describe.skipIf(!RUN_INTEGRATION_TESTS)(
 
     it.each([
       "low",
-      "non-inbox",
       "high",
       "unknown",
     ] as const)("preserves %s missing folder recovery through the batch route", async (priority) => {
