@@ -3272,6 +3272,10 @@ msgstr "选择此发件人所属的分类"
 msgid "Choose which rules send notifications and where they go."
 msgstr "选择哪些规则发送通知，以及发送到哪里。"
 
+#: app/(app)/premium/Pricing.tsx
+msgid "Choose your plan"
+msgstr "选择你的套餐"
+
 #: app/(app)/[emailAccountId]/clean/history/page.tsx
 msgid "Clean History"
 msgstr "清理历史"
@@ -12721,6 +12725,10 @@ msgstr "主题：{subject}"
 #: components/FeedbackDialog.tsx
 msgid "Submit"
 msgstr "提交"
+
+#: app/(app)/premium/Pricing.tsx
+msgid "Subscribe"
+msgstr "订阅"
 
 #: components/PremiumCard.tsx
 msgid "Subscription Cancelled"
