@@ -53,7 +53,14 @@ it("rejects disabled checks in tracked code while allowing strings and JSX text"
         "/* @ts-ignoreX */",
       ].join("\n"),
     );
-    execFileSync("git", ["add", "root.config.ts"], { cwd });
+    writeFileSync(join(cwd, "uppercase.ts"), "// @TS-NOCHECK");
+    const utf16 = Buffer.from(
+      "\ufeff// @ts-ignore\nconst n: number = 'bad';",
+      "utf16le",
+    );
+    writeFileSync(join(cwd, "little.ts"), utf16);
+    writeFileSync(join(cwd, "big.ts"), utf16.swap16());
+    execFileSync("git", ["add", "."], { cwd });
     const result = check();
     expect(result.status).toBe(1);
     expect(
@@ -62,9 +69,11 @@ it("rejects disabled checks in tracked code while allowing strings and JSX text"
         .split("\n")
         .map((line) => line.split(": ", 1)[0]),
     ).toEqual([
+      "big.ts:1",
       "example.tsx:1",
       "example.tsx:2",
       "example.tsx:3",
+      "little.ts:1",
       "root.config.ts:1",
       "root.config.ts:2",
       "root.config.ts:5",
@@ -75,6 +84,7 @@ it("rejects disabled checks in tracked code while allowing strings and JSX text"
       "root.config.ts:11",
       "root.config.ts:12",
       "root.config.ts:13",
+      "uppercase.ts:1",
     ]);
   } finally {
     rmSync(cwd, { recursive: true, force: true });
