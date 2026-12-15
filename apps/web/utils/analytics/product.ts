@@ -85,8 +85,11 @@ export const PRODUCT_ANALYTICS_EVENTS = {
  *   without finishing a round with nothing left to read,
  *   counted from engine start if it hasn't yet. Normally under a few minutes.
  *   Left out before the engine has synced any account since it started.
+ * - `mail_paused_stream_caught_up_age_max_ms` measures time since the last
+ *   catch-up across currently paused streams, including low-priority folders.
+ *   It uses engine start until the first catch-up and is omitted without data.
  * - `mail_streams`, `mail_streams_behind` (paging through a change backlog)
- *   and `mail_streams_paused` (waiting out a provider rate limit).
+ *   and `mail_streams_paused` (waiting for a retry or folder probe).
  */
 export const MAIL_ANALYTICS_EVENTS = {
   action: "mail_action",

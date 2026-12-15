@@ -113,8 +113,10 @@ export type MailSyncFreshness = {
   streams: number;
   /** Paging through a change backlog instead of caught up. */
   streamsBehind: number;
-  /** Waiting out a provider's retry-after. */
+  /** Waiting for a retry or missing-folder probe. */
   streamsPaused: number;
+  /** Time since the last catch-up of the stalest paused stream, including low-priority folders. */
+  oldestPausedStreamCaughtUpAgeMs: number | null;
   /**
    * Longest a regularly checked stream has gone without finishing a caught-up
    * round, counted from when this engine started syncing the account if it
@@ -420,29 +422,33 @@ export function createMailEngine(input: {
             streams.push({ streamId: scopeId, checkpoint: null });
           }
         }
-        let oldestCaughtUpAtMs: number | null = null;
-        if (syncing) {
-          for (const stream of streams) {
-            if (gate.streamPriorities.get(stream.streamId) === "low") continue;
-            const caughtUpAtMs =
-              gate.streamCaughtUpAtMs.get(stream.streamId) ?? gate.createdAtMs;
-            oldestCaughtUpAtMs = Math.min(
-              oldestCaughtUpAtMs ?? caughtUpAtMs,
-              caughtUpAtMs,
-            );
-          }
-        }
-        const paused = (stream: (typeof streams)[number]) => {
-          if ((stream.retryAtMs ?? 0) > nowMs) return true;
-          // Kept in memory when SQLite rejected the deferral write.
+        let streamsPaused = 0;
+        let oldestStreamCaughtUpAgeMs: number | null = null;
+        let oldestPausedStreamCaughtUpAgeMs: number | null = null;
+        for (const stream of streams) {
           const pending = syncing
             ? gate.pendingStreamDeferrals.get(stream.streamId)
             : undefined;
-          return (
-            pending?.checkpoint === stream.checkpoint &&
-            streamWakeTime(pending.schedule) > nowMs
-          );
-        };
+          const paused =
+            (stream.retryAtMs ?? 0) > nowMs ||
+            (pending?.checkpoint === stream.checkpoint &&
+              streamWakeTime(pending.schedule) > nowMs);
+          if (paused) streamsPaused++;
+          if (!syncing) continue;
+          const caughtUpAtMs =
+            gate.streamCaughtUpAtMs.get(stream.streamId) ?? gate.createdAtMs;
+          const ageMs = Math.max(0, nowMs - caughtUpAtMs);
+          if (paused)
+            oldestPausedStreamCaughtUpAgeMs = Math.max(
+              oldestPausedStreamCaughtUpAgeMs ?? 0,
+              ageMs,
+            );
+          if (gate.streamPriorities.get(stream.streamId) !== "low")
+            oldestStreamCaughtUpAgeMs = Math.max(
+              oldestStreamCaughtUpAgeMs ?? 0,
+              ageMs,
+            );
+        }
         return {
           provider: inbox.provider,
           connection: inbox.connection,
@@ -456,11 +462,9 @@ export function createMailEngine(input: {
                 gate.streamBacklogPages.has(stream.streamId),
               ).length
             : 0,
-          streamsPaused: streams.filter(paused).length,
-          oldestStreamCaughtUpAgeMs:
-            oldestCaughtUpAtMs === null
-              ? null
-              : Math.max(0, nowMs - oldestCaughtUpAtMs),
+          streamsPaused,
+          oldestStreamCaughtUpAgeMs,
+          oldestPausedStreamCaughtUpAgeMs,
         };
       });
     },

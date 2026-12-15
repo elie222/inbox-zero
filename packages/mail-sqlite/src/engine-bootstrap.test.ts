@@ -537,6 +537,7 @@ describe("engine bootstrap coverage", () => {
             connection: "ready",
             streamsPaused: 1,
             oldestStreamCaughtUpAgeMs: 0,
+            oldestPausedStreamCaughtUpAgeMs: 1_200_000,
           },
         ]);
         if (recovery === "rediscovery") scopes.push(folder);
@@ -545,7 +546,11 @@ describe("engine bootstrap coverage", () => {
       }
       expect(reads).toEqual(["inbox", "projects"]);
       expect(await engine.getSyncFreshness()).toMatchObject([
-        { connection: "ready", streamsPaused: 0 },
+        {
+          connection: "ready",
+          streamsPaused: 0,
+          oldestPausedStreamCaughtUpAgeMs: null,
+        },
       ]);
     } finally {
       await engine.close();
@@ -624,6 +629,7 @@ describe("engine bootstrap coverage", () => {
         {
           streamsPaused: 1,
           oldestStreamCaughtUpAgeMs: priority === "low" ? 0 : 60_000,
+          oldestPausedStreamCaughtUpAgeMs: 60_000,
         },
       ]);
       now += 540_000;

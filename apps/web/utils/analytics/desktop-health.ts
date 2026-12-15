@@ -72,6 +72,9 @@ function mailSyncProperties(
   const caughtUpAges = presentNumbers(
     accounts.map((account) => account.oldestStreamCaughtUpAgeMs),
   );
+  const pausedAges = presentNumbers(
+    accounts.map((account) => account.oldestPausedStreamCaughtUpAgeMs ?? null),
+  );
   return {
     mail_accounts: accounts.length,
     mail_accounts_offline: accounts.filter(
@@ -88,6 +91,9 @@ function mailSyncProperties(
           mail_inbox_newest_age_min_ms: Math.min(...inboxAges),
           mail_inbox_newest_age_max_ms: Math.max(...inboxAges),
         }
+      : {}),
+    ...(pausedAges.length
+      ? { mail_paused_stream_caught_up_age_max_ms: Math.max(...pausedAges) }
       : {}),
     ...(caughtUpAges.length
       ? { mail_stream_caught_up_age_max_ms: Math.max(...caughtUpAges) }

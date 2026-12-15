@@ -73,6 +73,7 @@ type DesktopMailSyncFreshness = {
   streams: number;
   streamsBehind: number;
   streamsPaused: number;
+  oldestPausedStreamCaughtUpAgeMs?: number | null;
   oldestStreamCaughtUpAgeMs: number | null;
 };
 
