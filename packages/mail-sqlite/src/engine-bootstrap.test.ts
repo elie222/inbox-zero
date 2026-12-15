@@ -456,16 +456,19 @@ describe("engine bootstrap coverage", () => {
   it.each([
     "rediscovery",
     "safety probe",
+    "system folder retry",
   ])("resumes a missing folder from its checkpoint on %s", async (recovery) => {
     let now = 1000;
-    const custom = {
+    const system = recovery === "system folder retry";
+    const folder = {
+      priority: system ? "high" : "low",
       id: "projects",
       kind: "folder",
       folderId: "projects",
     } as const;
     const scopes: ScopeDescriptor[] = [
       { id: "inbox", kind: "folder", folderId: "inbox" },
-      custom,
+      folder,
     ];
     const reads: string[] = [];
     let missing = true;
@@ -510,21 +513,34 @@ describe("engine bootstrap coverage", () => {
     });
     try {
       await engine.runUntil(now + 1000);
-      now += 61_000;
+      now += 600_000;
       await engine.runUntil(now + 1000);
       expect(reads.splice(0)).toEqual(["inbox", "projects"]);
+      expect(await engine.getSyncFreshness()).toMatchObject([
+        {
+          connection: system ? "offline" : "ready",
+          streamsPaused: 1,
+          oldestStreamCaughtUpAgeMs: system ? 600_000 : 0,
+        },
+      ]);
       scopes.pop();
+      missing = false;
       now += 600_000;
       await engine.requestSync(["acc-1"]);
       await engine.runUntil(now + 1000);
-      expect(reads.splice(0)).toEqual(["inbox"]);
-      expect(await engine.getSyncFreshness()).toMatchObject([
-        { connection: "ready", streamsPaused: 1, oldestStreamCaughtUpAgeMs: 0 },
-      ]);
-      missing = false;
-      if (recovery === "rediscovery") scopes.push(custom);
-      now += recovery === "rediscovery" ? 600_000 : 6 * 60 * 60_000;
-      await engine.runUntil(now + 1000);
+      if (!system) {
+        expect(reads.splice(0)).toEqual(["inbox"]);
+        expect(await engine.getSyncFreshness()).toMatchObject([
+          {
+            connection: "ready",
+            streamsPaused: 1,
+            oldestStreamCaughtUpAgeMs: 0,
+          },
+        ]);
+        if (recovery === "rediscovery") scopes.push(folder);
+        now += recovery === "rediscovery" ? 600_000 : 6 * 60 * 60_000;
+        await engine.runUntil(now + 1000);
+      }
       expect(reads).toEqual(["inbox", "projects"]);
       expect(await engine.getSyncFreshness()).toMatchObject([
         { connection: "ready", streamsPaused: 0 },
