@@ -8,7 +8,7 @@ const result = spawnSync(
   [
     "grep",
     "-lzE",
-    "eslint-disable|@ts-ignore",
+    "eslint-disable|@ts-ignore|@ts-nocheck",
     "--",
     "*.[cm]ts",
     "*.[cm]js",
@@ -46,7 +46,9 @@ for (const file of result.stdout.split("\0").filter(Boolean)) {
 
   function check(start, end) {
     if (
-      /^\s*(?:eslint-disable|@ts-ignore)\b/.test(text.slice(start + 2, end))
+      /^[\t */]*(?:eslint-disable|@ts-ignore|@ts-nocheck)\b/m.test(
+        text.slice(start + 2, end),
+      )
     ) {
       lines.add(source.getLineAndCharacterOfPosition(start).line + 1);
     }

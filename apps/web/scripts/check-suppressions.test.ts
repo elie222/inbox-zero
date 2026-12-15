@@ -35,11 +35,11 @@ it("rejects disabled checks in tracked code while allowing string literals", () 
     );
     writeFileSync(
       join(cwd, "root.config.ts"),
-      "// @ts-ignore\nconst value = 1;",
+      "// @ts-nocheck\n// @ts-ignore\nconst value = 1;",
     );
     execFileSync("git", ["add", "root.config.ts"], { cwd });
     expect(check).toThrow(
-      /example.tsx:1[\s\S]*example.tsx:2[\s\S]*example.tsx:3[\s\S]*root.config.ts:1/,
+      /example\.tsx:1:[\s\S]*example\.tsx:2:[\s\S]*example\.tsx:3:[\s\S]*root\.config\.ts:1:[\s\S]*root\.config\.ts:2:/,
     );
   } finally {
     rmSync(cwd, { recursive: true, force: true });
