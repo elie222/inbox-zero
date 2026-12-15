@@ -3272,6 +3272,10 @@ msgstr "이 보낸 사람이 속할 카테고리를 선택하세요"
 msgid "Choose which rules send notifications and where they go."
 msgstr "알림을 보낼 규칙과 알림 전달 위치를 선택하세요."
 
+#: app/(app)/premium/Pricing.tsx
+msgid "Choose your plan"
+msgstr "요금제 선택"
+
 #: app/(app)/[emailAccountId]/clean/history/page.tsx
 msgid "Clean History"
 msgstr "기록 정리"
@@ -12721,6 +12725,10 @@ msgstr "제목: {subject}"
 #: components/FeedbackDialog.tsx
 msgid "Submit"
 msgstr "제출"
+
+#: app/(app)/premium/Pricing.tsx
+msgid "Subscribe"
+msgstr "구독하기"
 
 #: components/PremiumCard.tsx
 msgid "Subscription Cancelled"

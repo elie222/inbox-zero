@@ -68,9 +68,10 @@ export default function Pricing(props: PricingProps) {
     premium?.appleRevokedAt || null,
     premium?.appleSubscriptionStatus || null,
   );
+  const hasPriorStripeSubscription = Boolean(premium?.stripeSubscriptionId);
   const hasExistingSubscription = Boolean(
     isPremium ||
-      premium?.stripeSubscriptionId ||
+      hasPriorStripeSubscription ||
       premium?.lemonSqueezyCustomerId ||
       hasActiveAppleManagedSubscription,
   );
@@ -92,7 +93,11 @@ export default function Pricing(props: PricingProps) {
           <Trans>Pricing</Trans>
         </h2>
         <p className="mt-2 font-title text-4xl text-gray-900 sm:text-5xl">
-          <Trans>Try for free, affordable paid plans</Trans>
+          {hasPriorStripeSubscription ? (
+            <Trans>Choose your plan</Trans>
+          ) : (
+            <Trans>Try for free, affordable paid plans</Trans>
+          )}
         </p>
       </div>
       <p className="mx-auto mt-6 max-w-2xl text-center text-lg leading-8 text-gray-600">
@@ -302,6 +307,11 @@ function PriceTier({
     if (isCurrentPlan) return { text: "Current plan", label: t`Current plan` };
     if (userPremiumTier && !tier.ctaLink) {
       return { text: "Switch to this plan", label: t`Switch to this plan` };
+    }
+    // Mirrors generateCheckoutSessionAction: only a user's first Stripe
+    // subscription gets the 7-day trial.
+    if (stripeSubscriptionId && !tier.ctaLink) {
+      return { text: "Subscribe", label: t`Subscribe` };
     }
     return {
       text: tier.cta,

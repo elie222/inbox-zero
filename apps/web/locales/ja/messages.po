@@ -3272,6 +3272,10 @@ msgstr "この送信者が属するカテゴリを選択"
 msgid "Choose which rules send notifications and where they go."
 msgstr "どのルールが通知を送るか、またその送信先を選択します。"
 
+#: app/(app)/premium/Pricing.tsx
+msgid "Choose your plan"
+msgstr "プランを選択"
+
 #: app/(app)/[emailAccountId]/clean/history/page.tsx
 msgid "Clean History"
 msgstr "クリーンアップ履歴"
@@ -12721,6 +12725,10 @@ msgstr "件名: {subject}"
 #: components/FeedbackDialog.tsx
 msgid "Submit"
 msgstr "送信"
+
+#: app/(app)/premium/Pricing.tsx
+msgid "Subscribe"
+msgstr "登録する"
 
 #: components/PremiumCard.tsx
 msgid "Subscription Cancelled"

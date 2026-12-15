@@ -3272,6 +3272,10 @@ msgstr "Kies bij welke categorie deze afzender hoort"
 msgid "Choose which rules send notifications and where they go."
 msgstr "Kies welke regels meldingen versturen en waarheen."
 
+#: app/(app)/premium/Pricing.tsx
+msgid "Choose your plan"
+msgstr "Kies je abonnement"
+
 #: app/(app)/[emailAccountId]/clean/history/page.tsx
 msgid "Clean History"
 msgstr "Geschiedenis opschonen"
@@ -12721,6 +12725,10 @@ msgstr "Onderwerp: {subject}"
 #: components/FeedbackDialog.tsx
 msgid "Submit"
 msgstr "Verzenden"
+
+#: app/(app)/premium/Pricing.tsx
+msgid "Subscribe"
+msgstr "Abonneren"
 
 #: components/PremiumCard.tsx
 msgid "Subscription Cancelled"

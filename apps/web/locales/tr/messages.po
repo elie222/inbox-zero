@@ -3272,6 +3272,10 @@ msgstr "Bu göndericinin hangi kategoriye ait olduğunu seçin"
 msgid "Choose which rules send notifications and where they go."
 msgstr "Hangi kuralların bildirim göndereceğini ve bildirimlerin nereye gideceğini seçin."
 
+#: app/(app)/premium/Pricing.tsx
+msgid "Choose your plan"
+msgstr "Planını seç"
+
 #: app/(app)/[emailAccountId]/clean/history/page.tsx
 msgid "Clean History"
 msgstr "Geçmişi temizle"
@@ -12721,6 +12725,10 @@ msgstr "Konu: {subject}"
 #: components/FeedbackDialog.tsx
 msgid "Submit"
 msgstr "Gönder"
+
+#: app/(app)/premium/Pricing.tsx
+msgid "Subscribe"
+msgstr "Abone ol"
 
 #: components/PremiumCard.tsx
 msgid "Subscription Cancelled"
