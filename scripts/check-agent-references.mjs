@@ -80,11 +80,12 @@ function getCommandLine(line) {
   const [tool, script, ...args] = command.split(/ +/);
   if (tool !== "pnpm" || !script) return line;
   if (script === "run" || /[:-]/.test(script) || !args.length) return command;
-  if (args[0].startsWith("-")) return command;
-  if (args.length === 1 && (body !== command || /[./]/.test(args[0]))) {
-    return command;
+  if (body !== command && args.length === 1) return command;
+  for (const arg of args) {
+    if (/^--?[\w-]/.test(arg)) return command;
+    if (!/[./]/.test(arg)) return line;
   }
-  return line;
+  return command;
 }
 
 function readPackage(path) {

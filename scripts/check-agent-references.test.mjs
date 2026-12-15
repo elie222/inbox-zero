@@ -66,10 +66,13 @@ test("checks referenced files, relative links and workspace commands in a fresh 
       "// pnpm tset --run",
       "// pnpm typo src/file.test.ts",
       "// MODE=all pnpm missing unit",
+      "// pnpm tst src/utils/example.test.ts --coverage",
+      "// MODE=all pnpm buildci apps/web --turbo",
+      "// pnpm checkk apps/web packages/utils",
     ].join("\n"),
   );
   const commands = run();
-  for (const script of ["tset", "typo", "missing"]) {
+  for (const script of ["tset", "typo", "missing", "tst", "buildci", "checkk"]) {
     assert.ok(commands.stderr.includes(`unknown reference ${script}`), commands.stderr);
   }
   writeFileSync(guide, valid);
