@@ -2,7 +2,7 @@ import { readdirSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { isAbsolute, join, relative, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { createContext, Script } from "node:vm";
-import { isMainThread, Worker } from "node:worker_threads";
+import { isMainThread, parentPort, Worker } from "node:worker_threads";
 import ts from "typescript";
 
 const [
@@ -31,10 +31,23 @@ if (isMainThread) {
   const worker = new Worker(new URL(import.meta.url), {
     argv: process.argv.slice(2),
   });
+  let files;
+  let current = 0;
+  worker.on("message", (progress) => {
+    if (Array.isArray(progress)) files = progress;
+    else current = progress;
+  });
   const timer = setTimeout(() => {
     console.error("Selector scan exceeded 10 seconds. Results are incomplete.");
     process.exitCode = 1;
     worker.terminate();
+    if (!files) {
+      console.error("Source file discovery did not finish.");
+      return;
+    }
+    for (const file of files.slice(current)) {
+      console.error(`Scan unfinished: ${escapeControls(file)}`);
+    }
   }, 10_000);
   worker.on("error", () => {
     console.error("Selector scan failed. Results are incomplete.");
@@ -50,7 +63,10 @@ if (isMainThread) {
 
 function scan() {
   const base = realpathSync(root);
-  for (const file of listSourceFiles(base)) {
+  const files = listSourceFiles(base);
+  parentPort.postMessage(files);
+  for (const [index, file] of files.entries()) {
+    parentPort.postMessage(index);
     let contents;
     try {
       const path = realpathSync(join(base, file));
@@ -137,6 +153,7 @@ function scan() {
       ts.forEachChild(node, visit);
     }
   }
+  parentPort.postMessage(files.length);
 }
 
 function listSourceFiles(base) {
