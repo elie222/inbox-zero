@@ -69,10 +69,10 @@ for (const file of documents) {
         : posix.join(posix.dirname(file), link);
       if (!files.has(target) && !directories.has(target.replace(/\/$/, ""))) report(file, index, link);
     }
-    const example = line.trim().replace(/^\/\/[^:]+:\s+/, "");
+    const example = line.trim().replace(/^\/\/(?:\s*Run(?: with)?:\s*|[^:]+:\s*(?=[A-Z_]+=))/i, "");
     const comment = example.startsWith("//");
     const commandLine = example
-      .replace(/^\/\/\s*/, "")
+      .replace(/^\/\/(?:[^:]+:\s*(?=pnpm ))?\s*/, "")
       .replace(/^(?:[A-Z_]+=[^ ]+ +)+/, "");
     for (const [match, workspace, run, command] of commandLine.matchAll(
       /(?:^|`)pnpm (?:(?:-F |--filter[ =])([@\w./-]+) )?(run(?:-script)? )?([a-z][\w:-]*)\b/g,

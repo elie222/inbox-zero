@@ -49,6 +49,7 @@ test("checks referenced files, relative links and workspace commands in a fresh 
     "// pnpm scripts take --filter",
     "// EVAL_MODELS=all pnpm runs the whole eval suite",
     "// NODE_ENV=production pnpm builds are slower",
+    "// Note: pnpm buildci requires prisma generate",
     "// pnpm reads .npmrc for registry config",
     "// pnpm uses pnpm-workspace.yaml for workspace config",
     "// pnpm why - explains the dependency tree",
@@ -110,6 +111,7 @@ test("checks referenced files, relative links and workspace commands in a fresh 
   assert.match(ambiguous.stderr, /SKILL\.md:1: possible unknown pnpm script tset/);
   assert.match(ambiguous.stderr, /SKILL\.md:2: possible unknown pnpm script tset/);
   const examples = [
+    "// Run:pnpm tset foo bar --watch",
     "// Run: pnpm tset foo bar --watch",
     "// Multi-model: MODE=all pnpm tset foo bar --watch",
     "// Run with: pnpm tset unit -",
