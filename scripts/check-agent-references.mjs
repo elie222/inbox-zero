@@ -53,7 +53,7 @@ for (const file of documents) {
         : posix.join(posix.dirname(file), link);
       if (!files.has(target) && !directories.has(target.replace(/\/$/, ""))) report(file, index, link);
     }
-    const commandLine = getCommandLine(line.trim());
+    const commandLine = getCommandLine(line.trim(), file, index);
     for (const [, workspace, run, command] of commandLine.matchAll(
       /(?:^|`)pnpm (?:(?:-F |--filter[ =])([@\w./-]+) )?(run )?([a-z][\w:-]*)\b/g,
     )) {
@@ -69,7 +69,7 @@ for (const file of documents) {
 }
 console.log(`Checked ${documents.length} agent documents`);
 
-function getCommandLine(line) {
+function getCommandLine(line, file, index) {
   const example = line.replace(/^\/\/[^:]+: +/, "");
   const body = example.replace(/^\/\/ +/, "");
   const command = body.replace(/^(?:[A-Z_]+=[^ ]+ +)+/, "");
@@ -90,6 +90,17 @@ function getCommandLine(line) {
   );
   if (!words.length || (words.length === 1 && isOption(args.at(-1)))) {
     return command;
+  }
+  // Ambiguous comments should surface typos without blocking CI on prose.
+  if (
+    args.some(isOption) &&
+    /^[a-z]\w*$/.test(script) &&
+    !pnpmCommands.has(script) &&
+    !Object.hasOwn(rootScripts, script)
+  ) {
+    console.warn(
+      `${file}:${index + 1}: possible unknown pnpm script ${script}. Use "// Run:" for an explicit command.`,
+    );
   }
   return line;
 }

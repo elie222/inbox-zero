@@ -66,7 +66,16 @@ test("checks referenced files, relative links and workspace commands in a fresh 
   assert.equal(clean.status, 0, clean.stderr);
   writeFileSync(guide, valid.replace("testing.md#", "testing.md/#"));
   assert.match(run().stderr, /unknown reference \.\.\/testing\.md\//);
+  writeFileSync(
+    guide,
+    "// pnpm tset foo bar --watch\n// pnpm tset foo bar -w",
+  );
+  const ambiguous = run();
+  assert.equal(ambiguous.status, 0);
+  assert.match(ambiguous.stderr, /SKILL\.md:1: possible unknown pnpm script tset/);
+  assert.match(ambiguous.stderr, /SKILL\.md:2: possible unknown pnpm script tset/);
   const examples = [
+    "// Run: pnpm tset foo bar --watch",
     "// pnpm tset --run",
     "// pnpm tset unit --run",
     "// pnpm tset - unit --run",
