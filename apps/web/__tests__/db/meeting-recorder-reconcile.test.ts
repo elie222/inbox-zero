@@ -72,8 +72,6 @@ describe.skipIf(!RUN_DB_TESTS)(
       vi.clearAllMocks();
       fakeProvider.reset();
 
-      await prisma.meeting.deleteMany({});
-      await prisma.meetingRecording.deleteMany({});
       await prisma.emailAccount.deleteMany({
         where: { email: { in: [ACCOUNT_A, ACCOUNT_B] } },
       });
@@ -86,8 +84,6 @@ describe.skipIf(!RUN_DB_TESTS)(
     });
 
     afterAll(async () => {
-      await prisma.meeting.deleteMany({});
-      await prisma.meetingRecording.deleteMany({});
       await prisma.emailAccount.deleteMany({
         where: { email: { in: [ACCOUNT_A, ACCOUNT_B] } },
       });
@@ -955,39 +951,41 @@ describe.skipIf(!RUN_DB_TESTS)(
         videoConferenceLink:
           "https://teams.microsoft.com/l/meetup-join/19%3ameeting_A%40thread.v2/0?context=account-a",
       });
+      const otherEvent = {
+        ...event,
+        id: "event-b",
+        videoConferenceLink:
+          "https://teams.microsoft.com/l/meetup-join/19%3ameeting_A%40thread.v2/0?context=account-b",
+      };
       await reconcile.reconcileSingleEvent({
         emailAccount: account(accountAId, ACCOUNT_A),
         event,
         logger,
       });
+      const otherAccount = account(accountBId, ACCOUNT_B);
       await reconcile.reconcileSingleEvent({
-        emailAccount: account(accountBId, ACCOUNT_B),
-        event: {
-          ...event,
-          id: "event-b",
-          videoConferenceLink:
-            "https://teams.microsoft.com/l/meetup-join/19%3ameeting_A%40thread.v2/0?context=account-b",
-        },
+        emailAccount: otherAccount,
+        event: otherEvent,
+        logger,
+      });
+      await reconcile.reconcileSingleEvent({
+        emailAccount: otherAccount,
+        event: otherEvent,
         logger,
       });
 
-      await reconcile.reconcileSingleEvent({
-        emailAccount: account(accountBId, ACCOUNT_B),
-        event: {
-          ...event,
-          id: "event-b",
-          videoConferenceLink:
-            "https://teams.microsoft.com/l/meetup-join/19%3ameeting_A%40thread.v2/0?context=account-b",
+      expect(fakeProvider.scheduled).toMatchObject([
+        {
+          botName: "Alice's Inbox Zero Notetaker",
+          meetingUrl: event.videoConferenceLink,
         },
-        logger,
-      });
-
-      expect(fakeProvider.updated).toContainEqual({
-        botId: fakeProvider.scheduled[1]?.botId,
-        botName: "Bob's Inbox Zero Notetaker",
-      });
+        {
+          botName: "Bob's Inbox Zero Notetaker",
+          meetingUrl: otherEvent.videoConferenceLink,
+        },
+      ]);
+      expect(fakeProvider.updated).toHaveLength(0);
       expect(fakeProvider.cancelled).toHaveLength(0);
-      expect(fakeProvider.scheduled).toHaveLength(2);
     });
 
     test("stores the join link encrypted at rest", async () => {
@@ -1138,6 +1136,7 @@ describe.skipIf(!RUN_DB_TESTS)(
       await prisma.meetingRecording.createMany({
         data: Array.from({ length: 51 }, (_, index) => ({
           id: `stuck-recording-${index}`,
+          emailAccountId: accountAId,
           meetingUrl: `https://meet.google.com/stuck-${index}`,
           normalizedMeetingUrl: `meet.google.com/stuck-${index}`,
           meetingStartTime: subMinutes(now, 51 - index),

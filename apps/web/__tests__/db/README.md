@@ -13,27 +13,38 @@ Everything else belongs in a unit test (mocked) or an integration test
 
 ## Running
 
-These are skipped unless `RUN_DB_TESTS` is set, so they stay out of the default
-suite and out of CI until someone wires up a Postgres service.
+The default unit run skips these tests. On PRs and pushes to main, the
+[Run Tests workflow](../../../../.github/workflows/test.yml) runs only
+`shared-conversations` and `snoozed-thread-scheduler` on shard 1.
+The [Database tests workflow](../../../../.github/workflows/database-tests.yml)
+runs every file nightly at 03:17 UTC and on manual dispatch. Files run serially
+because they share a database and some tests scan entire tables.
+
+Use a fresh disposable PostgreSQL 15 database. Tests delete rows, and newer
+PostgreSQL versions can mask whitespace escape bugs in the group item migration.
+The test migration config ignores application `.env` defaults. Both migrations
+and fixtures require an explicit PostgreSQL `DATABASE_URL` on `localhost`,
+`127.0.0.1` or `[::1]`, without query parameters. Use a database named `test`
+or ending in `_test`. Verify the port serves a disposable instance before running.
+
+If set in your shell or `apps/web/.env.test`, `DIRECT_URL`, `DATABASE_URL_UNPOOLED`,
+`PREVIEW_DATABASE_URL`, `PREVIEW_DATABASE_URL_UNPOOLED` and `DATABASE_URL`
+must match the exported URL exactly.
+
+From the repository root, adjust the loopback address and port below.
+The subshell keeps the test URL local to these commands.
 
 ```bash
-# One-time: create a throwaway database and apply migrations
-createdb inboxzero_test
-DATABASE_URL="postgresql://postgres:password@localhost:5432/inboxzero_test?schema=public" \
-DIRECT_URL="postgresql://postgres:password@localhost:5432/inboxzero_test?schema=public" \
-  pnpm exec prisma migrate deploy
-
-# Run
-DATABASE_URL="postgresql://postgres:password@localhost:5432/inboxzero_test?schema=public" \
-  pnpm test-db
+(
+set -e
+export DATABASE_URL="postgresql://postgres:postgres@127.0.0.1:5433/inboxzero_test"
+pnpm -F inbox-zero-ai exec prisma migrate deploy --config prisma.test-db.config.ts
+pnpm -F inbox-zero-ai test-db --no-file-parallelism
+)
 ```
 
-Point `DATABASE_URL` at a throwaway database. These tests delete rows in
-`beforeEach`, so never aim them at a database you care about.
-
-The group item normalization migration regression should also run on PostgreSQL 15.
-Its string escape behavior differs from newer versions, which can hide invalid
-whitespace normalization.
+`test-db` sets `RUN_DB_TESTS=true`. To run one file, append its path relative
+to `apps/web`, for example `__tests__/db/shared-conversations.test.ts`.
 
 ## Conventions
 

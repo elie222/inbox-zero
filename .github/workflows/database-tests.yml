@@ -1,0 +1,49 @@
+name: Database tests
+
+permissions:
+  contents: read
+
+on:
+  schedule:
+    - cron: "17 3 * * *"
+  workflow_dispatch:
+
+jobs:
+  database-tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    services:
+      postgres:
+        image: postgres:15@sha256:868b5ee219026c0f34c99d696d4494ccb3705cf1a18bed1e0b9de64d9c011ccd
+        env:
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: inboxzero_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d inboxzero_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:5432/inboxzero_test
+      DIRECT_URL: postgresql://postgres:postgres@127.0.0.1:5432/inboxzero_test
+
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+      # Checkout's recursive auth cleanup fails on the unmapped gitlink.
+      - name: Remove checkout credentials
+        run: git config --local --unset-all "http.${GITHUB_SERVER_URL}/.extraheader"
+      - uses: pnpm/action-setup@f40ffcd9367d9f12939873eb1018b921a783ffaa # v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: "24"
+
+      - name: Install dependencies
+        run: bash scripts/pnpm-install-without-desktop.sh --frozen-lockfile
+
+      - name: Apply migrations
+        run: pnpm -F inbox-zero-ai exec prisma migrate deploy --config prisma.test-db.config.ts
+
+      - name: Run all database tests
+        run: pnpm -F inbox-zero-ai test-db --no-file-parallelism
