@@ -316,7 +316,7 @@ describe("parseMessage", () => {
             mimeType: "text/html",
             body: {
               data: Buffer.from(
-                '<img src="cid:screenshot&#64;inboxzero.local">',
+                '<p>İstanbul</p><img src="cid:screenshot&#64;inboxzero.local">',
               ).toString("base64url"),
             },
           },

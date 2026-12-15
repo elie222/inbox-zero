@@ -44,10 +44,10 @@ export function extractHtmlContentIds(html: string): Set<string> {
     if (isTagStart(lower, lt, "img")) {
       const gt = lower.indexOf(">", lt + 4);
       if (gt === -1) break;
-      const src = extractSrcAttribute(html, lower, lt + 4, gt);
+      const src = extractSrcAttribute(lower, lt + 4, gt);
       if (src) {
         const decoded = decodeHtmlEntities(src).trim();
-        if (decoded.toLowerCase().startsWith("cid:")) {
+        if (decoded.startsWith("cid:")) {
           const normalized = normalizeContentId(decoded);
           if (normalized) contentIds.add(normalized);
         }
@@ -100,7 +100,6 @@ function isTagStart(lower: string, lt: number, tag: string): boolean {
 }
 
 function extractSrcAttribute(
-  html: string,
   lower: string,
   start: number,
   end: number,
@@ -136,7 +135,7 @@ function extractSrcAttribute(
       valueEnd = i;
     }
 
-    if (name === "src") return html.slice(valueStart, valueEnd);
+    if (name === "src") return lower.slice(valueStart, valueEnd);
   }
   return;
 }
