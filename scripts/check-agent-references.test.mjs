@@ -63,22 +63,27 @@ test("checks referenced files, relative links and workspace commands in a fresh 
   assert.equal(clean.status, 0, clean.stderr);
   writeFileSync(guide, valid.replace("testing.md#", "testing.md/#"));
   assert.match(run().stderr, /unknown reference \.\.\/testing\.md\//);
-  writeFileSync(
-    guide,
-    [
-      "// pnpm tset --run",
-      "// pnpm missingstdin -",
-      "// pnpm badpipe - --flag",
-      "// pnpm typo src/file.test.ts",
-      "// MODE=all pnpm missing unit",
-      "// pnpm tst src/utils/example.test.ts --coverage",
-      "// MODE=all pnpm buildci apps/web --turbo",
-      "// pnpm checkk apps/web packages/utils",
-    ].join("\n"),
-  );
+  const examples = [
+    "// pnpm tset --run",
+    "// pnpm tset unit --run",
+    "// pnpm tset - unit --run",
+    "// pnpm missingstdin -",
+    "// pnpm badpipe - --flag",
+    "// pnpm typo src/file.test.ts",
+    "// MODE=all pnpm missing unit",
+    "// pnpm tst src/utils/example.test.ts --coverage",
+    "// MODE=all pnpm buildci apps/web --turbo",
+    "// pnpm checkk apps/web packages/utils",
+  ];
+  writeFileSync(guide, examples.join("\n"));
   const commands = run();
-  for (const script of ["tset", "missingstdin", "badpipe", "typo", "missing", "tst", "buildci", "checkk"]) {
-    assert.ok(commands.stderr.includes(`unknown reference ${script}`), commands.stderr);
+  assert.equal(commands.status, 1);
+  for (const [index, example] of examples.entries()) {
+    const script = example.split("pnpm ")[1].split(" ")[0];
+    assert.ok(
+      commands.stderr.includes(`SKILL.md:${index + 1}: unknown reference ${script}\n`),
+      commands.stderr,
+    );
   }
   writeFileSync(guide, valid);
   git("mv", "apps/web/page.tsx", "apps/web/renamed.tsx");
