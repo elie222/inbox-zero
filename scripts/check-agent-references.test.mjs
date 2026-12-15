@@ -19,7 +19,7 @@ test("checks referenced files, relative links and workspace commands in a fresh 
   const run = () =>
     spawnSync(process.execPath, ["scripts/check-agent-references.mjs"], {
       cwd,
-      timeout: 10000,
+      timeout: 10_000,
       encoding: "utf8",
     });
   git("init", "-q");
