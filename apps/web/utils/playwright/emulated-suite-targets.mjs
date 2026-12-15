@@ -68,6 +68,7 @@ const featureGroups = [
     name: "mail-drafts",
     specs: [
       "mail/scheduled-replies.spec.ts",
+      "mail/send-later/presets.spec.ts",
       "mail/compose-drafts.spec.ts",
       "mail/server-drafts.spec.ts",
       "mail/message-actions.spec.ts",

@@ -54,8 +54,14 @@ Pass one or more areas or spec paths when iterating on focused flows:
 ```sh
 pnpm -F inbox-zero-ai test:playwright:emulated mail
 pnpm -F inbox-zero-ai test:playwright:emulated mail/layout.spec.ts
+pnpm -F inbox-zero-ai test:playwright:emulated mail/send-later
 pnpm -F inbox-zero-ai test:playwright:emulated automation settings
 ```
+
+The `mail/send-later` target checks the preset menu, the exact scheduled time
+returned after reload, and cancellation. Set `PLAYWRIGHT_MAIL_PROVIDER=microsoft`
+to repeat it with the Outlook emulator. Save the first run's `test-results/`
+and `playwright-report/` before rerunning because the runner replaces them.
 
 An emulated product test that passes without capturing a checkpoint stores a
 stable final-state screenshot, and every failing test stores Playwright's
