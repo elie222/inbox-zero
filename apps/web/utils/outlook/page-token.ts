@@ -111,12 +111,14 @@ function graphCursor(candidate: string) {
   const link = normalizeGraphLink(candidate);
   if (!link) return { key: `opaque:${candidate}`, skip: null };
   const url = new URL(link);
+  // Graph can advance the opaque token while keeping the same offset.
+  const token = url.searchParams.get("$skiptoken");
+  if (token) return { key: `token:${token}`, skip: null };
   const offset = url.searchParams.get("$skip");
   if (offset !== null && Number.isFinite(Number(offset))) {
     const skip = Number(offset);
     return { key: `skip:${skip}`, skip };
   }
-  const token = url.searchParams.get("$skiptoken");
   // A message list URL with only the original query options points back to page one.
   if (
     url.pathname.endsWith("/messages") &&
@@ -124,5 +126,5 @@ function graphCursor(candidate: string) {
   ) {
     return { key: "skip:0", skip: 0 };
   }
-  return { key: token ? `token:${token}` : url.href, skip: null };
+  return { key: url.href, skip: null };
 }

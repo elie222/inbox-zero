@@ -103,6 +103,20 @@ describe("resolveMicrosoftGraphNextLink", () => {
 });
 
 describe("GraphPagination", () => {
+  it("follows changing tokens at the same offset and rejects a replay", () => {
+    const pages = new GraphPagination(
+      "/v1.0/me/messages?$skip=20&$skiptoken=a",
+    );
+    const next = "/v1.0/me/messages?$skip=20&$skiptoken=b";
+    expect(pages.next(next)).toBe(next);
+    expect(
+      pages.requireNext("/v1.0/me/messages?$skip=20&$skiptoken=c"),
+    ).toContain("$skiptoken=c");
+    expect(
+      pages.next("/v1.0/me/messages?$skip=40&$skiptoken=a"),
+    ).toBeUndefined();
+  });
+
   it("keeps the offset watermark across opaque pages", () => {
     const pages = new GraphPagination("/v1.0/me/messages?$skip=40");
     expect(pages.next("opaque")).toBe("opaque");

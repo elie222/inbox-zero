@@ -263,7 +263,10 @@ describe("moveMessagesForSenders with offset paging", () => {
     mockPublishBulkActionToTinybird.mockReset();
   });
 
-  it("never moves a partially listed sender when Graph goes backwards", async () => {
+  it.each([
+    true,
+    false,
+  ])("discards a stalled listing with continueOnError=%s", async (continueOnError) => {
     mockGetFolderIds.mockResolvedValue({ inbox: "inbox-folder-id" });
     const listMessages = vi
       .fn()
@@ -275,21 +278,35 @@ describe("moveMessagesForSenders with offset paging", () => {
         value: [],
         "@odata.nextLink": "/v1.0/me/messages?$skip=20",
       })
-      .mockResolvedValue({ value: [] });
-    const batchPost = vi.fn().mockResolvedValue({ responses: [] });
-    await expect(
-      moveMessagesForSenders({
-        client: createMockOutlookClient({ listMessages, batchPost }),
-        senders: ["sender@example.com"],
-        destinationId: "archive",
-        action: "archive",
-        ownerEmail: "owner@example.com",
-        emailAccountId: "account-1",
-        logger: createTestLogger(),
+      .mockResolvedValue({ value: [{ id: "m2", conversationId: "thread2" }] });
+    const batchPost = vi.fn().mockResolvedValue({
+      responses: [{ id: "archive-0", status: 201, body: {} }],
+    });
+    const result = moveMessagesForSenders({
+      client: createMockOutlookClient({ listMessages, batchPost }),
+      senders: ["stalled@example.com", "next@example.com"],
+      destinationId: "archive",
+      action: "archive",
+      ownerEmail: "owner@example.com",
+      emailAccountId: "account-1",
+      continueOnError,
+      logger: createTestLogger(),
+    });
+    if (!continueOnError) {
+      await expect(result).rejects.toThrow("pagination");
+      expect(listMessages).toHaveBeenCalledTimes(2);
+      expect(batchPost).not.toHaveBeenCalled();
+      return;
+    }
+    await expect(result).resolves.toBe(1);
+    expect(batchPost).toHaveBeenCalledTimes(1);
+    expect(mockUpdateEmailMessagesForSender).toHaveBeenCalledTimes(1);
+    expect(mockUpdateEmailMessagesForSender).toHaveBeenCalledWith(
+      expect.objectContaining({
+        sender: "next@example.com",
+        messageIds: ["m2"],
       }),
-    ).rejects.toThrow("pagination");
-    expect(listMessages).toHaveBeenCalledTimes(2);
-    expect(batchPost).not.toHaveBeenCalled();
+    );
   });
 
   it("archives every message from a sender even though archiving shrinks the paged inbox", async () => {

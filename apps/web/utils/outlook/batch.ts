@@ -396,13 +396,15 @@ export async function moveMessagesForSenders({
     // removes messages from the inbox-filtered set, so moving while paging
     // shifts every later page and skips a page for every page moved.
     // Finish enumeration first, then move.
-    const messages = await listSenderMessages({
-      client,
-      filterExpression,
-      action,
-      continueOnError,
-      logger,
-    });
+    let messages: Awaited<ReturnType<typeof listSenderMessages>>;
+    try {
+      messages = await listSenderMessages({ client, filterExpression });
+    } catch (error) {
+      logger.error("Failed to list all messages for sender", { action, error });
+      logger.trace("Incomplete Outlook sender listing", { sender });
+      if (!continueOnError) throw error;
+      continue;
+    }
 
     const publishedThreadIds = new Set<string>();
 
@@ -462,6 +464,7 @@ export async function moveMessagesForSenders({
           throw new Error("Graph batch returned one or more error responses.");
         }
       } catch (error) {
+        logger.trace("Outlook sender move failed", { sender });
         logger.error("Failed to move or track messages", {
           action,
           ownerEmail,
@@ -491,45 +494,27 @@ function toGraphBatchUrl(nextLink: string): string {
 async function listSenderMessages({
   client,
   filterExpression,
-  action,
-  continueOnError,
-  logger,
 }: {
   client: OutlookClient;
   filterExpression: string;
-  action: "archive" | "trash";
-  continueOnError: boolean;
-  logger: Logger;
 }): Promise<{ id: string; conversationId: string }[]> {
   const messages = new Map<string, { id: string; conversationId: string }>();
   const pagination = new GraphPagination();
   let nextLink: string | undefined;
 
   do {
-    let response: {
+    const response: {
       value?: Array<{ id?: string | null; conversationId?: string | null }>;
       "@odata.nextLink"?: string;
-    };
-    try {
-      response = nextLink
-        ? await client.getClient().api(nextLink).get()
-        : await client
-            .getClient()
-            .api("/me/messages")
-            .filter(encodeODataFilter(filterExpression))
-            .top(SENDER_LIST_PAGE_SIZE)
-            .select("id,conversationId")
-            .get();
-    } catch (error) {
-      logger.error("Failed to fetch messages from sender", {
-        action,
-        fetchedCount: messages.size,
-        error,
-      });
-      if (!continueOnError) throw error;
-      break;
-    }
-
+    } = nextLink
+      ? await client.getClient().api(nextLink).get()
+      : await client
+          .getClient()
+          .api("/me/messages")
+          .filter(encodeODataFilter(filterExpression))
+          .top(SENDER_LIST_PAGE_SIZE)
+          .select("id,conversationId")
+          .get();
     for (const message of response.value ?? []) {
       if (message.id && message.conversationId) {
         messages.set(message.id, {
@@ -539,7 +524,6 @@ async function listSenderMessages({
       }
     }
 
-    // A stalled cursor makes the listing unsafe to mutate even with continueOnError.
     nextLink = pagination.requireNext(response["@odata.nextLink"]);
   } while (nextLink);
 
