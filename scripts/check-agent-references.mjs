@@ -53,11 +53,12 @@ for (const file of documents) {
         : posix.join(posix.dirname(file), link);
       if (!files.has(target) && !directories.has(target.replace(/\/$/, ""))) report(file, index, link);
     }
-    // A single script name is a command, but "pnpm is the package manager" is prose.
+    // Leave ambiguous prose like "// pnpm is the package manager" alone.
     const commandLine = line
       .trim()
       .replace(/^\/\/[^:]+: +/, "")
-      .replace(/^\/\/ +(?=(?:[A-Z_]+=[^ ]+ +)*pnpm (?:-|run |[\w:-]+$|\w+[:-]))/, "")
+      .replace(/^\/\/ +(?=[A-Z_]+=)/, "")
+      .replace(/^\/\/ +(?=pnpm (?:-|run |\w+[:-]|\w+$|\w+ +(?:-|\S*[./])))/, "")
       .replace(/^(?:[A-Z_]+=[^ ]+ +)+/, "");
     for (const [, workspace, run, command] of commandLine.matchAll(
       /(?:^|`)pnpm (?:(?:-F |--filter[ =])([@\w./-]+) )?(run )?([a-z][\w:-]*)\b/g,

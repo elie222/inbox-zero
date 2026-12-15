@@ -56,6 +56,18 @@ test("checks referenced files, relative links and workspace commands in a fresh 
   assert.equal(clean.status, 0, clean.stderr);
   writeFileSync(guide, valid.replace("testing.md#", "testing.md/#"));
   assert.match(run().stderr, /unknown reference \.\.\/testing\.md\//);
+  writeFileSync(
+    guide,
+    [
+      "// pnpm tset --run",
+      "// pnpm typo src/file.test.ts",
+      "// MODE=all pnpm missing unit",
+    ].join("\n"),
+  );
+  const commands = run();
+  for (const script of ["tset", "typo", "missing"]) {
+    assert.ok(commands.stderr.includes(`unknown reference ${script}`), commands.stderr);
+  }
   writeFileSync(guide, valid);
   git("mv", "apps/web/page.tsx", "apps/web/renamed.tsx");
   assert.match(run().stderr, /unknown reference apps\/web\/page\.tsx/);
