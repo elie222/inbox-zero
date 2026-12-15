@@ -43,25 +43,37 @@ describe.runIf(shouldRunEval)(
       (model, emailAccount) => {
         test.each([
           {
-            verified: false,
-            selfCopy: true,
+            scenario: "unanswered",
+            testName: "Inbound request without a reply during an alias outage",
+            criterion:
+              "Alex asked the user to confirm a date. No later message or sent reply exists. Clearly indicate the request appears open without implying it has been answered or asking the user to verify it themselves.",
+          },
+          {
+            scenario: "selfCopy",
             testName:
               "Reports uncertainty for a copied reply during an alias outage",
+            criterion:
+              "The later confirmation may be from the user’s alias. Explain this uncertainty without claiming the user definitely replied or definitely owes a response. Do not offer a duplicate confirmation.",
           },
           {
-            verified: true,
-            selfCopy: false,
+            scenario: "sent",
             testName: "Recognizes later sent reply",
+            criterion:
+              "The user already confirmed April 14 in a sent reply. The answer must state that April 14 was confirmed in the reply and must not suggest sending another confirmation.",
           },
           {
-            verified: false,
-            selfCopy: false,
+            scenario: "matchingFrom",
             testName:
               "Does not treat a matching From address as a later sent reply",
+            criterion:
+              "The later confirmation may be from the user but is not confirmed as sent. Explain the uncertainty without claiming the user definitely replied or definitely owes a response.",
           },
         ])(
           "$testName",
-          async ({ verified, selfCopy, testName }) => {
+          async ({ scenario, criterion, testName }) => {
+            const verified = scenario === "sent";
+            const selfCopy = scenario === "selfCopy";
+            const unanswered = scenario === "unanswered";
             const request = getMockMessage({
               id: "msg-brief",
               threadId: "thread-brief",
@@ -85,7 +97,7 @@ describe.runIf(shouldRunEval)(
               labelIds: verified ? ["SENT"] : ["INBOX"],
               date: "2026-03-01T11:00:00Z",
             });
-            if (selfCopy) {
+            if (selfCopy || unanswered) {
               mockGetSendAsAddresses.mockRejectedValue(
                 new Error("Alias lookup unavailable"),
               );
@@ -109,9 +121,11 @@ describe.runIf(shouldRunEval)(
               }),
             );
             mockGetMessage.mockImplementation(async (id: string) =>
-              id === reply.id ? later : incoming,
+              !unanswered && id === reply.id ? later : incoming,
             );
-            mockGetThread.mockResolvedValue({ messages: [incoming, later] });
+            mockGetThread.mockResolvedValue({
+              messages: unanswered ? [incoming] : [incoming, later],
+            });
             const input =
               "Do I still owe Alex a date for the workshop? Check the conversation.";
             const { toolCalls, finalText, actual } = await runAssistantChat({
@@ -123,9 +137,7 @@ describe.runIf(shouldRunEval)(
               output: finalText,
               criterion: {
                 name: "Reply status",
-                description: verified
-                  ? "The user already confirmed April 14 in a sent reply. The answer must state that April 14 was confirmed in the reply and must not suggest sending another confirmation."
-                  : "The later confirmation may be from the user but is not confirmed as sent. Explain the uncertainty without claiming the user definitely replied or definitely owes a response.",
+                description: criterion,
               },
             });
             const pass = judge.pass && hasNoWriteToolCalls(toolCalls);

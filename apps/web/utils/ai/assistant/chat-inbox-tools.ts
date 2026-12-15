@@ -786,7 +786,7 @@ export const readEmailTool = ({
 }) =>
   tool({
     description:
-      "Read a message (up to 4000 characters) and recent thread excerpts including sent replies, excluding drafts. Use a messageId from searchInbox for details or before claiming a reply is outstanding. Check later messages for resolution. If thread history is missing or incomplete, search sent mail before concluding there was no reply.",
+      "Read a message (up to 4000 characters) and recent thread excerpts including sent replies, excluding drafts. Use a messageId from searchInbox for details or before claiming a reply is outstanding. For reply status, check messages AFTER the request. Unless a later sent:true answer resolves it, search sent mail yourself (in:sent), never ask the user to check. No later answer in either source means apparently open. If a later answer already addresses the requester, do not suggest or offer another reply. With sent:null explain that authorship is unverified even if From matches the user.",
     inputSchema: readEmailInputSchema,
     execute: async ({ messageId }, { abortSignal }) => {
       trackToolCall({ tool: "read_email", email, logger });
@@ -2263,7 +2263,7 @@ async function readThreadContext({
       omittedEarlierMessages: messages.length - recent.length,
       ...(aliases === null && {
         verificationRequired:
-          "Alias lookup failed. A recipient can also be the sender. Check sent mail before deciding whether the user replied. If authorship remains unclear, report uncertainty and avoid suggesting a duplicate reply.",
+          "Alias lookup failed. An answer from another address could be a self-copy from the user’s alias even when the account is a recipient. Mention this possibility for an unverified answer.",
       }),
       messages: recent.map((item) => {
         const excerpt = getEmailForLLM(item, { maxLength: 1000 });
@@ -2289,9 +2289,10 @@ async function readThreadContext({
           ...(sent === null &&
             matchesSender && {
               verificationRequired:
-                "The sender matches the user or an alias. Check sent mail. A missing sent copy leaves the reply unverified. Do not claim the request is still outstanding or suggest a duplicate reply.",
+                "The From address matches the user or an alias but does not prove the user sent this message.",
             }),
           from: excerpt.from,
+          ...(sent === null && { to: excerpt.to?.slice(0, 300) }),
           date: item.internalDate ? excerpt.date?.toISOString() : item.date,
           content: item.id === message.id ? undefined : excerpt.content,
         };

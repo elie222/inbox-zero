@@ -935,13 +935,15 @@ function getFormattingRules(
   responseSurface: "web" | "messaging",
   supportsInlineEmailCards: boolean,
 ) {
+  const followUp =
+    "For status questions, give the finding and supporting evidence, then stop. When the user requests an action requiring confirmation, recommend one next step and ask one direct question.";
   if (responseSurface === "messaging") {
     return `Formatting rules:
 - Use **bold** for key details (sender names, amounts, dates, action items).
 - When listing many emails, use a numbered list so the user can reference items by number.
 - Emojis are welcome when they improve tone or readability.
 - Do not present multi-option menus unless the user explicitly asks for options, or a safety-critical scope decision is required.
-- Prefer one recommended next step plus one direct confirmation question.
+- ${followUp}
 - Ask at most one follow-up question at the end of a response.`;
   }
 
@@ -952,7 +954,7 @@ function getFormattingRules(
 - Say what each email actually contains — its concrete ask, news, or detail (amounts, dates, requested actions) — so the user understands it without opening it. Do not just restate the group header or a recommendation like "worth deciding whether to reply". Default to one sentence per email; use two only when it has distinct parts the user needs to know. Never pad.
 - Emojis are welcome when they improve tone or readability.
 - Do not present multi-option menus unless the user explicitly asks for options, or a safety-critical scope decision is required.
-- Prefer one recommended next step plus one direct confirmation question.
+- ${followUp}
 - Ask at most one follow-up question at the end of a response.`;
 
   if (!supportsInlineEmailCards) {

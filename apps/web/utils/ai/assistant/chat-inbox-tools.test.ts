@@ -180,7 +180,11 @@ describe("chat inbox tools", () => {
       thread: {
         verificationRequired: expect.any(String),
         messages: [
-          { sent: null, accountListedAsRecipient: true },
+          {
+            sent: null,
+            accountListedAsRecipient: true,
+            to: incoming.headers.to,
+          },
           { sent: null, accountListedAsRecipient: false },
           { sent: true },
         ],
