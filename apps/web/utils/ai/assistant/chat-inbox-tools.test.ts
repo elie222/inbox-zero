@@ -143,6 +143,36 @@ describe("chat inbox tools", () => {
     });
   });
 
+  it("keeps unmarked messages uncertain on failed alias lookups", async () => {
+    const message = getMockMessage({ from: "alias@example.com" });
+    vi.mocked(createEmailProvider).mockResolvedValue({
+      getMessage: async () => message,
+      getThread: async () => ({
+        messages: [message, { ...message, id: "sent" }],
+      }),
+      getSendAsAddresses: vi.fn().mockRejectedValue(new Error("unavailable")),
+      isSentMessage: (item: ParsedMessage) => item.id === "sent",
+    } as never);
+    const tool = readEmailTool({
+      email: TEST_EMAIL,
+      emailAccountId: "account",
+      provider: "google",
+      logger,
+    });
+    const result = await tool.execute!(
+      { messageId: message.id },
+      { toolCallId: "read", messages: [], context: undefined as never },
+    );
+    expect(result).toMatchObject({
+      thread: {
+        messages: [
+          { sent: null, verificationRequired: expect.any(String) },
+          { sent: true },
+        ],
+      },
+    });
+  });
+
   it("adds formatted from header when sending an email", async () => {
     prisma.emailAccount.findUnique.mockResolvedValue({
       name: "Test User",

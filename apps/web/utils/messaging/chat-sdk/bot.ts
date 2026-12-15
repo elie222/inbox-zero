@@ -33,6 +33,7 @@ import {
   AttachmentTooLargeError,
 } from "@/utils/attachments/read-stream";
 import { env } from "@/env";
+import { safePublicFetch } from "@/utils/mcp/safe-fetch";
 import { fetchTelegramFile } from "@/utils/messaging/providers/telegram/api";
 import type { Prisma } from "@/generated/prisma/client";
 import {
@@ -2573,7 +2574,7 @@ async function extractImagePartsFromMessage({
           });
         } else {
           if (!attachment.url) continue;
-          response = await fetch(attachment.url, { signal, redirect: "error" });
+          response = await safePublicFetch(attachment.url, { signal });
         }
         if (
           !response.ok ||

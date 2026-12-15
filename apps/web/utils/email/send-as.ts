@@ -35,17 +35,25 @@ export function formatSendAsAddress({ email, name }: SendAsAddress) {
   return `"${name.replace(/["\\]/g, "\\$&")}" <${email}>`;
 }
 
-// The user's other addresses, so mail from or to an alias is treated as the
-// user's own. Outlook can't list aliases, so this is empty there.
-export async function getSendAsEmails({
-  provider,
-  userEmail,
-  logger,
-}: {
+type SendAsLookup = {
   provider: EmailProvider;
   userEmail: string;
   logger: Logger;
-}): Promise<string[]> {
+};
+
+// The user's other addresses, so mail from or to an alias is treated as the
+// user's own. Outlook can't list aliases, so this is empty there.
+export async function getSendAsEmails(
+  options: SendAsLookup,
+): Promise<string[]> {
+  return (await tryGetSendAsEmails(options)) ?? [];
+}
+
+export async function tryGetSendAsEmails({
+  provider,
+  userEmail,
+  logger,
+}: SendAsLookup): Promise<string[] | null> {
   try {
     const addresses = await provider.getSendAsAddresses();
     return [
@@ -53,7 +61,7 @@ export async function getSendAsEmails({
     ].filter((email) => email !== userEmail.toLowerCase());
   } catch (error) {
     logger.warn("Failed to load send-as addresses", { error });
-    return [];
+    return null;
   }
 }
 

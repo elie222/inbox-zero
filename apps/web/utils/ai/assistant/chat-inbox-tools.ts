@@ -1,4 +1,4 @@
-import { getSendAsEmails, matchesUserAddress } from "@/utils/email/send-as";
+import { tryGetSendAsEmails, matchesUserAddress } from "@/utils/email/send-as";
 import { type InferUITool, tool } from "ai";
 import { z } from "zod";
 import type { Logger } from "@/utils/logger";
@@ -2252,24 +2252,26 @@ async function readThreadContext({
     });
     if (!messages.length) return { unavailable: true };
     const recent = messages.slice(-20);
-    const aliases = await getSendAsEmails({
+    const aliases = await tryGetSendAsEmails({
       provider: emailProvider,
       userEmail: email,
       logger,
     });
-    const userEmails = [email, ...aliases];
+    const userEmails = aliases && [email, ...aliases];
     return {
       omittedEarlierMessages: messages.length - recent.length,
       messages: recent.map((item) => {
         const excerpt = getEmailForLLM(item, { maxLength: 1000 });
         let sent: boolean | null = emailProvider.isSentMessage(item);
-        if (!sent && matchesUserAddress(item, userEmails)) sent = null;
+        if (!sent && (!userEmails || matchesUserAddress(item, userEmails)))
+          sent = null;
         return {
           messageId: item.id,
           sent,
           ...(sent === null && {
-            verificationRequired:
-              "The sender matches the user or an alias. Check sent mail. A missing sent copy leaves the reply unverified. Do not claim the request is still outstanding or suggest a duplicate reply.",
+            verificationRequired: userEmails
+              ? "The sender matches the user or an alias. Check sent mail. A missing sent copy leaves the reply unverified. Do not claim the request is still outstanding or suggest a duplicate reply."
+              : "Alias lookup failed. Check sent mail before deciding whether the user replied. If unverified, report uncertainty.",
           }),
           from: excerpt.from,
           date: item.internalDate ? excerpt.date?.toISOString() : item.date,

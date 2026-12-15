@@ -1,8 +1,10 @@
 import { createHash } from "node:crypto";
 import { isDuplicateError } from "@/utils/prisma-helpers";
+import type { Prisma } from "@/generated/prisma/client";
 import prisma from "@/utils/prisma";
 
-// All writers can race on the same account and quote.
+// The first chat owns the memory. Repeated mentions must not silently
+// preserve a preference after the user deletes its source chat.
 export function getChatMemoryId(emailAccountId: string, content: string) {
   return createHash("sha256")
     .update(JSON.stringify([emailAccountId, content]))
@@ -24,14 +26,17 @@ export async function saveChatMemory({
   });
   if (existing) return { deduplicated: true };
   try {
-    await prisma.chatMemory.create({
-      data: {
-        id: getChatMemoryId(emailAccountId, content),
-        emailAccountId,
-        chatId: chatId ?? null,
-        content,
-      },
-    });
+    await writeMemory(
+      chatId,
+      prisma.chatMemory.create({
+        data: {
+          id: getChatMemoryId(emailAccountId, content),
+          emailAccountId,
+          chatId: chatId ?? null,
+          content,
+        },
+      }),
+    );
     return {};
   } catch (error) {
     if (!isDuplicateError(error)) throw error;
@@ -56,13 +61,33 @@ export async function saveExtractedChatMemories({
   });
   for (const memory of existing) contents.delete(memory.content);
   if (!contents.size) return;
-  await prisma.chatMemory.createMany({
-    skipDuplicates: true,
-    data: [...contents].map((content) => ({
-      id: getChatMemoryId(emailAccountId, content),
-      content,
-      chatId,
-      emailAccountId,
-    })),
-  });
+  await writeMemory(
+    chatId,
+    prisma.chatMemory.createMany({
+      skipDuplicates: true,
+      data: [...contents].map((content) => ({
+        id: getChatMemoryId(emailAccountId, content),
+        content,
+        chatId,
+        emailAccountId,
+      })),
+    }),
+  );
+}
+
+// Lock before checking deletion. A concurrent delete either redacts this write
+// afterwards or commits first, in which case the guard rolls back the write.
+async function writeMemory(
+  chatId: string | undefined,
+  write: Prisma.PrismaPromise<unknown>,
+) {
+  if (!chatId) return await write;
+  await prisma.$transaction([
+    prisma.$queryRaw`SELECT "id" FROM "Chat" WHERE "id" = ${chatId} FOR UPDATE`,
+    prisma.chat.findUniqueOrThrow({
+      where: { id: chatId, deletedAt: null },
+      select: { id: true },
+    }),
+    write,
+  ]);
 }

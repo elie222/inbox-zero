@@ -186,6 +186,12 @@ describe("messaging attachment handling", () => {
     await afterTasks[0]();
     expect(prisma.chatMessage.updateMany).not.toHaveBeenCalled();
     await onSubscribedMessage(thread, { ...message, id: "next" } as Message);
+    const lock = Symbol("lock");
+    const check = Symbol("active chat");
+    const insert = Symbol("write");
+    prisma.$queryRaw.mockReturnValueOnce(lock as never);
+    prisma.chat.findUniqueOrThrow.mockReturnValueOnce(check as never);
+    prisma.chatMemory.createMany.mockReturnValueOnce(insert as never);
     await afterTasks[1]();
     expect(prisma.chatMessage.findMany).toHaveBeenCalledWith(
       expect.objectContaining({
@@ -207,6 +213,10 @@ describe("messaging attachment handling", () => {
         })),
       }),
     );
+    expect(prisma.chat.findUniqueOrThrow).toHaveBeenCalledWith(
+      expect.objectContaining({ where: { id: "chat-test", deletedAt: null } }),
+    );
+    expect(prisma.$transaction).toHaveBeenCalledWith([lock, check, insert]);
     expect(prisma.chatMemory.createMany).toHaveBeenCalledWith({
       skipDuplicates: true,
       data: [
@@ -388,6 +398,21 @@ describe("messaging attachment handling", () => {
     expect(aiProcessAssistantChat).not.toHaveBeenCalled();
   });
 
+  it("rejects private Teams attachment destinations without fetching or processing the caption", async () => {
+    const { thread, message, post } = createMessagingInput({
+      provider: "teams",
+      isDM: true,
+      text: "Archive these",
+    });
+    message.raw = { conversation: { id: "test-conversation" } };
+    message.attachments = [{ type: "image", url: "https://127.0.0.1/image" }];
+    vi.stubGlobal("fetch", vi.fn());
+    await onSubscribedMessage(thread, message);
+    expect(fetch).not.toHaveBeenCalled();
+    expect(post).toHaveBeenCalledOnce();
+    expect(aiProcessAssistantChat).not.toHaveBeenCalled();
+  });
+
   it("does not request a remote image with Slack credentials", async () => {
     const { thread, message, post } = createMessagingInput({ isDM: true });
     message.raw = { type: "message", team_id: "T-TEST" };
@@ -562,7 +587,7 @@ function createMessagingInput({
   text = "Email this file to recipient@example.com",
   rawType = "app_mention",
 }: {
-  provider?: "slack" | "telegram";
+  provider?: "slack" | "telegram" | "teams";
   isDM?: boolean;
   text?: string;
   rawType?: string;

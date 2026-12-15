@@ -1,3 +1,4 @@
+import { recordAdditionalWrite } from "@/utils/audit/prisma-extension";
 import prisma from "@/utils/prisma";
 
 export const REDACTED_TEXT = "[REDACTED]";
@@ -38,7 +39,8 @@ export async function softDeleteChat({
   // Run as a single transaction so a failed redaction can't leave a chat
   // marked as deleted while messages, compactions, or memories are still
   // readable.
-  await prisma.$transaction([
+  const startedAt = Date.now();
+  const [, , , memoryCount] = await prisma.$transaction([
     prisma.chat.update({
       where: { id: chat.id },
       data: { deletedAt: new Date(), name: null },
@@ -59,6 +61,7 @@ export async function softDeleteChat({
       WHERE "chatId" = ${chat.id}
     `,
   ]);
+  recordAdditionalWrite("ChatMemory", "updateMany", startedAt, memoryCount);
 
   return true;
 }
