@@ -105,9 +105,10 @@ describe("chat inbox tools", () => {
       id: "alias",
       headers: { ...sent.headers, from: "User <alias@example.com>" },
     };
-    const getThread = vi
-      .fn()
-      .mockResolvedValue({ messages: [incoming, sent, moved, alias] });
+    const received = { ...moved, id: "received", labelIds: ["INBOX"] };
+    const getThread = vi.fn().mockResolvedValue({
+      messages: [incoming, sent, moved, alias, received],
+    });
     vi.mocked(createEmailProvider).mockResolvedValue({
       getMessage: async () => incoming,
       getSendAsAddresses: async () => [{ email: "alias@example.com" }],
@@ -134,8 +135,9 @@ describe("chat inbox tools", () => {
         messages: [
           { messageId: "request", sent: false },
           { messageId: "reply", sent: true, content: "Booked for Tuesday." },
-          { messageId: "moved", sent: true },
-          { messageId: "alias", sent: true },
+          { messageId: "moved", sent: null },
+          { messageId: "alias", sent: null },
+          { messageId: "received", sent: null },
         ],
       },
     });

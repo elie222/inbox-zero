@@ -69,6 +69,13 @@ export function isSentByUser({
   provider: Pick<EmailProvider, "isSentMessage">;
 }): boolean {
   if (provider.isSentMessage(message)) return true;
+  return matchesUserAddress(message, userEmails);
+}
+
+export function matchesUserAddress(
+  message: ParsedMessage,
+  userEmails: string[],
+) {
   const from = extractEmailAddress(message.headers.from).toLowerCase();
   return userEmails.some((email) => email.toLowerCase() === from);
 }

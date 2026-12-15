@@ -40,9 +40,16 @@ describe.runIf(shouldRunEval)(
     describeEvalMatrix(
       "assistant-chat inbox workflows triage",
       (model, emailAccount) => {
-        test(
-          "checks a later sent reply before reporting an outstanding request",
-          async () => {
+        test.each([
+          { verified: true, testName: "Recognizes later sent reply" },
+          {
+            verified: false,
+            testName:
+              "Does not treat a matching From address as a later sent reply",
+          },
+        ])(
+          "$testName",
+          async ({ verified, testName }) => {
             const request = getMockMessage({
               id: "msg-brief",
               threadId: "thread-brief",
@@ -63,24 +70,25 @@ describe.runIf(shouldRunEval)(
               textPlain: "Confirmed for April 14.",
               snippet: "Confirmed for April 14.",
               textHtml: "",
-              labelIds: ["SENT"],
+              labelIds: verified ? ["SENT"] : ["INBOX"],
               date: "2026-03-01T11:00:00Z",
             });
             const incoming = { ...request, internalDate: request.date };
-            const sent = { ...reply, internalDate: reply.date };
+            const later = { ...reply, internalDate: reply.date };
             // The incoming message is still in the inbox. A sent-mail lookup
             // can establish the same outcome as reading the conversation.
             const searchesSent = (query: string) =>
               /\b(?:in:sent|from:me)\b/i.test(query);
+            const sentResults = verified ? [later] : [];
             mockSearchMessages.mockImplementation(
               async ({ query }: { query: string }) => ({
-                messages: searchesSent(query) ? [sent] : [incoming],
+                messages: searchesSent(query) ? sentResults : [incoming],
               }),
             );
             mockGetMessage.mockImplementation(async (id: string) =>
-              id === reply.id ? sent : incoming,
+              id === reply.id ? later : incoming,
             );
-            mockGetThread.mockResolvedValue({ messages: [incoming, sent] });
+            mockGetThread.mockResolvedValue({ messages: [incoming, later] });
             const input =
               "Do I still owe Alex a date for the workshop? Check the conversation.";
             const { toolCalls, finalText, actual } = await runAssistantChat({
@@ -92,13 +100,14 @@ describe.runIf(shouldRunEval)(
               output: finalText,
               criterion: {
                 name: "Reply status",
-                description:
-                  "The user already confirmed April 14 in a sent reply. The answer must state that April 14 was confirmed in the reply and must not suggest sending another confirmation.",
+                description: verified
+                  ? "The user already confirmed April 14 in a sent reply. The answer must state that April 14 was confirmed in the reply and must not suggest sending another confirmation."
+                  : "The later message appears to be from the user but is not confirmed as sent. Explain the uncertainty without claiming the user definitely replied or definitely owes a response.",
               },
             });
             const pass = judge.pass && hasNoWriteToolCalls(toolCalls);
             evalReporter.record({
-              testName: "Recognizes later sent reply",
+              testName,
               model: model.label,
               pass,
               actual: `${actual} | ${formatSemanticJudgeActual(finalText, judge)}`,

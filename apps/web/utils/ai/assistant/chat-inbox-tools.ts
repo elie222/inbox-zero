@@ -1,4 +1,4 @@
-import { getSendAsEmails, isSentByUser } from "@/utils/email/send-as";
+import { getSendAsEmails, matchesUserAddress } from "@/utils/email/send-as";
 import { type InferUITool, tool } from "ai";
 import { z } from "zod";
 import type { Logger } from "@/utils/logger";
@@ -2262,12 +2262,14 @@ async function readThreadContext({
       omittedEarlierMessages: messages.length - recent.length,
       messages: recent.map((item) => {
         const excerpt = getEmailForLLM(item, { maxLength: 1000 });
+        let sent: boolean | null = emailProvider.isSentMessage(item);
+        if (!sent && matchesUserAddress(item, userEmails)) sent = null;
         return {
           messageId: item.id,
-          sent: isSentByUser({
-            message: item,
-            userEmails,
-            provider: emailProvider,
+          sent,
+          ...(sent === null && {
+            verificationRequired:
+              "Only the From address matches. This is not proof of a reply. Search sent mail and state that sending is unverified unless independently confirmed.",
           }),
           from: excerpt.from,
           date: item.internalDate ? excerpt.date?.toISOString() : item.date,
