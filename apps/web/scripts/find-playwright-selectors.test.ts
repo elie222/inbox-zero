@@ -1,0 +1,50 @@
+import { execFileSync } from "node:child_process";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { expect, it } from "vitest";
+
+it("finds static accessible names and regexes across specs and helpers", () => {
+  const cwd = mkdtempSync(join(tmpdir(), "selector-lookup-"));
+  try {
+    writeFileSync(
+      join(cwd, "mail.spec.ts"),
+      [
+        'page.getByRole("button", { name: "Send", exact: true });',
+        'page.getByRole("menuitem", {',
+        "  name: /^send\\s+later$/i,",
+        "});",
+        'page.getByText("Send later");',
+        'page.getByLabel("Send");',
+        'page.getByRole("button", { name: "" });',
+        'page.getByRole("button", { name: dynamicName });',
+        'page.locator("li").filter({ hasText: "later" });',
+        '// page.getByText("Send later")',
+      ].join("\n"),
+    );
+    writeFileSync(join(cwd, "helper.ts"), 'page.getByTitle("Send later");');
+    const output = execFileSync(
+      process.execPath,
+      [
+        join(process.cwd(), "scripts/find-playwright-selectors.mjs"),
+        "Send later",
+        cwd,
+      ],
+      { cwd, encoding: "utf8", timeout: 10_000 },
+    );
+    expect(
+      output
+        .trim()
+        .split("\n")
+        .map((line) => line.split(": ").at(0)),
+    ).toEqual([
+      "helper.ts:1",
+      "mail.spec.ts:3",
+      "mail.spec.ts:5",
+      "mail.spec.ts:6",
+      "mail.spec.ts:9",
+    ]);
+  } finally {
+    rmSync(cwd, { recursive: true, force: true });
+  }
+});
