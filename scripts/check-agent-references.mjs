@@ -69,10 +69,23 @@ for (const file of documents) {
         : posix.join(posix.dirname(file), link);
       if (!files.has(target) && !directories.has(target.replace(/\/$/, ""))) report(file, index, link);
     }
-    const commandLine = getCommandLine(line.trim(), file, index);
-    for (const [, workspace, run, command] of commandLine.matchAll(
+    const example = line.trim().replace(/^\/\/\s*Run:\s*/, "");
+    const comment = example.startsWith("//");
+    const commandLine = example
+      .replace(/^\/\/\s*/, "")
+      .replace(/^(?:[A-Z_]+=[^ ]+ +)+/, "");
+    for (const [match, workspace, run, command] of commandLine.matchAll(
       /(?:^|`)pnpm (?:(?:-F |--filter[ =])([@\w./-]+) )?(run(?:-script)? )?([a-z][\w:-]*)\b/g,
     )) {
+      // Bare comments can be prose. Only explicit examples block CI.
+      if (comment && !match.startsWith("`") && !workspace && !run) {
+        if (!pnpmCommands.has(command) && !Object.hasOwn(rootScripts, command)) {
+          console.warn(
+            `${file}:${index + 1}: possible unknown pnpm script ${command}. Use "// Run:" for an explicit command.`,
+          );
+        }
+        continue;
+      }
       const scripts = workspace ? workspaces.get(workspace) : rootScripts;
       if (!scripts) {
         report(file, index, workspace);
@@ -94,42 +107,6 @@ for (const file of documents) {
   }
 }
 console.log(`Checked ${documents.length} agent documents`);
-
-function getCommandLine(line, file, index) {
-  const example = line.replace(/^\/\/[^:]+: +/, "");
-  const body = example.replace(/^\/\/ +/, "");
-  const command = body.replace(/^(?:[A-Z_]+=[^ ]+ +)+/, "");
-  if (body === example) return command;
-
-  // Bare comments can be prose. A path or assignment alone isn't enough
-  // to treat a sentence with several words as a shell invocation.
-  const [tool, script, ...args] = command.split(/ +/);
-  if (tool !== "pnpm" || !script) return line;
-  if (script === "run" || /[:-]/.test(script) || !args.length) return command;
-  if (body !== command && args.length === 1) return command;
-  // A flag inside a sentence is ambiguous. Recognize leading options and
-  // trailing switches after paths, stdin or one positional argument.
-  const isOption = (arg) => arg !== "-" && arg.startsWith("-");
-  if (isOption(args[0])) return command;
-  const words = args.filter(
-    (arg) => arg !== "-" && !isOption(arg) && !/[./]/.test(arg),
-  );
-  if (!words.length || (words.length === 1 && args.at(-1).startsWith("-"))) {
-    return command;
-  }
-  // Ambiguous comments should surface typos without blocking CI on prose.
-  if (
-    args.some(isOption) &&
-    /^[a-z]\w*$/.test(script) &&
-    !pnpmCommands.has(script) &&
-    !Object.hasOwn(rootScripts, script)
-  ) {
-    console.warn(
-      `${file}:${index + 1}: possible unknown pnpm script ${script}. Use "// Run:" for an explicit command.`,
-    );
-  }
-  return line;
-}
 
 function readCheckoutFile(path) {
   const stat = lstatSync(path);

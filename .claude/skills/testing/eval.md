@@ -15,8 +15,8 @@ import { describeEvalMatrix } from "@/__tests__/eval/models";
 import { createEvalReporter } from "@/__tests__/eval/reporter";
 import { yourFunction } from "@/utils/ai/your-feature";
 
-// pnpm -F inbox-zero-ai test-ai eval/your-feature
-// Multi-model: EVAL_MODELS=all pnpm -F inbox-zero-ai test-ai eval/your-feature
+// Run: pnpm -F inbox-zero-ai test-ai eval/your-feature
+// Run: EVAL_MODELS=all pnpm -F inbox-zero-ai test-ai eval/your-feature
 
 vi.mock("server-only", () => ({}));
 

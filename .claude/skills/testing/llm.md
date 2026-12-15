@@ -21,7 +21,7 @@ Tests for LLM-related functionality should follow these guidelines to ensure con
    import { describe, expect, test, vi, beforeEach } from "vitest";
    import { yourFunction } from "@/utils/ai/your-feature";
 
-// Run with: pnpm -F inbox-zero-ai test-ai ai-regression/your-feature
+// Run: pnpm -F inbox-zero-ai test-ai ai-regression/your-feature
 
    vi.mock("server-only", () => ({}));
 
