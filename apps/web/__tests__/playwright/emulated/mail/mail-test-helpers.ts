@@ -95,6 +95,8 @@ export async function openMailboxFromSidebar(page: Page, name: string) {
   if (!(await link.isVisible())) {
     await page.getByRole("button", { name: "More", exact: true }).click();
   }
+  // Clicking a clipped row scrolls the expanding group and moves the target.
+  await expect(link).toBeInViewport({ ratio: 1 });
   await link.click();
 }
 
