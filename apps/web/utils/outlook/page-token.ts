@@ -58,24 +58,54 @@ export const microsoftGraphPageTokenSchema = z
   .nullish()
   .refine(isAllowedMicrosoftGraphPageToken, { message: "Invalid page token" });
 
-export function isAdvancingGraphNextLink(
-  currentLink: string,
-  nextLink: string,
-): boolean {
-  const current = new URL(currentLink, "https://graph.microsoft.com");
-  const next = new URL(nextLink, "https://graph.microsoft.com");
-  if (current.href === next.href) return false;
+// Keep one instance per enumeration. A partial search can stop at a stalled
+// cursor, but a complete read must fail before acting on incomplete results.
+export class GraphPagination {
+  private readonly seen = new Set<string>();
+  private previousSkip: number | null = null;
 
-  const currentSkip = getGraphSkip(current.href);
-  const nextSkip = getGraphSkip(next.href);
-  return currentSkip === null || nextSkip === null || nextSkip > currentSkip;
+  constructor(current?: string) {
+    if (current) this.next(current);
+  }
+
+  get count() {
+    return this.seen.size;
+  }
+
+  next(candidate?: string): string | undefined {
+    if (!candidate) return;
+    const { key, skip } = graphCursor(candidate);
+    if (
+      this.seen.has(key) ||
+      (skip !== null && this.previousSkip !== null && skip <= this.previousSkip)
+    )
+      return;
+    this.seen.add(key);
+    this.previousSkip = skip;
+    return candidate;
+  }
+
+  requireNext(candidate?: string): string | undefined {
+    if (!candidate) return;
+    const link = resolveMicrosoftGraphNextLink(candidate);
+    if (!link || !this.next(link)) {
+      throw new Error(
+        "Outlook pagination returned an invalid or repeated page",
+      );
+    }
+    return link;
+  }
 }
 
-export function getGraphSkip(link: string): number | null {
-  const skip = new URL(link, "https://graph.microsoft.com").searchParams.get(
-    "$skip",
-  );
-  if (skip === null) return null;
-  const value = Number(skip);
-  return Number.isFinite(value) ? value : null;
+function graphCursor(candidate: string) {
+  const link = resolveMicrosoftGraphNextLink(candidate);
+  if (!link) return { key: `opaque:${candidate}`, skip: null };
+  const url = new URL(link);
+  const offset = url.searchParams.get("$skip");
+  if (offset !== null && Number.isFinite(Number(offset))) {
+    const skip = Number(offset);
+    return { key: `skip:${skip}`, skip };
+  }
+  const token = url.searchParams.get("$skiptoken");
+  return { key: token ? `token:${token}` : url.href, skip: null };
 }

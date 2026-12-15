@@ -23,8 +23,7 @@ import type { Logger } from "@/utils/logger";
 import { isOutlookThrottlingError } from "@/utils/error";
 import { isMicrosoftEmulationEnabled } from "@/utils/outlook/oauth";
 import {
-  getGraphSkip,
-  isAdvancingGraphNextLink,
+  GraphPagination,
   resolveMicrosoftGraphNextLink,
 } from "@/utils/outlook/page-token";
 
@@ -592,20 +591,10 @@ export async function queryBatchMessages(
         : filteredMessages,
     );
 
-    const candidateNextLink = response["@odata.nextLink"];
-    if (
-      candidateNextLink &&
-      !isAdvancingGraphNextLink(nextLink, candidateNextLink)
-    ) {
-      // Following a link that repeats the current page would page forever.
-      logger.warn("Stopping Outlook pagination on a non-advancing next link", {
-        skip: getGraphSkip(nextLink),
-        nextSkip: getGraphSkip(candidateNextLink),
-      });
-      return { messages, nextPageToken: undefined };
-    }
-
-    return { messages, nextPageToken: candidateNextLink };
+    return {
+      messages,
+      nextPageToken: nextMessagePage(nextLink, response, logger),
+    };
   }
 
   const rawSearchQuery = options.mailboxSearch
@@ -675,7 +664,7 @@ export async function queryBatchMessages(
       await normalizeOutlookSearchIds(client, filteredMessages, logger),
     );
 
-    nextPageToken = response["@odata.nextLink"];
+    nextPageToken = nextMessagePage(nextLink, response, logger);
 
     logger.info("Search results", {
       totalFound: response.value.length,
@@ -729,7 +718,7 @@ export async function queryBatchMessages(
       await withMicrosoftGraphRetry(() => request.get(), logger);
     const messages = await parseMessages(response.value);
 
-    nextPageToken = response["@odata.nextLink"];
+    nextPageToken = nextMessagePage(nextLink, response, logger);
 
     logger.info("Filter results", {
       messageCount: messages.length,
@@ -783,7 +772,10 @@ export async function queryMessagesWithFilters(
       folderIds,
       categoryMap,
     );
-    return { messages, nextPageToken: response["@odata.nextLink"] };
+    return {
+      messages,
+      nextPageToken: nextMessagePage(nextLink, response, logger),
+    };
   }
 
   const inboxFolderId = folderIds.inbox;
@@ -837,7 +829,10 @@ export async function queryMessagesWithFilters(
     categoryMap,
   );
 
-  return { messages, nextPageToken: response["@odata.nextLink"] };
+  return {
+    messages,
+    nextPageToken: nextMessagePage(nextLink, response, logger),
+  };
 }
 
 async function convertMessages(
@@ -883,7 +878,10 @@ export async function queryMessagesWithAttachments(
     });
 
     const messages = await convertMessages(sortedMessages, {}, categoryMap);
-    return { messages, nextPageToken: response["@odata.nextLink"] };
+    return {
+      messages,
+      nextPageToken: nextMessagePage(nextLink, response, logger),
+    };
   }
 
   // Build request with hasAttachments filter
@@ -912,7 +910,7 @@ export async function queryMessagesWithAttachments(
 
   return {
     messages,
-    nextPageToken: response["@odata.nextLink"],
+    nextPageToken: nextMessagePage(nextLink, response, logger),
   };
 }
 
@@ -1012,9 +1010,12 @@ export async function getMessages(
   logger: Logger,
 ) {
   const top = options.maxResults || 20;
-  let request = createMessagesRequest(client).top(top);
+  const nextLink = resolveMicrosoftGraphNextLink(options.pageToken);
+  let request = nextLink
+    ? client.getClient().api(nextLink)
+    : createMessagesRequest(client).top(top);
 
-  if (options.query) {
+  if (!nextLink && options.query) {
     request = request.filter(
       encodeODataFilter(
         `contains(subject, '${escapeODataString(options.query)}')`,
@@ -1037,7 +1038,7 @@ export async function getMessages(
 
   return {
     messages,
-    nextPageToken: response["@odata.nextLink"],
+    nextPageToken: nextMessagePage(nextLink, response, logger),
   };
 }
 
@@ -1386,7 +1387,9 @@ async function getContinuationPage(
       !isNotFoundError(error) ||
       url.searchParams.has("$search") ||
       url.searchParams.has("$skiptoken") ||
-      !(skip >= 0) ||
+      !Number.isSafeInteger(skip) ||
+      !Number.isSafeInteger(skip + top) ||
+      skip < 0 ||
       !(top > 0 && top <= MAX_CONTINUATION_PAGE_SIZE)
     )
       throw error;
@@ -1400,7 +1403,7 @@ async function getContinuationPage(
       try {
         const single = await getPage(url.toString());
         messages.push(...single.value);
-        hasMore = Boolean(single["@odata.nextLink"]);
+        hasMore = Boolean(nextMessagePage(url.toString(), single, logger));
       } catch (singleError) {
         if (!isNotFoundError(singleError)) throw singleError;
         unreadableCount++;
@@ -1419,4 +1422,17 @@ async function getContinuationPage(
     url.searchParams.set("$skip", String(skip + top));
     return { value: messages, "@odata.nextLink": url.toString() };
   }
+}
+
+function nextMessagePage(
+  current: string | null,
+  response: MessagesPage,
+  logger: Logger,
+) {
+  const candidate = response["@odata.nextLink"];
+  if (!current || !candidate) return candidate;
+  const next = new GraphPagination(current).next(candidate);
+  if (!next)
+    logger.warn("Stopping Outlook pagination on a non-advancing next link");
+  return next;
 }

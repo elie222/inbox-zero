@@ -8,7 +8,10 @@ import {
   escapeODataString,
 } from "@/utils/outlook/odata-escape";
 import { getFolderIds } from "@/utils/outlook/message";
-import { resolveMicrosoftGraphNextLink } from "@/utils/outlook/page-token";
+import {
+  GraphPagination,
+  resolveMicrosoftGraphNextLink,
+} from "@/utils/outlook/page-token";
 import {
   publishBulkActionToTinybird,
   updateEmailMessagesForSender,
@@ -139,7 +142,7 @@ export async function getThreadParticipantMessagesInBatches({
   });
 
   const messagesByThreadId = new Map<string, Message[]>();
-  const seenNextLinks = new Set<string>();
+  const pagesByRequest = new Map<string, GraphPagination>();
 
   while (requests.length) {
     const responses = await batch<
@@ -172,9 +175,10 @@ export async function getThreadParticipantMessagesInBatches({
       messagesByThreadId.set(threadId, messages);
 
       const nextLink = response.body?.["@odata.nextLink"];
-      if (!nextLink || seenNextLinks.has(nextLink)) continue;
-
-      seenNextLinks.add(nextLink);
+      if (!nextLink) continue;
+      const pages = pagesByRequest.get(response.id) ?? new GraphPagination();
+      if (!pages.next(nextLink)) continue;
+      pagesByRequest.set(response.id, pages);
       continuationRequests.push({
         id: response.id,
         method: "GET",
@@ -502,7 +506,7 @@ async function listSenderMessages({
   logger: Logger;
 }): Promise<{ id: string; conversationId: string }[]> {
   const messages = new Map<string, { id: string; conversationId: string }>();
-  const visitedLinks = new Set<string>();
+  const pagination = new GraphPagination();
   let nextLink: string | undefined;
 
   try {
@@ -529,11 +533,7 @@ async function listSenderMessages({
         }
       }
 
-      nextLink = response["@odata.nextLink"];
-      if (nextLink && visitedLinks.has(nextLink)) {
-        throw new Error("Outlook sender pagination returned a repeated page");
-      }
-      if (nextLink) visitedLinks.add(nextLink);
+      nextLink = pagination.requireNext(response["@odata.nextLink"]);
     } while (nextLink);
   } catch (error) {
     logger.error("Failed to fetch messages from sender", {

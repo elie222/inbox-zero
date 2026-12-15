@@ -1388,8 +1388,8 @@ describe("OutlookProvider.getThreadsWithQuery", () => {
     undefined,
     ["INBOX"],
   ])("bounds domain scans with local label filters %s", async (labelIds) => {
-    const next =
-      "https://graph.microsoft.com/v1.0/me/messages?$skiptoken=domain";
+    const next = (i: number) =>
+      `https://graph.microsoft.com/v1.0/me/messages?$skiptoken=domain${i}`;
     const miss = createMessage({
       id: "miss",
       parentFolderId: "inbox-folder-id",
@@ -1397,14 +1397,18 @@ describe("OutlookProvider.getThreadsWithQuery", () => {
     miss.from = { emailAddress: { address: "user@other.com" } };
     const client = createMockOutlookClient([], {
       responsesByApiPath: {
-        "/me/messages": { value: [miss], "@odata.nextLink": next },
-        [next]: { value: [miss], "@odata.nextLink": next },
+        ...Object.fromEntries(
+          Array.from({ length: 5 }, (_, i) => [
+            i ? next(i) : "/me/messages",
+            { value: [miss], "@odata.nextLink": next(i + 1) },
+          ]),
+        ),
       },
     });
     const result = await new OutlookProvider(client).getThreadsWithQuery({
       query: { type: "inbox", fromEmail: "@example.com", labelIds },
     });
-    expect(result).toEqual({ threads: [], nextPageToken: next });
+    expect(result).toEqual({ threads: [], nextPageToken: next(5) });
     expect(client.getRequestLog()).toHaveLength(5);
   });
 

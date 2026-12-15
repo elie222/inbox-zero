@@ -1,3 +1,4 @@
+import { GraphPagination } from "@/utils/outlook/page-token";
 import {
   type GraphRequest,
   RetryHandlerOptions,
@@ -83,6 +84,9 @@ export async function getOutlookMailboxSyncPage({
       logger,
     );
     deltaFetched = true;
+    new GraphPagination(decoded.deltaLink).requireNext(
+      deltaResponse["@odata.nextLink"],
+    );
     const { response, missingMessageCount } =
       await resolveAmbiguousDeltaMessages({
         client,

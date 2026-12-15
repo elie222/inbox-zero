@@ -29,7 +29,10 @@ import {
   isRetryableError,
   withMicrosoftGraphRetry,
 } from "@/utils/outlook/retry";
-import { resolveMicrosoftGraphNextLink } from "@/utils/outlook/page-token";
+import {
+  GraphPagination,
+  resolveMicrosoftGraphNextLink,
+} from "@/utils/outlook/page-token";
 
 export async function getThread(
   threadId: string,
@@ -182,7 +185,9 @@ export async function getThreadsWithNextPageToken({
 
   return {
     threads: Array.from(threadMap.values()),
-    nextPageToken: response["@odata.nextLink"],
+    nextPageToken: new GraphPagination(pageToken).next(
+      response["@odata.nextLink"],
+    ),
   };
 }
 
@@ -292,7 +297,7 @@ async function getCompleteThreadMessages(
   signal?: AbortSignal,
 ) {
   const budget = createCompleteThreadBudget();
-  const seen = new Set<string>();
+  const pages = new GraphPagination();
   const messages: Message[] = [];
   const ids = new Set<string>();
   let current: GraphRequest | undefined = request;
@@ -320,7 +325,7 @@ async function getCompleteThreadMessages(
     const next = completeNextLink(
       page["@odata.nextLink"],
       "/me/messages",
-      seen,
+      pages,
     );
     current = next
       ? client
@@ -332,11 +337,11 @@ async function getCompleteThreadMessages(
   }
   for (const message of messages) {
     const path = `/me/messages/${encodeURIComponent(message.id!)}/attachments`;
-    const attachmentSeen = new Set<string>();
+    const attachmentPages = new GraphPagination();
     const embeddedNext = (
       message as Message & { "attachments@odata.nextLink"?: string }
     )["attachments@odata.nextLink"];
-    const next = completeNextLink(embeddedNext, path, attachmentSeen);
+    const next = completeNextLink(embeddedNext, path, attachmentPages);
     const fields =
       "id,name,contentType,size,isInline,microsoft.graph.fileAttachment/contentId";
     let attachments = message.attachments ?? [];
@@ -355,7 +360,7 @@ async function getCompleteThreadMessages(
       const next = completeNextLink(
         page["@odata.nextLink"],
         path,
-        attachmentSeen,
+        attachmentPages,
       );
       attachmentRequest = next
         ? client.getClient().api(next).select(fields)
@@ -404,7 +409,11 @@ async function readCompleteGraphPage<T>(
   return page;
 }
 
-function completeNextLink(value: unknown, path: string, seen: Set<string>) {
+function completeNextLink(
+  value: unknown,
+  path: string,
+  pages: GraphPagination,
+) {
   if (value === undefined || value === null) return;
   if (typeof value !== "string" || !value)
     throw new Error("Invalid conversation continuation");
@@ -416,9 +425,8 @@ function completeNextLink(value: unknown, path: string, seen: Set<string>) {
     url.password ||
     url.hash ||
     decodeURIComponent(url.pathname) !== `/v1.0${decodeURIComponent(path)}` ||
-    seen.has(url.href)
+    !pages.next(next)
   )
     throw new Error("Invalid or repeated conversation continuation");
-  seen.add(url.href);
   return next;
 }

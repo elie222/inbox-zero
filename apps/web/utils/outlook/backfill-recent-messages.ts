@@ -1,3 +1,4 @@
+import { GraphPagination } from "@/utils/outlook/page-token";
 import { processHistoryForUser } from "@/utils/webhook/outlook/process-history";
 import { createEmailProvider } from "@/utils/email/provider";
 import {
@@ -183,6 +184,7 @@ async function listRecentMessages({
 }) {
   const messages: ParsedMessage[] = [];
   const seenMessageIds = new Set<string>();
+  const pagination = new GraphPagination();
   let pageToken: string | undefined;
   let pageCount = 0;
 
@@ -203,8 +205,8 @@ async function listRecentMessages({
       messages.push(message);
     }
 
-    if (!response.nextPageToken || !response.messages.length) break;
-    pageToken = response.nextPageToken;
+    pageToken = pagination.next(response.nextPageToken);
+    if (!pageToken || !response.messages.length) break;
   }
 
   return { messages, pageCount };

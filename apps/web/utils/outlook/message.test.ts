@@ -8,6 +8,7 @@ import {
   convertMessage,
   getFolderIds,
   getMessage,
+  getMessages,
   queryBatchMessages,
   queryMessagesWithAttachments,
   queryMessagesWithFilters,
@@ -43,6 +44,36 @@ it("retries the Archive folder lookup when the initial folder map is incomplete"
   expect((await getFolderIds(client, logger)).archive).toBe("archive-folder");
   expect((await getFolderIds(client, logger)).archive).toBe("archive-folder");
   expect(getArchive).toHaveBeenCalledTimes(2);
+});
+
+it.each(
+  [
+    queryBatchMessages,
+    queryMessagesWithFilters,
+    queryMessagesWithAttachments,
+    getMessages,
+  ].map((query) => ({ name: query.name, query })),
+)("preserves messages and returns only advancing cursors in $name", async ({
+  query,
+}) => {
+  const pageToken = "https://graph.microsoft.com/v1.0/me/messages?$skip=40";
+  for (const skip of [20, 40, 60]) {
+    const next = `/v1.0/me/messages?%24skip=${skip}`;
+    const request = createMockMessagesRequest();
+    request.get.mockResolvedValue({
+      value: [{ id: "m1", conversationId: "t1" }],
+      "@odata.nextLink": next,
+    });
+    const api = vi.fn().mockReturnValue(request);
+    const result = await query(
+      createCachedOutlookClient(api),
+      { pageToken },
+      createTestLogger(),
+    );
+    expect(api).toHaveBeenCalledWith(pageToken);
+    expect(result.messages.map((m) => m.id)).toEqual(["m1"]);
+    expect(result.nextPageToken).toBe(skip > 40 ? next : undefined);
+  }
 });
 
 describe("convertMessage", () => {
@@ -789,6 +820,7 @@ describe("queryBatchMessages", () => {
 
   it.each([
     ["search pages", "$search=%22report%22&$top=20&$skip=40"],
+    ["unsafe offsets", "$top=20&$skip=9007199254740992"],
     ["oversized pages", "$top=1000&$skip=40"],
     ["skiptoken pages", "$skiptoken=abc&$top=20&$skip=40"],
   ])("does not read %s one message at a time", async (_name, query) => {
@@ -796,7 +828,11 @@ describe("queryBatchMessages", () => {
       statusCode: 404,
       code: "ErrorItemNotFound",
     });
-    const api = vi.fn(() => ({ get: () => Promise.reject(notFound) }));
+    const get = vi
+      .fn()
+      .mockRejectedValueOnce(notFound)
+      .mockRejectedValue(new Error("Unexpected fallback"));
+    const api = vi.fn(() => ({ get }));
 
     await expect(
       queryBatchMessages(

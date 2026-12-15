@@ -224,15 +224,16 @@ describe("searchContacts", () => {
   it("stops paging after the max page count when nothing matches", async () => {
     const nextLink =
       "https://graph.microsoft.com/v1.0/me/contacts?$skiptoken=next";
-    const contactsGet = vi.fn().mockResolvedValue({
+    let index = 0;
+    const contactsGet = vi.fn().mockImplementation(async () => ({
       value: [
         {
           displayName: "Other Contact",
           emailAddresses: [{ address: "other@example.com" }],
         },
       ],
-      "@odata.nextLink": nextLink,
-    });
+      "@odata.nextLink": `${nextLink}${++index}`,
+    }));
     const { api } = createGraphClient({ contactsGet });
 
     const result = await searchContacts(

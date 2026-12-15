@@ -15,6 +15,44 @@ vi.mock("@/utils/outlook/retry", async (importOriginal) => ({
 }));
 
 describe("listThreadMessages", () => {
+  const cursors = ["$skip=10", "$skip=20", "$skiptoken=a", "$skiptoken=b"];
+  const sequences = cursors.flatMap((first) =>
+    cursors.flatMap((second) =>
+      cursors.map((third) => ({ sequence: [first, second, third] })),
+    ),
+  );
+  it.each(sequences)("fetches only the advancing prefix of $sequence", async ({
+    sequence,
+  }) => {
+    const stopped = sequence.findIndex(
+      (cursor, i) =>
+        sequence.indexOf(cursor) < i ||
+        (sequence[i - 1] === "$skip=20" && cursor === "$skip=10"),
+    );
+    const { client, get } = createListClient([
+      ...sequence.map((cursor, i) => ({
+        value: i === 1 ? [] : [{ id: String(i) }],
+        "@odata.nextLink": `${i === 1 ? "" : "https://graph.microsoft.com"}/v1.0/me/messages?${cursor}&$top=${i + 1}`,
+      })),
+      { value: [{ id: "last" }] },
+    ]);
+    const result = listThreadMessages({
+      client,
+      threadId: "t",
+      select: "id",
+      logger: createTestLogger(),
+    });
+    if (stopped < 0)
+      await expect(result).resolves.toEqual([
+        { id: "0" },
+        { id: "2" },
+        { id: "last" },
+      ]);
+    else
+      await expect(result).rejects.toBeInstanceOf(OutlookThreadPaginationError);
+    expect(get).toHaveBeenCalledTimes(stopped < 0 ? 4 : stopped + 1);
+  });
+
   it("lists every page of a conversation within the requested folder", async () => {
     const { client, get, filters } = createListClient([
       {
