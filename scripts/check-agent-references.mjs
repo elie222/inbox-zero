@@ -69,7 +69,7 @@ for (const file of documents) {
         : posix.join(posix.dirname(file), link);
       if (!files.has(target) && !directories.has(target.replace(/\/$/, ""))) report(file, index, link);
     }
-    const example = line.trim().replace(/^\/\/\s*Run:\s*/, "");
+    const example = line.trim().replace(/^\/\/[^:]+:\s+/, "");
     const comment = example.startsWith("//");
     const commandLine = example
       .replace(/^\/\/\s*/, "")
@@ -78,8 +78,17 @@ for (const file of documents) {
       /(?:^|`)pnpm (?:(?:-F |--filter[ =])([@\w./-]+) )?(run(?:-script)? )?([a-z][\w:-]*)\b/g,
     )) {
       // Bare comments can be prose. Only explicit examples block CI.
-      if (comment && !match.startsWith("`") && !workspace && !run) {
-        if (!pnpmCommands.has(command) && !Object.hasOwn(rootScripts, command)) {
+      if (
+        comment &&
+        !match.startsWith("`") &&
+        !workspace &&
+        !run &&
+        match !== commandLine
+      ) {
+        if (
+          !pnpmCommands.has(command) &&
+          !Object.hasOwn(rootScripts, command)
+        ) {
           console.warn(
             `${file}:${index + 1}: possible unknown pnpm script ${command}. Use "// Run:" for an explicit command.`,
           );

@@ -111,6 +111,9 @@ test("checks referenced files, relative links and workspace commands in a fresh 
   assert.match(ambiguous.stderr, /SKILL\.md:2: possible unknown pnpm script tset/);
   const examples = [
     "// Run: pnpm tset foo bar --watch",
+    "// Multi-model: MODE=all pnpm tset foo bar --watch",
+    "// Run with: pnpm tset unit -",
+    "// pnpm tset",
     "// Run: pnpm tset unit -",
     "// Run: MODE=all pnpm tset src/file.test.ts --coverage",
     "// Example: `pnpm tset unit --run`",
