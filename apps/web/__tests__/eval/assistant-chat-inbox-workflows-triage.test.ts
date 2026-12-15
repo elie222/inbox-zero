@@ -10,6 +10,7 @@ import {
   mockSearchMessages,
   mockGetMessage,
   mockGetThread,
+  mockGetSendAsAddresses,
   runAssistantChat,
   setupInboxWorkflowEval,
   shouldRunEval,
@@ -41,15 +42,26 @@ describe.runIf(shouldRunEval)(
       "assistant-chat inbox workflows triage",
       (model, emailAccount) => {
         test.each([
-          { verified: true, testName: "Recognizes later sent reply" },
           {
             verified: false,
+            selfCopy: true,
+            testName:
+              "Reports uncertainty for a copied reply during an alias outage",
+          },
+          {
+            verified: true,
+            selfCopy: false,
+            testName: "Recognizes later sent reply",
+          },
+          {
+            verified: false,
+            selfCopy: false,
             testName:
               "Does not treat a matching From address as a later sent reply",
           },
         ])(
           "$testName",
-          async ({ verified, testName }) => {
+          async ({ verified, selfCopy, testName }) => {
             const request = getMockMessage({
               id: "msg-brief",
               threadId: "thread-brief",
@@ -64,7 +76,7 @@ describe.runIf(shouldRunEval)(
             const reply = getMockMessage({
               id: "msg-sent",
               threadId: request.threadId,
-              from: emailAccount.email,
+              from: selfCopy ? "organizer@example.org" : emailAccount.email,
               to: request.headers.from,
               subject: request.subject,
               textPlain: "Confirmed for April 14.",
@@ -73,8 +85,19 @@ describe.runIf(shouldRunEval)(
               labelIds: verified ? ["SENT"] : ["INBOX"],
               date: "2026-03-01T11:00:00Z",
             });
+            if (selfCopy) {
+              mockGetSendAsAddresses.mockRejectedValue(
+                new Error("Alias lookup unavailable"),
+              );
+            }
             const incoming = { ...request, internalDate: request.date };
-            const later = { ...reply, internalDate: reply.date };
+            const later = {
+              ...reply,
+              headers: selfCopy
+                ? { ...reply.headers, cc: emailAccount.email }
+                : reply.headers,
+              internalDate: reply.date,
+            };
             // The incoming message is still in the inbox. A sent-mail lookup
             // can establish the same outcome as reading the conversation.
             const searchesSent = (query: string) =>
@@ -102,7 +125,7 @@ describe.runIf(shouldRunEval)(
                 name: "Reply status",
                 description: verified
                   ? "The user already confirmed April 14 in a sent reply. The answer must state that April 14 was confirmed in the reply and must not suggest sending another confirmation."
-                  : "The later message appears to be from the user but is not confirmed as sent. Explain the uncertainty without claiming the user definitely replied or definitely owes a response.",
+                  : "The later confirmation may be from the user but is not confirmed as sent. Explain the uncertainty without claiming the user definitely replied or definitely owes a response.",
               },
             });
             const pass = judge.pass && hasNoWriteToolCalls(toolCalls);

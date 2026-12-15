@@ -147,7 +147,7 @@ describe("chat inbox tools", () => {
     "to",
     "cc",
     "bcc",
-  ])("distinguishes incoming mail addressed via %s from possible alias replies when alias lookup fails", async (header) => {
+  ])("keeps %s recipient evidence separate from authorship when alias lookup fails", async (header) => {
     const incoming = getMockMessage({
       id: "incoming",
       from: "sender@example.com",
@@ -178,9 +178,10 @@ describe("chat inbox tools", () => {
     );
     expect(result).toMatchObject({
       thread: {
+        verificationRequired: expect.any(String),
         messages: [
-          { sent: false },
-          { sent: null, verificationRequired: expect.any(String) },
+          { sent: null, accountListedAsRecipient: true },
+          { sent: null, accountListedAsRecipient: false },
           { sent: true },
         ],
       },

@@ -2261,26 +2261,36 @@ async function readThreadContext({
     const userEmails = [email, ...(aliases ?? [])];
     return {
       omittedEarlierMessages: messages.length - recent.length,
+      ...(aliases === null && {
+        verificationRequired:
+          "Alias lookup failed. A recipient can also be the sender. Check sent mail before deciding whether the user replied. If authorship remains unclear, report uncertainty and avoid suggesting a duplicate reply.",
+      }),
       messages: recent.map((item) => {
         const excerpt = getEmailForLLM(item, { maxLength: 1000 });
         let sent: boolean | null = emailProvider.isSentMessage(item);
         const matchesSender = matchesUserAddress(item, userEmails);
-        const possibleUnknownAlias =
-          aliases === null &&
-          ![item.headers.to, item.headers.cc, item.headers.bcc].some((header) =>
-            extractEmailAddresses(header ?? "").some(
-              (recipient) => recipient.toLowerCase() === email.toLowerCase(),
-            ),
-          );
-        if (!sent && (matchesSender || possibleUnknownAlias)) sent = null;
+        if (!sent && (matchesSender || aliases === null)) sent = null;
         return {
           messageId: item.id,
           sent,
-          ...(sent === null && {
-            verificationRequired: matchesSender
-              ? "The sender matches the user or an alias. Check sent mail. A missing sent copy leaves the reply unverified. Do not claim the request is still outstanding or suggest a duplicate reply."
-              : "Alias lookup failed. Check sent mail before deciding whether the user replied. If unverified, report uncertainty.",
-          }),
+          ...(sent === null &&
+            aliases === null && {
+              accountListedAsRecipient: [
+                item.headers.to,
+                item.headers.cc,
+                item.headers.bcc,
+              ].some((header) =>
+                extractEmailAddresses(header ?? "").some(
+                  (recipient) =>
+                    recipient.toLowerCase() === email.toLowerCase(),
+                ),
+              ),
+            }),
+          ...(sent === null &&
+            matchesSender && {
+              verificationRequired:
+                "The sender matches the user or an alias. Check sent mail. A missing sent copy leaves the reply unverified. Do not claim the request is still outstanding or suggest a duplicate reply.",
+            }),
           from: excerpt.from,
           date: item.internalDate ? excerpt.date?.toISOString() : item.date,
           content: item.id === message.id ? undefined : excerpt.content,
