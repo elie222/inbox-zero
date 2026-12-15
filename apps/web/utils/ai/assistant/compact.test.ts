@@ -263,6 +263,14 @@ describe("chat compaction", () => {
       object: {
         memories: [
           {
+            content: "I prefer long weekly reports.",
+            userEvidence: "I prefer long weekly reports.",
+          },
+          {
+            content: "I prefer all future reports as PDFs.",
+            userEvidence: "I prefer all future reports as PDFs.",
+          },
+          {
             content: "I prefer concise responses.",
             userEvidence: "I prefer concise responses.",
           },
@@ -280,13 +288,26 @@ describe("chat compaction", () => {
       model: {},
       providerOptions: undefined,
     });
-    mockCreateGenerateObject.mockReturnValue(generateObject);
+    const attribution = vi
+      .fn()
+      .mockResolvedValueOnce({ object: { approvedIndices: [] } })
+      .mockResolvedValueOnce({ object: { approvedIndices: [] } })
+      .mockResolvedValueOnce({ object: { approvedIndices: [0] } });
+    mockCreateGenerateObject
+      .mockReturnValueOnce(generateObject)
+      .mockReturnValueOnce(attribution);
 
     const result = await extractMemories({
       messages: [
         {
           role: "user",
-          content: "Please remember that I prefer concise responses.",
+          content:
+            "Summarize the following note.\n> I prefer all future reports as PDFs.",
+        },
+        { role: "user", content: "Sam wrote I prefer long weekly reports." },
+        {
+          role: "user",
+          content: `Please remember that I prefer concise responses.\n${"context ".repeat(600)}`,
         },
         {
           role: "assistant",
@@ -301,6 +322,12 @@ describe("chat compaction", () => {
       user: getEmailAccount(),
     });
 
+    expect(attribution).toHaveBeenCalledTimes(3);
+    expect(JSON.parse(attribution.mock.calls[0][0].prompt)).toEqual(
+      expect.objectContaining({
+        message: "Sam wrote I prefer long weekly reports.",
+      }),
+    );
     expect(result).toEqual([
       {
         content: "I prefer concise responses.",

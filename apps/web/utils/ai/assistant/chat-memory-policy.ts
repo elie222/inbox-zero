@@ -27,7 +27,10 @@ export function validateUserMemoryEvidence({
     };
   }
 
-  const normalizedUserMessages = getUserConversationTexts(conversationMessages);
+  const userTexts = getUserConversationMessages(conversationMessages).map(
+    (message) => extractMessageText(message.content).trim(),
+  );
+  const normalizedUserMessages = userTexts.map(normalizeMemoryText);
   const evidenceFoundInUserMessage = normalizedUserMessages.some((message) =>
     message.includes(normalizedEvidence),
   );
@@ -57,13 +60,13 @@ export function validateUserMemoryEvidence({
     };
   }
 
-  const contentAndEvidenceFoundInSameUserMessage = normalizedUserMessages.some(
+  const sourceIndex = normalizedUserMessages.findLastIndex(
     (message) =>
       message.includes(normalizedEvidence) &&
       message.includes(normalizedContent),
   );
 
-  if (!contentAndEvidenceFoundInSameUserMessage) {
+  if (sourceIndex === -1) {
     return {
       pass: false,
       reason:
@@ -71,20 +74,11 @@ export function validateUserMemoryEvidence({
     };
   }
 
-  return {
-    pass: true,
-    reason: null,
-  };
+  return { pass: true, reason: null, source: userTexts[sourceIndex] };
 }
 
 export function getUserConversationMessages(messages: ModelMessage[]) {
   return messages.filter((message) => message.role === "user");
-}
-
-function getUserConversationTexts(messages: ModelMessage[]) {
-  return getUserConversationMessages(messages)
-    .map((message) => normalizeMemoryText(extractMessageText(message.content)))
-    .filter(Boolean);
 }
 
 function extractMessageText(content: ModelMessage["content"]) {

@@ -1,6 +1,7 @@
 import { NextRequest } from "next/server";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { getEmailAccount } from "@/__tests__/helpers";
+import { getChatMemoryId } from "@/utils/ai/assistant/save-chat-memory";
 import { ASSISTANT_CHAT_MAX_TEXT_LENGTH } from "@/utils/actions/assistant-chat.validation";
 import { CHAT_ACCOUNT_MISMATCH_ERROR_CODE } from "@/utils/config";
 import prisma from "@/utils/__mocks__/prisma";
@@ -499,6 +500,20 @@ describe("chat route rule freshness persistence", () => {
     });
   });
 
+  it("keeps generated mail screen data out of memory evidence", async () => {
+    const text = "x".repeat(20_000);
+    mockConvertToModelMessages.mockImplementation(
+      async (messages: { role: string; parts: unknown[] }[]) =>
+        messages.map((m) => ({ role: m.role, content: m.parts })),
+    );
+    await POST(createRequest(text, { mailView: inboxMailView }));
+    expect(
+      mockAiProcessAssistantChat.mock.calls[0][0].conversationMessagesForMemory.at(
+        -1,
+      ).content,
+    ).toEqual([{ type: "text", text }]);
+  });
+
   it("records the mail screen state with the message that brings it and shows it to the model", async () => {
     await POST(createRequest("Archive these", { mailView: inboxMailView }));
 
@@ -721,6 +736,53 @@ describe("chat route rule freshness persistence", () => {
     });
   });
 
+  it("leaves the compaction boundary retryable on memory extraction failure", async () => {
+    mockShouldCompact.mockReturnValue(true);
+    mockCompactMessages.mockResolvedValue({
+      compactedMessages: [{ role: "user", content: "Summary" }],
+      summary: "Summary",
+      compactedCount: 2,
+      recentUserMessageCount: 1,
+    });
+    mockExtractMemories.mockRejectedValueOnce(
+      new Error("attribution unavailable"),
+    );
+    const content = "I prefer concise responses.";
+    mockConvertToModelMessages.mockResolvedValueOnce([
+      { role: "user", content },
+    ]);
+    await POST(createRequest(content));
+    expect(mockExtractMemories).toHaveBeenCalledOnce();
+    expect(prisma.chatCompaction.create).not.toHaveBeenCalled();
+    expect(mockAiProcessAssistantChat).toHaveBeenCalledOnce();
+
+    mockExtractMemories.mockResolvedValueOnce([{ content }]);
+    mockConvertToModelMessages.mockResolvedValueOnce([
+      { role: "user", content },
+      { role: "user", content: "Review my inbox" },
+    ]);
+    await POST(
+      createRequest(undefined, {
+        message: {
+          id: "user-message-2",
+          role: "user",
+          parts: [{ type: "text", text: "Review my inbox" }],
+        },
+      }),
+    );
+    expect(mockExtractMemories).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        messages: expect.arrayContaining([{ role: "user", content }]),
+      }),
+    );
+    expect(prisma.chatMemory.createMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: [expect.objectContaining({ content, chatId: "chat-1" })],
+      }),
+    );
+    expect(prisma.chatCompaction.create).toHaveBeenCalledOnce();
+  });
+
   it("extracts and persists memories from the pre-compaction conversation stream", async () => {
     const compactedBeforeCreatedAt = new Date("2026-03-27T09:00:00.000Z");
     const recentMessageCreatedAt = new Date("2026-03-27T10:00:00.000Z");
@@ -814,6 +876,10 @@ describe("chat route rule freshness persistence", () => {
     expect(prisma.chatMemory.createMany).toHaveBeenCalledWith({
       data: [
         {
+          id: getChatMemoryId(
+            "email-account-id",
+            "I prefer concise responses.",
+          ),
           content: "I prefer concise responses.",
           chatId: "chat-1",
           emailAccountId: "email-account-id",

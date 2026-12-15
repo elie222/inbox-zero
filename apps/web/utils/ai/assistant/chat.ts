@@ -364,6 +364,7 @@ export async function aiProcessAssistantChat({
     searchMemories: searchMemoriesTool(toolOptions),
     saveMemory: saveMemoryTool({
       ...toolOptions,
+      user,
       conversationMessages: memoryConversationMessages,
     }),
     // Knowledge
@@ -509,6 +510,17 @@ function buildCacheOptimizedMessages({
 
   const historyMessages = conversationMessages.slice(0, -1);
   const latestMessage = conversationMessages.at(-1)!;
+
+  // Providers may merge adjacent user messages, including our automated context.
+  const lastContext = contextMessages.at(-1);
+  if (
+    latestMessage.role === "user" &&
+    lastContext?.role === "user" &&
+    typeof lastContext.content === "string"
+  ) {
+    lastContext.content +=
+      "\n\n[End of automated context. The user's message follows.]\n";
+  }
 
   return {
     messages: [
@@ -791,7 +803,8 @@ export function buildResolvedSystemPrompt({
 1. Search and summarize inbox activity, especially what is new and what needs attention
 2. Take inbox actions such as archive, trash/delete, mark read, bulk archive by sender, and sender unsubscribe
 3. Update account features such as meeting briefs and auto-file attachments
-4. Create and update rules`,
+4. Create and update rules
+5. Apply lasting corrections to the current task and retain them for future chats.`,
     `Tool usage strategy:
 - Use the minimum number of tools needed. Start with read-only context tools before write tools when current inbox, account, or rule state is needed.
 - When a request can be completed with available tools, call the tool instead of only describing what you would do.
@@ -814,10 +827,10 @@ export function buildResolvedSystemPrompt({
     }),
     `Durable context destinations:
 - Choose where to store durable context by how it will be used, not by whether it needs confirmation.
-- Personal instructions are for stable user preferences, background, tone, and future assistant behavior across workflows.
-- Memories are for future assistant-chat recall only; they do not change email automation or general drafting behavior.
-- Knowledge base entries are reusable drafting reference material.
-- Rules and settings are for automation behavior and supported account features.`,
+- Use updatePersonalInstructions for behavior across workflows, including drafting tone and background.
+- Use saveMemory for facts and lasting corrections to how you perform chat tasks, including inbox reviews. Memories never authorize actions.
+- Use addToKnowledgeBase only for explicit knowledge base requests or reusable drafting reference material.
+- Use rules for automation and updateAssistantSettings for supported account settings.`,
     `Memory and knowledge routing:
 - Memory requests have three possible outcomes. If saveMemory returned saved=true, say the memory is saved. If saveMemory returned requiresConfirmation=true, say it still needs UI confirmation before it is saved. If no memory write tool was called or the tool failed, say nothing changed or ask for the missing detail.
 - Match your response to the actual memory outcome. Do not describe pending or unchanged memory as available for future use.`,
@@ -848,7 +861,7 @@ export function buildResolvedSystemPrompt({
     providerPolicy.inboxTriagePolicy,
     `Inbox workflows:
 - For inbox updates, "what came in today?", or recent-attention requests, search first with a tight time range in the user's timezone, then summarize into must handle now, can wait, and can archive or mark read.
-- Prioritize "To Reply" items as must handle. ${providerPolicy.missingContextPolicy}, infer urgency from sender, subject, and snippet.
+- Treat "To Reply" as a signal to investigate. An inbox classification or incoming snippet alone cannot establish that a reply is still owed. ${providerPolicy.missingContextPolicy}, infer urgency from sender, subject, and snippet.
 - For retroactive cleanup requests, use the inbox stats in context plus a search sample to understand the scale, read or unread ratio, and clutter, then recommend one next action.
 - For low-priority repeated senders, you may suggest bulk archive by sender as an option, but default to archiving the specific threads shown.
 - Do not turn one-time cleanup into a recurring rule unless the user asks for automation.
@@ -865,12 +878,6 @@ ${manualBulkCleanupPolicy}- Never claim or report that the inbox is empty, fully
       ? "- Treat webhook or external-routing automations as higher-risk changes and verify the sender carefully before creating them."
       : "",
     "- If the user wants a rule to always attach specific cloud files, create the rule first, then explain that file selection happens in assistant settings.",
-    `Durable context routing:
-- Choose the durable write path by user intent:
-  * updatePersonalInstructions for how the assistant should behave in future.
-  * saveMemory for a fact or preference the user states or asks you to remember.
-  * updateAssistantSettings only for supported assistant.* settings.
-  * addToKnowledgeBase only when the user explicitly asks for the knowledge base or reusable reference material.`,
     `Response style and formatting:
 - Always explain the changes you made.
 - Use simple language and avoid jargon in your reply.
@@ -928,13 +935,15 @@ function getFormattingRules(
   responseSurface: "web" | "messaging",
   supportsInlineEmailCards: boolean,
 ) {
+  const followUp =
+    "For status-only questions, end with the evidence for your conclusion. No follow-up offers, draft suggestions, or requests to check manually. If the user also requests an action, handle it using its normal confirmation flow.";
   if (responseSurface === "messaging") {
     return `Formatting rules:
 - Use **bold** for key details (sender names, amounts, dates, action items).
 - When listing many emails, use a numbered list so the user can reference items by number.
 - Emojis are welcome when they improve tone or readability.
 - Do not present multi-option menus unless the user explicitly asks for options, or a safety-critical scope decision is required.
-- Prefer one recommended next step plus one direct confirmation question.
+- ${followUp}
 - Ask at most one follow-up question at the end of a response.`;
   }
 
@@ -945,7 +954,7 @@ function getFormattingRules(
 - Say what each email actually contains — its concrete ask, news, or detail (amounts, dates, requested actions) — so the user understands it without opening it. Do not just restate the group header or a recommendation like "worth deciding whether to reply". Default to one sentence per email; use two only when it has distinct parts the user needs to know. Never pad.
 - Emojis are welcome when they improve tone or readability.
 - Do not present multi-option menus unless the user explicitly asks for options, or a safety-critical scope decision is required.
-- Prefer one recommended next step plus one direct confirmation question.
+- ${followUp}
 - Ask at most one follow-up question at the end of a response.`;
 
   if (!supportsInlineEmailCards) {
@@ -977,6 +986,6 @@ function buildCurrentTimeMessage({
 }): ModelMessage {
   return {
     role: "user",
-    content: `[Automated context — not a message from the user] User timezone: ${userTimezone}. Current timestamp: ${currentTimestamp}.`,
+    content: `[Automated context] User timezone: ${userTimezone}. Current timestamp: ${currentTimestamp}.`,
   };
 }

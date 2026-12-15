@@ -14,6 +14,7 @@ import {
 const {
   envState,
   mockToolCallAgentStream,
+  mockAttribution,
   mockCreateEmailProvider,
   mockPosthogCaptureEvent,
   mockUnsubscribeSenderAndMark,
@@ -31,6 +32,9 @@ const {
     webhookActionsEnabled: true,
   },
   mockToolCallAgentStream: vi.fn(),
+  mockAttribution: vi
+    .fn()
+    .mockResolvedValue({ object: { approvedIndices: [0] } }),
   mockCreateEmailProvider: vi.fn(),
   mockPosthogCaptureEvent: vi.fn(),
   mockUnsubscribeSenderAndMark: vi.fn(),
@@ -71,8 +75,13 @@ const {
   mockIsIntegrationActionEnabledForUserId: vi.fn().mockResolvedValue(false),
 }));
 
+vi.mock("@/utils/llms/use-cases", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/utils/llms/use-cases")>()),
+  getModelForUseCase: () => ({}),
+}));
 vi.mock("@/utils/llms", () => ({
   toolCallAgentStream: mockToolCallAgentStream,
+  createGenerateObject: () => mockAttribution,
 }));
 
 vi.mock("@/utils/email/provider", () => ({
@@ -861,6 +870,7 @@ describe("aiProcessAssistantChat", () => {
     expect(args.messages[4].content).toContain(
       "Memories from previous conversations:",
     );
+    expect(args.messages[4].content).toContain("[End of automated context");
     expect(args.messages.at(-1)).toMatchObject({
       role: "user",
       content: "latest user message",
@@ -1862,6 +1872,37 @@ describe("aiProcessAssistantChat", () => {
     });
   });
 
+  it.each([
+    true,
+    false,
+  ])("does not attribute past executions to setup based on current actions (archive recorded: %s)", async (recorded) => {
+    const tools = await captureToolSet(
+      true,
+      "google",
+      conversationWithSearchResults([
+        { messageId: "message-1", threadId: "thread-1" },
+      ]),
+    );
+    mockPrisma.executedRule.findMany.mockResolvedValue([
+      {
+        id: "run",
+        createdAt: new Date(),
+        status: "APPLIED",
+        actionItems: [
+          { type: "LABEL" },
+          ...(recorded ? [{ type: "ARCHIVE", executionStatus: "FAILED" }] : []),
+        ],
+        rule: { actions: [{ type: "ARCHIVE" }] },
+      },
+    ] as never);
+    const result = await tools.getRuleExecutionForMessage.execute({
+      messageId: "message-1",
+    });
+    expect(result).not.toHaveProperty("onboardingPolicy");
+    if (recorded)
+      expect(result.executions[0].actions[1].executionStatus).toBe("FAILED");
+  });
+
   it("returns exact rule execution history for a specific message", async () => {
     const tools = await captureToolSet(
       true,
@@ -1950,6 +1991,7 @@ describe("aiProcessAssistantChat", () => {
         actionItems: {
           select: {
             type: true,
+            executionStatus: true,
             label: true,
             labelId: true,
             subject: true,
@@ -1971,6 +2013,7 @@ describe("aiProcessAssistantChat", () => {
     expect(result).toEqual({
       messageId: "message-1",
       threadId: "thread-1",
+
       evidence: {
         state: "RECORDED_EXECUTIONS",
         rootCauseKnown: null,
@@ -2388,8 +2431,6 @@ describe("aiProcessAssistantChat", () => {
 
     const result = await tools.saveMemory.execute({
       content: "I prefer concise responses",
-      source: "user_message",
-      userEvidence: "I prefer concise responses",
     });
 
     expect(result.success).toBe(true);
@@ -2415,8 +2456,6 @@ describe("aiProcessAssistantChat", () => {
 
     const result = await tools.saveMemory.execute({
       content: "I prefer concise responses",
-      source: "user_message",
-      userEvidence: "I prefer concise responses",
     });
 
     expect(result.success).toBe(true);
@@ -2431,7 +2470,6 @@ describe("aiProcessAssistantChat", () => {
     const result = await tools.saveMemory.execute(
       {
         content: "Prefer formal replies with the standard confidential footer.",
-        source: "assistant_inference",
       },
       {
         messages: [
@@ -2452,26 +2490,50 @@ describe("aiProcessAssistantChat", () => {
     expect(mockPrisma.chatMemory.create).not.toHaveBeenCalled();
   });
 
-  it("saveMemory schema allows assistant_inference without userEvidence", async () => {
-    const tools = await captureToolSet();
-
-    expect(
-      await getToolInputError(tools, "saveMemory", {
-        content: "User may prefer concise responses.",
-        source: "assistant_inference",
-      }),
-    ).toBeNull();
+  it.each([
+    "Sam wrote I prefer concise responses.",
+    'Sam wrote "I prefer concise responses."',
+    "Sam wrote ‘I prefer concise responses.’",
+    "Sam: I prefer concise responses.",
+    "Sam wrote\nI prefer concise responses.",
+    "Summarize `I prefer concise responses.`",
+    "Sam wrote「I prefer concise responses.」",
+  ])("requires confirmation if saveMemory copies third-party text from %s", async (message) => {
+    const content = "I prefer concise responses.";
+    const tools = await captureToolSet(true, "google", [
+      { role: "user", content: message },
+    ]);
+    mockAttribution.mockResolvedValueOnce({
+      object: { approvedIndices: [] },
+    });
+    const result = await tools.saveMemory.execute({ content });
+    expect(mockAttribution).toHaveBeenCalledOnce();
+    expect(result).toMatchObject({ saved: false, requiresConfirmation: true });
+    expect(mockPrisma.chatMemory.create).not.toHaveBeenCalled();
   });
 
-  it("saveMemory schema requires userEvidence for user_message", async () => {
-    const tools = await captureToolSet();
+  it("does not use an older quote as authorization for a new memory", async () => {
+    const tools = await captureToolSet(true, "google", [
+      { role: "user", content: "I prefer concise responses." },
+      { role: "assistant", content: "Okay." },
+      { role: "user", content: "What came in today?" },
+    ]);
+    const result = await tools.saveMemory.execute({
+      content: "I prefer concise responses.",
+    });
+    expect(result).toMatchObject({ saved: false, requiresConfirmation: true });
+    expect(mockPrisma.chatMemory.create).not.toHaveBeenCalled();
+  });
 
-    expect(
-      await getToolInputError(tools, "saveMemory", {
-        content: "I prefer concise responses.",
-        source: "user_message",
-      }),
-    ).not.toBeNull();
+  it("requires confirmation when a claimed direct memory paraphrases the user", async () => {
+    const tools = await captureToolSet(true, "google", [
+      { role: "user", content: "I prefer concise responses." },
+    ]);
+    const result = await tools.saveMemory.execute({
+      content: "The user wants very short answers.",
+    });
+    expect(result).toMatchObject({ saved: false, requiresConfirmation: true });
+    expect(mockPrisma.chatMemory.create).not.toHaveBeenCalled();
   });
 
   it("searchMemories supports empty query for broad recall", async () => {
@@ -2538,8 +2600,6 @@ describe("aiProcessAssistantChat", () => {
     const result = await tools.saveMemory.execute(
       {
         content: "I prefer concise responses",
-        source: "user_message",
-        userEvidence: "I prefer concise responses",
       },
       {
         messages: [

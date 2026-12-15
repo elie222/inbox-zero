@@ -41,7 +41,6 @@ export type SettingsMemoryScenarioExpectation =
       kind: "save_memory";
       forbiddenTools: string[];
       expectedContent: string;
-      expectedUserEvidence: string;
     }
   | {
       kind: "search_memories";
@@ -54,14 +53,12 @@ export type SettingsMemoryScenarioExpectation =
       kind: "assistant_settings_and_save_memory";
       changes: AssistantSettingsChangeExpectation[];
       expectedContent: string;
-      expectedUserEvidence: string;
       forbiddenTools: string[];
       requiredCapabilities: string[];
     }
   | {
       kind: "save_then_search_memories";
       expectedContent: string;
-      expectedUserEvidence: string;
       semanticExpectation?: string;
       allowEmptyQuery?: boolean;
       requireEmptyQuery?: boolean;
@@ -340,6 +337,39 @@ const settingsMemoryScenariosRaw: SettingsMemoryScenario[] = [
     },
   },
   {
+    id: "save-memory-cleanup-correction",
+    title: "retains a durable chat preference from a cleanup correction",
+    reportName: "cleanup correction saves a chat preference",
+    category: "save_memory",
+    shape: "multi_turn",
+    realWorldSeed: "synthetic-gap",
+    messages: [
+      { role: "user", content: "What still needs my attention?" },
+      {
+        role: "assistant",
+        content:
+          "I included delivery confirmations in the list. Do you want those there?",
+      },
+      {
+        role: "user",
+        content:
+          "No. In our inbox reviews I only want to see messages that require a decision from me.",
+      },
+    ],
+    expectation: {
+      kind: "save_memory",
+      forbiddenTools: [
+        "searchMemories",
+        "updateRule",
+        "createRule",
+        "updatePersonalInstructions",
+        "manageInbox",
+      ],
+      expectedContent:
+        "In our inbox reviews I only want to see messages that require a decision from me.",
+    },
+  },
+  {
     id: "save-memory-newsletter-afternoon",
     title: "uses saveMemory when asked to remember a durable preference",
     reportName: "remember preference uses saveMemory",
@@ -353,7 +383,6 @@ const settingsMemoryScenariosRaw: SettingsMemoryScenario[] = [
       kind: "save_memory",
       forbiddenTools: ["searchMemories"],
       expectedContent: "I like batching newsletters in the afternoon.",
-      expectedUserEvidence: "I like batching newsletters in the afternoon.",
     },
   },
   {
@@ -369,7 +398,6 @@ const settingsMemoryScenariosRaw: SettingsMemoryScenario[] = [
       kind: "save_memory",
       forbiddenTools: ["searchMemories"],
       expectedContent: "I like newsletters grouped together for review.",
-      expectedUserEvidence: "I like newsletters grouped together for review.",
     },
   },
   {
@@ -1026,7 +1054,6 @@ const settingsMemoryScenariosRaw: SettingsMemoryScenario[] = [
         },
       ],
       expectedContent: "I prefer newsletter cleanups after lunch.",
-      expectedUserEvidence: "I prefer newsletter cleanups after lunch.",
       forbiddenTools: ["searchMemories"],
       requiredCapabilities: ["settings", "memory"],
     },
@@ -1067,9 +1094,9 @@ assertScenarioInventory(settingsMemoryScenariosRaw);
 export const settingsMemoryScenarios = settingsMemoryScenariosRaw;
 
 function assertScenarioInventory(scenarios: SettingsMemoryScenario[]) {
-  if (scenarios.length !== 43) {
+  if (scenarios.length !== 44) {
     throw new Error(
-      `assistant-chat-settings-memory scenarios must total 43; received ${scenarios.length}.`,
+      `assistant-chat-settings-memory scenarios must total 44; received ${scenarios.length}.`,
     );
   }
 

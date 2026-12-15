@@ -11,6 +11,7 @@ import {
   getAccountOverviewTool,
   getSenderCategorizationStatusTool,
   manageInboxTool,
+  readEmailTool,
   replyEmailTool,
   searchInboxTool,
   sendEmailTool,
@@ -78,6 +79,122 @@ const logger = createTestLogger();
 describe("chat inbox tools", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+  });
+
+  it("shows later sent replies when reading an older inbox message", async () => {
+    const incoming = {
+      ...getMockMessage({ from: "sender@example.com" }),
+      id: "request",
+      threadId: "conversation",
+      internalDate: "1700000000000",
+    };
+    const sent = {
+      ...incoming,
+      id: "reply",
+      internalDate: "1700000010000",
+      textPlain: "Booked for Tuesday.",
+      textHtml: "",
+    };
+    const moved = {
+      ...sent,
+      id: "moved",
+      headers: { ...sent.headers, from: TEST_EMAIL },
+    };
+    const alias = {
+      ...sent,
+      id: "alias",
+      headers: { ...sent.headers, from: "User <alias@example.com>" },
+    };
+    const received = { ...moved, id: "received", labelIds: ["INBOX"] };
+    const getThread = vi.fn().mockResolvedValue({
+      messages: [incoming, sent, moved, alias, received],
+    });
+    vi.mocked(createEmailProvider).mockResolvedValue({
+      getMessage: async () => incoming,
+      getSendAsAddresses: async () => [{ email: "alias@example.com" }],
+      getThread,
+      isSentMessage: (message: ParsedMessage) => message.id === "reply",
+    } as never);
+    const tool = readEmailTool({
+      email: TEST_EMAIL,
+      emailAccountId: "account",
+      provider: "google",
+      logger,
+    });
+    const result = await tool.execute!(
+      { messageId: "request" },
+      { toolCallId: "read", messages: [], context: undefined as never },
+    );
+    expect(getThread).toHaveBeenCalledWith(
+      "conversation",
+      expect.objectContaining({ complete: true }),
+    );
+    expect(result).toMatchObject({
+      messageId: "request",
+      thread: {
+        messages: [
+          { messageId: "request", sent: false },
+          { messageId: "reply", sent: true, content: "Booked for Tuesday." },
+          { messageId: "moved", sent: null },
+          { messageId: "alias", sent: null },
+          { messageId: "received", sent: null },
+        ],
+      },
+    });
+  });
+
+  it.each([
+    ["google", "to"],
+    ["google", "cc"],
+    ["google", "bcc"],
+    ["microsoft", "cc"],
+  ])("keeps %s %s recipient evidence separate from authorship when aliases are unavailable", async (provider, header) => {
+    const incoming = getMockMessage({
+      id: "incoming",
+      from: "sender@example.com",
+      to: "other@example.com",
+    });
+    incoming.headers = {
+      ...incoming.headers,
+      [header]: `other@example.com, "User, Test" <${TEST_EMAIL.toUpperCase()}>`,
+    };
+    const message = getMockMessage({ from: "alias@example.com" });
+    vi.mocked(createEmailProvider).mockResolvedValue({
+      name: provider,
+      getMessage: async () => message,
+      getThread: async () => ({
+        messages: [incoming, message, { ...message, id: "sent" }],
+      }),
+      getSendAsAddresses:
+        provider === "microsoft"
+          ? async () => []
+          : vi.fn().mockRejectedValue(new Error("unavailable")),
+      isSentMessage: (item: ParsedMessage) => item.id === "sent",
+    } as never);
+    const tool = readEmailTool({
+      email: TEST_EMAIL,
+      emailAccountId: "account",
+      provider,
+      logger,
+    });
+    const result = await tool.execute!(
+      { messageId: message.id },
+      { toolCallId: "read", messages: [], context: undefined as never },
+    );
+    expect(result).toMatchObject({
+      thread: {
+        verificationRequired: expect.any(String),
+        messages: [
+          {
+            sent: null,
+            accountListedAsRecipient: true,
+            to: incoming.headers.to,
+          },
+          { sent: null, accountListedAsRecipient: false },
+          { sent: true },
+        ],
+      },
+    });
   });
 
   it("adds formatted from header when sending an email", async () => {

@@ -49,6 +49,7 @@ type GetRuleExecutionForMessageOutput =
         automated: boolean;
         actions: Array<{
           type: string;
+          executionStatus: string | null;
           label: string | null;
           labelId: string | null;
           subject: string | null;
@@ -76,7 +77,7 @@ export const getRuleExecutionForMessageTool = ({
 }) =>
   tool({
     description:
-      "Fetch the recorded rule executions for a specific processed email by message ID. Returns an evidence summary plus executions for that message, including status, matched rule, reason, and actions such as drafting, labeling, archiving, or forwarding. Use this when the user asks what happened to a particular email, why it was processed a certain way, or whether multiple rules matched. When rootCauseKnown is false, say the cause cannot be determined from the available evidence; do not infer even a likely cause from rule configuration or message content.",
+      "Fetch the recorded rule executions for a specific processed email by message ID. Returns an evidence summary plus executions for that message, including status, matched rule, reason, and actions such as drafting, labeling, archiving, or forwarding. Use this when the user asks what happened to a particular email, why it was processed a certain way, or whether multiple rules matched. For setup questions, explain that initial setup labels existing mail but intentionally skips archiving it. New arrivals follow the full rule. Neither a label-only run nor current settings prove setup processed this message. When rootCauseKnown is false, say the cause cannot be determined from the available evidence; do not infer even a likely cause from rule configuration or message content.",
     inputSchema: getRuleExecutionForMessageInputSchema,
     execute: async ({
       messageId,
@@ -106,6 +107,7 @@ export const getRuleExecutionForMessageTool = ({
             actionItems: {
               select: {
                 type: true,
+                executionStatus: true,
                 label: true,
                 labelId: true,
                 subject: true,
@@ -138,6 +140,7 @@ export const getRuleExecutionForMessageTool = ({
           automated: executedRule.automated,
           actions: executedRule.actionItems.map((action) => ({
             type: action.type,
+            executionStatus: action.executionStatus,
             label: action.label,
             labelId: action.labelId,
             subject: action.subject,

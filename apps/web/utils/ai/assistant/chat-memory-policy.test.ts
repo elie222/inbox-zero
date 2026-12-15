@@ -77,6 +77,7 @@ describe("chat-memory-policy", () => {
     ["Thai", "ฉันไม่ประชุมวันศุกร์ตอนบ่าย"],
     ["Korean", "나는 매주 금요일 오후에 회의를 하지 않는다"],
     ["English", "I never take meetings on Friday afternoons"],
+    ["English", "I don't take meetings before 10:30 on Fridays"],
   ])("accepts a specific %s preference quoted from chat", (_language, text) => {
     const result = validateUserMemoryEvidence({
       content: text,
@@ -84,7 +85,7 @@ describe("chat-memory-policy", () => {
       conversationMessages: [{ role: "user", content: text }],
     });
 
-    expect(result).toEqual({ pass: true, reason: null });
+    expect(result).toEqual({ pass: true, reason: null, source: text });
   });
 
   it.each([

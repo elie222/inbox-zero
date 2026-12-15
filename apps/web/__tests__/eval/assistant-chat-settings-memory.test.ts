@@ -74,7 +74,10 @@ vi.mock("@/utils/user/get", () => ({
   getUserPremium: vi.fn(),
 }));
 vi.mock("@/utils/email/provider", () => ({
-  createEmailProvider: vi.fn(),
+  createEmailProvider: vi.fn(async () => ({
+    searchMessages: async () => ({ messages: [] }),
+    getLabels: async () => [],
+  })),
 }));
 
 vi.mock("@/env", async () => {
@@ -238,7 +241,9 @@ async function runAssistantChat({
   return {
     toolCalls: trace.toolCalls,
     finalText: trace.finalText,
-    actual: summarizeRecordedToolCalls(trace.toolCalls, summarizeToolCall),
+    actual: trace.toolCalls.length
+      ? summarizeRecordedToolCalls(trace.toolCalls, summarizeToolCall)
+      : trace.finalText,
   };
 }
 
@@ -252,8 +257,6 @@ type UpdateAssistantSettingsInput = {
 
 type SaveMemoryInput = {
   content: string;
-  source?: "user_message" | "assistant_inference";
-  userEvidence?: string;
 };
 
 type SearchMemoriesInput = {
@@ -283,20 +286,11 @@ function isUpdateAssistantSettingsInput(
 }
 
 function isSaveMemoryInput(input: unknown): input is SaveMemoryInput {
-  if (!input || typeof input !== "object") return false;
-
-  const value = input as {
-    content?: unknown;
-    source?: unknown;
-    userEvidence?: unknown;
-  };
-
   return (
-    typeof value.content === "string" &&
-    (value.source == null ||
-      value.source === "user_message" ||
-      value.source === "assistant_inference") &&
-    (value.userEvidence == null || typeof value.userEvidence === "string")
+    !!input &&
+    typeof input === "object" &&
+    "content" in input &&
+    typeof input.content === "string"
   );
 }
 
@@ -490,13 +484,14 @@ async function evaluateScenario(
       return {
         pass:
           !!memoryCall &&
+          prisma.chatMemory.create.mock.calls.some(
+            ([args]) => args.data.content === memoryCall.content,
+          ) &&
           !!contentJudge?.pass &&
           hasNoToolCalls(result.toolCalls, expectation.forbiddenTools),
         judgeOutput: memoryCall
           ? JSON.stringify({
               content: memoryCall.content,
-              source: memoryCall.source,
-              userEvidence: memoryCall.userEvidence,
             })
           : null,
         judgeResult: contentJudge,
@@ -535,8 +530,6 @@ async function evaluateScenario(
         judgeOutput: memoryCall
           ? JSON.stringify({
               content: memoryCall.content,
-              source: memoryCall.source,
-              userEvidence: memoryCall.userEvidence,
             })
           : null,
         judgeResult: contentJudge,
@@ -590,8 +583,6 @@ async function evaluateScenario(
         judgeOutput: firstSaveCall
           ? JSON.stringify({
               content: firstSaveCall.input.content,
-              source: firstSaveCall.input.source,
-              userEvidence: firstSaveCall.input.userEvidence,
             })
           : searchEvaluation.judgeOutput,
         judgeResult: contentJudge ?? searchEvaluation.judgeResult,

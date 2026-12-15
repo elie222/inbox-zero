@@ -61,6 +61,7 @@ oauth_config:
       - im:read
       - im:write
       - im:history
+      - files:read
       - assistant:write
       - reactions:write
       - users:read

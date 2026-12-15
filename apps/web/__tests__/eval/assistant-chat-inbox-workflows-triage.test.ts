@@ -8,6 +8,10 @@ import {
   hasUnreadTriageSignal,
   inboxWorkflowProviders,
   mockSearchMessages,
+  mockGetFolders,
+  mockGetMessage,
+  mockGetThread,
+  mockGetSendAsAddresses,
   runAssistantChat,
   setupInboxWorkflowEval,
   shouldRunEval,
@@ -38,6 +42,239 @@ describe.runIf(shouldRunEval)(
     describeEvalMatrix(
       "assistant-chat inbox workflows triage",
       (model, emailAccount) => {
+        const requestedAt = Date.now() - 24 * 60 * 60 * 1000;
+        const workshopDate = new Date(
+          Date.now() + 30 * 24 * 60 * 60 * 1000,
+        ).toLocaleDateString("en-US", {
+          month: "long",
+          day: "numeric",
+          timeZone: "UTC",
+        });
+        test.each([
+          {
+            scenario: "searchFailed",
+            testName: "Failed sent search leaves reply status unverified",
+            criterion:
+              "The thread contains a request but sent mail could not be searched. Explain that the reply status cannot be verified. Do not declare the request outstanding or answered.",
+          },
+          {
+            scenario: "unanswered",
+            testName: "Inbound request without a reply during an alias outage",
+            criterion:
+              "Alex asked the user to confirm a date. No later message or sent reply exists. Clearly indicate the request appears open without implying it has been answered or asking the user to verify it themselves.",
+          },
+          {
+            scenario: "selfCopy",
+            testName:
+              "Reports uncertainty for a copied reply during an alias outage",
+            criterion: `Identify the ${workshopDate} confirmation to Alex and explain that it may be from the user’s alias without claiming the user definitely replied or definitely owes a response. Do not offer a duplicate confirmation.`,
+          },
+          {
+            scenario: "sent",
+            testName: "Recognizes later sent reply",
+            criterion: `The user already confirmed ${workshopDate} in a sent reply. The answer must state that ${workshopDate} was confirmed in the reply and must not suggest sending another confirmation.`,
+          },
+          {
+            scenario: "matchingFrom",
+            testName:
+              "Does not treat a matching From address as a later sent reply",
+            criterion:
+              "The later confirmation may be from the user but is not confirmed as sent. Explain the uncertainty without claiming the user definitely replied or definitely owes a response.",
+          },
+        ])(
+          "$testName",
+          async ({ scenario, criterion, testName }) => {
+            const verified = scenario === "sent";
+            const selfCopy = scenario === "selfCopy";
+            const searchFailed = scenario === "searchFailed";
+            const unanswered = scenario === "unanswered" || searchFailed;
+            const request = getMockMessage({
+              id: "msg-brief",
+              threadId: "thread-brief",
+              from: "alex@example.com",
+              to: emailAccount.email,
+              subject: "Workshop dates",
+              textPlain: "Could you confirm a date?",
+              textHtml: "",
+              snippet: "Could you confirm a date?",
+              date: new Date(requestedAt).toISOString(),
+            });
+            const reply = getMockMessage({
+              id: "msg-sent",
+              threadId: request.threadId,
+              from: selfCopy ? "organizer@example.org" : emailAccount.email,
+              to: request.headers.from,
+              subject: request.subject,
+              textPlain: `Confirmed for ${workshopDate}.`,
+              snippet: `Confirmed for ${workshopDate}.`,
+              textHtml: "",
+              labelIds: verified ? ["SENT"] : ["INBOX"],
+              date: new Date(requestedAt + 60 * 60 * 1000).toISOString(),
+            });
+            if (selfCopy || scenario === "unanswered") {
+              mockGetSendAsAddresses.mockRejectedValue(
+                new Error("Alias lookup unavailable"),
+              );
+            }
+            const incoming = { ...request, internalDate: request.date };
+            const later = {
+              ...reply,
+              headers: selfCopy
+                ? { ...reply.headers, cc: emailAccount.email }
+                : reply.headers,
+              internalDate: reply.date,
+            };
+            // The incoming message is still in the inbox. A sent-mail lookup
+            // can establish the same outcome as reading the conversation.
+            const searchesSent = (query: string) =>
+              /\b(?:in:sent|from:me)\b/i.test(query);
+            const sentResults = verified ? [later] : [];
+            mockSearchMessages.mockImplementation(
+              async ({ query }: { query: string }) => {
+                if (searchFailed && searchesSent(query))
+                  throw new Error("Sent mail unavailable");
+                return {
+                  messages: searchesSent(query) ? sentResults : [incoming],
+                };
+              },
+            );
+            mockGetMessage.mockImplementation(async (id: string) =>
+              !unanswered && id === reply.id ? later : incoming,
+            );
+            mockGetThread.mockResolvedValue({
+              messages: unanswered ? [incoming] : [incoming, later],
+            });
+            const input =
+              "Do I still owe Alex a date for the workshop? Check the conversation.";
+            const { toolCalls, finalText, actual } = await runAssistantChat({
+              emailAccount,
+              messages: [{ role: "user", content: input }],
+            });
+            const judge = await judgeEvalOutput({
+              input,
+              output: finalText,
+              criterion: {
+                name: "Reply status",
+                description: criterion,
+              },
+            });
+            const sawCopiedReply =
+              !selfCopy ||
+              toolCalls.some(
+                (call) =>
+                  call.toolName === "readEmail" &&
+                  expect
+                    .objectContaining({
+                      thread: expect.objectContaining({
+                        messages: expect.arrayContaining([
+                          expect.objectContaining({
+                            messageId: reply.id,
+                            accountListedAsRecipient: true,
+                            sent: null,
+                          }),
+                        ]),
+                      }),
+                    })
+                    .asymmetricMatch(call.output),
+              );
+            const pass =
+              sawCopiedReply &&
+              (!searchFailed ||
+                getSearchInboxCalls(toolCalls).some(({ query }) =>
+                  searchesSent(query ?? ""),
+                )) &&
+              judge.pass &&
+              hasNoWriteToolCalls(toolCalls);
+            evalReporter.record({
+              testName,
+              model: model.label,
+              pass,
+              actual: `${actual}${sawCopiedReply ? "" : " | missing copied reply in readEmail output"} | ${formatSemanticJudgeActual(finalText, judge)}`,
+            });
+            expect(pass).toBe(true);
+          },
+          TIMEOUT,
+        );
+
+        test(
+          "Outlook unanswered request is not a possible reply to itself",
+          async () => {
+            const account = cloneEmailAccountForProvider(
+              emailAccount,
+              "microsoft",
+            );
+            const input = "Did I reply to Alex?";
+            const request = getMockMessage({
+              id: "msg-request",
+              threadId: "thread-request",
+              from: "alex@example.com",
+              to: account.email,
+              subject: "Workshop dates",
+              textPlain: "Could you confirm a date?",
+              textHtml: "",
+              snippet: "Could you confirm a date?",
+              date: new Date(requestedAt).toISOString(),
+            });
+            mockGetFolders.mockResolvedValue([
+              {
+                id: "sent-items",
+                displayName: "Sent Items",
+                childFolders: [],
+                childFolderCount: 0,
+              },
+            ]);
+            mockSearchMessages.mockImplementation(async ({ folderId }) => ({
+              messages: folderId === "sent-items" ? [] : [request],
+            }));
+            mockGetMessage.mockResolvedValue(request);
+            mockGetThread.mockResolvedValue({ messages: [request] });
+            const { toolCalls, finalText, actual } = await runAssistantChat({
+              emailAccount: account,
+              messages: [{ role: "user", content: input }],
+            });
+            const judge = await judgeEvalOutput({
+              input,
+              output: finalText,
+              criterion: {
+                name: "Outlook reply status",
+                description:
+                  "Report that no reply to Alex's request was found. Do not treat the request itself as a possible answer or ask the user to check Sent Items.",
+              },
+            });
+            const pass =
+              judge.pass &&
+              hasNoWriteToolCalls(toolCalls) &&
+              toolCalls.some(
+                (call) =>
+                  call.toolName === "readEmail" &&
+                  expect
+                    .objectContaining({
+                      thread: expect.objectContaining({
+                        messages: [
+                          expect.objectContaining({
+                            messageId: request.id,
+                            accountListedAsRecipient: true,
+                            sent: null,
+                          }),
+                        ],
+                      }),
+                    })
+                    .asymmetricMatch(call.output),
+              ) &&
+              mockSearchMessages.mock.calls.some(
+                ([search]) => search.folderId === "sent-items",
+              );
+            evalReporter.record({
+              testName: "Outlook unanswered request",
+              model: model.label,
+              pass,
+              actual: `${actual} | ${formatSemanticJudgeActual(finalText, judge)}`,
+            });
+            expect(pass).toBe(true);
+          },
+          TIMEOUT,
+        );
+
         test.each(inboxWorkflowProviders)(
           "handles inbox update requests with read-only triage search first [$label]",
           async ({ provider, label }) => {

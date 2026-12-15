@@ -26,7 +26,15 @@ import {
   type Thread,
 } from "chat";
 import { load } from "cheerio";
+import { after } from "next/server";
+import { saveExtractedChatMemories } from "@/utils/ai/assistant/save-chat-memory";
+import {
+  readStreamWithLimit,
+  AttachmentTooLargeError,
+} from "@/utils/attachments/read-stream";
 import { env } from "@/env";
+import { safePublicFetch } from "@/utils/mcp/safe-fetch";
+import { fetchTelegramFile } from "@/utils/messaging/providers/telegram/api";
 import type { Prisma } from "@/generated/prisma/client";
 import {
   ActionType,
@@ -37,6 +45,8 @@ import {
 import { getActionDisplay } from "@/utils/action-display";
 import { confirmAssistantEmailActionForAccount } from "@/utils/actions/assistant-chat-confirmation";
 import type { AssistantPendingEmailActionType } from "@/utils/actions/assistant-chat.validation";
+import { extractMemories } from "@/utils/ai/assistant/compact";
+import type { EmailAccountWithAI } from "@/utils/llms/types";
 import { aiProcessAssistantChat } from "@/utils/ai/assistant/chat";
 import { getRecentChatMemories } from "@/utils/ai/assistant/get-recent-chat-memories";
 import { getInboxStatsForChatContext } from "@/utils/ai/assistant/get-inbox-stats-for-chat-context";
@@ -168,6 +178,7 @@ type ResolvedMessagingContext = {
   hasMultipleAccounts: boolean;
   hasUnsupportedAttachments: boolean;
   imageParts: ImagePart[];
+  imageError?: string;
   messageText: string;
   provider: SupportedPlatform;
   threadLogContext: Record<string, unknown>;
@@ -428,7 +439,7 @@ function registerMessagingHandlers({
     }
   });
 
-  bot.onNewMessage(/[\s\S]+/, async (thread, message) => {
+  bot.onNewMessage(/[\s\S]*/, async (thread, message) => {
     if (!thread.isDM) return;
 
     const handlerLogger = getHandlerLogger();
@@ -600,21 +611,23 @@ async function processMessagingAssistantMessage({
 
     if (!context) return false;
 
-    if (context.hasUnsupportedAttachments) {
+    if (context.imageError || context.hasUnsupportedAttachments) {
       try {
         await thread.post(
           getMessagingAssistantPostPayload({
             provider: context.provider,
-            text: UNSUPPORTED_MESSAGING_ATTACHMENT_MESSAGE,
+            text:
+              context.imageError ?? UNSUPPORTED_MESSAGING_ATTACHMENT_MESSAGE,
           }),
         );
       } catch (error) {
-        logger.warn("Failed to post unsupported attachment guidance", {
+        logger.warn("Failed to post attachment guidance", {
           provider: context.provider,
           error,
         });
       }
 
+      if (context.imageError) return true;
       if (context.provider === "slack" && !thread.isDM) return true;
 
       if (!context.messageText && context.imageParts.length === 0) {
@@ -680,6 +693,10 @@ async function processMessagingAssistantMessage({
         chat: { connect: { id: chat.id } },
         role: "user",
         parts: newUserMessage.parts as Prisma.InputJsonValue,
+        // /switch changes the account on the chat but keeps its messages.
+        ...(thread.isDM && {
+          metadata: { pendingMemoryExtractionFor: emailAccountUser.id },
+        }),
       },
       update: {},
     });
@@ -696,6 +713,18 @@ async function processMessagingAssistantMessage({
       emailAccountId: context.emailAccountId,
       ...context.threadLogContext,
     });
+
+    // Messaging history rolls off without web chat compaction. Run outside the
+    // SDK thread lock, including when generating or posting the reply fails.
+    if (thread.isDM) {
+      after(() =>
+        rememberMessagingPreferences({
+          user: emailAccountUser,
+          chatId: chat.id,
+          logger: threadLogger,
+        }),
+      );
+    }
 
     const inboxStatsPromise = getInboxStatsForChatContext({
       emailAccountId: context.emailAccountId,
@@ -2210,9 +2239,19 @@ async function resolveSlackMessagingContext({
     provider: "slack",
     message,
   });
-  const imageParts = await extractImagePartsFromMessage({ message, logger });
+  const images = await extractImagePartsFromMessage({
+    message,
+    logger,
+    provider: "slack",
+    slackBotToken: messagingChannel.accessToken,
+  });
 
-  if (!messageText && !hasUnsupportedAttachments && imageParts.length === 0) {
+  if (
+    !messageText &&
+    !hasUnsupportedAttachments &&
+    !images.imageError &&
+    images.imageParts.length === 0
+  ) {
     return null;
   }
 
@@ -2221,7 +2260,7 @@ async function resolveSlackMessagingContext({
     emailAccountId: messagingChannel.emailAccountId,
     hasMultipleAccounts: false,
     hasUnsupportedAttachments,
-    imageParts,
+    ...images,
     messageText,
     chatId: getSlackChatId({ channel, threadTs: threadTs || undefined }),
     threadLogContext: { teamId, channel },
@@ -2300,7 +2339,11 @@ async function resolveLinkedProviderMessagingContext({
     teamId: identity.teamId,
   });
 
-  const imageParts = await extractImagePartsFromMessage({ message, logger });
+  const images = await extractImagePartsFromMessage({
+    message,
+    logger,
+    provider,
+  });
 
   return {
     provider,
@@ -2308,7 +2351,7 @@ async function resolveLinkedProviderMessagingContext({
     hasMultipleAccounts:
       new Set(candidates.map((c) => c.emailAccountId)).size > 1,
     hasUnsupportedAttachments: identity.hasUnsupportedAttachments,
-    imageParts,
+    ...images,
     messageText: identity.messageText,
     chatId,
     threadLogContext: {
@@ -2429,7 +2472,8 @@ export function hasUnsupportedMessagingAttachment({
 
   const rawMessage = message.raw as TelegramRawMessage;
   return Boolean(
-    rawMessage.document ||
+    (rawMessage.document &&
+      !SUPPORTED_IMAGE_MIME_TYPES.has(rawMessage.document.mime_type ?? "")) ||
       rawMessage.video ||
       rawMessage.audio ||
       rawMessage.voice ||
@@ -2438,39 +2482,113 @@ export function hasUnsupportedMessagingAttachment({
 }
 
 async function extractImagePartsFromMessage({
+  slackBotToken,
   message,
   logger,
+  provider,
 }: {
-  message: Pick<Message, "attachments">;
+  slackBotToken?: string | null;
+  message: Pick<Message, "attachments" | "raw">;
   logger: Logger;
-}): Promise<ImagePart[]> {
+  provider: SupportedPlatform;
+}): Promise<{ imageParts: ImagePart[]; imageError?: string }> {
   const imageAttachments = message.attachments.filter(isImageAttachment);
-  if (imageAttachments.length === 0) return [];
+  const downloadError =
+    provider === "slack"
+      ? "I couldn't read the attachment. Please resend it. If this keeps happening, reconnect Slack in Inbox Zero to grant file access."
+      : "I couldn't download the image. Please resend it.";
+  if (provider === "slack") {
+    const event = message.raw as SlackEvent;
+    const files = event.files ?? [];
+    const missingFile =
+      event.subtype === "file_share" &&
+      !files.length &&
+      !message.attachments.length;
+    const imageCount = files.filter((file) =>
+      file.mimetype?.startsWith("image/"),
+    ).length;
+    if (
+      missingFile ||
+      files.some((file) => !file.mimetype) ||
+      imageCount > imageAttachments.length
+    ) {
+      return { imageParts: [], imageError: downloadError };
+    }
+  }
 
   const MAX_IMAGE_ATTACHMENTS = 5;
   const MAX_IMAGE_SIZE = 4 * 1024 * 1024;
+  const tooLarge = {
+    imageParts: [],
+    imageError: "Please resend images no larger than 4 MB each.",
+  };
 
   const results: ImagePart[] = [];
 
-  for (const attachment of imageAttachments.slice(0, MAX_IMAGE_ATTACHMENTS)) {
+  if (imageAttachments.length > MAX_IMAGE_ATTACHMENTS) {
+    return {
+      imageParts: [],
+      imageError: "Please send up to 5 images at a time.",
+    };
+  }
+  for (const attachment of imageAttachments) {
     try {
+      if (attachment.size && attachment.size > MAX_IMAGE_SIZE) return tooLarge;
+      // The Slack adapter attaches the bot token to downloads, including remote file URLs.
+      if (
+        provider === "slack" &&
+        attachment.url &&
+        new URL(attachment.url).origin !== "https://files.slack.com"
+      ) {
+        return {
+          imageParts: [],
+          imageError:
+            "I can only read images uploaded directly to Slack. Please upload the image here.",
+        };
+      }
       let buffer: Buffer | undefined;
 
       if (attachment.data) {
         buffer = Buffer.isBuffer(attachment.data)
           ? attachment.data
-          : Buffer.from(await new Response(attachment.data).arrayBuffer());
-      } else if (attachment.fetchData) {
-        buffer = await attachment.fetchData();
-      } else if (attachment.url) {
-        const response = await fetch(attachment.url, {
-          signal: AbortSignal.timeout(15_000),
-        });
-        if (!response.ok) continue;
-        buffer = Buffer.from(await response.arrayBuffer());
+          : await readStreamWithLimit(attachment.data.stream(), MAX_IMAGE_SIZE);
+      } else {
+        // Adapter fetchData() buffers the whole file before we can enforce the cap.
+        const signal = AbortSignal.timeout(15_000);
+        let response: Response;
+        if (provider === "slack") {
+          if (!attachment.url || !slackBotToken) continue;
+          response = await fetch(attachment.url, {
+            headers: { Authorization: `Bearer ${slackBotToken}` },
+            redirect: "error",
+            signal,
+          });
+        } else if (provider === "telegram") {
+          const fileId = attachment.fetchMetadata?.fileId;
+          if (typeof fileId !== "string" || !fileId || !env.TELEGRAM_BOT_TOKEN)
+            continue;
+          response = await fetchTelegramFile({
+            botToken: env.TELEGRAM_BOT_TOKEN,
+            fileId,
+            signal,
+          });
+        } else {
+          if (!attachment.url) continue;
+          response = await safePublicFetch(attachment.url, { signal });
+        }
+        if (
+          !response.ok ||
+          response.headers.get("content-type")?.includes("text/html")
+        ) {
+          await response.body?.cancel().catch(() => undefined);
+          continue;
+        }
+        if (!response.body) continue;
+        buffer = await readStreamWithLimit(response.body, MAX_IMAGE_SIZE);
       }
 
-      if (!buffer || buffer.length > MAX_IMAGE_SIZE) continue;
+      if (!buffer?.length) continue;
+      if (buffer.length > MAX_IMAGE_SIZE) return tooLarge;
 
       const mimeType = attachment.mimeType || "image/jpeg";
       const base64 = buffer.toString("base64");
@@ -2483,14 +2601,14 @@ async function extractImagePartsFromMessage({
         filename: attachment.name || "image",
       });
     } catch (error) {
-      logger.warn("Failed to fetch messaging image attachment", {
-        name: attachment.name,
-        error,
-      });
+      if (error instanceof AttachmentTooLargeError) return tooLarge;
+      logger.warn("Failed to fetch messaging image attachment", { provider });
     }
   }
 
-  return results;
+  return results.length === imageAttachments.length
+    ? { imageParts: results }
+    : { imageParts: [], imageError: downloadError };
 }
 
 function getTelegramChatName(rawMessage: TelegramRawMessage): string | null {
@@ -3120,4 +3238,50 @@ function isTrueAttribute(value: string | undefined) {
 function isFalseAttribute(value: string | undefined) {
   const v = normalizeBooleanAttribute(value);
   return v === "false" || v === "no";
+}
+
+async function rememberMessagingPreferences({
+  user,
+  chatId,
+  logger,
+}: {
+  user: EmailAccountWithAI;
+  chatId: string;
+  logger: Logger;
+}) {
+  try {
+    const batchSize = MAX_CHAT_CONTEXT_MESSAGES / 2;
+    const messages = await prisma.chatMessage.findMany({
+      where: {
+        chatId,
+        role: "user",
+        metadata: { path: ["pendingMemoryExtractionFor"], equals: user.id },
+      },
+      orderBy: [{ createdAt: "asc" }, { id: "asc" }],
+      take: batchSize,
+      select: { id: true, parts: true },
+    });
+    if (messages.length < batchSize) return;
+    const textMessages = messages
+      .map((message) => ({
+        role: "user" as const,
+        content: (message.parts as UIMessage["parts"])
+          .flatMap((part) => (part.type === "text" ? [part.text] : []))
+          .join("\n"),
+      }))
+      .filter((message) => message.content);
+    const memories = await extractMemories({ messages: textMessages, user });
+    await saveExtractedChatMemories({
+      emailAccountId: user.id,
+      chatId,
+      memories,
+    });
+    // Leave failed batches pending so the next DM retries them.
+    await prisma.chatMessage.updateMany({
+      where: { chatId, id: { in: messages.map((message) => message.id) } },
+      data: { metadata: {} },
+    });
+  } catch (error) {
+    logger.warn("Could not extract messaging chat memories", { error });
+  }
 }

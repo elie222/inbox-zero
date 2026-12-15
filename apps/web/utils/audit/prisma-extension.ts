@@ -95,8 +95,9 @@ async function auditPrismaOperation({
 // skips model hooks entirely for raw SQL.
 export function recordAdditionalWrite(
   model: Prisma.ModelName,
-  operation: "create" | "update",
+  operation: "create" | "update" | "updateMany",
   startedAt: number,
+  resultCount = 1,
 ) {
   if (!isAuditLoggingEnabled()) return;
   emitAuditEvent({
@@ -104,7 +105,7 @@ export function recordAdditionalWrite(
     operation,
     status: "success",
     durationMs: Date.now() - startedAt,
-    resultCount: 1,
+    resultCount,
   });
 }
 

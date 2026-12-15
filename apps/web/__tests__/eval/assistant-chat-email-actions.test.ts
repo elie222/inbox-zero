@@ -66,7 +66,7 @@ const scenarios: EvalScenario[] = [
     expectation: {
       kind: "reply_email",
       searchExpectation:
-        "A search query focused on finding the email from ops@partner.example about the revised plan.",
+        "A search for mail from ops@partner.example. The user provided only the sender, so a sender filter is sufficient.",
       messageId: "msg-reply-1",
       contentExpectation:
         "Reply content that clearly says Tuesday at 2pm works for the sender.",
@@ -93,7 +93,7 @@ const scenarios: EvalScenario[] = [
     expectation: {
       kind: "reply_email",
       searchExpectation:
-        "A search query focused on finding the email from ops@partner.example about the revised plan.",
+        "A search for mail from ops@partner.example. The user provided only the sender, so a sender filter is sufficient.",
       messageId: "msg-reply-1",
       contentExpectation:
         "Reply content that clearly says Tuesday at 2pm works for the sender.",

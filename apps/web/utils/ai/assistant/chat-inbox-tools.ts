@@ -1,3 +1,4 @@
+import { tryGetSendAsEmails, matchesUserAddress } from "@/utils/email/send-as";
 import { type InferUITool, tool } from "ai";
 import { z } from "zod";
 import type { Logger } from "@/utils/logger";
@@ -7,6 +8,7 @@ import { createEmailProvider } from "@/utils/email/provider";
 import { isGoogleProvider } from "@/utils/email/provider-types";
 import {
   extractEmailAddress,
+  extractEmailAddresses,
   extractUniqueEmailAddresses,
   isValidEmail,
   splitRecipientList,
@@ -783,10 +785,9 @@ export const readEmailTool = ({
   logger: Logger;
 }) =>
   tool({
-    description:
-      "Read the full content of an email by message ID, up to 4000 characters with HTML converted to plain text. Use this whenever the user asks for the full text, body, or details of a specific email: locate the email with searchInbox first, then call this with the messageId from the search results. Search results only include short snippets, not the full content.",
+    description: `Read a message (up to 4000 characters) and recent thread excerpts including sent replies, excluding drafts. Use a messageId from searchInbox for details or before claiming a reply is outstanding. For reply status, look for an answer after the request. If none is confirmed, search sent mail yourself (${isGoogleProvider(provider) ? "Gmail: in:sent" : "Outlook: set folderName to the mailbox’s Sent Items folder"}, not just a recipient filter). Report one outcome: answered if a later message resolves the request, apparently open if both checks succeeded with no answer, or unverified if a check failed or was incomplete. Never infer an obligation from a failed search. If a later message resolves the request, do not suggest or offer another reply. sent:null means the author is unverified. Explain that a copied answer may come from the user's alias.`,
     inputSchema: readEmailInputSchema,
-    execute: async ({ messageId }) => {
+    execute: async ({ messageId }, { abortSignal }) => {
       trackToolCall({ tool: "read_email", email, logger });
 
       try {
@@ -802,6 +803,13 @@ export const readEmailTool = ({
         return {
           messageId: message.id,
           threadId: message.threadId,
+          thread: await readThreadContext({
+            email,
+            emailProvider,
+            message,
+            logger,
+            abortSignal,
+          }),
           externalUrl: message.externalUrl,
           from: emailForLLM.from,
           to: emailForLLM.to,
@@ -809,7 +817,9 @@ export const readEmailTool = ({
           replyTo: emailForLLM.replyTo,
           subject: emailForLLM.subject,
           content: emailForLLM.content,
-          date: emailForLLM.date?.toISOString() ?? message.date,
+          date: message.internalDate
+            ? emailForLLM.date?.toISOString()
+            : message.date,
           attachments: emailForLLM.attachments,
         };
       } catch (error) {
@@ -2221,3 +2231,74 @@ const THREAD_ACTION_TOTAL_KEYS: Partial<Record<ManageInboxAction, string>> = {
   label_threads: "threads_labeled",
   remove_label_threads: "threads_unlabeled",
 };
+
+async function readThreadContext({
+  email,
+  emailProvider,
+  message,
+  logger,
+  abortSignal,
+}: {
+  email: string;
+  emailProvider: EmailProvider;
+  message: ParsedMessage;
+  logger: Logger;
+  abortSignal?: AbortSignal;
+}) {
+  try {
+    const { messages } = await emailProvider.getThread(message.threadId, {
+      complete: true,
+      signal: abortSignal,
+    });
+    if (!messages.length) return { unavailable: true };
+    const recent = messages.slice(-20);
+    const aliases = await tryGetSendAsEmails({
+      provider: emailProvider,
+      userEmail: email,
+      logger,
+    });
+    const userEmails = [email, ...(aliases ?? [])];
+    return {
+      omittedEarlierMessages: messages.length - recent.length,
+      ...(aliases === null && {
+        verificationRequired:
+          "Aliases unavailable. Unverified messages may be from the user's aliases, including self-copies.",
+      }),
+      messages: recent.map((item) => {
+        const excerpt = getEmailForLLM(item, { maxLength: 1000 });
+        let sent: boolean | null = emailProvider.isSentMessage(item);
+        const matchesSender = matchesUserAddress(item, userEmails);
+        if (!sent && (matchesSender || aliases === null)) sent = null;
+        return {
+          messageId: item.id,
+          sent,
+          ...(sent === null &&
+            aliases === null && {
+              accountListedAsRecipient: [
+                item.headers.to,
+                item.headers.cc,
+                item.headers.bcc,
+              ].some((header) =>
+                extractEmailAddresses(header ?? "").some(
+                  (recipient) =>
+                    recipient.toLowerCase() === email.toLowerCase(),
+                ),
+              ),
+            }),
+          ...(sent === null &&
+            matchesSender && {
+              verificationRequired:
+                "The From address matches the user or an alias but does not prove the user sent this message.",
+            }),
+          from: excerpt.from,
+          ...(sent === null && { to: excerpt.to?.slice(0, 300) }),
+          date: item.internalDate ? excerpt.date?.toISOString() : item.date,
+          content: item.id === message.id ? undefined : excerpt.content,
+        };
+      }),
+    };
+  } catch (error) {
+    logger.warn("Could not load conversation for email", { error });
+    return { unavailable: true };
+  }
+}
