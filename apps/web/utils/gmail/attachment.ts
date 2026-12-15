@@ -226,7 +226,8 @@ export function getEmbeddedGmailAttachmentDescriptors(
       headers: {
         "content-id": cid ?? "",
         "content-type": headers.get("content-type") ?? payload.mimeType,
-        "content-disposition": headers.get("content-disposition") ?? "",
+        "content-disposition":
+          headers.get("content-disposition") ?? (cid ? "inline" : ""),
         "content-description": headers.get("content-description") ?? "",
         "content-transfer-encoding":
           headers.get("content-transfer-encoding") ?? "",

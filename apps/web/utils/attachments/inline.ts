@@ -2,22 +2,63 @@ import { isPreviewableImageType } from "@inboxzero/mail-ui/image-preview";
 import { normalizeContentId } from "@inboxzero/mail-ui/inline-images";
 import { decodeHtmlEntities } from "@/utils/gmail/decode";
 
-const IGNORED_HTML_BLOCK_PATTERN =
-  /<!--[\s\S]*?-->|<style\b[^>]*>[\s\S]*?<\/style>|<script\b[^>]*>[\s\S]*?<\/script>/gi;
-const IMG_SRC_PATTERN =
-  /<img\b[^>]*?\bsrc\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+))/gi;
-
+/**
+ * Single-pass O(n) scanner for `<img src="cid:...">` references.
+ * Skips HTML comments, `<style>`, and `<script>` blocks without backtracking,
+ * so unterminated tags cannot cause quadratic scanning.
+ */
 export function extractHtmlContentIds(html: string): Set<string> {
   const contentIds = new Set<string>();
-  const cleaned = html.replace(IGNORED_HTML_BLOCK_PATTERN, "");
-  for (const match of cleaned.matchAll(IMG_SRC_PATTERN)) {
-    const rawSrc = match[1] ?? match[2] ?? match[3];
-    if (!rawSrc) continue;
-    const decoded = decodeHtmlEntities(rawSrc).trim();
-    if (!decoded.toLowerCase().startsWith("cid:")) continue;
-    const normalized = normalizeContentId(decoded);
-    if (normalized) contentIds.add(normalized);
+  const lower = html.toLowerCase();
+  let pos = 0;
+
+  while (pos < lower.length) {
+    const lt = lower.indexOf("<", pos);
+    if (lt === -1) break;
+
+    if (lower.startsWith("<!--", lt)) {
+      const end = lower.indexOf("-->", lt + 4);
+      if (end === -1) break;
+      pos = end + 3;
+      continue;
+    }
+
+    if (isTagStart(lower, lt, "style")) {
+      const end = lower.indexOf("</style", lt + 6);
+      if (end === -1) break;
+      const close = lower.indexOf(">", end + 7);
+      if (close === -1) break;
+      pos = close + 1;
+      continue;
+    }
+
+    if (isTagStart(lower, lt, "script")) {
+      const end = lower.indexOf("</script", lt + 7);
+      if (end === -1) break;
+      const close = lower.indexOf(">", end + 8);
+      if (close === -1) break;
+      pos = close + 1;
+      continue;
+    }
+
+    if (isTagStart(lower, lt, "img")) {
+      const gt = lower.indexOf(">", lt + 4);
+      if (gt === -1) break;
+      const src = extractSrcAttribute(html, lower, lt + 4, gt);
+      if (src) {
+        const decoded = decodeHtmlEntities(src).trim();
+        if (decoded.toLowerCase().startsWith("cid:")) {
+          const normalized = normalizeContentId(decoded);
+          if (normalized) contentIds.add(normalized);
+        }
+      }
+      pos = gt + 1;
+      continue;
+    }
+
+    pos = lt + 1;
   }
+
   return contentIds;
 }
 
@@ -48,4 +89,58 @@ export function isEmbeddedInlineAttachment(input: {
   // A plain-text-only message cannot render cid: images inline.
   if (input.text != null) return false;
   return true;
+}
+
+function isTagStart(lower: string, lt: number, tag: string): boolean {
+  const after = lt + 1 + tag.length;
+  if (!lower.startsWith(tag, lt + 1)) return false;
+  if (after >= lower.length) return false;
+  const ch = lower.charCodeAt(after);
+  return ch === 62 || ch === 47 || ch <= 32; // '>' | '/' | whitespace
+}
+
+function extractSrcAttribute(
+  html: string,
+  lower: string,
+  start: number,
+  end: number,
+): string | undefined {
+  let i = start;
+  while (i < end) {
+    while (i < end && lower.charCodeAt(i) <= 32) i++;
+    if (i >= end) break;
+    const nameStart = i;
+    while (i < end && !isAttrNameTerminator(lower.charCodeAt(i))) i++;
+    const name = lower.slice(nameStart, i);
+    while (i < end && lower.charCodeAt(i) <= 32) i++;
+    if (i >= end || lower.charCodeAt(i) !== 61) {
+      // Boolean attribute without '='; advance past stray delimiters.
+      if (i === nameStart) i++;
+      continue;
+    }
+    i++; // skip '='
+    while (i < end && lower.charCodeAt(i) <= 32) i++;
+    if (i >= end) break;
+
+    const quote = lower.charCodeAt(i);
+    let valueStart: number;
+    let valueEnd: number;
+    if (quote === 34 || quote === 39) {
+      valueStart = i + 1;
+      const closing = lower.indexOf(quote === 34 ? '"' : "'", valueStart);
+      valueEnd = closing !== -1 && closing < end ? closing : end;
+      i = valueEnd < end ? valueEnd + 1 : end;
+    } else {
+      valueStart = i;
+      while (i < end && lower.charCodeAt(i) > 32) i++;
+      valueEnd = i;
+    }
+
+    if (name === "src") return html.slice(valueStart, valueEnd);
+  }
+  return;
+}
+
+function isAttrNameTerminator(ch: number): boolean {
+  return ch <= 32 || ch === 61 || ch === 47 || ch === 62;
 }

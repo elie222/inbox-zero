@@ -358,6 +358,76 @@ describe("parseMessage", () => {
     expect(message.attachments).toEqual([inlineSvg]);
     expect(message.inline).toEqual([]);
   });
+
+  it("marks promoted Gmail cid parts without Content-Disposition as inline so Drive filing excludes them", () => {
+    const svgBytes = Buffer.from("<svg></svg>");
+    const message = parseMessage({
+      id: "message-cid-no-disp",
+      threadId: "thread-1",
+      headers: { date: "", subject: "" },
+      payload: {
+        partId: "",
+        mimeType: "multipart/related",
+        parts: [
+          {
+            partId: "0",
+            mimeType: "text/html",
+            body: {
+              data: Buffer.from('<img src="cid:logo@example.com">').toString(
+                "base64url",
+              ),
+            },
+          },
+          {
+            partId: "1",
+            mimeType: "image/svg+xml",
+            filename: "logo.svg",
+            headers: [{ name: "Content-ID", value: "<logo@example.com>" }],
+            body: {
+              data: svgBytes.toString("base64url"),
+              size: svgBytes.length,
+            },
+          },
+        ],
+      },
+    } as never);
+
+    expect(message.attachments).toEqual([
+      expect.objectContaining({
+        attachmentId: "gmail-part:1",
+        headers: expect.objectContaining({
+          "content-disposition": "inline",
+        }),
+      }),
+    ]);
+  });
+
+  it("scans unterminated style and img tags in linear time", () => {
+    const pathologicalHtml = `${"<style>".repeat(10_000)}${"<img src='x' ".repeat(10_000)}`;
+    const start = performance.now();
+    const message = parseMessage({
+      attachments: [],
+      inline: [inlineImage],
+      headers: { date: "", subject: "" },
+      id: "message-pathological",
+      threadId: "thread-1",
+      payload: {
+        mimeType: "multipart/mixed",
+        parts: [
+          {
+            mimeType: "text/html",
+            body: {
+              data: Buffer.from(pathologicalHtml).toString("base64url"),
+            },
+          },
+        ],
+      },
+    } as never);
+    const elapsedMs = performance.now() - start;
+
+    expect(message.attachments).toEqual([inlineImage]);
+    expect(elapsedMs).toBeLessThan(200);
+  });
 });
 
 describe("getMessagesBatch", () => {

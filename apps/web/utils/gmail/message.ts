@@ -74,7 +74,23 @@ export function parseMessage(
     });
   };
   const inlineAttachments = parts.filter(isInline);
-  const attachments = parts.filter((attachment) => !isInline(attachment));
+  const attachments = parts
+    .filter((attachment) => !isInline(attachment))
+    .map((attachment) => {
+      if (
+        !attachment.headers["content-disposition"] &&
+        attachment.headers["content-id"]
+      ) {
+        return {
+          ...attachment,
+          headers: {
+            ...attachment.headers,
+            "content-disposition": "inline",
+          },
+        };
+      }
+      return attachment;
+    });
 
   return {
     ...parsed,
