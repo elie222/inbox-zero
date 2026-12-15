@@ -82,6 +82,8 @@ function getCommandLine(line) {
   if (script === "run" || /[:-]/.test(script) || !args.length) return command;
   if (body !== command && args.length === 1) return command;
   for (const arg of args) {
+    // A standalone dash can be stdin or separate a description.
+    if (arg === "-") continue;
     if (arg.startsWith("-")) return command;
     if (!/[./]/.test(arg)) return line;
   }

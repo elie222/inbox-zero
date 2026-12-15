@@ -49,6 +49,9 @@ test("checks referenced files, relative links and workspace commands in a fresh 
     "// NODE_ENV=production pnpm builds are slower",
     "// pnpm reads .npmrc for registry config",
     "// pnpm uses pnpm-workspace.yaml for workspace config",
+    "// pnpm why - explains the dependency tree",
+    "// pnpm workspaces - shared dependency hoisting",
+    "// pnpm handles - stdin markers",
     "// pnpm i",
     "// pnpm setup",
     "[Web](../../../apps/web/)",
@@ -65,6 +68,7 @@ test("checks referenced files, relative links and workspace commands in a fresh 
     [
       "// pnpm tset --run",
       "// pnpm missingstdin -",
+      "// pnpm badpipe - --flag",
       "// pnpm typo src/file.test.ts",
       "// MODE=all pnpm missing unit",
       "// pnpm tst src/utils/example.test.ts --coverage",
@@ -73,7 +77,7 @@ test("checks referenced files, relative links and workspace commands in a fresh 
     ].join("\n"),
   );
   const commands = run();
-  for (const script of ["tset", "missingstdin", "typo", "missing", "tst", "buildci", "checkk"]) {
+  for (const script of ["tset", "missingstdin", "badpipe", "typo", "missing", "tst", "buildci", "checkk"]) {
     assert.ok(commands.stderr.includes(`unknown reference ${script}`), commands.stderr);
   }
   writeFileSync(guide, valid);
