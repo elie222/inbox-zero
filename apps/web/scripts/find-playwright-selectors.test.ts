@@ -1,5 +1,6 @@
 import { execFileSync, spawnSync } from "node:child_process";
 import {
+  chmodSync,
   mkdirSync,
   mkdtempSync,
   rmSync,
@@ -136,3 +137,32 @@ it("continues past unreadable paths and matches non-exact Unicode role names", (
     rmSync(fixture, { recursive: true, force: true });
   }
 });
+
+it.skipIf(process.platform === "win32" || process.getuid?.() === 0)(
+  "reports inaccessible subdirectories while scanning readable siblings",
+  () => {
+    const cwd = mkdtempSync(join(tmpdir(), "selector-directory-"));
+    const blocked = join(cwd, "blocked\nfolder");
+    mkdirSync(blocked);
+    try {
+      writeFileSync(join(blocked, "hidden.ts"), 'page.getByText("Send");');
+      writeFileSync(join(cwd, "visible.ts"), 'page.getByText("Send");');
+      chmodSync(blocked, 0);
+      const result = spawnSync(
+        process.execPath,
+        [
+          join(process.cwd(), "scripts/find-playwright-selectors.mjs"),
+          "Send",
+          cwd,
+        ],
+        { cwd, encoding: "utf8", timeout: 5000 },
+      );
+      expect(result.status).toBe(1);
+      expect(result.stderr).toContain("blocked\\u000afolder");
+      expect(result.stdout).toContain("visible.ts:1");
+    } finally {
+      chmodSync(blocked, 0o700);
+      rmSync(cwd, { recursive: true, force: true });
+    }
+  },
+);

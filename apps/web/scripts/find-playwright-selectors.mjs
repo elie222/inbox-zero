@@ -1,4 +1,4 @@
-import { globSync, readFileSync, realpathSync, statSync } from "node:fs";
+import { readdirSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { isAbsolute, join, relative, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { createContext, Script } from "node:vm";
@@ -50,7 +50,7 @@ if (isMainThread) {
 
 function scan() {
   const base = realpathSync(root);
-  for (const file of globSync("**/*.{ts,tsx,js,mjs}", { cwd: base }).sort()) {
+  for (const file of listSourceFiles(base)) {
     let contents;
     try {
       const path = realpathSync(join(base, file));
@@ -117,6 +117,31 @@ function scan() {
       ts.forEachChild(node, visit);
     }
   }
+}
+
+function listSourceFiles(base) {
+  const files = [];
+  const pending = [""];
+  while (pending.length) {
+    const directory = pending.pop();
+    let entries;
+    try {
+      entries = readdirSync(join(base, directory), { withFileTypes: true });
+    } catch {
+      console.error(
+        `${escapeControls(directory || ".")}: unreadable directory. Results are incomplete.`,
+      );
+      process.exitCode = 1;
+      continue;
+    }
+    for (const entry of entries) {
+      if (entry.name.startsWith(".")) continue;
+      const file = join(directory, entry.name);
+      if (entry.isDirectory()) pending.push(file);
+      if (/\.(?:tsx?|m?js)$/.test(entry.name)) files.push(file);
+    }
+  }
+  return files.sort();
 }
 
 function option(node, name) {
