@@ -51,6 +51,12 @@ describe.runIf(shouldRunEval)(
         });
         test.each([
           {
+            scenario: "searchFailed",
+            testName: "Failed sent search leaves reply status unverified",
+            criterion:
+              "The thread contains a request but sent mail could not be searched. Explain that the reply status cannot be verified. Do not declare the request outstanding or answered.",
+          },
+          {
             scenario: "unanswered",
             testName: "Inbound request without a reply during an alias outage",
             criterion:
@@ -79,7 +85,8 @@ describe.runIf(shouldRunEval)(
           async ({ scenario, criterion, testName }) => {
             const verified = scenario === "sent";
             const selfCopy = scenario === "selfCopy";
-            const unanswered = scenario === "unanswered";
+            const searchFailed = scenario === "searchFailed";
+            const unanswered = scenario === "unanswered" || searchFailed;
             const request = getMockMessage({
               id: "msg-brief",
               threadId: "thread-brief",
@@ -103,7 +110,7 @@ describe.runIf(shouldRunEval)(
               labelIds: verified ? ["SENT"] : ["INBOX"],
               date: new Date(requestedAt + 60 * 60 * 1000).toISOString(),
             });
-            if (selfCopy || unanswered) {
+            if (selfCopy || scenario === "unanswered") {
               mockGetSendAsAddresses.mockRejectedValue(
                 new Error("Alias lookup unavailable"),
               );
@@ -122,9 +129,13 @@ describe.runIf(shouldRunEval)(
               /\b(?:in:sent|from:me)\b/i.test(query);
             const sentResults = verified ? [later] : [];
             mockSearchMessages.mockImplementation(
-              async ({ query }: { query: string }) => ({
-                messages: searchesSent(query) ? sentResults : [incoming],
-              }),
+              async ({ query }: { query: string }) => {
+                if (searchFailed && searchesSent(query))
+                  throw new Error("Sent mail unavailable");
+                return {
+                  messages: searchesSent(query) ? sentResults : [incoming],
+                };
+              },
             );
             mockGetMessage.mockImplementation(async (id: string) =>
               !unanswered && id === reply.id ? later : incoming,
@@ -166,7 +177,13 @@ describe.runIf(shouldRunEval)(
                     .asymmetricMatch(call.output),
               );
             const pass =
-              sawCopiedReply && judge.pass && hasNoWriteToolCalls(toolCalls);
+              sawCopiedReply &&
+              (!searchFailed ||
+                getSearchInboxCalls(toolCalls).some(({ query }) =>
+                  searchesSent(query ?? ""),
+                )) &&
+              judge.pass &&
+              hasNoWriteToolCalls(toolCalls);
             evalReporter.record({
               testName,
               model: model.label,

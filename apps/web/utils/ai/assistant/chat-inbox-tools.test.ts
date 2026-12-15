@@ -144,10 +144,11 @@ describe("chat inbox tools", () => {
   });
 
   it.each([
-    "to",
-    "cc",
-    "bcc",
-  ])("keeps %s recipient evidence separate from authorship when alias lookup fails", async (header) => {
+    ["google", "to"],
+    ["google", "cc"],
+    ["google", "bcc"],
+    ["microsoft", "cc"],
+  ])("keeps %s %s recipient evidence separate from authorship when aliases are unavailable", async (provider, header) => {
     const incoming = getMockMessage({
       id: "incoming",
       from: "sender@example.com",
@@ -159,17 +160,21 @@ describe("chat inbox tools", () => {
     };
     const message = getMockMessage({ from: "alias@example.com" });
     vi.mocked(createEmailProvider).mockResolvedValue({
+      name: provider,
       getMessage: async () => message,
       getThread: async () => ({
         messages: [incoming, message, { ...message, id: "sent" }],
       }),
-      getSendAsAddresses: vi.fn().mockRejectedValue(new Error("unavailable")),
+      getSendAsAddresses:
+        provider === "microsoft"
+          ? async () => []
+          : vi.fn().mockRejectedValue(new Error("unavailable")),
       isSentMessage: (item: ParsedMessage) => item.id === "sent",
     } as never);
     const tool = readEmailTool({
       email: TEST_EMAIL,
       emailAccountId: "account",
-      provider: "google",
+      provider,
       logger,
     });
     const result = await tool.execute!(

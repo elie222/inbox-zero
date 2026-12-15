@@ -1,4 +1,5 @@
 import { extractEmailAddress, splitRecipientList } from "@/utils/email";
+import { isMicrosoftProvider } from "@/utils/email/provider-types";
 import type { EmailProvider } from "@/utils/email/types";
 import type { Logger } from "@/utils/logger";
 import type { ParsedMessage } from "@/utils/types";
@@ -54,6 +55,8 @@ export async function tryGetSendAsEmails({
   userEmail,
   logger,
 }: SendAsLookup): Promise<string[] | null> {
+  // Graph cannot enumerate send-as aliases. An empty result would imply a completed lookup.
+  if (isMicrosoftProvider(provider.name)) return null;
   try {
     const addresses = await provider.getSendAsAddresses();
     return [

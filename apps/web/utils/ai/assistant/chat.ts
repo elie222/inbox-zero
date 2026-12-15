@@ -936,7 +936,7 @@ function getFormattingRules(
   supportsInlineEmailCards: boolean,
 ) {
   const followUp =
-    "For status questions, answer with the finding, evidence and any uncertainty only. Do not ask the user to repeat checks or offer follow-up actions such as drafting a reply. For requested actions requiring confirmation, ask one direct question.";
+    "For status-only questions, end with the evidence for your conclusion. No follow-up offers, draft suggestions, or requests to check manually. If the user also requests an action, handle it using its normal confirmation flow.";
   if (responseSurface === "messaging") {
     return `Formatting rules:
 - Use **bold** for key details (sender names, amounts, dates, action items).
