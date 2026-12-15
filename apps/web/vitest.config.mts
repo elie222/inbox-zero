@@ -13,8 +13,25 @@ const zodV4CorePath = require.resolve("zod/v4/core");
 const bullmqPath = require.resolve("bullmq");
 const ioredisPath = require.resolve("ioredis");
 const isE2E = process.env.RUN_E2E_FLOW_TESTS === "true";
+const databaseUrl = process.env.DATABASE_URL;
 const envFile = isE2E ? "./.env.e2e" : "./.env.test";
 const env = existsSync(envFile) ? config({ path: envFile }).parsed : undefined;
+
+// Prisma prefers preview URLs while pg fixtures use DATABASE_URL directly.
+if (process.env.RUN_DB_TESTS === "true") {
+  if (
+    !databaseUrl ||
+    [
+      process.env.PREVIEW_DATABASE_URL,
+      env?.PREVIEW_DATABASE_URL,
+      env?.DATABASE_URL,
+    ].some((url) => url !== undefined && url !== databaseUrl)
+  ) {
+    throw new Error(
+      "Set DATABASE_URL explicitly for database tests and remove conflicting DATABASE_URL or PREVIEW_DATABASE_URL values from the environment and test env file.",
+    );
+  }
+}
 
 export default defineConfig({
   plugins: [tsconfigPaths(), lingui({ macroTransform: true })],
