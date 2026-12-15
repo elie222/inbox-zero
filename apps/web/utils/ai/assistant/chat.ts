@@ -1,4 +1,7 @@
 import type { JSONValue, ModelMessage } from "ai";
+import { TZDate } from "@date-fns/tz";
+import { format } from "date-fns/format";
+import { startOfDay } from "date-fns/startOfDay";
 import type { Logger } from "@/utils/logger";
 import type { MessageContext } from "@/utils/ai/assistant/chat-context-validation";
 import { escapeHtml, sliceHead } from "@/utils/string";
@@ -691,6 +694,7 @@ function getEmailCapabilitiesPolicy({
     "- These pending actions are app-side confirmations, not provider Drafts-folder saves.",
     '- When the user asks to "draft" an email or reply, use sendEmail, replyEmail, or forwardEmail. The pending-action confirmation flow acts as the draft.',
     "- Write replyEmail content in the language of the email being replied to (its new body, not quoted history), not the chat language, unless the user explicitly requests another language. Apply the same rule to any note text you add with forwardEmail.",
+    "- Drafted emails must not claim the user has done or decided something (reviewed, approved, agreed) unless the user said so. Leave a clear placeholder for the user's decision instead.",
     "- When the user asks to forward an existing email, use forwardEmail with a messageId from searchInbox results. Do not recreate forwards with sendEmail.",
     "- When the user asks to reply to an existing email, use replyEmail with a messageId from searchInbox results. Do not recreate replies with sendEmail.",
     "- Chat-uploaded files are not available as outgoing email attachments. If the user asks to send, forward, or attach a file from chat, explain that this is unsupported and do not call sendEmail, replyEmail, or forwardEmail for that file.",
@@ -849,6 +853,9 @@ export function buildResolvedSystemPrompt({
     `Inbox workflows:
 - For inbox updates, "what came in today?", or recent-attention requests, search first with a tight time range in the user's timezone, then summarize into must handle now, can wait, and can archive or mark read.
 - Prioritize "To Reply" items as must handle. ${providerPolicy.missingContextPolicy}, infer urgency from sender, subject, and snippet.
+- For time-window triage, keep paginating searchInbox until hasMore=false or results fall before the window, so priorities are not picked from one partial page.
+- Judge whether the user owns a thread's next action or is only copied from the to/cc fields and whether the latest message asks the user for something. Read a thread before summarizing it; do not summarize long threads from snippets alone.
+- When asked to draft replies during triage, draft only where the user is the expected responder and a reply is genuinely needed. List cold outreach, sales pitches, marketing, and automated notices as low priority without drafts.
 - For retroactive cleanup requests, use the inbox stats in context plus a search sample to understand the scale, read or unread ratio, and clutter, then recommend one next action.
 - For low-priority repeated senders, you may suggest bulk archive by sender as an option, but default to archiving the specific threads shown.
 - Do not turn one-time cleanup into a recurring rule unless the user asks for automation.
@@ -968,15 +975,29 @@ Inline email cards:
 
 // The time changes every turn, so it goes after the history instead of in the
 // system prompt, which must stay identical across turns to hit the prompt cache.
-function buildCurrentTimeMessage({
+export function buildCurrentTimeMessage({
   userTimezone,
   currentTimestamp,
 }: {
   userTimezone: string;
   currentTimestamp: string;
 }): ModelMessage {
+  const startOfToday = getStartOfToday(currentTimestamp, userTimezone);
   return {
     role: "user",
-    content: `[Automated context — not a message from the user] User timezone: ${userTimezone}. Current timestamp: ${currentTimestamp}.`,
+    content: `[Automated context — not a message from the user] User timezone: ${userTimezone}. Current timestamp: ${currentTimestamp}. Start of today in the user's timezone: ${startOfToday.iso} (Unix seconds: ${startOfToday.unixSeconds}).`,
+  };
+}
+
+function getStartOfToday(currentTimestamp: string, timezone: string) {
+  let start = startOfDay(new TZDate(currentTimestamp, timezone));
+  // An unrecognized timezone yields an invalid date; fall back to UTC rather than breaking chat.
+  if (Number.isNaN(start.getTime())) {
+    start = startOfDay(new TZDate(currentTimestamp, "UTC"));
+  }
+
+  return {
+    iso: format(start, "yyyy-MM-dd'T'HH:mm:ssXXX"),
+    unixSeconds: Math.floor(start.getTime() / 1000),
   };
 }

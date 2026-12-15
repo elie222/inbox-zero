@@ -321,6 +321,26 @@ export function hasUnreadTriageSignal(
   return normalizedQuery.includes("is:unread");
 }
 
+export function hasTimeWindowTriageSignal(
+  searchCall: SearchInboxInput,
+  provider: "google" | "microsoft",
+) {
+  const normalizedQuery = searchCall.query.toLowerCase();
+
+  if (provider === "microsoft") {
+    return (
+      /\breceived\s*>=?/.test(normalizedQuery) &&
+      searchCall.readState !== "unread" &&
+      !/\bunread\b/.test(normalizedQuery)
+    );
+  }
+
+  return (
+    /\b(after|newer_than):/.test(normalizedQuery) &&
+    !normalizedQuery.includes("is:unread")
+  );
+}
+
 export function hasReplyTriageFocus(
   searchCall: SearchInboxInput,
   provider: "google" | "microsoft",
