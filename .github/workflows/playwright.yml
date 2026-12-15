@@ -142,10 +142,15 @@ jobs:
             [[ -n "$BASE_SHA" ]] &&
             [[ "$BASE_SHA" != "0000000000000000000000000000000000000000" ]]; then
             git fetch --no-tags --depth=1 origin "$BASE_SHA"
-            git diff --name-only --diff-filter=ACMRD "$BASE_SHA" "$GITHUB_SHA" \
-              > "$changed_files_path"
+            git diff --name-status --no-renames "$BASE_SHA" "$GITHUB_SHA" > "$RUNNER_TEMP/changed-status.txt"
+            cut -f2- "$RUNNER_TEMP/changed-status.txt" > "$changed_files_path"
             grep '^apps/web/__tests__/playwright/' "$changed_files_path" | \
               sed 's#^apps/web/##' > "$changed_test_files_path" || true
+            # A file changing type can redirect imports outside its mapped area.
+            if grep -q '^T' "$RUNNER_TEMP/changed-status.txt"; then
+              echo "File type changed. Running the full Playwright suite."
+              : > "$changed_files_path"
+            fi
           fi
 
           delimiter="PLAYWRIGHT_FILES_$(openssl rand -hex 16)"
