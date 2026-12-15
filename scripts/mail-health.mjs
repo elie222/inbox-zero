@@ -25,6 +25,9 @@ const counts = {
     'Failed to list all messages for sender', 'Failed to list messages from sender'
   ))`,
   syncErrors: "countif(sync and level == 'error')",
+  syncServerErrors: `countif(sync and level == 'error' and message in (
+    'Unhandled error', 'Failed to create email provider'
+  ))`,
   providerUnavailable: "countif(message == 'Mail sync provider unavailable')",
   heldSendDuplicateAttempts:
     "countif(message == 'Suppressed duplicate held send attempt')",
@@ -95,6 +98,7 @@ export function healthExitCode(row) {
     row.paginationStalls ||
     row.followUpStalls ||
     row.incompleteSenderListings ||
+    row.syncServerErrors ||
     row.providerUnavailable ||
     row.heldSendDuplicateAttempts
   ) return 1;

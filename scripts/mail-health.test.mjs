@@ -3,13 +3,14 @@ import { test } from "node:test";
 import { healthExitCode, queryCounts, readCounts } from "./mail-health.mjs";
 
 const expected = {
-  productionEvents: 11,
-  syncEvents: 2,
+  productionEvents: 13,
+  syncEvents: 4,
   syncEventsWithErrorMessage: 1,
   paginationStalls: 4,
   followUpStalls: 1,
   incompleteSenderListings: 1,
-  syncErrors: 1,
+  syncErrors: 3,
+  syncServerErrors: 2,
   providerUnavailable: 1,
   heldSendDuplicateAttempts: 2,
 };
@@ -32,6 +33,7 @@ test("quiet sync logs neither imply an outage nor mask other signals", () => {
   const quiet = { ...empty, productionEvents: 10 };
   assert.equal(healthExitCode(quiet), 0);
   assert.equal(healthExitCode({ ...quiet, syncEvents: 1, syncErrors: 1 }), 0);
+  assert.equal(healthExitCode({ ...quiet, syncEvents: 1, syncErrors: 1, syncServerErrors: 1 }), 1);
   assert.equal(healthExitCode({ ...quiet, providerUnavailable: 1 }), 1);
   assert.equal(healthExitCode({ ...quiet, heldSendDuplicateAttempts: 1 }), 1);
 });
@@ -53,7 +55,9 @@ test("Axiom counts only matching production events", {
     { message: "Gmail history continuation did not advance" },
     { error: "Invalid conversation continuation" },
     { scope: "mail/v1/changes", error: "retrying" },
-    { scope: "mail/v1/operations", level: "error" },
+    { scope: "mail/v1/operations", level: "error", message: "Unhandled error" },
+    { scope: "mail/v1/changes", level: "error", message: "Unhandled error" },
+    { scope: "mail/v1/scopes", level: "error", message: "Failed to create email provider" },
     { message: duplicate },
     { message: duplicate },
     { message: duplicate, environment: "preview" },
