@@ -14,7 +14,7 @@ jobs:
     timeout-minutes: 10
     services:
       postgres:
-        image: postgres:15
+        image: postgres:15@sha256:868b5ee219026c0f34c99d696d4494ccb3705cf1a18bed1e0b9de64d9c011ccd
         env:
           POSTGRES_PASSWORD: postgres
           POSTGRES_DB: inboxzero_test
@@ -37,9 +37,7 @@ jobs:
           node-version: "24"
 
       - name: Install dependencies
-        run: pnpm install --frozen-lockfile
-        env:
-          ELECTRON_SKIP_BINARY_DOWNLOAD: "1"
+        run: bash scripts/pnpm-install-without-desktop.sh --frozen-lockfile
 
       - name: Apply migrations
         run: pnpm -F inbox-zero-ai exec prisma migrate deploy

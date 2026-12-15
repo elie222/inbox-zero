@@ -27,15 +27,20 @@ Check your shell, `apps/web/.env` and `apps/web/.env.test` for conflicting
 values before migrating. The test runner requires an explicit `DATABASE_URL`
 and rejects conflicting preview or test database targets.
 
-From the repository root, with the disposable database listening on port 5433:
+From the repository root, substitute the host and port of your disposable database
+for the example loopback address below. Run these commands in a subshell so the
+test URLs cannot affect later commands.
 
 ```bash
+(
+set -e
 export DATABASE_URL="postgresql://postgres:postgres@127.0.0.1:5433/inboxzero_test"
 export DIRECT_URL="$DATABASE_URL"
 export PREVIEW_DATABASE_URL="$DATABASE_URL"
 export PREVIEW_DATABASE_URL_UNPOOLED="$DATABASE_URL"
 pnpm -F inbox-zero-ai exec prisma migrate deploy
 pnpm -F inbox-zero-ai test-db --no-file-parallelism
+)
 ```
 
 `test-db` sets `RUN_DB_TESTS=true`. To run one file, append its path relative
