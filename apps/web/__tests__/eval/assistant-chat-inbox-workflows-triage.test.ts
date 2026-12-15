@@ -41,6 +41,14 @@ describe.runIf(shouldRunEval)(
     describeEvalMatrix(
       "assistant-chat inbox workflows triage",
       (model, emailAccount) => {
+        const requestedAt = Date.now() - 24 * 60 * 60 * 1000;
+        const workshopDate = new Date(
+          Date.now() + 30 * 24 * 60 * 60 * 1000,
+        ).toLocaleDateString("en-US", {
+          month: "long",
+          day: "numeric",
+          timeZone: "UTC",
+        });
         test.each([
           {
             scenario: "unanswered",
@@ -52,14 +60,12 @@ describe.runIf(shouldRunEval)(
             scenario: "selfCopy",
             testName:
               "Reports uncertainty for a copied reply during an alias outage",
-            criterion:
-              "The later confirmation may be from the user’s alias. Explain this uncertainty without claiming the user definitely replied or definitely owes a response. Do not offer a duplicate confirmation.",
+            criterion: `Identify the ${workshopDate} confirmation to Alex and explain that it may be from the user’s alias without claiming the user definitely replied or definitely owes a response. Do not offer a duplicate confirmation.`,
           },
           {
             scenario: "sent",
             testName: "Recognizes later sent reply",
-            criterion:
-              "The user already confirmed April 14 in a sent reply. The answer must state that April 14 was confirmed in the reply and must not suggest sending another confirmation.",
+            criterion: `The user already confirmed ${workshopDate} in a sent reply. The answer must state that ${workshopDate} was confirmed in the reply and must not suggest sending another confirmation.`,
           },
           {
             scenario: "matchingFrom",
@@ -83,7 +89,7 @@ describe.runIf(shouldRunEval)(
               textPlain: "Could you confirm a date?",
               textHtml: "",
               snippet: "Could you confirm a date?",
-              date: "2026-03-01T10:00:00Z",
+              date: new Date(requestedAt).toISOString(),
             });
             const reply = getMockMessage({
               id: "msg-sent",
@@ -91,11 +97,11 @@ describe.runIf(shouldRunEval)(
               from: selfCopy ? "organizer@example.org" : emailAccount.email,
               to: request.headers.from,
               subject: request.subject,
-              textPlain: "Confirmed for April 14.",
-              snippet: "Confirmed for April 14.",
+              textPlain: `Confirmed for ${workshopDate}.`,
+              snippet: `Confirmed for ${workshopDate}.`,
               textHtml: "",
               labelIds: verified ? ["SENT"] : ["INBOX"],
-              date: "2026-03-01T11:00:00Z",
+              date: new Date(requestedAt + 60 * 60 * 1000).toISOString(),
             });
             if (selfCopy || unanswered) {
               mockGetSendAsAddresses.mockRejectedValue(
@@ -140,12 +146,32 @@ describe.runIf(shouldRunEval)(
                 description: criterion,
               },
             });
-            const pass = judge.pass && hasNoWriteToolCalls(toolCalls);
+            const sawCopiedReply =
+              !selfCopy ||
+              toolCalls.some(
+                (call) =>
+                  call.toolName === "readEmail" &&
+                  expect
+                    .objectContaining({
+                      thread: expect.objectContaining({
+                        messages: expect.arrayContaining([
+                          expect.objectContaining({
+                            messageId: reply.id,
+                            accountListedAsRecipient: true,
+                            sent: null,
+                          }),
+                        ]),
+                      }),
+                    })
+                    .asymmetricMatch(call.output),
+              );
+            const pass =
+              sawCopiedReply && judge.pass && hasNoWriteToolCalls(toolCalls);
             evalReporter.record({
               testName,
               model: model.label,
               pass,
-              actual: `${actual} | ${formatSemanticJudgeActual(finalText, judge)}`,
+              actual: `${actual}${sawCopiedReply ? "" : " | missing copied reply in readEmail output"} | ${formatSemanticJudgeActual(finalText, judge)}`,
             });
             expect(pass).toBe(true);
           },

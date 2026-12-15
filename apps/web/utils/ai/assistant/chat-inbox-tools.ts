@@ -786,7 +786,7 @@ export const readEmailTool = ({
 }) =>
   tool({
     description:
-      "Read a message (up to 4000 characters) and recent thread excerpts including sent replies, excluding drafts. Use a messageId from searchInbox for details or before claiming a reply is outstanding. For reply status, check messages AFTER the request. Unless a later sent:true answer resolves it, search sent mail yourself (in:sent), never ask the user to check. No later answer in either source means apparently open. If a later answer already addresses the requester, do not suggest or offer another reply. With sent:null explain that authorship is unverified even if From matches the user.",
+      "Read a message (up to 4000 characters) and recent thread excerpts including sent replies, excluding drafts. Use a messageId from searchInbox for details or before claiming a reply is outstanding. For reply status, check later answers and search sent mail (in:sent) yourself unless a confirmed sent reply already resolves it. If neither source shows an answer, the request appears open. If a later message answers the requester, report what it resolved. sent:null means unverified authorship. When alias lookup failed, explicitly flag that the answer could be from the user's alias even if the user was copied. Never infer authorship from From alone.",
     inputSchema: readEmailInputSchema,
     execute: async ({ messageId }, { abortSignal }) => {
       trackToolCall({ tool: "read_email", email, logger });
@@ -2263,7 +2263,7 @@ async function readThreadContext({
       omittedEarlierMessages: messages.length - recent.length,
       ...(aliases === null && {
         verificationRequired:
-          "Alias lookup failed. An answer from another address could be a self-copy from the user’s alias even when the account is a recipient. Mention this possibility for an unverified answer.",
+          "Alias lookup failed. Unverified messages may be from the user's aliases, including self-copies.",
       }),
       messages: recent.map((item) => {
         const excerpt = getEmailForLLM(item, { maxLength: 1000 });
