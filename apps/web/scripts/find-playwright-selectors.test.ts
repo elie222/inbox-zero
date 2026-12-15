@@ -1,6 +1,7 @@
 import { execFileSync, spawnSync } from "node:child_process";
 import {
   chmodSync,
+  existsSync,
   mkdirSync,
   mkdtempSync,
   rmSync,
@@ -105,6 +106,7 @@ it("continues past unreadable paths and matches non-exact Unicode role names", (
     mkdirSync(cwd);
     writeFileSync(join(fixture, "outside.ts"), 'page.getByText("Straße");');
     symlinkSync("../outside.ts", join(cwd, "external.ts"));
+    symlinkSync(".", join(cwd, "loop\nfolder"), "dir");
     symlinkSync("valid.ts", join(cwd, "alias.ts"));
     mkdirSync(join(cwd, "broken\nfile.ts"));
     symlinkSync("missing", join(cwd, "dangling\u001b.ts"));
@@ -126,6 +128,7 @@ it("continues past unreadable paths and matches non-exact Unicode role names", (
       { cwd, encoding: "utf8", timeout: 5000 },
     );
     expect(result.status).toBe(1);
+    expect(result.stderr).toContain("loop\\u000afolder");
     expect(result.stderr).toContain("external.ts");
     expect(result.stderr).toContain("broken\\u000afile.ts");
     expect(result.stderr).toContain("dangling\\u001b.ts");
@@ -143,8 +146,8 @@ it.skipIf(process.platform === "win32" || process.getuid?.() === 0)(
   () => {
     const cwd = mkdtempSync(join(tmpdir(), "selector-directory-"));
     const blocked = join(cwd, "blocked\nfolder");
-    mkdirSync(blocked);
     try {
+      mkdirSync(blocked);
       writeFileSync(join(blocked, "hidden.ts"), 'page.getByText("Send");');
       writeFileSync(join(cwd, "visible.ts"), 'page.getByText("Send");');
       chmodSync(blocked, 0);
@@ -161,8 +164,11 @@ it.skipIf(process.platform === "win32" || process.getuid?.() === 0)(
       expect(result.stderr).toContain("blocked\\u000afolder");
       expect(result.stdout).toContain("visible.ts:1");
     } finally {
-      chmodSync(blocked, 0o700);
-      rmSync(cwd, { recursive: true, force: true });
+      try {
+        if (existsSync(blocked)) chmodSync(blocked, 0o700);
+      } finally {
+        rmSync(cwd, { recursive: true, force: true });
+      }
     }
   },
 );

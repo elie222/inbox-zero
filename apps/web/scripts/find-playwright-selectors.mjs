@@ -138,7 +138,19 @@ function listSourceFiles(base) {
       if (entry.name.startsWith(".")) continue;
       const file = join(directory, entry.name);
       if (entry.isDirectory()) pending.push(file);
-      if (/\.(?:tsx?|m?js)$/.test(entry.name)) files.push(file);
+      if (/\.(?:tsx?|m?js)$/.test(entry.name)) {
+        files.push(file);
+      } else if (entry.isSymbolicLink()) {
+        try {
+          if (statSync(join(base, file)).isFile()) continue;
+        } catch {
+          // An unresolved link may also hide a directory.
+        }
+        console.error(
+          `${escapeControls(file)}: skipped directory or unresolved symlink. Results are incomplete.`,
+        );
+        process.exitCode = 1;
+      }
     }
   }
   return files.sort();
