@@ -151,7 +151,7 @@ This runs entirely in the background — the user doesn't need to do anything.
 - Follow the eval test template in `.claude/skills/testing/eval.md`
 - Use `describeEvalMatrix` for cross-model comparison when relevant
 - Use `judgeMultiple` with appropriate `CRITERIA` for subjective outputs
-- Run with `pnpm test-ai eval/<test-name>`
+- Run with `pnpm -F inbox-zero-ai test-ai eval/<test-name>`
 
 ### Hybrid approaches
 Often the best test combines approaches. For example:
@@ -188,7 +188,7 @@ smallest automated boundary that exercises the behavior:
    emulator or database shortcuts.
 
 3. **Eval test** — if the test is about AI output quality, write a proper eval
-   test in `apps/web/__tests__/eval/` that can be run with `pnpm test-ai`.
+   test in `apps/web/__tests__/eval/` that can be run with `pnpm -F inbox-zero-ai test-ai`.
 
 Don't persist trivial one-off checks (like "does this page load"). Persist tests that verify important behavior someone might break later.
 

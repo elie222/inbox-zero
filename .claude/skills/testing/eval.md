@@ -15,8 +15,8 @@ import { describeEvalMatrix } from "@/__tests__/eval/models";
 import { createEvalReporter } from "@/__tests__/eval/reporter";
 import { yourFunction } from "@/utils/ai/your-feature";
 
-// pnpm test-ai eval/your-feature
-// Multi-model: EVAL_MODELS=all pnpm test-ai eval/your-feature
+// pnpm -F inbox-zero-ai test-ai eval/your-feature
+// Multi-model: EVAL_MODELS=all pnpm -F inbox-zero-ai test-ai eval/your-feature
 
 vi.mock("server-only", () => ({}));
 
@@ -80,19 +80,19 @@ test("draft quality", async () => {
 
 ```bash
 # Single model (default: claude-haiku-5.5)
-pnpm test-ai eval/your-feature
+pnpm -F inbox-zero-ai test-ai eval/your-feature
 
 # All preset models
-EVAL_MODELS=all pnpm test-ai eval/your-feature
+EVAL_MODELS=all pnpm -F inbox-zero-ai test-ai eval/your-feature
 
 # Specific models
-EVAL_MODELS=gpt-6-luna,claude-haiku-5.5 pnpm test-ai eval/your-feature
+EVAL_MODELS=gpt-6-luna,claude-haiku-5.5 pnpm -F inbox-zero-ai test-ai eval/your-feature
 
 # Save report to file
-EVAL_REPORT_PATH=eval-results/report.md EVAL_MODELS=all pnpm test-ai eval/your-feature
+EVAL_REPORT_PATH=eval-results/report.md EVAL_MODELS=all pnpm -F inbox-zero-ai test-ai eval/your-feature
 
 # Reuse unchanged eval/model results from the local result cache
-EVAL_RESULT_CACHE=readwrite pnpm test-ai eval/your-feature
+EVAL_RESULT_CACHE=readwrite pnpm -F inbox-zero-ai test-ai eval/your-feature
 ```
 
 ## Dashboard

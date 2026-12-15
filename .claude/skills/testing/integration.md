@@ -189,7 +189,7 @@ beforeAll(async () => {
 
 **Ports**: the Recall emulator binds an ephemeral port by default (`createRecallEmulator()`), so parallel test files cannot collide. Pass `{ port }` only when something external needs a fixed address.
 
-**Manual use**: `pnpm emulate:recall` runs it standalone and prints the env vars to paste into `.env.local`. Type `advance <botId> <code>` or `transcript <botId>` to emit a webhook body you can POST at `/api/recall/webhook`.
+**Manual use**: `pnpm -F inbox-zero-ai emulate:recall` runs it standalone and prints the env vars to paste into `.env.local`. Type `advance <botId> <code>` or `transcript <botId>` to emit a webhook body you can POST at `/api/recall/webhook`.
 
 **Fidelity caveat**: unlike the Google/Slack emulators, this one encodes *our reading* of Recall's API. It catches regressions in our client, not a misreading of theirs. Correct it from real responses whenever we learn something new.
 

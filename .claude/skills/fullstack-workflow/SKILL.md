@@ -19,7 +19,7 @@ When building a new feature, follow this pattern:
 For fetching data. Always wrap with `withAuth` or `withEmailAccount`:
 
 ```typescript
-// apps/web/app/api/user/example/route.ts
+// Create app/api/user/example/route.ts in apps/web
 import { NextResponse } from "next/server";
 import prisma from "@/utils/prisma";
 import { withEmailAccount } from "@/utils/middleware";
@@ -58,7 +58,7 @@ For mutations. Use `next-safe-action` with proper validation.
 
 Always use `.metadata({ name: "actionName" })` for Sentry instrumentation. Use `SafeError` for expected errors.
 
-**Validation Schema** (`apps/web/utils/actions/example.validation.ts`):
+**Validation Schema** (create `example.validation.ts` in `apps/web/utils/actions/`):
 ```typescript
 import { z } from "zod";
 
@@ -78,7 +78,7 @@ export const updateExampleBody = z.object({
 export type UpdateExampleBody = z.infer<typeof updateExampleBody>;
 ```
 
-**Server Action** (`apps/web/utils/actions/example.ts`):
+**Server Action** (create `example.ts` alongside the schema):
 ```typescript
 "use server";
 
@@ -275,10 +275,3 @@ apps/web/
 ├── hooks/useExamples.ts                   # SWR hook
 └── components/ExampleForm.tsx              # Form component
 ```
-
-## Related Rules
-- [GET API Route Guidelines](mdc:.cursor/rules/get-api-route.mdc)
-- [Data Fetching with SWR](mdc:.cursor/rules/data-fetching.mdc)
-- [Form Handling](mdc:.cursor/rules/form-handling.mdc)
-- [Server Actions](mdc:.cursor/rules/server-actions.mdc)
-
