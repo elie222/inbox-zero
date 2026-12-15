@@ -63,6 +63,7 @@ import { GET as getCapabilities } from "@/app/api/mail/v1/accounts/[accountId]/c
 import { POST as postScopes } from "@/app/api/mail/v1/accounts/[accountId]/scopes/route";
 import { POST as postBootstrap } from "@/app/api/mail/v1/accounts/[accountId]/bootstrap/route";
 import { POST as postEnumeration } from "@/app/api/mail/v1/accounts/[accountId]/enumeration/route";
+import { POST as postBatch } from "@/app/api/mail/v1/accounts/[accountId]/changes/batch/route";
 import { POST as postChanges } from "@/app/api/mail/v1/accounts/[accountId]/changes/route";
 import { POST as postHydration } from "@/app/api/mail/v1/accounts/[accountId]/hydration/route";
 import { POST as postMembership } from "@/app/api/mail/v1/accounts/[accountId]/conversation-membership/route";
@@ -94,6 +95,29 @@ describe.skipIf(!RUN_INTEGRATION_TESTS)(
   "mail engine HTTP-mediated archive slice",
   { timeout: 60_000 },
   () => {
+    it.each([
+      "scopes",
+      "bootstrap",
+      "enumeration",
+      "changes",
+      "changes/batch",
+      "hydration",
+    ])("rejects malformed JSON and null bodies on %s without a server error", async (resource) => {
+      const accountId = harnessState.accountId;
+      for (const body of ["{", "null"]) {
+        const request = new NextRequest(
+          `http://localhost/api/mail/v1/accounts/${accountId}/${resource}`,
+          {
+            method: "POST",
+            body,
+            headers: { "content-type": "application/json" },
+          },
+        );
+        const response = await dispatchMailV1(request, accountId);
+        expect(response.status).toBe(400);
+      }
+    });
+
     it("archives Gmail mail through /api/mail/v1 into real SQLite", async () => {
       const email = "engine-gmail-http@example.com";
       const accountId = "gmail-http-engine";
@@ -310,6 +334,9 @@ async function dispatchMailV1(request: NextRequest, accountId: string) {
   }
   if (request.method === "POST" && resource === "enumeration") {
     return postEnumeration(request, context);
+  }
+  if (request.method === "POST" && resource === "changes/batch") {
+    return postBatch(request, context);
   }
   if (request.method === "POST" && resource === "changes") {
     return postChanges(request, context);

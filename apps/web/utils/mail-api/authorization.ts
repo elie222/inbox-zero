@@ -6,6 +6,16 @@ import type { NextRequest } from "next/server";
 import { NextResponse } from "next/server";
 import type { RequestWithEmailProvider } from "@/utils/middleware";
 
+export async function readSyncRequestBody(request: NextRequest) {
+  try {
+    return (await request.json()) ?? {};
+  } catch (error) {
+    // Let the route schema return the standard invalid-request response.
+    if (error instanceof SyntaxError) return {};
+    throw error;
+  }
+}
+
 export function mailRequestId(
   request: NextRequest,
   body?: { requestId?: string },

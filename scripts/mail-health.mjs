@@ -103,5 +103,5 @@ export function healthExitCode(row) {
     row.providerUnavailable ||
     row.heldSendDuplicateAttempts
   ) return 1;
-  return 0;
+  return row.syncEvents ? 0 : 2;
 }

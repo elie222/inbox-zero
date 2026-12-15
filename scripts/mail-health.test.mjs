@@ -31,7 +31,8 @@ test("quiet sync logs neither imply an outage nor mask other signals", () => {
   const empty = Object.fromEntries(Object.keys(expected).map((key) => [key, 0]));
   assert.equal(healthExitCode(empty), 2);
   const quiet = { ...empty, productionEvents: 10 };
-  assert.equal(healthExitCode(quiet), 0);
+  assert.equal(healthExitCode(quiet), 2);
+  assert.equal(healthExitCode({ ...quiet, syncEvents: 1 }), 0);
   assert.equal(healthExitCode({ ...quiet, syncEvents: 1, syncErrors: 1 }), 0);
   assert.equal(healthExitCode({ ...quiet, syncEvents: 1, syncErrors: 1, syncServerErrors: 1 }), 1);
   assert.equal(healthExitCode({ ...quiet, providerUnavailable: 1 }), 1);
