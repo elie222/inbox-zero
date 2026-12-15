@@ -612,7 +612,7 @@ describe("engine bootstrap coverage", () => {
       expect(reads.splice(0)).toEqual(["inbox", "saved"]);
       expect(await engine.getSyncFreshness()).toMatchObject([
         {
-          connection: priority === "high" ? "offline" : "ready",
+          connection: priority === "low" ? "ready" : "offline",
           streamsPaused: 1,
         },
       ]);
@@ -621,7 +621,7 @@ describe("engine bootstrap coverage", () => {
       expect(await engine.getSyncFreshness()).toMatchObject([
         {
           streamsPaused: 1,
-          oldestStreamCaughtUpAgeMs: priority === "high" ? 60_000 : 0,
+          oldestStreamCaughtUpAgeMs: 60_000,
         },
       ]);
       now += 540_000;
@@ -631,7 +631,7 @@ describe("engine bootstrap coverage", () => {
       );
       expect(await engine.getSyncFreshness()).toMatchObject([
         {
-          connection: priority === "high" ? "offline" : "ready",
+          connection: priority === "low" ? "ready" : "offline",
         },
       ]);
     } finally {

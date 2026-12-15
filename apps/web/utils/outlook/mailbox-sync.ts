@@ -247,10 +247,13 @@ async function getInitialPage({
         .header("Prefer", `IdType="ImmutableId", odata.maxpagesize=${limit}`),
     logger,
     signal,
-  ).catch((error: unknown) => {
+  ).catch(async (error: unknown) => {
     if (recoveringMissingFolder && extractErrorInfo(error).status === 404) {
       throw new OutlookSyncFolderUnavailableError(
-        missingFolderPriority(resolvedFolderId, client.getFolderIdCache()),
+        missingFolderPriority(
+          resolvedFolderId,
+          await getFolderIds(client, logger, { signal }),
+        ),
       );
     }
     throw error;
@@ -437,14 +440,11 @@ function mailboxSyncDiagnosticCode(code: string | undefined) {
   }
 }
 
-function missingFolderPriority(
-  folderId: string,
-  ids: Record<string, string> | null,
-) {
+function missingFolderPriority(folderId: string, ids: Record<string, string>) {
   // A partial cache can confirm a system folder but cannot rule one out.
   const names = Object.values(WELL_KNOWN_FOLDERS);
-  if (names.some((name) => name === folderId || ids?.[name] === folderId))
+  if (names.some((name) => name === folderId || ids[name] === folderId))
     return "high";
-  if (names.every((name) => ids?.[name])) return "low";
+  if (names.every((name) => ids[name])) return "low";
   return "unknown";
 }

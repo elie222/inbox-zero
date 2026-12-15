@@ -258,6 +258,13 @@ describe("getOutlookMailboxSyncPage", () => {
     const savedLink = DELTA_LINK.replace("/inbox/", `/${folderId}/`);
     const freshPath = `/me/mailFolders/${folderId}/messages/delta`;
     const { client, requestedUrls } = createGraphClient({
+      "/me/mailFolders/inbox": { id: "inbox-folder-id" },
+      "/me/mailFolders/drafts": { id: "drafts-id" },
+      "/me/mailFolders/archive": { id: "archive-id" },
+      "/me/mailFolders/sentitems": { id: "sent-id" },
+      "/me/mailFolders/deleteditems": { id: "trash-id" },
+      "/me/mailFolders/junkemail":
+        priority === "unknown" ? {} : { id: "spam-id" },
       [savedLink]: Object.assign(new Error("Sync folder not found"), {
         code: "ErrorSyncFolderNotFound",
         statusCode: 404,
@@ -268,16 +275,7 @@ describe("getOutlookMailboxSyncPage", () => {
       }),
     });
 
-    if (priority === "low") {
-      vi.spyOn(client, "getFolderIdCache").mockReturnValue({
-        inbox: "inbox-folder-id",
-        drafts: "drafts-id",
-        sentitems: "sent-id",
-        archive: "archive-id",
-        deleteditems: "trash-id",
-        junkemail: "spam-id",
-      });
-    }
+    vi.spyOn(client, "getFolderIdCache").mockReturnValue(null);
     await expect(
       getOutlookMailboxSyncPage({
         client,
@@ -297,7 +295,8 @@ describe("getOutlookMailboxSyncPage", () => {
       name: OutlookSyncFolderUnavailableError.name,
       priority,
     });
-    expect(requestedUrls).toEqual([savedLink, freshPath]);
+    expect(requestedUrls.slice(0, 2)).toEqual([savedLink, freshPath]);
+    expect(requestedUrls).toContain("/me/mailFolders/inbox");
   });
 
   it.each([
@@ -593,6 +592,7 @@ function createGraphClient(responses: Record<string, unknown>) {
     client: {
       getClient: () => ({ api }),
       getCategoryMapCache: () => new Map(),
+      setFolderIdCache: vi.fn(),
       getFolderIdCache: () => ({
         inbox: "inbox-folder-id",
         drafts: "drafts-id",

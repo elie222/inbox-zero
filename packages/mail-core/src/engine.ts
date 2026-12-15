@@ -424,13 +424,6 @@ export function createMailEngine(input: {
         if (syncing) {
           for (const stream of streams) {
             if (gate.streamPriorities.get(stream.streamId) === "low") continue;
-            const pending = gate.pendingStreamDeferrals.get(stream.streamId);
-            if (
-              pending?.checkpoint === stream.checkpoint &&
-              pending.schedule.kind === "missing" &&
-              pending.schedule.probeAtMs > nowMs
-            )
-              continue;
             const caughtUpAtMs =
               gate.streamCaughtUpAtMs.get(stream.streamId) ?? gate.createdAtMs;
             oldestCaughtUpAtMs = Math.min(
@@ -1548,20 +1541,15 @@ export function createMailEngine(input: {
       const nowMs = runtime.nowMs();
       if (changes.status === "paused" && changes.retryAfterMs > 0) {
         const retryAtMs = nowMs + changes.retryAfterMs;
-        const missingPriority = isolatedMissingScope(
-          idleGate,
-          stream.streamId,
-          changes,
-        );
-        const probeAtMs =
-          missingPriority === "low"
-            ? Math.max(nowMs + MISSING_SCOPE_PROBE_MS, retryAtMs)
-            : retryAtMs;
         await persistStreamDeferral({
           idleGate,
           stream,
-          schedule: missingPriority
-            ? { kind: "missing", retryAtMs, probeAtMs }
+          schedule: isMissingCustomFolder(idleGate, stream.streamId, changes)
+            ? {
+                kind: "missing",
+                retryAtMs,
+                probeAtMs: Math.max(nowMs + MISSING_SCOPE_PROBE_MS, retryAtMs),
+              }
             : { kind: "retry", retryAtMs },
           errors: deferralErrors,
         });
@@ -1926,7 +1914,7 @@ export function createMailEngine(input: {
     changes: SyncReadResult,
   ) {
     if (
-      isolatedMissingScope(idleCatchUpGates.get(accountId), streamId, changes)
+      isMissingCustomFolder(idleCatchUpGates.get(accountId), streamId, changes)
     )
       return;
     await noteConnection(accountId, changes.status);
@@ -1981,17 +1969,17 @@ type StreamSchedule =
   | { kind: "retry"; retryAtMs: number }
   | { kind: "missing"; retryAtMs: number; probeAtMs: number };
 
-function isolatedMissingScope(
+function isMissingCustomFolder(
   gate: IdleCatchUpGate | undefined,
   streamId: string,
   changes: SyncReadResult,
 ) {
-  if (changes.status !== "paused" || !changes.missingScopePriority) return;
+  if (changes.status !== "paused" || !changes.missingScopePriority)
+    return false;
   const known = gate?.streamPriorities.get(streamId);
-  if (known === "high" || changes.missingScopePriority === "high") return;
-  // An unidentified folder needs a prompt retry, but its absence alone
-  // cannot establish that the whole account is offline.
-  return known ?? changes.missingScopePriority;
+  // A system-folder identification from either source takes precedence.
+  if (known === "high" || changes.missingScopePriority === "high") return false;
+  return known === "low" || changes.missingScopePriority === "low";
 }
 
 function streamWakeTime(schedule: StreamSchedule) {
