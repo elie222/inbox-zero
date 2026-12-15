@@ -47,6 +47,8 @@ test("checks referenced files, relative links and workspace commands in a fresh 
     "// pnpm is the package manager for the workspace",
     "// pnpm i",
     "// pnpm setup",
+    "[Web](../../../apps/web/)",
+    "[Example](../example)",
   ].join("\n");
   writeFileSync(guide, valid);
   git("add", "package.json", "scripts", "apps", ".claude");
@@ -58,10 +60,14 @@ test("checks referenced files, relative links and workspace commands in a fresh 
     guide,
     valid
       .replace("testing.md", "missing.md")
-      .replaceAll("inbox-zero-ai", "inbox-typo"),
+      .replaceAll("inbox-zero-ai", "inbox-typo")
+      .concat("\n// pnpm tests\n// MODE=all pnpm buildci\npnpm run install\npnpm -F inbox-zero-ai run exec\n[Gone](../gone/)"),
   );
   const broken = run();
   assert.equal(broken.status, 1);
+  for (const reference of ["tests", "buildci", "install", "exec", "../gone/"]) {
+    assert.ok(broken.stderr.includes(`unknown reference ${reference}`), broken.stderr);
+  }
   assert.match(
     broken.stderr,
     /SKILL\.md:2: unknown reference \.\.\/missing\.md/,

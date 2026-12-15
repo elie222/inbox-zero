@@ -11,7 +11,15 @@ const files = new Set(
     maxBuffer: 16 * 1024 * 1024,
   }).split("\0"),
 );
-const pnpmCommands = new Set(["add", "dlx", "exec", "install"]);
+const pnpmCommands = new Set(["add", "dlx", "exec", "i", "install", "setup"]);
+const targets = new Set(files);
+for (const file of files) {
+  let dir = posix.dirname(file);
+  while (!targets.has(dir)) {
+    targets.add(dir);
+    dir = posix.dirname(dir);
+  }
+}
 const rootScripts = readPackage("package.json").scripts;
 const workspaces = new Map();
 for (const file of files) {
@@ -43,24 +51,23 @@ for (const file of documents) {
       const target = link.startsWith("mdc:")
         ? link.slice(4)
         : posix.join(posix.dirname(file), link);
-      if (!files.has(target)) report(file, index, link);
+      if (!targets.has(target.replace(/\/$/, ""))) report(file, index, link);
     }
-    // Bare comments can be prose. Only infer a command there from a flag,
-    // explicit "run", or a compound script name. Labelled examples are explicit.
+    // A single script name is a command, but "pnpm is the package manager" is prose.
     const commandLine = line
-      .trimStart()
+      .trim()
       .replace(/^\/\/[^:]+: +/, "")
-      .replace(/^\/\/ +(?=pnpm (?:-|run |\w+[:-]))/, "")
+      .replace(/^\/\/ +(?=(?:[A-Z_]+=[^ ]+ +)*pnpm (?:-|run |[\w:-]+$|\w+[:-]))/, "")
       .replace(/^(?:[A-Z_]+=[^ ]+ +)+/, "");
-    for (const [, workspace, command] of commandLine.matchAll(
-      /(?:^|`)pnpm (?:(?:-F |--filter[ =])([@\w./-]+) )?(?:run )?([a-z][\w:-]*)\b/g,
+    for (const [, workspace, run, command] of commandLine.matchAll(
+      /(?:^|`)pnpm (?:(?:-F |--filter[ =])([@\w./-]+) )?(run )?([a-z][\w:-]*)\b/g,
     )) {
       const scripts = workspace ? workspaces.get(workspace) : rootScripts;
       if (!scripts) {
         report(file, index, workspace);
         continue;
       }
-      if (pnpmCommands.has(command)) continue;
+      if (!run && pnpmCommands.has(command)) continue;
       if (!Object.hasOwn(scripts, command)) report(file, index, command);
     }
   }
