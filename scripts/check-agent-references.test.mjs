@@ -52,6 +52,7 @@ test("checks referenced files, relative links and workspace commands in a fresh 
     "// Run in apps/web/src: pnpm test-ai",
     "// Run in apps/web/src: pnpm -F inbox-zero-ai test-ai",
     "// Run in CI: pnpm install",
+    "// Run in CI/CD: pnpm install",
     "// Run in the repo root: pnpm -F inbox-zero-ai test-ai",
     "// pnpm scripts take --filter",
     "// EVAL_MODELS=all pnpm runs the whole eval suite",
@@ -126,6 +127,7 @@ test("checks referenced files, relative links and workspace commands in a fresh 
   const examples = [
     "// Run in .: pnpm tset",
     "// Run in CI: pnpm tset",
+    "// Run in CI/CD: pnpm tset",
     "// Run in apps/web: pnpm tset",
     "// Run in apps/web/src: pnpm tset",
     "// Run:pnpm tset foo bar --watch",

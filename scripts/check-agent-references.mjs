@@ -74,16 +74,14 @@ for (const file of documents) {
     const label = comment?.[1]?.trim();
     const body = example.slice(comment?.[0].length ?? 0);
     const context = label?.match(/^Run in\s+(.+)$/i)?.[1];
-    // A bare context such as "CI" does not change the working directory.
-    const directory = context?.includes("/") ? context : undefined;
-    const localScripts = directory ? scriptsForDirectory(directory) : rootScripts;
+    const localScripts = context ? scriptsForContext(context) : rootScripts;
     const explicit = label && (/^Run(?: with)?$/i.test(label) || /^[A-Z_]+=/.test(body));
     const commandLine = body.replace(/^(?:[A-Z_]+=[^ ]+ +)+/, "");
     for (const [match, workspace, run, command] of commandLine.matchAll(
       /(?:^|`)pnpm (?:(?:-F |--filter[ =])([@\w./-]+) )?(run(?:-script)? )?([a-z][\w:-]*)\b/g,
     )) {
       if (!localScripts) {
-        report(file, index, directory);
+        report(file, index, context);
         continue;
       }
       // Bare comments can be prose. Only explicit examples block CI.
@@ -148,8 +146,13 @@ function report(file, index, reference) {
   process.exitCode = 1;
 }
 
-function scriptsForDirectory(directory) {
-  let cwd = posix.normalize(directory).replace(/\/$/, "");
+function scriptsForContext(context) {
+  // Context labels like CI/CD leave the working directory unchanged.
+  const firstSegment = context.split("/", 1)[0];
+  if (!context.startsWith("/") && firstSegment !== ".." && !directories.has(firstSegment)) {
+    return rootScripts;
+  }
+  let cwd = posix.normalize(context).replace(/\/$/, "");
   if (!directories.has(cwd)) return;
   while (cwd !== ".") {
     const scripts = workspaces.get(`./${cwd}`);
