@@ -99,9 +99,14 @@ it("bounds regex evaluation and reports incomplete results", () => {
     expect(result.error).toBeUndefined();
     expect(result.status).toBe(1);
     expect(result.stderr).toContain("slow.ts:1");
-    expect(result.stdout).toContain(".helper.ts:1");
-    expect(result.stdout).toContain("slow.ts:106");
-    expect(result.stdout).toContain("z-last.ts:1");
+    expect(result.stderr).toContain(
+      "slow.ts: regex time limit reached. Results are incomplete.",
+    );
+    expect(result.stdout.trim().split("\n")).toEqual([
+      `${join(".fixtures", ".helper.ts")}:1: getByText "aaa"`,
+      'slow.ts:106: getByText "aaa"',
+      "z-last.ts:1: getByText /^aaa/",
+    ]);
   } finally {
     rmSync(cwd, { recursive: true, force: true });
   }
