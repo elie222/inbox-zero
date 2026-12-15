@@ -28,7 +28,7 @@ describe("emulated Playwright suite selection", () => {
         "outlook/folders.ts",
         "outlook/assistant-search.ts",
       ],
-      suites: ["mail", "automation", "chat"],
+      suites: ["mail", "automation", "chat", "cleanup/bulk-archive.spec.ts"],
     },
     {
       files: [
@@ -71,6 +71,11 @@ describe("emulated Playwright suite selection", () => {
       expandPlaywrightTargets(selection.targetFiles, appRoot),
     );
     const selected = assignPlaywrightProviders(batches);
+    expect(
+      selected
+        .filter((job) => job.provider === "google")
+        .flatMap((job) => job.paths),
+    ).toContain("__tests__/playwright/emulated/cleanup/bulk-archive.spec.ts");
     const mail = expandPlaywrightTargets(
       ["__tests__/playwright/emulated/mail"],
       appRoot,

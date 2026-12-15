@@ -113,17 +113,23 @@ const outlookMailFiles = [
   "utils/outlook/thread.ts",
 ];
 
+const outlookSearchFiles = [
+  ...outlookMailFiles,
+  "utils/outlook/assistant-search.ts",
+  "utils/outlook/folders.ts",
+];
+
 const backendAreas = [
   { files: outlookMailFiles, suites: ["mail"] },
   {
     // Folder selection also appears in rule actions, and chat uses Outlook search.
-    files: [
-      ...outlookMailFiles,
-      "utils/outlook/assistant-search.ts",
-      "utils/outlook/folders.ts",
-      "utils/outlook/page-token.ts",
-    ],
+    files: outlookSearchFiles,
     suites: ["mail", "automation", "chat"],
+  },
+  {
+    // Bulk archive also uses the shared thread query validation.
+    files: [...outlookSearchFiles, "utils/outlook/page-token.ts"],
+    suites: ["mail", "automation", "chat", "cleanup/bulk-archive.spec.ts"],
   },
   {
     files: [
