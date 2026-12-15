@@ -13,27 +13,29 @@ Everything else belongs in a unit test (mocked) or an integration test
 
 ## Running
 
-These are skipped unless `RUN_DB_TESTS` is set, so they stay out of the default
-suite and out of CI until someone wires up a Postgres service.
+The default unit run skips these tests. On PRs and pushes to main, the
+[Run Tests workflow](../../../../.github/workflows/test.yml) runs only
+`shared-conversations` and `snoozed-thread-scheduler` on shard 1.
+The [Database tests workflow](../../../../.github/workflows/database-tests.yml)
+runs every file nightly at 03:17 UTC and on manual dispatch. Files run serially
+because they share a database and some tests scan entire tables.
+
+Use a fresh disposable PostgreSQL 15 database. Tests delete rows, and newer
+PostgreSQL versions can mask whitespace escape bugs in the group item migration.
+Check that no preview database URLs are set in your shell or `apps/web/.env`
+and that `apps/web/.env.test` does not override the database URL.
+
+From the repository root, with the disposable database listening on port 5433:
 
 ```bash
-# One-time: create a throwaway database and apply migrations
-createdb inboxzero_test
-DATABASE_URL="postgresql://postgres:password@localhost:5432/inboxzero_test?schema=public" \
-DIRECT_URL="postgresql://postgres:password@localhost:5432/inboxzero_test?schema=public" \
-  pnpm exec prisma migrate deploy
-
-# Run
-DATABASE_URL="postgresql://postgres:password@localhost:5432/inboxzero_test?schema=public" \
-  pnpm test-db
+export DATABASE_URL="postgresql://postgres:postgres@127.0.0.1:5433/inboxzero_test"
+export DIRECT_URL="$DATABASE_URL"
+pnpm -F inbox-zero-ai exec prisma migrate deploy
+pnpm -F inbox-zero-ai test-db --no-file-parallelism
 ```
 
-Point `DATABASE_URL` at a throwaway database. These tests delete rows in
-`beforeEach`, so never aim them at a database you care about.
-
-The group item normalization migration regression should also run on PostgreSQL 15.
-Its string escape behavior differs from newer versions, which can hide invalid
-whitespace normalization.
+`test-db` sets `RUN_DB_TESTS=true`. To run one file, append its path relative
+to `apps/web`, for example `__tests__/db/shared-conversations.test.ts`.
 
 ## Conventions
 
