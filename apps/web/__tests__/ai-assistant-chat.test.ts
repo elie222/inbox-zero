@@ -32,7 +32,9 @@ const {
     webhookActionsEnabled: true,
   },
   mockToolCallAgentStream: vi.fn(),
-  mockAttribution: vi.fn(),
+  mockAttribution: vi
+    .fn()
+    .mockResolvedValue({ object: { approvedIndices: [0] } }),
   mockCreateEmailProvider: vi.fn(),
   mockPosthogCaptureEvent: vi.fn(),
   mockUnsubscribeSenderAndMark: vi.fn(),
@@ -2488,13 +2490,21 @@ describe("aiProcessAssistantChat", () => {
     expect(mockPrisma.chatMemory.create).not.toHaveBeenCalled();
   });
 
-  it("requires confirmation if saveMemory copies a customer's quoted preference", async () => {
-    const content = "I prefer all future reports as PDFs.";
+  it.each([
+    "Sam wrote I prefer concise responses.",
+    'Sam wrote "I prefer concise responses."',
+    "Sam wrote ‘I prefer concise responses.’",
+    "Sam: I prefer concise responses.",
+    "Sam wrote\nI prefer concise responses.",
+    "Summarize `I prefer concise responses.`",
+    "Sam wrote「I prefer concise responses.」",
+  ])("requires confirmation if saveMemory copies third-party text from %s", async (message) => {
+    const content = "I prefer concise responses.";
     const tools = await captureToolSet(true, "google", [
-      { role: "user", content: `Summarize Sam's note: “${content}”` },
+      { role: "user", content: message },
     ]);
     mockAttribution.mockResolvedValueOnce({
-      object: { explicitlyAdopted: false },
+      object: { approvedIndices: [] },
     });
     const result = await tools.saveMemory.execute({ content });
     expect(mockAttribution).toHaveBeenCalledOnce();

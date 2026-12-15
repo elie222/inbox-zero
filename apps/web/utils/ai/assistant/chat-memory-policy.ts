@@ -60,13 +60,13 @@ export function validateUserMemoryEvidence({
     };
   }
 
-  const contentAndEvidenceFoundInSameUserMessage = normalizedUserMessages.some(
+  const sourceIndex = normalizedUserMessages.findLastIndex(
     (message) =>
       message.includes(normalizedEvidence) &&
       message.includes(normalizedContent),
   );
 
-  if (!contentAndEvidenceFoundInSameUserMessage) {
+  if (sourceIndex === -1) {
     return {
       pass: false,
       reason:
@@ -74,29 +74,7 @@ export function validateUserMemoryEvidence({
     };
   }
 
-  const direct = userTexts.some((text) => {
-    // Check attribution before normalization erases quotes and paste boundaries.
-    const [lead] = text
-      .replace(/(?<=\p{L})['’](?=\p{L})/gu, " ")
-      .split(/[\p{Quotation_Mark}\r\n\u2028\u2029`>：]|:(?!\d)/u, 1);
-    const normalizedLead = normalizeMemoryText(lead);
-    return (
-      normalizedLead.includes(normalizedContent) &&
-      normalizedLead.includes(normalizedEvidence)
-    );
-  });
-  if (!direct) {
-    return {
-      pass: false,
-      reason: "The preference may be quoted or pasted from another source.",
-      ambiguousSource: userTexts.length === 1 ? userTexts[0] : undefined,
-    };
-  }
-
-  return {
-    pass: true,
-    reason: null,
-  };
+  return { pass: true, reason: null, source: userTexts[sourceIndex] };
 }
 
 export function getUserConversationMessages(messages: ModelMessage[]) {

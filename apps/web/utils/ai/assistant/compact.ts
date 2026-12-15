@@ -1,3 +1,4 @@
+import { verifyChatMemories } from "./verify-chat-memories";
 import type { ModelMessage, ToolResultPart } from "ai";
 import { z } from "zod";
 import { createGenerateText, createGenerateObject } from "@/utils/llms";
@@ -5,10 +6,7 @@ import type { EmailAccountWithAI } from "@/utils/llms/types";
 import type { Logger } from "@/utils/logger";
 import { getModelForUseCase, LlmUseCase } from "@/utils/llms/use-cases";
 import type { ChatActionTotals } from "@/utils/ai/assistant/chat-action-totals";
-import {
-  getUserConversationMessages,
-  validateUserMemoryEvidence,
-} from "./chat-memory-policy";
+import { getUserConversationMessages } from "./chat-memory-policy";
 
 const RECENT_MESSAGES_TO_KEEP = 6;
 const COMPACTION_TOKEN_THRESHOLD = 80_000;
@@ -190,14 +188,11 @@ export async function extractMemories({
     prompt,
   });
 
-  return result.object.memories.filter(
-    (memory) =>
-      validateUserMemoryEvidence({
-        content: memory.content,
-        userEvidence: memory.userEvidence,
-        conversationMessages: userMessages,
-      }).pass,
-  );
+  return verifyChatMemories({
+    memories: result.object.memories,
+    messages: userMessages,
+    user,
+  });
 }
 
 // The kept history starts at a user message so every tool result stays with

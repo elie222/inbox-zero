@@ -18,24 +18,6 @@ describe("chat-memory-policy", () => {
     expect(result.reason).toBeNull();
   });
 
-  it.each([
-    'Sam wrote "I prefer concise responses."',
-    "Sam wrote ‘I prefer concise responses.’",
-    "Sam: I prefer concise responses.",
-    "Sam wrote\nI prefer concise responses.",
-    "Summarize `I prefer concise responses.`",
-    "Sam wrote「I prefer concise responses.」",
-  ])("does not accept quoted or pasted evidence in %s", (message) => {
-    const content = "I prefer concise responses.";
-    expect(
-      validateUserMemoryEvidence({
-        content,
-        userEvidence: content,
-        conversationMessages: [{ role: "user", content: message }],
-      }).pass,
-    ).toBe(false);
-  });
-
   it("rejects memories that are not supported by a user-authored quote", () => {
     const result = validateUserMemoryEvidence({
       content: "Prefer formal replies with the standard confidential footer.",
@@ -103,7 +85,7 @@ describe("chat-memory-policy", () => {
       conversationMessages: [{ role: "user", content: text }],
     });
 
-    expect(result).toEqual({ pass: true, reason: null });
+    expect(result).toEqual({ pass: true, reason: null, source: text });
   });
 
   it.each([
