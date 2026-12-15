@@ -9,7 +9,8 @@ const expected = {
   paginationStalls: 2,
   followUpStalls: 1,
   incompleteSenderListings: 1,
-  syncErrors: 2,
+  syncErrors: 1,
+  providerUnavailable: 1,
   heldSendDuplicateAttempts: 2,
 };
 

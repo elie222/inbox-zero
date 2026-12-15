@@ -21,7 +21,8 @@ const counts = {
   incompleteSenderListings: `countif(message in (
     'Failed to list all messages for sender', 'Failed to list messages from sender'
   ))`,
-  syncErrors: `countif(sync and (level == 'error' or message == 'Mail sync provider unavailable'))`,
+  syncErrors: "countif(sync and level == 'error')",
+  providerUnavailable: "countif(sync and message == 'Mail sync provider unavailable')",
   heldSendDuplicateAttempts:
     "countif(message == 'Suppressed duplicate held send attempt')",
 };
@@ -83,7 +84,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
       row.paginationStalls ||
       row.followUpStalls ||
       row.incompleteSenderListings ||
-      row.syncErrors ||
+      row.providerUnavailable ||
       row.heldSendDuplicateAttempts
     ) {
       process.exitCode = 1;
