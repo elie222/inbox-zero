@@ -17,18 +17,19 @@ const PROCESSING_LEASE_MS = 2 * 60 * 1000;
 export async function executeDurableEmailSend({
   emailAccountId,
   getEmailProvider,
+  heldForUndo,
   input,
   logger,
   provider,
 }: {
   emailAccountId: string;
   getEmailProvider: () => Promise<EmailProvider>;
+  heldForUndo?: boolean;
   // A scheduled new message has no thread until the provider accepts the send.
   input: Omit<DurableEmailSendBody, "threadId"> & { threadId: string | null };
   logger: Logger;
   provider: string;
 }) {
-  logger = logger.with({ mutationId: input.mutationId });
   const payloadHash = createHash("sha256")
     .update(
       JSON.stringify({
@@ -56,6 +57,9 @@ export async function executeDurableEmailSend({
   if (existing.payloadHash !== payloadHash) {
     return { status: "rejected" as const, error: "Mutation ID was reused" };
   }
+  if (heldForUndo && !existing.created)
+    logger.warn("Suppressed duplicate held send attempt");
+  logger = logger.with({ mutationId: input.mutationId });
   if (existing.status === EmailSendOperationStatus.SENT) {
     // A repeated dispatch retries cleanup an earlier one could not finish.
     if (input.email.replacesDraftOfSession)

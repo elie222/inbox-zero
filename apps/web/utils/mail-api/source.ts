@@ -1,3 +1,5 @@
+import type { Logger } from "@/utils/logger";
+import { GRAPH_PAGINATION_ERROR } from "@/utils/outlook/page-token";
 import { messageMatchesPredicate } from "@inboxzero/mail-core/query-semantics";
 import type { MailPredicate } from "@inboxzero/mail-core/queries";
 import type {
@@ -68,6 +70,7 @@ type BootstrapToken = {
 };
 
 export function createEmailProviderMailboxSource(input: {
+  logger?: Logger;
   provider: EmailProvider;
   accountId: string;
 }): MailboxSource & Required<Pick<MailboxSource, "readChangesBatch">> {
@@ -134,7 +137,7 @@ export function createEmailProviderMailboxSource(input: {
           },
         };
       } catch (error) {
-        return mapProviderError(error);
+        return mapProviderError(error, input.logger);
       }
     },
     async enumerate({ page, session, pageSize }) {
@@ -192,7 +195,7 @@ export function createEmailProviderMailboxSource(input: {
         if (error instanceof InvalidMailboxSyncCursorError) {
           return { status: "reset_required", scopeId: "primary" };
         }
-        return mapProviderError(error);
+        return mapProviderError(error, input.logger);
       }
     },
     async readChanges({ position, session, requestId, pageSize, signal }) {
@@ -283,6 +286,7 @@ export function createEmailProviderMailboxSource(input: {
           return { status: "reset_required", scopeId: position.streamId };
         }
         if (error instanceof OutlookSyncFolderUnavailableError) {
+          input.logger?.warn("Mail sync provider unavailable");
           return {
             status: "paused",
             reason: "unavailable",
@@ -307,7 +311,7 @@ export function createEmailProviderMailboxSource(input: {
                 : 15_000,
           };
         }
-        return mapProviderError(error);
+        return mapProviderError(error, input.logger);
       }
     },
     async hydrate({ keys, purpose }) {
@@ -364,7 +368,7 @@ export function createEmailProviderMailboxSource(input: {
           value: { changes, bodies, unresolved },
         };
       } catch (error) {
-        return mapProviderError(error);
+        return mapProviderError(error, input.logger);
       }
     },
     async readConversationMembership({
@@ -652,7 +656,7 @@ function isRejectedProviderRequest(error: unknown) {
   );
 }
 
-function mapProviderError(error: unknown) {
+function mapProviderError(error: unknown, logger?: Logger) {
   if (isProviderRateLimitModeError(error)) {
     return {
       status: "paused" as const,
@@ -668,6 +672,13 @@ function mapProviderError(error: unknown) {
     lowered.includes("invalid_grant")
   ) {
     return { status: "blocked_auth" as const };
+  }
+  if (message === GRAPH_PAGINATION_ERROR) {
+    logger?.warn("Mail sync provider unavailable", {
+      errorMessage: GRAPH_PAGINATION_ERROR,
+    });
+  } else if (!(error instanceof Error && error.name === "AbortError")) {
+    logger?.warn("Mail sync provider unavailable");
   }
   return {
     status: "paused" as const,

@@ -1,0 +1,15 @@
+# Mail health
+
+With the Axiom CLI authenticated for read access, run `node scripts/mail-health.mjs` from the repository root. It makes one aggregate query over the last hour of production logs. Exit 0 means no matching regressions, 1 means matches, and 2 means missing sync traffic or an unusable query result. No alerts are configured.
+
+Run `node scripts/mail-health.test.mjs --live-axiom` to check the same filters against synthetic rows using APL `print`. This requires CLI access but reads no dataset and ingests nothing. Omit the flag for offline output validation.
+
+Counts represent log events. A single incident may produce multiple events or match multiple categories. Compare equal windows after deployment and check traffic before interpreting zeros.
+
+- `productionEvents` and `syncEvents` show traffic. `syncEventsWithErrorMessage` includes retry warnings and is diagnostic only.
+- `paginationStalls` counts recognized invalid or repeated continuation errors and provider stop warnings. `followUpStalls` tracks repeated tokens in follow-up scans separately.
+- `incompleteSenderListings` counts Gmail and Outlook sender listing failures. The Outlook trace for the same failure is excluded.
+- `syncErrors` counts error-level events and provider-unavailable warnings across bootstrap, scope discovery, enumeration, changes, batch changes and hydration. A batch may report multiple unavailable reads.
+- `heldSendDuplicateAttempts` counts matching durable operations encountered again during undo-window delivery, including crash recovery. Polls and failed scheduling claims never reach this guard. This signal does not establish duplicate delivery.
+
+The unavailable and held replay warnings require the instrumented version. Quiet paths, silent client stalls and unlogged failures are invisible to this check.

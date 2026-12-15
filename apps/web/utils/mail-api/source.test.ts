@@ -1,3 +1,4 @@
+import { createScopedLogger } from "@/utils/logger";
 import { describe, expect, it, vi } from "vitest";
 import {
   compactMailboxSyncMessage,
@@ -288,15 +289,30 @@ describe("createEmailProviderMailboxSource", () => {
     });
   });
 
-  it("does not replace a failed delta cursor with a mailbox list page token", async () => {
+  it.each([
+    ["provider down", ["Mail sync provider unavailable"]],
+    [
+      "Outlook pagination returned an invalid or repeated page",
+      [
+        "Mail sync provider unavailable",
+        {
+          errorMessage:
+            "Outlook pagination returned an invalid or repeated page",
+        },
+      ],
+    ],
+  ] as const)("preserves a failed delta cursor and logs only safe diagnostics for %s", async (message, diagnostic) => {
     const getMessagesWithPagination = vi.fn();
+    const logger = createScopedLogger("test");
+    const warn = vi.spyOn(logger, "warn");
     const source = createEmailProviderMailboxSource({
+      logger,
       accountId: "acc-1",
       provider: {
         name: "google",
         localMailSyncStrategy: "history",
         async getMailboxSyncPage() {
-          throw new Error("provider down");
+          throw new Error(message);
         },
         getMessagesWithPagination,
       } as unknown as EmailProvider,
@@ -317,6 +333,7 @@ describe("createEmailProviderMailboxSource", () => {
       retryAfterMs: 1000,
       reason: "unavailable",
     });
+    expect(warn.mock.calls).toEqual([diagnostic]);
     expect(getMessagesWithPagination).not.toHaveBeenCalled();
   });
 
