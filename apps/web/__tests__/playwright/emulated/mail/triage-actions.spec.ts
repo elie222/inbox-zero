@@ -212,6 +212,7 @@ test("deletes an open conversation and restores it from Trash", async ({
   let advancedThreadId: string | null = null;
   try {
     await page.getByRole("menuitem", { name: /^Delete/ }).click();
+    await expectEngineMutation(page, emailAccountId, "trash", DELETE_THREAD);
     await expect
       .poll(() => new URL(page.url()).searchParams.get("thread-id"))
       .not.toBe(DELETE_THREAD);
@@ -220,7 +221,6 @@ test("deletes an open conversation and restores it from Trash", async ({
       .not.toBeNull();
     advancedThreadId = new URL(page.url()).searchParams.get("thread-id");
     await expect(deletedConversation).toHaveCount(0);
-    await expectEngineMutation(page, emailAccountId, "trash", DELETE_THREAD);
 
     await openMailboxFromSidebar(page, "Trash");
     await expect(page).toHaveURL(
