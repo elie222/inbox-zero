@@ -100,7 +100,7 @@ jobs:
         if: matrix.shard == 1
         timeout-minutes: 5
         run: |
-          docker run -d --name postgres -e POSTGRES_DB=inboxzero_test -e POSTGRES_PASSWORD=postgres -p 5432:5432 postgres:15
+          docker run -d --name postgres -e POSTGRES_DB=inboxzero_test -e POSTGRES_PASSWORD=postgres -p 5432:5432 postgres:15@sha256:868b5ee219026c0f34c99d696d4494ccb3705cf1a18bed1e0b9de64d9c011ccd
           until docker exec postgres pg_isready -h 127.0.0.1 -U postgres -d inboxzero_test >/dev/null 2>&1; do sleep 1; done
           pnpm -F inbox-zero-ai exec prisma migrate deploy --config prisma.test-db.config.ts
           pnpm -F inbox-zero-ai test-db __tests__/db/shared-conversations.test.ts __tests__/db/snoozed-thread-scheduler.test.ts
