@@ -36,6 +36,8 @@ test("checks referenced files, relative links and workspace commands in a fresh 
     '{"name":"inbox-zero-ai","scripts":{"test-ai":"vitest"}}',
   );
   writeFileSync(join(cwd, "apps/web/page.tsx"), "");
+  mkdirSync(join(cwd, "apps/web/src"));
+  writeFileSync(join(cwd, "apps/web/src/index.ts"), "");
   writeFileSync(join(cwd, ".claude/skills/testing.md"), "");
   const guide = join(cwd, ".claude/skills/example/SKILL.md");
   const valid = [
@@ -44,11 +46,19 @@ test("checks referenced files, relative links and workspace commands in a fresh 
     "pnpm -F inbox-zero-ai test-ai",
     "pnpm --filter inbox-zero-ai exec prisma generate",
     "// pnpm -F inbox-zero-ai test-ai",
-    "// Multi-model: EVAL_MODELS=all pnpm -F inbox-zero-ai test-ai",
-    "// Run in apps/web (see package.json): pnpm -F inbox-zero-ai test-ai",
-    "// pnpm is the package manager for the workspace",
+    "// Run: EVAL_MODELS=all pnpm -F inbox-zero-ai test-ai",
+    "// Run: pnpm -F inbox-zero-ai test-ai",
+    "// Run in apps/web: pnpm test-ai",
+    "// Run in apps/web/src: pnpm test-ai",
+    "// Run in apps/web/src: pnpm -F inbox-zero-ai test-ai",
+    "// Run in CI: pnpm install",
+    "// Run in CI/CD: pnpm install",
+    "// Run in the repo root: pnpm -F inbox-zero-ai test-ai",
+    "// pnpm scripts take --filter",
     "// EVAL_MODELS=all pnpm runs the whole eval suite",
     "// NODE_ENV=production pnpm builds are slower",
+    "// Note: pnpm buildci requires prisma generate",
+    "// Note: pnpm shortnote",
     "// pnpm reads .npmrc for registry config",
     "// pnpm uses pnpm-workspace.yaml for workspace config",
     "// pnpm why - explains the dependency tree",
@@ -70,6 +80,9 @@ test("checks referenced files, relative links and workspace commands in a fresh 
   git("add", "package.json", "scripts", "apps", ".claude");
   const clean = run();
   assert.equal(clean.status, 0, clean.stderr);
+  assert.match(clean.stderr, /possible unknown pnpm script buildci/);
+  assert.match(clean.stderr, /possible unknown pnpm script shortnote/);
+  assert.doesNotMatch(clean.stderr, /possible unknown pnpm script test-ai/);
   writeFileSync(guide, "// Run: pnpm start\npnpm stop\npnpm -F inbox-zero-ai restart");
   const missing = run();
   assert.equal(missing.status, 1);
@@ -109,27 +122,30 @@ test("checks referenced files, relative links and workspace commands in a fresh 
   assert.equal(ambiguous.status, 0);
   assert.match(ambiguous.stderr, /SKILL\.md:1: possible unknown pnpm script tset/);
   assert.match(ambiguous.stderr, /SKILL\.md:2: possible unknown pnpm script tset/);
+  writeFileSync(guide, "// Run in ./missing: pnpm -F inbox-zero-ai test-ai");
+  assert.match(run().stderr, /unknown reference \.\/missing/);
   const examples = [
+    "// Run in .: pnpm tset",
+    "// Run in CI: pnpm tset",
+    "// Run in CI/CD: pnpm tset",
+    "// Run in apps/web: pnpm tset",
+    "// Run in apps/web/src: pnpm tset",
+    "// Run:pnpm tset foo bar --watch",
     "// Run: pnpm tset foo bar --watch",
-    "// pnpm tset --run",
-    "// pnpm tset unit --run",
-    "// pnpm tset unit -",
-    "// pnpm tset - unit --run",
-    "// pnpm missingstdin -",
-    "// pnpm badpipe - --flag",
-    "// pnpm typo src/file.test.ts",
-    "// MODE=all pnpm missing unit",
-    "// pnpm testtypo src/utils/example.test.ts --coverage",
-    "// MODE=all pnpm buildci apps/web --turbo",
-    "// pnpm checkk apps/web packages/utils",
+    "// Multi-model: MODE=all pnpm tset foo bar --watch",
+    "// Run with: pnpm tset unit -",
+    "// pnpm tset",
+    "// Run: pnpm tset unit -",
+    "// Run: MODE=all pnpm tset src/file.test.ts --coverage",
+    "// Example: `pnpm tset unit --run`",
+    "pnpm tset",
   ];
   writeFileSync(guide, examples.join("\n"));
   const commands = run();
   assert.equal(commands.status, 1);
-  for (const [index, example] of examples.entries()) {
-    const script = example.split("pnpm ")[1].split(" ")[0];
+  for (const index of examples.keys()) {
     assert.ok(
-      commands.stderr.includes(`SKILL.md:${index + 1}: unknown reference ${script}\n`),
+      commands.stderr.includes(`SKILL.md:${index + 1}: unknown reference tset\n`),
       commands.stderr,
     );
   }
@@ -141,7 +157,7 @@ test("checks referenced files, relative links and workspace commands in a fresh 
     valid
       .replace("testing.md", "missing.md")
       .replaceAll("inbox-zero-ai", "inbox-typo")
-      .concat("\n// pnpm tests\n// MODE=all pnpm buildci\npnpm run install\npnpm run-script why\npnpm -F inbox-zero-ai run exec\n[Gone](../gone/)"),
+      .concat("\n// Run: pnpm tests\n// Run: MODE=all pnpm buildci\npnpm run install\npnpm run-script why\npnpm -F inbox-zero-ai run exec\n[Gone](../gone/)"),
   );
   const broken = run();
   assert.equal(broken.status, 1);

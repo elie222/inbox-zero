@@ -69,20 +69,51 @@ for (const file of documents) {
         : posix.join(posix.dirname(file), link);
       if (!files.has(target) && !directories.has(target.replace(/\/$/, ""))) report(file, index, link);
     }
-    const commandLine = getCommandLine(line.trim(), file, index);
-    for (const [, workspace, run, command] of commandLine.matchAll(
+    const example = line.trim();
+    const comment = example.match(/^\/\/\s*(?:([^:]+?):\s*(?=pnpm |[A-Z_]+=))?/);
+    const label = comment?.[1]?.trim();
+    const body = example.slice(comment?.[0].length ?? 0);
+    const context = label?.match(/^Run in\s+(.+)$/i)?.[1];
+    const localScripts = context ? scriptsForContext(context) : rootScripts;
+    const explicit = label && (/^Run(?: with)?$/i.test(label) || /^[A-Z_]+=/.test(body));
+    const commandLine = body.replace(/^(?:[A-Z_]+=[^ ]+ +)+/, "");
+    for (const [match, workspace, run, command] of commandLine.matchAll(
       /(?:^|`)pnpm (?:(?:-F |--filter[ =])([@\w./-]+) )?(run(?:-script)? )?([a-z][\w:-]*)\b/g,
     )) {
-      const scripts = workspace ? workspaces.get(workspace) : rootScripts;
+      if (!localScripts) {
+        report(file, index, context);
+        continue;
+      }
+      // Bare comments can be prose. Only explicit examples block CI.
+      if (
+        comment &&
+        !context &&
+        !explicit &&
+        !match.startsWith("`") &&
+        !workspace &&
+        !run &&
+        (label || match !== commandLine)
+      ) {
+        if (
+          !pnpmCommands.has(command) &&
+          !Object.hasOwn(rootScripts, command)
+        ) {
+          console.warn(
+            `${file}:${index + 1}: possible unknown pnpm script ${command}. Use "// Run:" for an explicit command.`,
+          );
+        }
+        continue;
+      }
+      const scripts = workspace ? workspaces.get(workspace) : localScripts;
       if (!scripts) {
         report(file, index, workspace);
         continue;
       }
       if (!run && command === "restart") {
-        // pnpm 12 runs restart at the root even with -F. Explicit run restart honors the filter.
+        // pnpm restart uses the working directory regardless of the filter.
         if (
-          !Object.hasOwn(rootScripts, "stop") ||
-          !Object.hasOwn(rootScripts, "start")
+          !Object.hasOwn(localScripts, "stop") ||
+          !Object.hasOwn(localScripts, "start")
         ) {
           report(file, index, command);
         }
@@ -94,42 +125,6 @@ for (const file of documents) {
   }
 }
 console.log(`Checked ${documents.length} agent documents`);
-
-function getCommandLine(line, file, index) {
-  const example = line.replace(/^\/\/[^:]+: +/, "");
-  const body = example.replace(/^\/\/ +/, "");
-  const command = body.replace(/^(?:[A-Z_]+=[^ ]+ +)+/, "");
-  if (body === example) return command;
-
-  // Bare comments can be prose. A path or assignment alone isn't enough
-  // to treat a sentence with several words as a shell invocation.
-  const [tool, script, ...args] = command.split(/ +/);
-  if (tool !== "pnpm" || !script) return line;
-  if (script === "run" || /[:-]/.test(script) || !args.length) return command;
-  if (body !== command && args.length === 1) return command;
-  // A flag inside a sentence is ambiguous. Recognize leading options and
-  // trailing switches after paths, stdin or one positional argument.
-  const isOption = (arg) => arg !== "-" && arg.startsWith("-");
-  if (isOption(args[0])) return command;
-  const words = args.filter(
-    (arg) => arg !== "-" && !isOption(arg) && !/[./]/.test(arg),
-  );
-  if (!words.length || (words.length === 1 && args.at(-1).startsWith("-"))) {
-    return command;
-  }
-  // Ambiguous comments should surface typos without blocking CI on prose.
-  if (
-    args.some(isOption) &&
-    /^[a-z]\w*$/.test(script) &&
-    !pnpmCommands.has(script) &&
-    !Object.hasOwn(rootScripts, script)
-  ) {
-    console.warn(
-      `${file}:${index + 1}: possible unknown pnpm script ${script}. Use "// Run:" for an explicit command.`,
-    );
-  }
-  return line;
-}
 
 function readCheckoutFile(path) {
   const stat = lstatSync(path);
@@ -149,4 +144,20 @@ function readPackage(path) {
 function report(file, index, reference) {
   console.error(`${file}:${index + 1}: unknown reference ${reference}`);
   process.exitCode = 1;
+}
+
+function scriptsForContext(context) {
+  // Context labels like CI/CD leave the working directory unchanged.
+  const firstSegment = context.split("/", 1)[0];
+  if (!context.startsWith("/") && firstSegment !== ".." && !directories.has(firstSegment)) {
+    return rootScripts;
+  }
+  let cwd = posix.normalize(context).replace(/\/$/, "");
+  if (!directories.has(cwd)) return;
+  while (cwd !== ".") {
+    const scripts = workspaces.get(`./${cwd}`);
+    if (scripts) return scripts;
+    cwd = posix.dirname(cwd);
+  }
+  return rootScripts;
 }
