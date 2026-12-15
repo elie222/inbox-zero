@@ -208,6 +208,14 @@ test("deletes an open conversation and restores it from Trash", async ({
 
   await page.getByRole("button", { name: /^More actions/ }).click();
 
+  const cleanupErrors: unknown[] = [];
+  function recordCleanupError(error: unknown) {
+    cleanupErrors.push(error);
+    testInfo.annotations.push({
+      type: "cleanup-error",
+      description: String(error),
+    });
+  }
   let restored = false;
   let advancedThreadId: string | null = null;
   try {
@@ -245,21 +253,20 @@ test("deletes an open conversation and restores it from Trash", async ({
           headers: { "X-Email-Account-ID": emailAccountId },
           failOnStatusCode: true,
         })
-        .catch((error) => {
-          testInfo.annotations.push({
-            type: "cleanup-error",
-            description: String(error),
-          });
-        });
+        .catch(recordCleanupError);
     }
     // Advancing opened the next conversation and marked it read; later specs
     // expect the seeded unread state.
     const openedThreadId =
       advancedThreadId ?? new URL(page.url()).searchParams.get("thread-id");
     if (openedThreadId && openedThreadId !== DELETE_THREAD) {
-      await markThreadUnread(page, emailAccountId, openedThreadId);
+      await markThreadUnread(page, emailAccountId, openedThreadId).catch(
+        recordCleanupError,
+      );
     }
   }
+  if (cleanupErrors.length)
+    throw new AggregateError(cleanupErrors, "Trash cleanup failed");
 });
 
 test("advances the split reader after archiving an open conversation", async ({
