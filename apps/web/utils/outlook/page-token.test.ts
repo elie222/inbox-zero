@@ -110,6 +110,10 @@ describe("GraphPagination", () => {
     const next = "/v1.0/me/messages?$skip=20&$skiptoken=b";
     expect(pages.next(next)).toBe(next);
     expect(
+      pages.next("/v1.0/me/messages?$skip=10&$skiptoken=d"),
+    ).toBeUndefined();
+    expect(pages.next("/v1.0/me/messages?$skip=10")).toBeUndefined();
+    expect(
       pages.requireNext("/v1.0/me/messages?$skip=20&$skiptoken=c"),
     ).toContain("$skiptoken=c");
     expect(

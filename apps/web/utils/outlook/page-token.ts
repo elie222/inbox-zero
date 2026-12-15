@@ -72,8 +72,11 @@ export class GraphPagination {
   next(candidate?: string): string | undefined {
     if (!candidate || !isAllowedMicrosoftGraphPageToken(candidate)) return;
     const { key, skip } = graphCursor(candidate);
-    if (this.seen.has(key) || (skip !== null && skip <= this.previousSkip))
-      return;
+    if (this.seen.has(key)) return;
+    if (skip !== null) {
+      if (skip < this.previousSkip) return;
+      if (skip === this.previousSkip && !key.startsWith("token:")) return;
+    }
     this.seen.add(key);
     if (skip !== null) this.previousSkip = skip;
     return candidate;
@@ -113,12 +116,12 @@ function graphCursor(candidate: string) {
   const url = new URL(link);
   // Graph can advance the opaque token while keeping the same offset.
   const token = url.searchParams.get("$skiptoken");
-  if (token) return { key: `token:${token}`, skip: null };
   const offset = url.searchParams.get("$skip");
   if (offset !== null && Number.isFinite(Number(offset))) {
     const skip = Number(offset);
-    return { key: `skip:${skip}`, skip };
+    return { key: token ? `token:${token}` : `skip:${skip}`, skip };
   }
+  if (token) return { key: `token:${token}`, skip: null };
   // A message list URL with only the original query options points back to page one.
   if (
     url.pathname.endsWith("/messages") &&
