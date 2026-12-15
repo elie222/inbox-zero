@@ -350,6 +350,34 @@ describe("convertMessage", () => {
     expect(result.inline).toEqual([]);
   });
 
+  it("keeps inline images in attachments when the HTML body is empty", () => {
+    const message: Message = {
+      id: "msg-empty-html",
+      conversationId: "thread-456",
+      body: { contentType: "html", content: "" },
+      attachments: [
+        {
+          id: "empty-body-img",
+          name: "photo.png",
+          contentType: "image/png",
+          contentId: "unused-cid",
+          size: 2048,
+          isInline: true,
+        },
+      ],
+    };
+
+    const result = convertMessage(message, {});
+
+    expect(result.attachments).toEqual([
+      expect.objectContaining({
+        attachmentId: "empty-body-img",
+        filename: "photo.png",
+      }),
+    ]);
+    expect(result.inline).toEqual([]);
+  });
+
   describe("category ID mapping", () => {
     it("should return category IDs when categoryMap is provided", () => {
       const message: Message = {

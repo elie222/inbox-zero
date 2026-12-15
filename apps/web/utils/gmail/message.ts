@@ -55,20 +55,24 @@ export function parseMessage(
     ...(parsed.inline ?? []),
   ].filter((part) => part.attachmentId);
   parts.push(...getEmbeddedGmailAttachmentDescriptors(message.payload));
-  const htmlContentIds = parsed.textHtml
-    ? extractHtmlContentIds(parsed.textHtml)
-    : undefined;
+  let htmlContentIds: Set<string> | undefined;
   const isInline = (
     attachment: NonNullable<ParsedMessage["attachments"]>[number],
-  ) =>
-    isEmbeddedInlineAttachment({
-      inline: hasInlineDisposition(attachment),
+  ) => {
+    const inline = hasInlineDisposition(attachment);
+    if (!inline) return false;
+    if (!htmlContentIds && parsed.textHtml) {
+      htmlContentIds = extractHtmlContentIds(parsed.textHtml);
+    }
+    return isEmbeddedInlineAttachment({
+      inline,
       mimeType: attachment.mimeType,
       contentId: attachment.headers["content-id"],
       html: parsed.textHtml,
       text: parsed.textPlain,
       htmlContentIds,
     });
+  };
   const inlineAttachments = parts.filter(isInline);
   const attachments = parts.filter((attachment) => !isInline(attachment));
 

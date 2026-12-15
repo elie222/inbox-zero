@@ -1237,9 +1237,7 @@ function partitionOutlookAttachments(
     return { attachments: undefined, inline: [] };
   }
 
-  const htmlContentIds = body.html
-    ? extractHtmlContentIds(body.html)
-    : undefined;
+  let htmlContentIds: Set<string> | undefined;
   const attachments: Attachment[] = [];
   const inline: ParsedMessage["inline"] = [];
 
@@ -1262,9 +1260,13 @@ function partitionOutlookAttachments(
         "content-id": contentId,
       },
     };
+    const isGraphInline = Boolean(attachment.isInline);
+    if (isGraphInline && !htmlContentIds && body.html) {
+      htmlContentIds = extractHtmlContentIds(body.html);
+    }
     if (
       isEmbeddedInlineAttachment({
-        inline: Boolean(attachment.isInline),
+        inline: isGraphInline,
         mimeType,
         contentId,
         html: body.html,

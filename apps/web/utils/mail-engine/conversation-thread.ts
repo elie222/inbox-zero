@@ -40,16 +40,21 @@ export function conversationMessageToParsed(
     message.content.status === "available" ? message.content.text : null;
   const descriptors =
     message.content.status === "available" ? message.content.attachments : [];
-  const htmlContentIds = html ? extractHtmlContentIds(html) : undefined;
-  const isInline = (attachment: MessageAttachmentDescriptor) =>
-    isEmbeddedInlineAttachment({
+  let htmlContentIds: Set<string> | undefined;
+  const isInline = (attachment: MessageAttachmentDescriptor) => {
+    if (!attachment.inline) return false;
+    if (!htmlContentIds && html) {
+      htmlContentIds = extractHtmlContentIds(html);
+    }
+    return isEmbeddedInlineAttachment({
       inline: attachment.inline,
       mimeType: attachment.mimeType,
       contentId: attachment.contentId,
-      html,
+      html: html ?? "",
       text,
       htmlContentIds,
     });
+  };
   const fileAttachments = descriptors
     .filter((attachment) => !isInline(attachment))
     .map(descriptorToAttachment);

@@ -39,12 +39,13 @@ export function isEmbeddedInlineAttachment(input: {
   if (!isPreviewableImageType(input.mimeType)) return false;
   const contentId = normalizeContentId(input.contentId);
   if (!contentId) return false;
-  if (input.html) {
+  if (input.html != null) {
+    if (!input.html) return false;
     const referenced =
       input.htmlContentIds ?? extractHtmlContentIds(input.html);
     return referenced.has(contentId);
   }
   // A plain-text-only message cannot render cid: images inline.
-  if (input.text) return false;
+  if (input.text != null) return false;
   return true;
 }
