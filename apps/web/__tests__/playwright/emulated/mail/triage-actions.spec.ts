@@ -254,8 +254,10 @@ test("deletes an open conversation and restores it from Trash", async ({
     }
     // Advancing opened the next conversation and marked it read; later specs
     // expect the seeded unread state.
-    if (advancedThreadId) {
-      await markThreadUnread(page, emailAccountId, advancedThreadId);
+    const openedThreadId =
+      advancedThreadId ?? new URL(page.url()).searchParams.get("thread-id");
+    if (openedThreadId && openedThreadId !== DELETE_THREAD) {
+      await markThreadUnread(page, emailAccountId, openedThreadId);
     }
   }
 });
