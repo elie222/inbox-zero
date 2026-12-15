@@ -138,6 +138,119 @@ describe("parseMessage", () => {
 
     expect(message.hasAttachment).toBe(false);
   });
+
+  it("keeps inline-disposition PDFs in the downloadable attachment list", () => {
+    const inlinePdf = {
+      attachmentId: "inline-pdf",
+      filename: "invoice.pdf",
+      headers: {
+        "content-description": "",
+        "content-disposition": 'inline; filename="invoice.pdf"',
+        "content-id": "<invoice@apple.local>",
+        "content-transfer-encoding": "base64",
+        "content-type": "application/pdf",
+      },
+      mimeType: "application/pdf",
+      size: 42_000,
+    };
+
+    const message = parseMessage({
+      attachments: [],
+      inline: [inlinePdf],
+      headers: { date: "", subject: "" },
+      id: "message-pdf",
+      threadId: "thread-1",
+      payload: {
+        mimeType: "multipart/mixed",
+        parts: [
+          {
+            mimeType: "text/html",
+            body: {
+              data: Buffer.from("<p>See attached PDF</p>").toString(
+                "base64url",
+              ),
+            },
+          },
+        ],
+      },
+    } as never);
+
+    expect(message.attachments).toEqual([inlinePdf]);
+    expect(message.inline).toEqual([]);
+    expect(message.hasAttachment).toBe(true);
+  });
+
+  it("keeps unreferenced inline images in the downloadable attachment list", () => {
+    const message = parseMessage({
+      attachments: [],
+      inline: [inlineImage],
+      headers: { date: "", subject: "" },
+      id: "message-img",
+      threadId: "thread-1",
+      payload: {
+        mimeType: "multipart/mixed",
+        parts: [
+          {
+            mimeType: "text/html",
+            body: {
+              data: Buffer.from("<p>No cid image here</p>").toString(
+                "base64url",
+              ),
+            },
+          },
+        ],
+      },
+    } as never);
+
+    expect(message.attachments).toEqual([inlineImage]);
+    expect(message.inline).toEqual([]);
+    expect(message.hasAttachment).toBe(true);
+  });
+
+  it("includes small embedded Gmail PDFs with inline disposition", () => {
+    const pdfBytes = Buffer.from("%PDF-1.4\n");
+    const message = parseMessage({
+      id: "message-embedded-pdf",
+      threadId: "thread-1",
+      headers: { date: "", subject: "" },
+      payload: {
+        partId: "",
+        mimeType: "multipart/mixed",
+        parts: [
+          {
+            partId: "0",
+            mimeType: "text/plain",
+            body: { data: Buffer.from("Attached").toString("base64url") },
+          },
+          {
+            partId: "1",
+            mimeType: "application/pdf",
+            filename: "small.pdf",
+            headers: [
+              {
+                name: "Content-Disposition",
+                value: 'inline; filename="small.pdf"',
+              },
+            ],
+            body: {
+              data: pdfBytes.toString("base64url"),
+              size: pdfBytes.length,
+            },
+          },
+        ],
+      },
+    } as never);
+
+    expect(message.attachments).toEqual([
+      expect.objectContaining({
+        attachmentId: "gmail-part:1",
+        filename: "small.pdf",
+        mimeType: "application/pdf",
+      }),
+    ]);
+    expect(message.inline).toEqual([]);
+    expect(message.hasAttachment).toBe(true);
+  });
 });
 
 describe("getMessagesBatch", () => {

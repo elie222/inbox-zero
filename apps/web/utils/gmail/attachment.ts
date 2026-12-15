@@ -206,7 +206,8 @@ export function getEmbeddedGmailAttachmentDescriptors(
     ?.trim()
     .toLowerCase();
   const cid = headers.get("content-id");
-  if (!cid && disposition !== "attachment") return [];
+  const isNamedInline = disposition === "inline" && Boolean(payload.filename);
+  if (!cid && disposition !== "attachment" && !isNamedInline) return [];
   const size = Buffer.byteLength(payload.body.data, "base64url");
   if (size > maximumEmbeddedBytes) return [];
   return [
