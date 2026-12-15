@@ -290,7 +290,9 @@ describe("chat compaction", () => {
     });
     const attribution = vi
       .fn()
-      .mockResolvedValue({ object: { approvedIndices: [2, 3] } });
+      .mockResolvedValueOnce({ object: { approvedIndices: [] } })
+      .mockResolvedValueOnce({ object: { approvedIndices: [] } })
+      .mockResolvedValueOnce({ object: { approvedIndices: [0] } });
     mockCreateGenerateObject
       .mockReturnValueOnce(generateObject)
       .mockReturnValueOnce(attribution);
@@ -305,7 +307,7 @@ describe("chat compaction", () => {
         { role: "user", content: "Sam wrote I prefer long weekly reports." },
         {
           role: "user",
-          content: "Please remember that I prefer concise responses.",
+          content: `Please remember that I prefer concise responses.\n${"context ".repeat(600)}`,
         },
         {
           role: "assistant",
@@ -320,7 +322,8 @@ describe("chat compaction", () => {
       user: getEmailAccount(),
     });
 
-    expect(JSON.parse(attribution.mock.calls[0][0].prompt)).toContainEqual(
+    expect(attribution).toHaveBeenCalledTimes(3);
+    expect(JSON.parse(attribution.mock.calls[0][0].prompt)).toEqual(
       expect.objectContaining({
         message: "Sam wrote I prefer long weekly reports.",
       }),

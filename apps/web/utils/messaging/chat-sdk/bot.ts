@@ -33,6 +33,7 @@ import {
   AttachmentTooLargeError,
 } from "@/utils/attachments/read-stream";
 import { env } from "@/env";
+import { fetchTelegramFile } from "@/utils/messaging/providers/telegram/api";
 import type { Prisma } from "@/generated/prisma/client";
 import {
   ActionType,
@@ -2550,13 +2551,30 @@ async function extractImagePartsFromMessage({
         buffer = Buffer.isBuffer(attachment.data)
           ? attachment.data
           : await readStreamWithLimit(attachment.data.stream(), MAX_IMAGE_SIZE);
-      } else if (provider === "slack") {
-        if (!attachment.url || !slackBotToken) continue;
-        const response = await fetch(attachment.url, {
-          headers: { Authorization: `Bearer ${slackBotToken}` },
-          redirect: "error",
-          signal: AbortSignal.timeout(15_000),
-        });
+      } else {
+        // Adapter fetchData() buffers the whole file before we can enforce the cap.
+        const signal = AbortSignal.timeout(15_000);
+        let response: Response;
+        if (provider === "slack") {
+          if (!attachment.url || !slackBotToken) continue;
+          response = await fetch(attachment.url, {
+            headers: { Authorization: `Bearer ${slackBotToken}` },
+            redirect: "error",
+            signal,
+          });
+        } else if (provider === "telegram") {
+          const fileId = attachment.fetchMetadata?.fileId;
+          if (typeof fileId !== "string" || !fileId || !env.TELEGRAM_BOT_TOKEN)
+            continue;
+          response = await fetchTelegramFile({
+            botToken: env.TELEGRAM_BOT_TOKEN,
+            fileId,
+            signal,
+          });
+        } else {
+          if (!attachment.url) continue;
+          response = await fetch(attachment.url, { signal, redirect: "error" });
+        }
         if (
           !response.ok ||
           response.headers.get("content-type")?.includes("text/html")
@@ -2564,15 +2582,6 @@ async function extractImagePartsFromMessage({
           await response.body?.cancel().catch(() => undefined);
           continue;
         }
-        if (!response.body) continue;
-        buffer = await readStreamWithLimit(response.body, MAX_IMAGE_SIZE);
-      } else if (attachment.fetchData) {
-        buffer = await attachment.fetchData();
-      } else if (attachment.url) {
-        const response = await fetch(attachment.url, {
-          signal: AbortSignal.timeout(15_000),
-        });
-        if (!response.ok) continue;
         if (!response.body) continue;
         buffer = await readStreamWithLimit(response.body, MAX_IMAGE_SIZE);
       }

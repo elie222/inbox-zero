@@ -23,7 +23,9 @@ vi.mock("next/server", async (importOriginal) => ({
   after: (task: () => Promise<void>) => afterTasks.push(task),
 }));
 vi.mock("@/utils/prisma");
-vi.mock("@/env", () => ({ env: { REDIS_URL: undefined } }));
+vi.mock("@/env", () => ({
+  env: { REDIS_URL: undefined, TELEGRAM_BOT_TOKEN: "test-telegram" },
+}));
 vi.mock("@/utils/messaging/chat-sdk/adapters", () => ({
   getMessagingAdapterRegistry: () => ({
     adapters: { slack: slackAdapter },
@@ -247,13 +249,17 @@ describe("messaging attachment handling", () => {
         headers: { "content-type": "image/png" },
       }),
     );
+    if (provider === "telegram")
+      download.mockResolvedValueOnce(
+        Response.json({ ok: true, result: { file_path: "photos/image.png" } }),
+      );
     vi.stubGlobal("fetch", download);
     message.attachments = [
       {
         url: provider === "slack" ? "https://files.slack.com/image" : undefined,
         type: provider === "telegram" ? "file" : "image",
         mimeType: "image/png",
-        fetchData: async () => Buffer.from("screenshot"),
+        fetchMetadata: { fileId: "image" },
       },
     ];
     await onSubscribedMessage(thread, message);
@@ -322,14 +328,27 @@ describe("messaging attachment handling", () => {
     expect(aiProcessAssistantChat).not.toHaveBeenCalled();
   });
 
-  it("cancels oversized Slack downloads before reading the remaining chunks", async () => {
+  it.each([
+    "slack",
+    "telegram",
+  ] as const)("cancels oversized %s downloads before reading the remaining chunks", async (provider) => {
     const { thread, message, post } = createMessagingInput({
+      provider,
       isDM: true,
       text: "Archive these",
     });
-    message.raw = { type: "message", team_id: "T-TEST" };
+    message.raw =
+      provider === "slack"
+        ? { type: "message", team_id: "T-TEST" }
+        : { chat: { id: 123 } };
+    const fetchData = vi.fn().mockResolvedValue(Buffer.from("unsafe"));
     message.attachments = [
-      { type: "image", url: "https://files.slack.com/image" },
+      {
+        type: "image",
+        url: provider === "slack" ? "https://files.slack.com/image" : undefined,
+        fetchMetadata: { fileId: "image" },
+        fetchData,
+      },
     ];
     const cancel = vi.fn();
     const chunks = [
@@ -348,11 +367,24 @@ describe("messaging attachment handling", () => {
       },
       { highWaterMark: 0 },
     );
-    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response(body)));
+    const download = vi.fn().mockResolvedValue(new Response(body));
+    if (provider === "telegram")
+      download.mockResolvedValueOnce(
+        Response.json({
+          ok: true,
+          result: { file_path: "photos/image.png", file_size: 1 },
+        }),
+      );
+    vi.stubGlobal("fetch", download);
     await onSubscribedMessage(thread, message);
+    expect(fetchData).not.toHaveBeenCalled();
     expect(cancel).toHaveBeenCalledOnce();
     expect(chunks).toHaveLength(1);
-    expect(post).toHaveBeenCalledWith({ raw: expect.stringContaining("4 MB") });
+    expect(post).toHaveBeenCalledWith(
+      provider === "slack"
+        ? { raw: expect.stringContaining("4 MB") }
+        : expect.stringContaining("4 MB"),
+    );
     expect(aiProcessAssistantChat).not.toHaveBeenCalled();
   });
 

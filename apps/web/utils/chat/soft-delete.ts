@@ -51,10 +51,13 @@ export async function softDeleteChat({
       where: { chatId: chat.id },
       data: { summary: REDACTED_TEXT },
     }),
-    prisma.chatMemory.updateMany({
-      where: { chatId: chat.id },
-      data: { content: REDACTED_TEXT },
-    }),
+    // The ID hashes the original content. Redact it too so a later save
+    // can reuse the deterministic ID without colliding with this audit row.
+    prisma.$executeRaw`
+      UPDATE "ChatMemory"
+      SET "id" = gen_random_uuid()::text, "content" = ${REDACTED_TEXT}, "updatedAt" = NOW()
+      WHERE "chatId" = ${chat.id}
+    `,
   ]);
 
   return true;

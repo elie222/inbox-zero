@@ -69,9 +69,9 @@ describe("softDeleteChat", () => {
       where: { chatId: "chat-1" },
       data: { summary: REDACTED_TEXT },
     });
-    expect(prisma.chatMemory.updateMany).toHaveBeenCalledWith({
-      where: { chatId: "chat-1" },
-      data: { content: REDACTED_TEXT },
-    });
+    const [sql, redacted, chatId] = prisma.$executeRaw.mock.calls[0];
+    expect(String(sql)).toContain('"id" = gen_random_uuid()');
+    expect(redacted).toBe(REDACTED_TEXT);
+    expect(chatId).toBe("chat-1");
   });
 });
