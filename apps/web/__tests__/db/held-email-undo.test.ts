@@ -8,6 +8,8 @@ import {
   vi,
 } from "vitest";
 import type { PreparedOperation } from "@inboxzero/mail-core/operations";
+import { getMockEmailProvider, getMockMessage } from "@/__tests__/helpers";
+import { sendHtmlEmailWithOpenTracking } from "@/utils/email/sent-message-open/sent-message-open.server";
 import type { EmailProvider } from "@/utils/email/types";
 
 vi.mock("server-only", () => ({}));
@@ -180,6 +182,55 @@ describe.skipIf(!RUN_DB_TESTS)(
       ).resolves.toMatchObject({ status: "confirmed" });
     });
 
+    test.each(
+      deliveryTraces().map((steps) => ({ trace: steps.join(" → "), steps })),
+    )("replays $trace", async ({ steps }) => {
+      const operation = heldSend(emailAccountId, crypto.randomUUID());
+      let state: "new" | "held" | "cancelled" | "sent" = "new";
+      for (const step of steps) {
+        if (step === "submit") {
+          await executor().execute(attempt(operation));
+          if (state === "new") state = "held";
+        } else if (step === "undo") {
+          const result = await operations.cancelHeldEngineSend(
+            emailAccountId,
+            operation.key.operationId,
+          );
+          expect(result).toBe(state === "sent" ? "too_late" : "cancelled");
+          if (state !== "sent") state = "cancelled";
+        } else {
+          await processDueScheduledEmails(logger, afterWindow());
+          if (state === "held") state = "sent";
+        }
+        expect(providerSends.count).toBe(state === "sent" ? 1 : 0);
+      }
+      const result = await executor().inspect(inspection(operation));
+      if (state === "sent") expect(result.status).toBe("confirmed");
+      else
+        expect(result).toMatchObject({ status: "rejected", code: "cancelled" });
+    });
+
+    test("does not dispatch again after losing the provider acknowledgement", async () => {
+      const operation = heldSend(emailAccountId, crypto.randomUUID());
+      await executor().execute(attempt(operation));
+      vi.mocked(sendHtmlEmailWithOpenTracking).mockImplementationOnce(
+        async () => {
+          providerSends.count++;
+          throw new Error("Connection lost after submission");
+        },
+      );
+
+      await processDueScheduledEmails(logger, afterWindow());
+      await expect(
+        executor().execute(attempt(operation)),
+      ).resolves.toMatchObject({ status: "uncertain" });
+      await processDueScheduledEmails(logger, afterWindow());
+      await expect(
+        executor().inspect(inspection(operation)),
+      ).resolves.toMatchObject({ status: "uncertain" });
+      expect(providerSends.count).toBe(1);
+    });
+
     test("holds the reply's content in its conversation, marked as an undo hold", async () => {
       const operation = heldSend(emailAccountId, crypto.randomUUID());
       await executor().execute(attempt(operation));
@@ -251,21 +302,43 @@ function afterWindow() {
   return new Date(Date.now() + WINDOW_MS + 1000);
 }
 
-function fakeProvider() {
+type DeliveryStep = "submit" | "deliver" | "undo";
+
+// Repeated submissions use one operation ID. Cover every ordering without duplicate traces.
+function deliveryTraces(
+  remaining: DeliveryStep[] = [
+    "submit",
+    "submit",
+    "deliver",
+    "deliver",
+    "undo",
+  ],
+): DeliveryStep[][] {
+  if (!remaining.length) return [[]];
+  return [...new Set(remaining)].flatMap((step) => {
+    const rest = remaining.slice();
+    rest.splice(rest.indexOf(step), 1);
+    return deliveryTraces(rest).map((tail) => [step, ...tail]);
+  });
+}
+
+function fakeProvider(): EmailProvider {
   return {
+    ...getMockEmailProvider(),
     name: "google",
-    async getMessage(id: string) {
-      return {
+    async getMessage(id) {
+      return getMockMessage({
         id,
         threadId: "thread-1",
-        headers: { from: "me@example.com", to: "ada@example.com" },
+        from: "me@example.com",
+        to: "ada@example.com",
         labelIds: ["SENT"],
         snippet: "Thursday works.",
         historyId: "1",
         textHtml: "<p>Thursday works.</p>",
-      };
+      });
     },
-  } as unknown as EmailProvider;
+  };
 }
 
 async function seedAccount(
