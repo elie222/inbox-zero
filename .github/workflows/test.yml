@@ -100,13 +100,13 @@ jobs:
         if: matrix.shard == 1
         timeout-minutes: 5
         run: |
-          docker run -d --name postgres -e POSTGRES_PASSWORD=postgres -p 5432:5432 postgres:15
-          until docker exec postgres pg_isready -U postgres >/dev/null 2>&1; do sleep 1; done
+          docker run -d --name postgres -e POSTGRES_DB=inboxzero_test -e POSTGRES_PASSWORD=postgres -p 5432:5432 postgres:15
+          until docker exec postgres pg_isready -h 127.0.0.1 -U postgres -d inboxzero_test >/dev/null 2>&1; do sleep 1; done
           pnpm -F inbox-zero-ai exec prisma migrate deploy --config prisma.test-db.config.ts
           pnpm -F inbox-zero-ai test-db __tests__/db/shared-conversations.test.ts __tests__/db/snoozed-thread-scheduler.test.ts
         env:
-          DATABASE_URL: "postgresql://postgres:postgres@localhost:5432/postgres"
-          DIRECT_URL: "postgresql://postgres:postgres@localhost:5432/postgres"
+          DATABASE_URL: "postgresql://postgres:postgres@localhost:5432/inboxzero_test"
+          DIRECT_URL: "postgresql://postgres:postgres@localhost:5432/inboxzero_test"
           AUTH_SECRET: "secret"
           GOOGLE_CLIENT_ID: "client_id"
           GOOGLE_CLIENT_SECRET: "client_secret"
@@ -123,7 +123,7 @@ jobs:
         run: pnpm -F inbox-zero-ai test-integration
         env:
           RUN_INTEGRATION_TESTS: true
-          DATABASE_URL: "postgresql://postgres:postgres@localhost:5432/postgres"
+          DATABASE_URL: "postgresql://postgres:postgres@localhost:5432/inboxzero_test"
           AUTH_SECRET: "secret"
           GOOGLE_CLIENT_ID: "client_id"
           GOOGLE_CLIENT_SECRET: "client_secret"

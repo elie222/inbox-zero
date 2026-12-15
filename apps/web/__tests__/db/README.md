@@ -23,12 +23,16 @@ because they share a database and some tests scan entire tables.
 Use a fresh disposable PostgreSQL 15 database. Tests delete rows, and newer
 PostgreSQL versions can mask whitespace escape bugs in the group item migration.
 The test migration config ignores application `.env` defaults. Both migrations
-and fixtures require an explicit `DATABASE_URL`. Remove conflicting direct,
-unpooled or preview URLs from your shell and `apps/web/.env.test` first.
+and fixtures require an explicit PostgreSQL `DATABASE_URL` on `localhost`,
+`127.0.0.1` or `[::1]`, without query parameters. Use a database named `test`
+or ending in `_test`. Verify the port serves a disposable instance before running.
 
-From the repository root, substitute the host and port of your disposable database
-for the example loopback address below. Run these commands in a subshell so the
-test URLs cannot affect later commands.
+If set in your shell or `apps/web/.env.test`, `DIRECT_URL`, `DATABASE_URL_UNPOOLED`,
+`PREVIEW_DATABASE_URL`, `PREVIEW_DATABASE_URL_UNPOOLED` and `DATABASE_URL`
+must match the exported URL exactly.
+
+From the repository root, adjust the loopback address and port below.
+The subshell keeps the test URL local to these commands.
 
 ```bash
 (

@@ -1,10 +1,34 @@
 import { describe, expect, it } from "vitest";
 import { getTestDatabaseUrl } from "./test-database-url";
 
-const DATABASE_URL = "postgresql://localhost:5433/disposable";
+const DATABASE_URL = "postgresql://localhost:5433/inboxzero_test";
 const other = "postgresql://localhost:5434/other";
 
 describe("database test targets", () => {
+  it.each([
+    "localhost",
+    "127.0.0.1",
+    "[::1]",
+  ])("allows local disposable databases on %s", (host) => {
+    const url = `postgresql://postgres:postgres@${host}:5433/inboxzero_test`;
+    expect(getTestDatabaseUrl({ DATABASE_URL: url })).toBe(url);
+  });
+
+  it.each([
+    "postgresql://db.example.com/inboxzero_test",
+    "postgresql://localhost/postgres",
+    "postgresql://localhost/latest",
+    "postgresql://localhost/inboxzero_test?host=db.example.com",
+    "postgresql://localhost/inboxzero_test?database=production",
+    "postgresql://localhost/production/../inboxzero_test",
+    "https://localhost/inboxzero_test",
+    "invalid",
+  ])("rejects unsafe targets even when every alias agrees (%s)", (url) => {
+    expect(() =>
+      getTestDatabaseUrl({ DATABASE_URL: url, DIRECT_URL: url }),
+    ).toThrow("disposable");
+  });
+
   it("requires an explicit URL even if a test file supplies one", () => {
     expect(() => getTestDatabaseUrl({}, { DATABASE_URL })).toThrow(
       "DATABASE_URL",
