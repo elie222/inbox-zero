@@ -54,6 +54,9 @@ test("checks referenced files, relative links and workspace commands in a fresh 
   git("add", "package.json", "scripts", "apps", ".claude");
   const clean = run();
   assert.equal(clean.status, 0, clean.stderr);
+  writeFileSync(guide, valid.replace("testing.md#", "testing.md/#"));
+  assert.match(run().stderr, /unknown reference \.\.\/testing\.md\//);
+  writeFileSync(guide, valid);
   git("mv", "apps/web/page.tsx", "apps/web/renamed.tsx");
   assert.match(run().stderr, /unknown reference apps\/web\/page\.tsx/);
   writeFileSync(

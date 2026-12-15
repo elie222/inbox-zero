@@ -12,11 +12,11 @@ const files = new Set(
   }).split("\0"),
 );
 const pnpmCommands = new Set(["add", "dlx", "exec", "i", "install", "setup"]);
-const targets = new Set(files);
+const directories = new Set();
 for (const file of files) {
   let dir = posix.dirname(file);
-  while (!targets.has(dir)) {
-    targets.add(dir);
+  while (!directories.has(dir)) {
+    directories.add(dir);
     dir = posix.dirname(dir);
   }
 }
@@ -51,7 +51,7 @@ for (const file of documents) {
       const target = link.startsWith("mdc:")
         ? link.slice(4)
         : posix.join(posix.dirname(file), link);
-      if (!targets.has(target.replace(/\/$/, ""))) report(file, index, link);
+      if (!files.has(target) && !directories.has(target.replace(/\/$/, ""))) report(file, index, link);
     }
     // A single script name is a command, but "pnpm is the package manager" is prose.
     const commandLine = line
