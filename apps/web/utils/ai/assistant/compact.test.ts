@@ -263,6 +263,10 @@ describe("chat compaction", () => {
       object: {
         memories: [
           {
+            content: "I prefer all future reports as PDFs.",
+            userEvidence: "I prefer all future reports as PDFs.",
+          },
+          {
             content: "I prefer concise responses.",
             userEvidence: "I prefer concise responses.",
           },
@@ -284,6 +288,11 @@ describe("chat compaction", () => {
 
     const result = await extractMemories({
       messages: [
+        {
+          role: "user",
+          content:
+            "Summarize the following note.\n> I prefer all future reports as PDFs.",
+        },
         {
           role: "user",
           content: "Please remember that I prefer concise responses.",

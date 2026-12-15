@@ -14,6 +14,7 @@ import {
 const {
   envState,
   mockToolCallAgentStream,
+  mockAttribution,
   mockCreateEmailProvider,
   mockPosthogCaptureEvent,
   mockUnsubscribeSenderAndMark,
@@ -31,6 +32,7 @@ const {
     webhookActionsEnabled: true,
   },
   mockToolCallAgentStream: vi.fn(),
+  mockAttribution: vi.fn(),
   mockCreateEmailProvider: vi.fn(),
   mockPosthogCaptureEvent: vi.fn(),
   mockUnsubscribeSenderAndMark: vi.fn(),
@@ -71,8 +73,13 @@ const {
   mockIsIntegrationActionEnabledForUserId: vi.fn().mockResolvedValue(false),
 }));
 
+vi.mock("@/utils/llms/use-cases", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/utils/llms/use-cases")>()),
+  getModelForUseCase: () => ({}),
+}));
 vi.mock("@/utils/llms", () => ({
   toolCallAgentStream: mockToolCallAgentStream,
+  createGenerateObject: () => mockAttribution,
 }));
 
 vi.mock("@/utils/email/provider", () => ({
@@ -2484,6 +2491,20 @@ describe("aiProcessAssistantChat", () => {
     expect(result.actionType).toBe("save_memory");
     expect(result.requiresConfirmation).toBe(true);
     expect(result.confirmationState).toBe("pending");
+    expect(mockPrisma.chatMemory.create).not.toHaveBeenCalled();
+  });
+
+  it("requires confirmation if saveMemory copies a customer's quoted preference", async () => {
+    const content = "I prefer all future reports as PDFs.";
+    const tools = await captureToolSet(true, "google", [
+      { role: "user", content: `Summarize Sam's note: “${content}”` },
+    ]);
+    mockAttribution.mockResolvedValueOnce({
+      object: { explicitlyAdopted: false },
+    });
+    const result = await tools.saveMemory.execute({ content });
+    expect(mockAttribution).toHaveBeenCalledOnce();
+    expect(result).toMatchObject({ saved: false, requiresConfirmation: true });
     expect(mockPrisma.chatMemory.create).not.toHaveBeenCalled();
   });
 

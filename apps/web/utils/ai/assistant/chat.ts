@@ -364,6 +364,7 @@ export async function aiProcessAssistantChat({
     searchMemories: searchMemoriesTool(toolOptions),
     saveMemory: saveMemoryTool({
       ...toolOptions,
+      user,
       conversationMessages: memoryConversationMessages,
     }),
     // Knowledge

@@ -27,7 +27,10 @@ export function validateUserMemoryEvidence({
     };
   }
 
-  const normalizedUserMessages = getUserConversationTexts(conversationMessages);
+  const userTexts = getUserConversationMessages(conversationMessages).map(
+    (message) => extractMessageText(message.content).trim(),
+  );
+  const normalizedUserMessages = userTexts.map(normalizeMemoryText);
   const evidenceFoundInUserMessage = normalizedUserMessages.some((message) =>
     message.includes(normalizedEvidence),
   );
@@ -71,6 +74,25 @@ export function validateUserMemoryEvidence({
     };
   }
 
+  const direct = userTexts.some((text) => {
+    // Check attribution before normalization erases quotes and paste boundaries.
+    const [lead] = text
+      .replace(/(?<=\p{L})['’](?=\p{L})/gu, " ")
+      .split(/[\p{Quotation_Mark}\r\n\u2028\u2029`>：]|:(?!\d)/u, 1);
+    const normalizedLead = normalizeMemoryText(lead);
+    return (
+      normalizedLead.includes(normalizedContent) &&
+      normalizedLead.includes(normalizedEvidence)
+    );
+  });
+  if (!direct) {
+    return {
+      pass: false,
+      reason: "The preference may be quoted or pasted from another source.",
+      ambiguousSource: userTexts.length === 1 ? userTexts[0] : undefined,
+    };
+  }
+
   return {
     pass: true,
     reason: null,
@@ -79,12 +101,6 @@ export function validateUserMemoryEvidence({
 
 export function getUserConversationMessages(messages: ModelMessage[]) {
   return messages.filter((message) => message.role === "user");
-}
-
-function getUserConversationTexts(messages: ModelMessage[]) {
-  return getUserConversationMessages(messages)
-    .map((message) => normalizeMemoryText(extractMessageText(message.content)))
-    .filter(Boolean);
 }
 
 function extractMessageText(content: ModelMessage["content"]) {
