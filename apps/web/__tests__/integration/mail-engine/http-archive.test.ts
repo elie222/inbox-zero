@@ -105,7 +105,7 @@ describe.skipIf(!RUN_INTEGRATION_TESTS)(
       "hydration",
       "conversation-membership",
       "search",
-    ])("rejects unreadable, malformed and null bodies on %s without a server error", async (resource) => {
+    ])("distinguishes interrupted reads from invalid JSON on %s", async (resource) => {
       const accountId = harnessState.accountId;
       for (const body of ["{", "null", "unreadable"]) {
         const request = new NextRequest(
@@ -121,7 +121,14 @@ describe.skipIf(!RUN_INTEGRATION_TESTS)(
             new TypeError("terminated"),
           );
         const response = await dispatchMailV1(request, accountId);
-        expect(response.status).toBe(400);
+        const interrupted = body === "unreadable";
+        expect(response.status).toBe(interrupted ? 503 : 400);
+        expect(await response.json()).toMatchObject({
+          error: {
+            code: interrupted ? "unavailable" : "invalid",
+            retryable: interrupted,
+          },
+        });
       }
     });
 

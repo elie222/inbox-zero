@@ -19,7 +19,9 @@ export const POST = withEmailProvider(
   "mail/v1/scopes",
   async (request, context) => {
     const params = await context.params;
-    const body = await readMailRequestBody(request);
+    const read = await readMailRequestBody(request);
+    if (!read.ok) return read.response;
+    const { body } = read;
     const requestId = mailRequestId(request, body);
     const mismatch = accountMismatchResponse(
       request,

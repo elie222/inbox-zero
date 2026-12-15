@@ -8,10 +8,22 @@ import type { RequestWithEmailProvider } from "@/utils/middleware";
 
 export async function readMailRequestBody(request: NextRequest) {
   try {
-    return (await request.json()) ?? {};
-  } catch {
-    // Unreadable and malformed bodies both fail the route schema with HTTP 400.
-    return {};
+    const body = await request.json();
+    return { ok: true, body: body ?? {} } as const;
+  } catch (error) {
+    // A failed transport read can succeed on retry. Malformed JSON cannot.
+    const invalid = error instanceof SyntaxError;
+    return {
+      ok: false,
+      response: NextResponse.json(
+        mailHttpErrorResponse({
+          requestId: mailRequestId(request),
+          code: invalid ? "invalid" : "unavailable",
+          retryable: !invalid,
+        }),
+        { status: invalid ? 400 : 503 },
+      ),
+    } as const;
   }
 }
 
