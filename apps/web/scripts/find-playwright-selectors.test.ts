@@ -1,4 +1,4 @@
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -61,6 +61,31 @@ it("finds static accessible names and regexes across specs and helpers", () => {
       "mail.spec.ts:16",
       "unsafe\\u000aname.ts:1",
     ]);
+  } finally {
+    rmSync(cwd, { recursive: true, force: true });
+  }
+});
+
+it("bounds regex evaluation and reports incomplete results", () => {
+  const cwd = mkdtempSync(join(tmpdir(), "selector-timeout-"));
+  try {
+    writeFileSync(
+      join(cwd, "slow.ts"),
+      'page.getByText(/^(a+)+$/);\npage.getByText("aaa");',
+    );
+    const result = spawnSync(
+      process.execPath,
+      [
+        join(process.cwd(), "scripts/find-playwright-selectors.mjs"),
+        `${"a".repeat(50)}!`,
+        cwd,
+      ],
+      { cwd, encoding: "utf8", timeout: 4000 },
+    );
+    expect(result.error).toBeUndefined();
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain("slow.ts:1");
+    expect(result.stdout).toContain("slow.ts:2");
   } finally {
     rmSync(cwd, { recursive: true, force: true });
   }

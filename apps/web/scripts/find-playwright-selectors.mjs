@@ -1,6 +1,7 @@
 import { globSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { createContext, Script } from "node:vm";
 import ts from "typescript";
 
 const [
@@ -14,6 +15,9 @@ if (!label?.trim()) {
   process.exit(1);
 }
 
+// Only this fixed expression executes. Selector source is passed as data.
+const regexTest = new Script("new RegExp(pattern, flags).test(subject)");
+const regexContext = createContext();
 const textLocators = new Set([
   "getByAltText",
   "getByLabel",
@@ -43,24 +47,28 @@ for (const file of globSync("**/*.{ts,tsx,js,mjs}", { cwd: root }).sort()) {
         value = option(options, "hasText");
       }
       if (textLocators.has(method)) value = first;
-      if (
-        value &&
-        matches(
+      if (value) {
+        const match = matches(
           value,
           method,
           option(options, "exact")?.kind === ts.SyntaxKind.TrueKeyword,
-        )
-      ) {
-        const { line } = source.getLineAndCharacterOfPosition(
-          value.getStart(source),
         );
-        const result = `${file}:${line + 1}: ${method} ${value.getText(source)}`;
-        console.log(
-          result.replace(
-            /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu,
-            (char) => `\\u${char.codePointAt(0).toString(16).padStart(4, "0")}`,
-          ),
-        );
+        if (match !== false) {
+          const { line } = source.getLineAndCharacterOfPosition(
+            value.getStart(source),
+          );
+          const location = `${escapeControls(file)}:${line + 1}`;
+          if (match === null) {
+            console.error(
+              `${location}: invalid or timed-out regex. Results are incomplete.`,
+            );
+            process.exitCode = 1;
+          } else {
+            console.log(
+              `${location}: ${method} ${escapeControls(value.getText(source))}`,
+            );
+          }
+        }
       }
     }
     ts.forEachChild(node, visit);
@@ -82,9 +90,16 @@ function matches(node, method, exact) {
       .replace(/\s+/g, " ");
   if (ts.isRegularExpressionLiteral(node)) {
     const end = node.text.lastIndexOf("/");
-    return new RegExp(node.text.slice(1, end), node.text.slice(end + 1)).test(
-      method === "getByRole" ? normalize(label) : label,
-    );
+    Object.assign(regexContext, {
+      pattern: node.text.slice(1, end),
+      flags: node.text.slice(end + 1),
+      subject: method === "getByRole" ? normalize(label) : label,
+    });
+    try {
+      return regexTest.runInContext(regexContext, { timeout: 100 });
+    } catch {
+      return null;
+    }
   }
   if (!ts.isStringLiteralLike(node)) return false;
   const attribute =
@@ -97,4 +112,11 @@ function matches(node, method, exact) {
   return exact
     ? actual === expected
     : actual.toLowerCase().includes(expected.toLowerCase());
+}
+
+function escapeControls(text) {
+  return text.replace(
+    /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu,
+    (char) => `\\u${char.codePointAt(0).toString(16).padStart(4, "0")}`,
+  );
 }
