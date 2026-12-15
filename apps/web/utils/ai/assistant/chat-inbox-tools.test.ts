@@ -143,16 +143,25 @@ describe("chat inbox tools", () => {
     });
   });
 
-  it("distinguishes incoming mail from possible alias replies when alias lookup fails", async () => {
+  it.each([
+    "to",
+    "cc",
+    "bcc",
+  ])("distinguishes incoming mail addressed via %s from possible alias replies when alias lookup fails", async (header) => {
+    const incoming = getMockMessage({
+      id: "incoming",
+      from: "sender@example.com",
+      to: "other@example.com",
+    });
+    incoming.headers = {
+      ...incoming.headers,
+      [header]: `other@example.com, "User, Test" <${TEST_EMAIL.toUpperCase()}>`,
+    };
     const message = getMockMessage({ from: "alias@example.com" });
     vi.mocked(createEmailProvider).mockResolvedValue({
       getMessage: async () => message,
       getThread: async () => ({
-        messages: [
-          getMockMessage({ from: "sender@example.com", to: TEST_EMAIL }),
-          message,
-          { ...message, id: "sent" },
-        ],
+        messages: [incoming, message, { ...message, id: "sent" }],
       }),
       getSendAsAddresses: vi.fn().mockRejectedValue(new Error("unavailable")),
       isSentMessage: (item: ParsedMessage) => item.id === "sent",

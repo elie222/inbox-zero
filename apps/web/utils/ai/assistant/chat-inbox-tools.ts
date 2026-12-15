@@ -8,6 +8,7 @@ import { createEmailProvider } from "@/utils/email/provider";
 import { isGoogleProvider } from "@/utils/email/provider-types";
 import {
   extractEmailAddress,
+  extractEmailAddresses,
   extractUniqueEmailAddresses,
   isValidEmail,
   splitRecipientList,
@@ -2266,10 +2267,10 @@ async function readThreadContext({
         const matchesSender = matchesUserAddress(item, userEmails);
         const possibleUnknownAlias =
           aliases === null &&
-          !splitRecipientList(item.headers.to).some(
-            (recipient) =>
-              extractEmailAddress(recipient).toLowerCase() ===
-              email.toLowerCase(),
+          ![item.headers.to, item.headers.cc, item.headers.bcc].some((header) =>
+            extractEmailAddresses(header ?? "").some(
+              (recipient) => recipient.toLowerCase() === email.toLowerCase(),
+            ),
           );
         if (!sent && (matchesSender || possibleUnknownAlias)) sent = null;
         return {
