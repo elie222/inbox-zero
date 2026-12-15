@@ -19,8 +19,8 @@ The main files and directories for this are:
 
 - apps/web/utils/actions/clean.ts
 - apps/web/app/api/clean/
-- apps/web/app/(app)/clean/page.tsx
-- apps/web/app/(app)/clean/
+- apps/web/app/(app)/[emailAccountId]/clean/page.tsx
+- apps/web/app/(app)/[emailAccountId]/clean/
 - apps/web/prisma/schema.prisma
 - apps/web/utils/redis/clean.ts
 

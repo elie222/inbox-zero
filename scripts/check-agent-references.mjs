@@ -22,14 +22,16 @@ const documents = [...files].filter((file) =>
 for (const file of documents) {
   const lines = readFileSync(file, "utf8").split("\n");
   for (const [index, line] of lines.entries()) {
-    // Only literal source files in inline code. Templates use <placeholders>.
+    // Only literal repository paths. Templates use <placeholders>.
     for (const [, path] of line.matchAll(
-      /`((?:apps|packages|scripts|\.claude|\.cursor)\/[^\s`*<>]+\.(?:[cm]?[jt]sx?|mdc?|prisma|json|sh))`/g,
+      /(?:^|[\s`(])((?:apps|packages|scripts|\.claude|\.cursor)\/[\w.()\[\]/-]+\.(?:[cm]?[jt]sx?|mdc?|prisma|json|sh))(?=$|[\s`),:])/g,
     )) {
       if (!files.has(path)) report(file, index, path);
     }
-    for (const [, workspace, command] of line.matchAll(
-      /(?:^\s*|`|\b[A-Z_]+=\S+\s+|^\s*\/\/[^\n]*?:\s+)pnpm (?:(-F|--filter) inbox-zero-ai )?(?:run )?([a-z][\w:-]*)\b/g,
+    // Ignore prose about pnpm. Shell examples can start with environment assignments.
+    const commandLine = line.trimStart().replace(/^(?:[A-Z_]+=[^ ]+ +)+/, "");
+    for (const [, workspace, command] of commandLine.matchAll(
+      /(?:^|`|^\/\/ [^:]+: )pnpm (?:(-F|--filter) inbox-zero-ai )?(?:run )?([a-z][\w:-]*)\b/g,
     )) {
       if (pnpmCommands.has(command)) continue;
       const scripts = workspace ? webScripts : rootScripts;
