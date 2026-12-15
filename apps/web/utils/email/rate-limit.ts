@@ -13,7 +13,7 @@ import {
   setEmailProviderRateLimitStateInRedis,
 } from "@/utils/redis/email-provider-rate-limit";
 import {
-  calculateRetryDelay,
+  calculateRetryDelay as calculateGoogleRetryDelay,
   extractErrorInfo,
   getExplicitRetryDelayMs,
   isRetryableError,
@@ -233,11 +233,10 @@ export async function recordProviderRateLimitFromError({
 }): Promise<EmailProviderRateLimitState | null> {
   if (!isEmailProviderRateLimitRedisConfigured()) return null;
 
-  const delayMs = getProviderRateLimitDelayMs({
-    error,
-    provider,
-    attemptNumber,
-  });
+  const delayMs =
+    provider === "google"
+      ? getGoogleRetryAfterMs(error)
+      : getProviderRateLimitDelayMs({ error, provider, attemptNumber });
   if (!delayMs) return null;
 
   const retryAt = new Date(Date.now() + delayMs);
@@ -362,7 +361,7 @@ function getGoogleRateLimitDelayMs(error: unknown, attemptNumber: number) {
     extractErrorInfo,
     isRateLimitError: (errorInfo) => isRetryableError(errorInfo).isRateLimit,
     calculateDelayMs: ({ attemptNumber, retryAfterHeader, errorInfo }) =>
-      calculateRetryDelay(
+      calculateGoogleRetryDelay(
         true,
         false,
         false,

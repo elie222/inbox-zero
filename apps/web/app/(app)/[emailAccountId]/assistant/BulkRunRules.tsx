@@ -49,7 +49,7 @@ const TRIAL_BULK_PROCESS_EMAIL_LIMIT = 2000;
 
 export function BulkRunRules() {
   const { t, i18n } = useLingui();
-  const { emailAccountId } = useAccount();
+  const { emailAccountId, provider } = useAccount();
 
   const [isOpen, setIsOpen] = useState(false);
   const { PremiumModal, openModal: openPremiumModal } = usePremiumModal();
@@ -135,6 +135,7 @@ export function BulkRunRules() {
           startDate,
           endDate,
           includeRead: isIncludeReadEnabled,
+          provider,
           generateDraftReplies,
           rerun: isRerunEnabled,
           maxEmails: isTrial ? TRIAL_BULK_PROCESS_EMAIL_LIMIT : undefined,

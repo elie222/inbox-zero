@@ -91,6 +91,35 @@ describe("runAiRules", () => {
     ).toEqual([true, false]);
   });
 
+  it("uses the shared queue's bounded concurrency for bulk pages", async () => {
+    let activeActions = 0;
+    let maxActiveActions = 0;
+    let releaseActions!: () => void;
+    const actionsReleased = new Promise<void>((resolve) => {
+      releaseActions = resolve;
+    });
+    vi.mocked(runRulesAction).mockImplementation(async () => {
+      activeActions += 1;
+      maxActiveActions = Math.max(maxActiveActions, activeActions);
+      await actionsReleased;
+      activeActions -= 1;
+      return { data: [] };
+    });
+
+    const runPromise = runAiRules(
+      "account-id",
+      createThreads("thread-1", "thread-2", "thread-3", "thread-4"),
+      false,
+    );
+    await vi.waitFor(() => expect(runRulesAction).toHaveBeenCalledTimes(3));
+    expect(maxActiveActions).toBe(3);
+
+    releaseActions();
+    await runPromise;
+
+    expect(runRulesAction).toHaveBeenCalledTimes(4);
+  });
+
   it("rejects when rule processing returns a server error", async () => {
     vi.mocked(runRulesAction).mockResolvedValue({
       serverError: "AI automation is unavailable.",
