@@ -69,21 +69,23 @@ for (const file of documents) {
         : posix.join(posix.dirname(file), link);
       if (!files.has(target) && !directories.has(target.replace(/\/$/, ""))) report(file, index, link);
     }
-    const example = line.trim().replace(/^\/\/(?:\s*Run(?: with)?:\s*|[^:]+:\s*(?=[A-Z_]+=))/i, "");
-    const comment = example.startsWith("//");
-    const commandLine = example
-      .replace(/^\/\/(?:[^:]+:\s*(?=pnpm ))?\s*/, "")
-      .replace(/^(?:[A-Z_]+=[^ ]+ +)+/, "");
+    const example = line.trim();
+    const comment = example.match(/^\/\/\s*(?:([^:]+?):\s*(?=pnpm |[A-Z_]+=))?/);
+    const label = comment?.[1]?.trim();
+    const body = example.slice(comment?.[0].length ?? 0);
+    const explicit = label && (/^Run(?: with)?$/i.test(label) || /^[A-Z_]+=/.test(body));
+    const commandLine = body.replace(/^(?:[A-Z_]+=[^ ]+ +)+/, "");
     for (const [match, workspace, run, command] of commandLine.matchAll(
       /(?:^|`)pnpm (?:(?:-F |--filter[ =])([@\w./-]+) )?(run(?:-script)? )?([a-z][\w:-]*)\b/g,
     )) {
       // Bare comments can be prose. Only explicit examples block CI.
       if (
         comment &&
+        !explicit &&
         !match.startsWith("`") &&
         !workspace &&
         !run &&
-        match !== commandLine
+        (label || match !== commandLine)
       ) {
         if (
           !pnpmCommands.has(command) &&

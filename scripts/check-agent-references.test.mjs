@@ -50,6 +50,7 @@ test("checks referenced files, relative links and workspace commands in a fresh 
     "// EVAL_MODELS=all pnpm runs the whole eval suite",
     "// NODE_ENV=production pnpm builds are slower",
     "// Note: pnpm buildci requires prisma generate",
+    "// Note: pnpm shortnote",
     "// pnpm reads .npmrc for registry config",
     "// pnpm uses pnpm-workspace.yaml for workspace config",
     "// pnpm why - explains the dependency tree",
@@ -71,6 +72,8 @@ test("checks referenced files, relative links and workspace commands in a fresh 
   git("add", "package.json", "scripts", "apps", ".claude");
   const clean = run();
   assert.equal(clean.status, 0, clean.stderr);
+  assert.match(clean.stderr, /possible unknown pnpm script buildci/);
+  assert.match(clean.stderr, /possible unknown pnpm script shortnote/);
   writeFileSync(guide, "// Run: pnpm start\npnpm stop\npnpm -F inbox-zero-ai restart");
   const missing = run();
   assert.equal(missing.status, 1);
