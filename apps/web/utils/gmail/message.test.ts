@@ -251,6 +251,113 @@ describe("parseMessage", () => {
     expect(message.inline).toEqual([]);
     expect(message.hasAttachment).toBe(true);
   });
+
+  it("does not expose an unnamed multipart/related HTML body part with a Content-ID as an attachment", () => {
+    const message = parseMessage({
+      id: "message-related-html",
+      threadId: "thread-1",
+      headers: { date: "", subject: "" },
+      payload: {
+        partId: "",
+        mimeType: "multipart/related",
+        parts: [
+          {
+            partId: "0",
+            mimeType: "text/html",
+            headers: [{ name: "Content-ID", value: "<root-html@example.com>" }],
+            body: {
+              data: Buffer.from("<p>Hello world</p>").toString("base64url"),
+              size: 18,
+            },
+          },
+        ],
+      },
+    } as never);
+
+    expect(message.attachments).toBeUndefined();
+    expect(message.inline).toEqual([]);
+    expect(message.hasAttachment).toBe(false);
+  });
+
+  it("only treats inline images as embedded when referenced by an img src attribute", () => {
+    const withCommentAndLink = parseMessage({
+      attachments: [],
+      inline: [inlineImage],
+      headers: { date: "", subject: "" },
+      id: "message-cid-outside-img",
+      threadId: "thread-1",
+      payload: {
+        mimeType: "multipart/mixed",
+        parts: [
+          {
+            mimeType: "text/html",
+            body: {
+              data: Buffer.from(
+                '<!-- cid:screenshot@inboxzero.local --><a href="cid:screenshot@inboxzero.local">link</a>',
+              ).toString("base64url"),
+            },
+          },
+        ],
+      },
+    } as never);
+    expect(withCommentAndLink.attachments).toEqual([inlineImage]);
+    expect(withCommentAndLink.inline).toEqual([]);
+
+    const withEntityEncodedImg = parseMessage({
+      attachments: [],
+      inline: [inlineImage],
+      headers: { date: "", subject: "" },
+      id: "message-cid-entity-img",
+      threadId: "thread-1",
+      payload: {
+        mimeType: "multipart/mixed",
+        parts: [
+          {
+            mimeType: "text/html",
+            body: {
+              data: Buffer.from(
+                '<img src="cid:screenshot&#64;inboxzero.local">',
+              ).toString("base64url"),
+            },
+          },
+        ],
+      },
+    } as never);
+    expect(withEntityEncodedImg.attachments).toBeUndefined();
+    expect(withEntityEncodedImg.inline).toEqual([inlineImage]);
+  });
+
+  it("keeps inline SVG images downloadable since inline preview only renders raster images", () => {
+    const inlineSvg = {
+      ...inlineImage,
+      attachmentId: "inline-svg",
+      filename: "diagram.svg",
+      mimeType: "image/svg+xml",
+    };
+    const message = parseMessage({
+      attachments: [],
+      inline: [inlineSvg],
+      headers: { date: "", subject: "" },
+      id: "message-inline-svg",
+      threadId: "thread-1",
+      payload: {
+        mimeType: "multipart/mixed",
+        parts: [
+          {
+            mimeType: "text/html",
+            body: {
+              data: Buffer.from(
+                '<img src="cid:screenshot@inboxzero.local">',
+              ).toString("base64url"),
+            },
+          },
+        ],
+      },
+    } as never);
+
+    expect(message.attachments).toEqual([inlineSvg]);
+    expect(message.inline).toEqual([]);
+  });
 });
 
 describe("getMessagesBatch", () => {

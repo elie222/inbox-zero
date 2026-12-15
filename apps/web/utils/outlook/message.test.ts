@@ -313,6 +313,9 @@ describe("convertMessage", () => {
         attachmentId: "inline-pdf",
         filename: "statement.pdf",
         mimeType: "application/pdf",
+        headers: expect.objectContaining({
+          "content-disposition": "inline",
+        }),
       }),
     ]);
     expect(result.inline).toEqual([]);

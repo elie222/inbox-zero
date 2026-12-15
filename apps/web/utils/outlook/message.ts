@@ -1256,6 +1256,7 @@ function partitionOutlookAttachments(
       attachmentId: attachment.id || "",
       headers: {
         "content-type": attachment.contentType || "",
+        "content-disposition": attachment.isInline ? "inline" : "attachment",
         "content-description": "",
         "content-transfer-encoding": "",
         "content-id": contentId,

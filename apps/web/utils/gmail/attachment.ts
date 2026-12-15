@@ -205,6 +205,13 @@ export function getEmbeddedGmailAttachmentDescriptors(
     ?.split(";", 1)[0]
     ?.trim()
     .toLowerCase();
+  const mimeType =
+    payload.mimeType.split(";", 1)[0]?.trim().toLowerCase() ?? "";
+  const isBodyPart =
+    (mimeType === "text/plain" || mimeType === "text/html") &&
+    !payload.filename &&
+    disposition !== "attachment";
+  if (isBodyPart) return [];
   const cid = headers.get("content-id");
   const isNamedInline = disposition === "inline" && Boolean(payload.filename);
   if (!cid && disposition !== "attachment" && !isNamedInline) return [];
