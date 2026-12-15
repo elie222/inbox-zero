@@ -79,8 +79,14 @@ it("bounds regex evaluation and reports incomplete results", () => {
   try {
     writeFileSync(
       join(cwd, "slow.ts"),
-      'page.getByText(/^(a+)+$/);\npage.getByText("aaa");',
+      `${"page.getByText(/^(a+)+$/);\n".repeat(105)}page.getByText("aaa");`,
     );
+    mkdirSync(join(cwd, ".fixtures"));
+    writeFileSync(
+      join(cwd, ".fixtures", ".helper.ts"),
+      'page.getByText("aaa");',
+    );
+    writeFileSync(join(cwd, "z-last.ts"), "page.getByText(/^aaa/);");
     const result = spawnSync(
       process.execPath,
       [
@@ -93,7 +99,9 @@ it("bounds regex evaluation and reports incomplete results", () => {
     expect(result.error).toBeUndefined();
     expect(result.status).toBe(1);
     expect(result.stderr).toContain("slow.ts:1");
-    expect(result.stdout).toContain("slow.ts:2");
+    expect(result.stdout).toContain(".helper.ts:1");
+    expect(result.stdout).toContain("slow.ts:106");
+    expect(result.stdout).toContain("z-last.ts:1");
   } finally {
     rmSync(cwd, { recursive: true, force: true });
   }

@@ -74,6 +74,8 @@ function scan() {
       continue;
     }
     const source = ts.createSourceFile(file, contents, ts.ScriptTarget.Latest);
+    let regexTimeMs = 0;
+    let reportedLimit = false;
     visit(source);
 
     function visit(node) {
@@ -90,12 +92,30 @@ function scan() {
           value = option(options, "hasText");
         }
         if (textLocators.has(method)) value = first;
+        if (
+          value &&
+          ts.isRegularExpressionLiteral(value) &&
+          regexTimeMs >= 500
+        ) {
+          if (!reportedLimit) {
+            console.error(
+              `${escapeControls(file)}: regex time limit reached. Results are incomplete.`,
+            );
+            process.exitCode = 1;
+            reportedLimit = true;
+          }
+          value = undefined;
+        }
         if (value) {
+          const start = performance.now();
           const match = matches(
             value,
             method,
             option(options, "exact")?.kind === ts.SyntaxKind.TrueKeyword,
           );
+          if (ts.isRegularExpressionLiteral(value)) {
+            regexTimeMs += performance.now() - start;
+          }
           if (match !== false) {
             const { line } = source.getLineAndCharacterOfPosition(
               value.getStart(source),
@@ -135,7 +155,6 @@ function listSourceFiles(base) {
       continue;
     }
     for (const entry of entries) {
-      if (entry.name.startsWith(".")) continue;
       const file = join(directory, entry.name);
       if (entry.isDirectory()) pending.push(file);
       if (/\.(?:tsx?|m?js)$/.test(entry.name)) {
