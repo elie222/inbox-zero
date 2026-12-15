@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, it } from "vitest";
 
-it("rejects disabled checks in tracked code while allowing string literals", () => {
+it("rejects disabled checks in tracked code while allowing strings and JSX text", () => {
   const cwd = mkdtempSync(join(tmpdir(), "suppression-check-"));
   const check = () =>
     spawnSync(
@@ -19,6 +19,8 @@ it("rejects disabled checks in tracked code while allowing string literals", () 
       [
         'const text = "// eslint-disable";',
         "const example = `// @ts-ignore`;",
+        "const element = <div>// eslint-disable</div>;",
+        "const block = <div>\n  /* @ts-ignore */\n</div>;",
         "// @ts-expect-error - deliberate invalid input",
         'const count: number = "bad";',
       ].join("\n"),

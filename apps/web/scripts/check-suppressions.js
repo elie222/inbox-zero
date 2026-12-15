@@ -36,9 +36,12 @@ for (const file of result.stdout.split("\0").filter(Boolean)) {
   }
 
   function visit(node) {
+    // Inspect trivia before each token, including EOF. Looking past a closing
+    // angle bracket would interpret the following JSX text as a comment.
+    if (ts.isJsxText(node)) return;
     if (ts.isToken(node)) {
       ts.forEachLeadingCommentRange(text, node.pos, check);
-      ts.forEachTrailingCommentRange(text, node.end, check);
+      ts.forEachTrailingCommentRange(text, node.pos, check);
       return;
     }
     for (const child of node.getChildren(source)) visit(child);
