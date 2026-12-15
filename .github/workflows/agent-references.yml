@@ -1,0 +1,27 @@
+name: Agent references
+
+on:
+  pull_request:
+    paths:
+      - "**/AGENTS.md"
+      - "**/CLAUDE.md"
+      - ".claude/**/*.md"
+      - ".cursor/rules/**/*.mdc"
+      - "agents/**/*.md"
+      - "package.json"
+      - "apps/web/package.json"
+      - "scripts/check-agent-references.mjs"
+      - ".github/workflows/agent-references.yml"
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  references:
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - uses: actions/checkout@v4
+      - run: node scripts/check-agent-references.mjs

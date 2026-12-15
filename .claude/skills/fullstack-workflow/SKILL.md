@@ -58,7 +58,7 @@ For mutations. Use `next-safe-action` with proper validation.
 
 Always use `.metadata({ name: "actionName" })` for Sentry instrumentation. Use `SafeError` for expected errors.
 
-**Validation Schema** (`apps/web/utils/actions/example.validation.ts`):
+**Validation Schema** (`apps/web/utils/actions/<resource>.validation.ts`):
 ```typescript
 import { z } from "zod";
 
@@ -78,7 +78,7 @@ export const updateExampleBody = z.object({
 export type UpdateExampleBody = z.infer<typeof updateExampleBody>;
 ```
 
-**Server Action** (`apps/web/utils/actions/example.ts`):
+**Server Action** (`apps/web/utils/actions/<resource>.ts`):
 ```typescript
 "use server";
 
