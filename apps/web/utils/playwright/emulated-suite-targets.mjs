@@ -181,13 +181,8 @@ export function batchPlaywrightTargets(targets) {
   }));
 }
 
-export function assignPlaywrightProviders(batches, googleMailSpecs) {
-  // If a shared scenario moved, restore all Google coverage.
-  const limitGoogleMail = googleMailSpecs?.every((spec) =>
-    batches.some(({ paths }) =>
-      paths.some((file) => getEmulatedSpecPath(file) === spec),
-    ),
-  );
+/** Every batch runs on Google; mail specs that depend on the provider also run on Microsoft. */
+export function assignPlaywrightProviders(batches) {
   return batches.flatMap((batch) => {
     const microsoftPaths = batch.paths.filter((targetPath) => {
       const specPath = getEmulatedSpecPath(targetPath);
@@ -195,23 +190,19 @@ export function assignPlaywrightProviders(batches, googleMailSpecs) {
         specPath.startsWith("mail/") && !providerNeutralMailSpecs.has(specPath)
       );
     });
-    const googlePaths = limitGoogleMail
-      ? batch.paths.filter((file) => {
-          const spec = getEmulatedSpecPath(file);
-          return !spec.startsWith("mail/") || googleMailSpecs.includes(spec);
-        })
-      : batch.paths;
     return [
-      { provider: "google", paths: googlePaths },
-      { provider: "microsoft", paths: microsoftPaths },
-    ]
-      .filter(({ paths }) => paths.length)
-      .map(({ provider, paths }) => ({
-        name: batch.name,
-        provider,
-        paths,
-        timeoutMinutes: getBatchTimeoutMinutes(paths),
-      }));
+      { ...batch, provider: "google" },
+      ...(microsoftPaths.length
+        ? [
+            {
+              ...batch,
+              paths: microsoftPaths,
+              timeoutMinutes: getBatchTimeoutMinutes(microsoftPaths),
+              provider: "microsoft",
+            },
+          ]
+        : []),
+    ];
   });
 }
 

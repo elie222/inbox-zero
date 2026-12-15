@@ -17,7 +17,6 @@ export function assignPlaywrightProviders(
     paths: string[];
     timeoutMinutes: number;
   }>,
-  googleMailSpecs?: readonly string[],
 ): Array<{
   name: string;
   paths: string[];

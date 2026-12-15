@@ -40,16 +40,12 @@ const selectedPaths = requestedPaths.length
     : (changedSelection?.targetFiles ?? []);
 const targets = expandPlaywrightTargets(selectedPaths, process.cwd());
 if (listTargets || listBatches) {
-  const batches = assignPlaywrightProviders(
-    batchPlaywrightTargets(targets),
-    changedSelection?.googleMailSpecs,
-  );
-  const selectedSpecs = new Set(batches.flatMap(({ paths }) => paths));
+  const batches = assignPlaywrightProviders(batchPlaywrightTargets(targets));
   if (listBatches && process.env.GITHUB_STEP_SUMMARY) {
     appendFileSync(
       process.env.GITHUB_STEP_SUMMARY,
       [
-        `## Browser selection: ${selectedSpecs.size} specs in ${batches.length} jobs`,
+        `## Browser selection: ${targets.length} specs in ${batches.length} jobs`,
         "",
         changedSelection?.reason ?? "Explicitly requested specs.",
         "",
@@ -65,7 +61,7 @@ if (listTargets || listBatches) {
   }
   await new Promise((resolve, reject) => {
     process.stdout.write(
-      `${JSON.stringify(listBatches ? batches : targets.filter((target) => selectedSpecs.has(target.path)))}\n`,
+      `${JSON.stringify(listBatches ? batches : targets)}\n`,
       (error) => {
         if (error) reject(error);
         else resolve();

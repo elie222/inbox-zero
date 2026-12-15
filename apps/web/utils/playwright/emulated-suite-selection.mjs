@@ -114,7 +114,7 @@ const outlookMailFiles = [
 ];
 
 const backendAreas = [
-  { files: outlookMailFiles, suites: ["mail"], googleMailSpecs: [] },
+  { files: outlookMailFiles, suites: ["mail"] },
   {
     // Folder selection also appears in rule actions, and chat uses Outlook search.
     files: [
@@ -124,13 +124,6 @@ const backendAreas = [
       "utils/outlook/page-token.ts",
     ],
     suites: ["mail", "automation", "chat"],
-    // Page-token validation and folder UI are shared with Google mail.
-    googleMailSpecs: [
-      "mail/search.spec.ts",
-      "mail/split-tabs.spec.ts",
-      "mail/navigation-and-views.spec.ts",
-      "mail/manual-label.spec.ts",
-    ],
   },
   {
     files: [
@@ -248,7 +241,6 @@ export function selectChangedPlaywrightTargets(changedFilesInput, appRoot) {
       runFullSuite: false,
       reason: `Isolated backend changes covered by: ${backendArea.suites.join(", ")}.`,
       targetFiles: backendArea.suites.map(getPlaywrightTargetPath),
-      googleMailSpecs: backendArea.googleMailSpecs,
     };
   }
 

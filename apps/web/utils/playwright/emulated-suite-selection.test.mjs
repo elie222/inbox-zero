@@ -70,29 +70,21 @@ describe("emulated Playwright suite selection", () => {
     const batches = batchPlaywrightTargets(
       expandPlaywrightTargets(selection.targetFiles, appRoot),
     );
-    const selected = assignPlaywrightProviders(
-      batches,
-      selection.googleMailSpecs,
+    const selected = assignPlaywrightProviders(batches);
+    const mail = expandPlaywrightTargets(
+      ["__tests__/playwright/emulated/mail"],
+      appRoot,
     );
-    const microsoft = (batch) => batch.provider === "microsoft";
-    expect(selected.filter(microsoft)).toEqual(
-      assignPlaywrightProviders(batches).filter(microsoft),
-    );
-    const google = selected
-      .filter(({ provider }) => provider === "google")
-      .flatMap(({ paths }) => paths);
-    expect(google).toContain(
-      "__tests__/playwright/emulated/mail/search.spec.ts",
-    );
-    expect(google).toContain(
-      "__tests__/playwright/emulated/chat/mail-screen.spec.ts",
-    );
-    expect(google).not.toContain(
-      "__tests__/playwright/emulated/mail/compose-and-reply.spec.ts",
-    );
-    expect(
-      assignPlaywrightProviders(batches, ["mail/missing.spec.ts"]),
-    ).toEqual(assignPlaywrightProviders(batches));
+    const mailBatches = assignPlaywrightProviders(batchPlaywrightTargets(mail));
+    for (const provider of ["google", "microsoft"]) {
+      const paths = (jobs) =>
+        jobs
+          .filter((job) => job.provider === provider)
+          .flatMap((job) => job.paths);
+      expect(paths(selected)).toEqual(
+        expect.arrayContaining(paths(mailBatches)),
+      );
+    }
   });
 
   test.each([
@@ -107,7 +99,6 @@ describe("emulated Playwright suite selection", () => {
       `apps/web/utils/email/microsoft.ts\n${other}`,
       appRoot,
     );
-    expect(selection.googleMailSpecs).toBeUndefined();
     if (!selection.runFullSuite) {
       expect(selection.targetFiles).toEqual(
         expect.arrayContaining(
