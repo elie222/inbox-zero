@@ -28,7 +28,8 @@ const counts = {
   syncServerErrors: `countif(sync and level == 'error' and message in (
     'Unhandled error', 'Failed to create email provider'
   ))`,
-  providerUnavailable: "countif(message == 'Mail sync provider unavailable')",
+  providerUnavailable: `countif(message == 'Mail sync provider unavailable'
+    or (sync and message == 'Outlook service unavailable for url'))`,
   heldSendDuplicateAttempts:
     "countif(message == 'Suppressed duplicate held send attempt')",
 };

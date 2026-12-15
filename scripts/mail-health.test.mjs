@@ -3,15 +3,15 @@ import { test } from "node:test";
 import { healthExitCode, queryCounts, readCounts } from "./mail-health.mjs";
 
 const expected = {
-  productionEvents: 13,
-  syncEvents: 4,
+  productionEvents: 15,
+  syncEvents: 5,
   syncEventsWithErrorMessage: 1,
   paginationStalls: 4,
   followUpStalls: 1,
   incompleteSenderListings: 1,
   syncErrors: 3,
   syncServerErrors: 2,
-  providerUnavailable: 1,
+  providerUnavailable: 2,
   heldSendDuplicateAttempts: 2,
 };
 
@@ -52,6 +52,8 @@ test("Axiom counts only matching production events", {
       error: "Outlook pagination returned an invalid or repeated page",
     },
     { scope: "mail/v1/enumeration", level: "error" },
+    { scope: "mail/v1/scopes", message: "Outlook service unavailable for url" },
+    { scope: "mail/v1/operations", message: "Outlook service unavailable for url" },
     { message: "Gmail history continuation did not advance" },
     { error: "Invalid conversation continuation" },
     { scope: "mail/v1/changes", error: "retrying" },

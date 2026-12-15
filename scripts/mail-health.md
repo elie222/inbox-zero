@@ -11,7 +11,7 @@ Counts represent log events. A single incident may produce multiple events or ma
 - `incompleteSenderListings` counts Gmail and Outlook sender listing failures. The Outlook trace for the same failure is excluded.
 - `syncErrors` counts error-level events, including invalid requests. It is diagnostic only and does not change the exit code.
 - `syncServerErrors` is the subset of sync errors where middleware reports an unhandled exception or failed provider initialization. Both paths return HTTP 500 and trigger exit 1. Other 5xx responses may lack these logs.
-- `providerUnavailable` counts provider-unavailable warnings across bootstrap, enumeration, changes, batch changes and hydration. Warnings cover HTTP 5xx responses, unavailable Outlook folders and known Graph pagination failures. Unclassified exceptions do not establish an outage. A batch may report multiple unavailable reads.
+- `providerUnavailable` counts provider-unavailable warnings across bootstrap, scope discovery, enumeration, changes, batch changes and hydration. This includes Graph errors mapped to HTTP 503 by sync route middleware. Warnings cover HTTP 5xx responses, unavailable Outlook folders and known Graph pagination failures. Unclassified exceptions do not establish an outage. A batch may report multiple unavailable reads.
 - `heldSendDuplicateAttempts` counts matching durable operations encountered again during undo-window delivery, including crash recovery. Polls and failed scheduling claims never reach this guard. This signal does not establish duplicate delivery.
 
 The unavailable and held replay warnings require the instrumented version. Quiet paths, silent client stalls and unlogged failures are invisible to this check.
