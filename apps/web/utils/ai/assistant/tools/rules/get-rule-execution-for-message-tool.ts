@@ -38,7 +38,6 @@ type GetRuleExecutionForMessageOutput =
       messageId: string;
       threadId: string | null;
       evidence: RuleExecutionEvidence;
-      onboardingPolicy?: string;
       executions: Array<{
         executedRuleId: string;
         ruleId: string | null;
@@ -78,7 +77,7 @@ export const getRuleExecutionForMessageTool = ({
 }) =>
   tool({
     description:
-      "Fetch the recorded rule executions for a specific processed email by message ID. Returns an evidence summary plus executions for that message, including status, matched rule, reason, and actions such as drafting, labeling, archiving, or forwarding. Use this when the user asks what happened to a particular email, why it was processed a certain way, or whether multiple rules matched. When rootCauseKnown is false, say the cause cannot be determined from the available evidence; do not infer even a likely cause from rule configuration or message content.",
+      "Fetch the recorded rule executions for a specific processed email by message ID. Returns an evidence summary plus executions for that message, including status, matched rule, reason, and actions such as drafting, labeling, archiving, or forwarding. Use this when the user asks what happened to a particular email, why it was processed a certain way, or whether multiple rules matched. For setup questions, explain that initial setup labels existing mail but intentionally skips archiving it. New arrivals follow the full rule. Neither a label-only run nor current settings prove setup processed this message. When rootCauseKnown is false, say the cause cannot be determined from the available evidence; do not infer even a likely cause from rule configuration or message content.",
     inputSchema: getRuleExecutionForMessageInputSchema,
     execute: async ({
       messageId,
@@ -123,7 +122,6 @@ export const getRuleExecutionForMessageTool = ({
               select: {
                 id: true,
                 name: true,
-                actions: { where: { type: "ARCHIVE" }, select: { type: true } },
               },
             },
           },
@@ -158,21 +156,6 @@ export const getRuleExecutionForMessageTool = ({
           messageId,
           threadId: executedRules[0]?.threadId ?? null,
           evidence: getExecutionEvidence(executions),
-          ...(executedRules.some(
-            (run) =>
-              run.status === "APPLIED" &&
-              run.rule?.actions.some((action) => action.type === "ARCHIVE") &&
-              run.actionItems.some(
-                (action) =>
-                  action.type === "LABEL" &&
-                  (!action.executionStatus ||
-                    action.executionStatus === "SUCCEEDED"),
-              ) &&
-              !run.actionItems.some((action) => action.type === "ARCHIVE"),
-          ) && {
-            onboardingPolicy:
-              "When asked about setup, explain that initial processing intentionally skips archiving existing mail while applying labels. New arrivals use the full configured rule. This record alone cannot confirm when setup ran.",
-          }),
           executions,
         };
       } catch (error) {

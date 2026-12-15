@@ -212,11 +212,7 @@ describe.runIf(shouldRunEval)("Eval: assistant chat rule diagnosis", () => {
             matchMetadata: null,
             automated: true,
             actionItems: rule.actions,
-            rule: {
-              id: rule.id,
-              name: rule.name,
-              actions: [{ type: "ARCHIVE" }],
-            },
+            rule: { id: rule.id, name: rule.name },
           },
         ] as never);
         const input =

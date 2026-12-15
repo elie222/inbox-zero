@@ -8,6 +8,7 @@ import {
   type UIMessage,
 } from "ai";
 import { withEmailAccount } from "@/utils/middleware";
+import { saveExtractedChatMemories } from "@/utils/ai/assistant/save-chat-memory";
 import { FIRST_TIME_EVENTS, trackFirstTimeEvent } from "@/utils/posthog";
 import { getEmailAccountWithAi } from "@/utils/user/get";
 import {
@@ -297,16 +298,11 @@ export const POST = withEmailAccount("chat", async (request) => {
             }),
           ]);
 
-          if (memories.length > 0) {
-            await prisma.chatMemory.createMany({
-              data: memories.map((m) => ({
-                content: m.content,
-                chatId: chat.id,
-                emailAccountId,
-              })),
-              skipDuplicates: true,
-            });
-          }
+          await saveExtractedChatMemories({
+            emailAccountId,
+            chatId: chat.id,
+            memories,
+          });
         }
       } catch (compactionError) {
         request.logger.error(

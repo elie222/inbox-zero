@@ -4,8 +4,7 @@ import type { EmailAccountWithAI } from "@/utils/llms/types";
 import { type InferUITool, tool } from "ai";
 import type { ModelMessage } from "ai";
 import { z } from "zod";
-import { getChatMemoryId } from "./chat-memory-id";
-import { isDuplicateError } from "@/utils/prisma-helpers";
+import { saveChatMemory } from "./save-chat-memory";
 import prisma from "@/utils/prisma";
 import { formatUtcDate } from "@/utils/date";
 import type { Logger } from "@/utils/logger";
@@ -148,39 +147,17 @@ Skip one-time choices, task progress and existing memories. Exclude pasted or qu
           };
         }
 
-        const existing = await prisma.chatMemory.findFirst({
-          where: { emailAccountId, content: input.content },
-          select: { id: true },
+        const result = await saveChatMemory({
+          emailAccountId,
+          chatId,
+          content: input.content,
         });
-
-        if (existing) {
-          return {
-            success: true,
-            saved: true,
-            content: input.content,
-            deduplicated: true,
-          };
-        }
-
-        try {
-          await prisma.chatMemory.create({
-            data: {
-              id: getChatMemoryId(emailAccountId, input.content),
-              content: input.content,
-              chatId: chatId ?? null,
-              emailAccountId,
-            },
-          });
-        } catch (error) {
-          if (!isDuplicateError(error)) throw error;
-          return {
-            success: true,
-            saved: true,
-            content: input.content,
-            deduplicated: true,
-          };
-        }
-        return { success: true, saved: true, content: input.content };
+        return {
+          success: true,
+          saved: true,
+          content: input.content,
+          ...result,
+        };
       } catch (error) {
         logger.error("Failed to save memory", { error });
         return {

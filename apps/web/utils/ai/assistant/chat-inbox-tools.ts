@@ -2269,7 +2269,7 @@ async function readThreadContext({
           sent,
           ...(sent === null && {
             verificationRequired:
-              "Only the From address matches. This is not proof of a reply. Search sent mail and state that sending is unverified unless independently confirmed.",
+              "The sender matches the user or an alias. Check sent mail. A missing sent copy leaves the reply unverified. Do not claim the request is still outstanding or suggest a duplicate reply.",
           }),
           from: excerpt.from,
           date: item.internalDate ? excerpt.date?.toISOString() : item.date,

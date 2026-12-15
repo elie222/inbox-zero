@@ -1,6 +1,7 @@
 import { NextRequest } from "next/server";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { getEmailAccount } from "@/__tests__/helpers";
+import { getChatMemoryId } from "@/utils/ai/assistant/save-chat-memory";
 import { ASSISTANT_CHAT_MAX_TEXT_LENGTH } from "@/utils/actions/assistant-chat.validation";
 import { CHAT_ACCOUNT_MISMATCH_ERROR_CODE } from "@/utils/config";
 import prisma from "@/utils/__mocks__/prisma";
@@ -814,6 +815,10 @@ describe("chat route rule freshness persistence", () => {
     expect(prisma.chatMemory.createMany).toHaveBeenCalledWith({
       data: [
         {
+          id: getChatMemoryId(
+            "email-account-id",
+            "I prefer concise responses.",
+          ),
           content: "I prefer concise responses.",
           chatId: "chat-1",
           emailAccountId: "email-account-id",

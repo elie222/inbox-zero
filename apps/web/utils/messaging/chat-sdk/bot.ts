@@ -27,7 +27,11 @@ import {
 } from "chat";
 import { load } from "cheerio";
 import { after } from "next/server";
-import { getChatMemoryId } from "@/utils/ai/assistant/chat-memory-id";
+import { saveExtractedChatMemories } from "@/utils/ai/assistant/save-chat-memory";
+import {
+  readStreamWithLimit,
+  AttachmentTooLargeError,
+} from "@/utils/attachments/read-stream";
 import { env } from "@/env";
 import type { Prisma } from "@/generated/prisma/client";
 import {
@@ -2512,6 +2516,10 @@ async function extractImagePartsFromMessage({
 
   const MAX_IMAGE_ATTACHMENTS = 5;
   const MAX_IMAGE_SIZE = 4 * 1024 * 1024;
+  const tooLarge = {
+    imageParts: [],
+    imageError: "Please resend images no larger than 4 MB each.",
+  };
 
   const results: ImagePart[] = [];
 
@@ -2523,6 +2531,7 @@ async function extractImagePartsFromMessage({
   }
   for (const attachment of imageAttachments) {
     try {
+      if (attachment.size && attachment.size > MAX_IMAGE_SIZE) return tooLarge;
       // The Slack adapter attaches the bot token to downloads, including remote file URLs.
       if (
         provider === "slack" &&
@@ -2540,7 +2549,7 @@ async function extractImagePartsFromMessage({
       if (attachment.data) {
         buffer = Buffer.isBuffer(attachment.data)
           ? attachment.data
-          : Buffer.from(await new Response(attachment.data).arrayBuffer());
+          : await readStreamWithLimit(attachment.data.stream(), MAX_IMAGE_SIZE);
       } else if (provider === "slack") {
         if (!attachment.url || !slackBotToken) continue;
         const response = await fetch(attachment.url, {
@@ -2551,9 +2560,12 @@ async function extractImagePartsFromMessage({
         if (
           !response.ok ||
           response.headers.get("content-type")?.includes("text/html")
-        )
+        ) {
+          await response.body?.cancel().catch(() => undefined);
           continue;
-        buffer = Buffer.from(await response.arrayBuffer());
+        }
+        if (!response.body) continue;
+        buffer = await readStreamWithLimit(response.body, MAX_IMAGE_SIZE);
       } else if (attachment.fetchData) {
         buffer = await attachment.fetchData();
       } else if (attachment.url) {
@@ -2561,16 +2573,12 @@ async function extractImagePartsFromMessage({
           signal: AbortSignal.timeout(15_000),
         });
         if (!response.ok) continue;
-        buffer = Buffer.from(await response.arrayBuffer());
+        if (!response.body) continue;
+        buffer = await readStreamWithLimit(response.body, MAX_IMAGE_SIZE);
       }
 
       if (!buffer?.length) continue;
-      if (buffer.length > MAX_IMAGE_SIZE) {
-        return {
-          imageParts: [],
-          imageError: "Please resend images no larger than 4 MB each.",
-        };
-      }
+      if (buffer.length > MAX_IMAGE_SIZE) return tooLarge;
 
       const mimeType = attachment.mimeType || "image/jpeg";
       const base64 = buffer.toString("base64");
@@ -2582,7 +2590,8 @@ async function extractImagePartsFromMessage({
         mediaType: mimeType,
         filename: attachment.name || "image",
       });
-    } catch {
+    } catch (error) {
+      if (error instanceof AttachmentTooLargeError) return tooLarge;
       logger.warn("Failed to fetch messaging image attachment", { provider });
     }
   }
@@ -3252,25 +3261,11 @@ async function rememberMessagingPreferences({
       }))
       .filter((message) => message.content);
     const memories = await extractMemories({ messages: textMessages, user });
-    const contents = new Set(memories.map((memory) => memory.content));
-    if (contents.size) {
-      const existing = await prisma.chatMemory.findMany({
-        where: { emailAccountId: user.id, content: { in: [...contents] } },
-        select: { content: true },
-      });
-      for (const memory of existing) contents.delete(memory.content);
-      if (contents.size) {
-        await prisma.chatMemory.createMany({
-          skipDuplicates: true,
-          data: [...contents].map((content) => ({
-            id: getChatMemoryId(user.id, content),
-            content,
-            chatId,
-            emailAccountId: user.id,
-          })),
-        });
-      }
-    }
+    await saveExtractedChatMemories({
+      emailAccountId: user.id,
+      chatId,
+      memories,
+    });
     // Leave failed batches pending so the next DM retries them.
     await prisma.chatMessage.updateMany({
       where: { chatId, id: { in: messages.map((message) => message.id) } },

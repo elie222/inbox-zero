@@ -322,6 +322,40 @@ describe("messaging attachment handling", () => {
     expect(aiProcessAssistantChat).not.toHaveBeenCalled();
   });
 
+  it("cancels oversized Slack downloads before reading the remaining chunks", async () => {
+    const { thread, message, post } = createMessagingInput({
+      isDM: true,
+      text: "Archive these",
+    });
+    message.raw = { type: "message", team_id: "T-TEST" };
+    message.attachments = [
+      { type: "image", url: "https://files.slack.com/image" },
+    ];
+    const cancel = vi.fn();
+    const chunks = [
+      new Uint8Array(4 * 1024 * 1024),
+      new Uint8Array(1),
+      new Uint8Array(10),
+    ];
+    const body = new ReadableStream(
+      {
+        pull(controller) {
+          const chunk = chunks.shift();
+          if (chunk) controller.enqueue(chunk);
+          else controller.close();
+        },
+        cancel,
+      },
+      { highWaterMark: 0 },
+    );
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response(body)));
+    await onSubscribedMessage(thread, message);
+    expect(cancel).toHaveBeenCalledOnce();
+    expect(chunks).toHaveLength(1);
+    expect(post).toHaveBeenCalledWith({ raw: expect.stringContaining("4 MB") });
+    expect(aiProcessAssistantChat).not.toHaveBeenCalled();
+  });
+
   it("does not request a remote image with Slack credentials", async () => {
     const { thread, message, post } = createMessagingInput({ isDM: true });
     message.raw = { type: "message", team_id: "T-TEST" };

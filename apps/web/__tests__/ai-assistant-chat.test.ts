@@ -1873,7 +1873,7 @@ describe("aiProcessAssistantChat", () => {
   it.each([
     true,
     false,
-  ])("explains setup only for an unrecorded configured archive (archive recorded: %s)", async (recorded) => {
+  ])("does not attribute past executions to setup based on current actions (archive recorded: %s)", async (recorded) => {
     const tools = await captureToolSet(
       true,
       "google",
@@ -1896,13 +1896,9 @@ describe("aiProcessAssistantChat", () => {
     const result = await tools.getRuleExecutionForMessage.execute({
       messageId: "message-1",
     });
-    if (recorded) {
-      expect(result).not.toHaveProperty("onboardingPolicy");
+    expect(result).not.toHaveProperty("onboardingPolicy");
+    if (recorded)
       expect(result.executions[0].actions[1].executionStatus).toBe("FAILED");
-    } else
-      expect(result.onboardingPolicy).toContain(
-        "skips archiving existing mail",
-      );
   });
 
   it("returns exact rule execution history for a specific message", async () => {
@@ -1955,7 +1951,6 @@ describe("aiProcessAssistantChat", () => {
         rule: {
           id: "rule-1",
           name: "Priority Sender",
-          actions: [],
         },
       },
       {
@@ -2009,7 +2004,6 @@ describe("aiProcessAssistantChat", () => {
           select: {
             id: true,
             name: true,
-            actions: { where: { type: "ARCHIVE" }, select: { type: true } },
           },
         },
       },

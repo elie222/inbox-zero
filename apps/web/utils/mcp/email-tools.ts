@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { mapWithConcurrency } from "@/utils/async";
+import { readStreamWithLimit } from "@/utils/attachments/read-stream";
 import { extractTextFromDocument } from "@/utils/drive/document-extraction";
 import { getMessageTimestamp } from "@/utils/email/message-timestamp";
 import { createEmailProvider } from "@/utils/email/provider";
@@ -962,24 +963,4 @@ function detectExtractableMimeType(buffer: Buffer) {
   }
   if (!buffer.includes(0)) return "text/plain";
   return null;
-}
-
-async function readStreamWithLimit(
-  stream: ReadableStream<Uint8Array>,
-  maxBytes: number,
-) {
-  const reader = stream.getReader();
-  const chunks: Uint8Array[] = [];
-  let total = 0;
-  while (true) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    total += value.byteLength;
-    if (total > maxBytes) {
-      await reader.cancel().catch(() => undefined);
-      throw new Error(`Attachment is too large (max ${maxBytes} bytes).`);
-    }
-    chunks.push(value);
-  }
-  return Buffer.concat(chunks);
 }

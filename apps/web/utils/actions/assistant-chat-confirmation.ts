@@ -3,6 +3,7 @@ import "server-only";
 import { randomUUID } from "node:crypto";
 import type { z } from "zod";
 import type { Prisma } from "@/generated/prisma/client";
+import { saveChatMemory } from "@/utils/ai/assistant/save-chat-memory";
 import { SafeError } from "@/utils/error";
 import { createEmailProvider } from "@/utils/email/provider";
 import { getFormattedSenderAddress } from "@/utils/email/get-formatted-sender-address";
@@ -432,22 +433,11 @@ export async function confirmAssistantSaveMemoryForAccount({
   }
 
   const content = reservation.lookup.output.content;
-  const existing = await prisma.chatMemory.findFirst({
-    where: { emailAccountId, content },
-    select: { id: true },
-  });
-
-  try {
-    if (!existing) {
-      await prisma.chatMemory.create({
-        data: {
-          content,
-          chatId,
-          emailAccountId,
-        },
-      });
-    }
-  } catch (error) {
+  const saveResult = await saveChatMemory({
+    emailAccountId,
+    chatId,
+    content,
+  }).catch(async (error) => {
     await clearPendingPartProcessing({
       chatMessageId: reservation.chatMessageId,
       processingAt: reservation.processingAt,
@@ -458,14 +448,14 @@ export async function confirmAssistantSaveMemoryForAccount({
         error: processingError,
       });
     });
-    logger.error("Failed to confirm assistant save memory", { error, content });
+    logger.error("Failed to confirm assistant save memory", { error });
     throw new SafeError("Failed to save memory");
-  }
+  });
 
   const confirmationResult = {
     content,
     confirmedAt: new Date().toISOString(),
-    ...(existing ? { deduplicated: true } : {}),
+    ...saveResult,
   };
 
   try {
