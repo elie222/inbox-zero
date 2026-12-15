@@ -82,7 +82,7 @@ function getCommandLine(line) {
   if (script === "run" || /[:-]/.test(script) || !args.length) return command;
   if (body !== command && args.length === 1) return command;
   for (const arg of args) {
-    if (/^--?[\w-]/.test(arg)) return command;
+    if (arg.startsWith("-")) return command;
     if (!/[./]/.test(arg)) return line;
   }
   return command;

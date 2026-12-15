@@ -64,6 +64,7 @@ test("checks referenced files, relative links and workspace commands in a fresh 
     guide,
     [
       "// pnpm tset --run",
+      "// pnpm missingstdin -",
       "// pnpm typo src/file.test.ts",
       "// MODE=all pnpm missing unit",
       "// pnpm tst src/utils/example.test.ts --coverage",
@@ -72,7 +73,7 @@ test("checks referenced files, relative links and workspace commands in a fresh 
     ].join("\n"),
   );
   const commands = run();
-  for (const script of ["tset", "typo", "missing", "tst", "buildci", "checkk"]) {
+  for (const script of ["tset", "missingstdin", "typo", "missing", "tst", "buildci", "checkk"]) {
     assert.ok(commands.stderr.includes(`unknown reference ${script}`), commands.stderr);
   }
   writeFileSync(guide, valid);
