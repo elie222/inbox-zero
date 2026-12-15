@@ -1,4 +1,4 @@
-import { createScopedLogger } from "@/utils/logger";
+import { mailHealthLogger } from "@/utils/email/mail-health";
 import { describe, expect, it, vi } from "vitest";
 import {
   compactMailboxSyncMessage,
@@ -290,10 +290,8 @@ describe("createEmailProviderMailboxSource", () => {
   });
 
   it("does not count a malformed enumeration token as an outage", async () => {
-    const logger = createScopedLogger("test");
-    const warn = vi.spyOn(logger, "warn");
+    using warn = vi.spyOn(mailHealthLogger, "warn");
     const source = createEmailProviderMailboxSource({
-      logger,
       accountId: "acc-1",
       provider: { name: "google" } as unknown as EmailProvider,
     });
@@ -323,10 +321,8 @@ describe("createEmailProviderMailboxSource", () => {
     ],
   ] as const)("preserves a failed delta cursor and logs only safe diagnostics for %s", async (message, diagnostic) => {
     const getMessagesWithPagination = vi.fn();
-    const logger = createScopedLogger("test");
-    const warn = vi.spyOn(logger, "warn");
+    using warn = vi.spyOn(mailHealthLogger, "warn");
     const source = createEmailProviderMailboxSource({
-      logger,
       accountId: "acc-1",
       provider: {
         name: "google",

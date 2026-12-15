@@ -7,11 +7,14 @@ const counts = {
   syncEventsWithErrorMessage:
     "countif(sync and isnotempty(['fields.errorMessage']))",
   paginationStalls: `countif(message in (
+    'Gmail history continuation did not advance',
+    'Gmail backfill continuation did not advance',
     'Stopping Outlook pagination on a non-advancing next link',
     'Stopped Outlook backfill on a non-advancing page',
     'Stopped Outlook contact search on an invalid or repeated page'
   ) or ['fields.errorMessage'] in (
     'Outlook pagination returned an invalid or repeated page',
+    'Invalid conversation continuation',
     'Invalid or repeated conversation continuation',
     'Gmail backfill continuation did not advance',
     'Gmail history continuation did not advance'
@@ -22,7 +25,7 @@ const counts = {
     'Failed to list all messages for sender', 'Failed to list messages from sender'
   ))`,
   syncErrors: "countif(sync and level == 'error')",
-  providerUnavailable: "countif(sync and message == 'Mail sync provider unavailable')",
+  providerUnavailable: "countif(message == 'Mail sync provider unavailable')",
   heldSendDuplicateAttempts:
     "countif(message == 'Suppressed duplicate held send attempt')",
 };
@@ -77,20 +80,23 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   try {
     const row = queryCounts("['logs']");
     console.log(JSON.stringify({ window: "1h", ...row }));
-    if (!row.syncEvents) {
-      console.error("No sync telemetry in this window.");
-      process.exitCode = 2;
-    } else if (
-      row.paginationStalls ||
-      row.followUpStalls ||
-      row.incompleteSenderListings ||
-      row.providerUnavailable ||
-      row.heldSendDuplicateAttempts
-    ) {
-      process.exitCode = 1;
-    }
+    if (!row.productionEvents) console.error("No production logs in this window.");
+    else if (!row.syncEvents) console.error("No scoped sync logs. Successful syncs can be silent.");
+    process.exitCode = healthExitCode(row);
   } catch (error) {
     console.error("Mail health unavailable.", error.message);
     process.exitCode = 2;
   }
+}
+
+export function healthExitCode(row) {
+  if (!row.productionEvents) return 2;
+  if (
+    row.paginationStalls ||
+    row.followUpStalls ||
+    row.incompleteSenderListings ||
+    row.providerUnavailable ||
+    row.heldSendDuplicateAttempts
+  ) return 1;
+  return 0;
 }

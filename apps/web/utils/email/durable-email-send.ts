@@ -1,3 +1,4 @@
+import { mailHealthLogger } from "@/utils/email/mail-health";
 import { createHash } from "node:crypto";
 import { EmailSendOperationStatus } from "@/generated/prisma/enums";
 import { discardDraftReplacedBySend } from "@/utils/email/compose-draft";
@@ -58,7 +59,7 @@ export async function executeDurableEmailSend({
     return { status: "rejected" as const, error: "Mutation ID was reused" };
   }
   if (heldForUndo && !existing.created)
-    logger.warn("Suppressed duplicate held send attempt");
+    mailHealthLogger.warn("Suppressed duplicate held send attempt");
   logger = logger.with({ mutationId: input.mutationId });
   if (existing.status === EmailSendOperationStatus.SENT) {
     // A repeated dispatch retries cleanup an earlier one could not finish.

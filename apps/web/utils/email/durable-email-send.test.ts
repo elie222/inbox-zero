@@ -1,3 +1,4 @@
+import { mailHealthLogger } from "@/utils/email/mail-health";
 import { createHash } from "node:crypto";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import prisma from "@/utils/__mocks__/prisma";
@@ -122,7 +123,7 @@ describe("executeDurableEmailSend", () => {
     false,
   ])("retries draft cleanup and reports only held replays (held=%s)", async (heldForUndo) => {
     const logger = createScopedLogger("test");
-    const warn = vi.spyOn(logger, "warn");
+    using warn = vi.spyOn(mailHealthLogger, "warn");
     const provider = createMockEmailProvider();
     const replacing = {
       ...input,

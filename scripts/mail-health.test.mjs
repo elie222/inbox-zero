@@ -1,12 +1,12 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { queryCounts, readCounts } from "./mail-health.mjs";
+import { healthExitCode, queryCounts, readCounts } from "./mail-health.mjs";
 
 const expected = {
-  productionEvents: 9,
-  syncEvents: 3,
-  syncEventsWithErrorMessage: 2,
-  paginationStalls: 2,
+  productionEvents: 11,
+  syncEvents: 2,
+  syncEventsWithErrorMessage: 1,
+  paginationStalls: 4,
   followUpStalls: 1,
   incompleteSenderListings: 1,
   syncErrors: 1,
@@ -26,6 +26,16 @@ test("only exposes complete, non-negative aggregate counts", () => {
   }
 });
 
+test("quiet sync logs neither imply an outage nor mask other signals", () => {
+  const empty = Object.fromEntries(Object.keys(expected).map((key) => [key, 0]));
+  assert.equal(healthExitCode(empty), 2);
+  const quiet = { ...empty, productionEvents: 10 };
+  assert.equal(healthExitCode(quiet), 0);
+  assert.equal(healthExitCode({ ...quiet, syncEvents: 1, syncErrors: 1 }), 0);
+  assert.equal(healthExitCode({ ...quiet, providerUnavailable: 1 }), 1);
+  assert.equal(healthExitCode({ ...quiet, heldSendDuplicateAttempts: 1 }), 1);
+});
+
 test("Axiom counts only matching production events", {
   skip: !process.argv.includes("--live-axiom"),
 }, () => {
@@ -36,10 +46,12 @@ test("Axiom counts only matching production events", {
     { message: "Failed to list all messages for sender" },
     {
       message: "Mail sync provider unavailable",
-      scope: "mail/v1/changes-batch",
+      scope: "mail-health",
       error: "Outlook pagination returned an invalid or repeated page",
     },
     { scope: "mail/v1/enumeration", level: "error" },
+    { message: "Gmail history continuation did not advance" },
+    { error: "Invalid conversation continuation" },
     { scope: "mail/v1/changes", error: "retrying" },
     { scope: "mail/v1/operations", level: "error" },
     { message: duplicate },

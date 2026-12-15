@@ -1,3 +1,4 @@
+import { mailHealthLogger } from "@/utils/email/mail-health";
 import { createHash } from "node:crypto";
 import type { gmail_v1 } from "@googleapis/gmail";
 import { MAX_SYNC_PAGE_CHANGES } from "@inboxzero/mail-core/sync";
@@ -137,6 +138,13 @@ export async function getGmailMailboxSyncPage({
     }
 
     const pageComplete = sliceEnd === changeUnits.length;
+    if (
+      pageComplete &&
+      decoded.pageToken &&
+      decoded.pageToken === response.nextPageToken
+    ) {
+      mailHealthLogger.warn("Gmail history continuation did not advance");
+    }
     const endHistoryId =
       decoded.endHistoryId ?? response.historyId ?? decoded.historyId;
     const nextPageToken = pageComplete
@@ -285,6 +293,9 @@ async function getGmailSnapshotPage({
     logger,
   });
   const nextPageToken = response.data.nextPageToken ?? undefined;
+  if (pageToken && nextPageToken === pageToken) {
+    mailHealthLogger.warn("Gmail backfill continuation did not advance");
+  }
 
   return {
     cursor: encodeMailboxSyncCursor({

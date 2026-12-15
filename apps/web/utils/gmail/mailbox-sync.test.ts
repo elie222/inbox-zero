@@ -1,3 +1,4 @@
+import { mailHealthLogger } from "@/utils/email/mail-health";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
   MAX_SYNC_PAGE_CHANGES,
@@ -37,6 +38,32 @@ beforeEach(() => {
 });
 
 describe("getGmailMailboxSyncPage", () => {
+  it("reports repeated Gmail history tokens on completed pages", async () => {
+    using warn = vi.spyOn(mailHealthLogger, "warn");
+    vi.mocked(getHistory).mockResolvedValueOnce({
+      history: [],
+      historyId: "200",
+      nextPageToken: "same",
+    });
+    await getGmailMailboxSyncPage({
+      gmail: {} as never,
+      accessToken: "access-token",
+      logger,
+      limit: 100,
+      cursor: encodeMailboxSyncCursor({
+        version: 1,
+        provider: "google",
+        phase: "delta",
+        historyId: "100",
+        after,
+        pageToken: "same",
+      }),
+    });
+    expect(warn).toHaveBeenCalledWith(
+      "Gmail history continuation did not advance",
+    );
+  });
+
   it.each([
     "snapshot",
     "delta",

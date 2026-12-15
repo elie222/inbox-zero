@@ -1,3 +1,4 @@
+import { mailHealthLogger } from "@/utils/email/mail-health";
 import type { Logger } from "@/utils/logger";
 import { GRAPH_PAGINATION_ERROR } from "@/utils/outlook/page-token";
 import { messageMatchesPredicate } from "@inboxzero/mail-core/query-semantics";
@@ -70,7 +71,6 @@ type BootstrapToken = {
 };
 
 export function createEmailProviderMailboxSource(input: {
-  logger?: Logger;
   provider: EmailProvider;
   accountId: string;
 }): MailboxSource & Required<Pick<MailboxSource, "readChangesBatch">> {
@@ -137,7 +137,7 @@ export function createEmailProviderMailboxSource(input: {
           },
         };
       } catch (error) {
-        return mapProviderError(error, input.logger);
+        return mapProviderError(error, mailHealthLogger);
       }
     },
     async enumerate({ page, session, pageSize }) {
@@ -195,7 +195,7 @@ export function createEmailProviderMailboxSource(input: {
         if (error instanceof InvalidMailboxSyncCursorError) {
           return { status: "reset_required", scopeId: "primary" };
         }
-        return mapProviderError(error, input.logger);
+        return mapProviderError(error, mailHealthLogger);
       }
     },
     async readChanges({ position, session, requestId, pageSize, signal }) {
@@ -286,7 +286,7 @@ export function createEmailProviderMailboxSource(input: {
           return { status: "reset_required", scopeId: position.streamId };
         }
         if (error instanceof OutlookSyncFolderUnavailableError) {
-          input.logger?.warn("Mail sync provider unavailable");
+          mailHealthLogger.warn("Mail sync provider unavailable");
           return {
             status: "paused",
             reason: "unavailable",
@@ -311,7 +311,7 @@ export function createEmailProviderMailboxSource(input: {
                 : 15_000,
           };
         }
-        return mapProviderError(error, input.logger);
+        return mapProviderError(error, mailHealthLogger);
       }
     },
     async hydrate({ keys, purpose }) {
@@ -368,7 +368,7 @@ export function createEmailProviderMailboxSource(input: {
           value: { changes, bodies, unresolved },
         };
       } catch (error) {
-        return mapProviderError(error, input.logger);
+        return mapProviderError(error, mailHealthLogger);
       }
     },
     async readConversationMembership({

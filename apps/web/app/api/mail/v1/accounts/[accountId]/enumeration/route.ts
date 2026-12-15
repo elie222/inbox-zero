@@ -42,7 +42,6 @@ export const POST = withEmailProvider(
     );
     if (bodyMismatch) return bodyMismatch;
     const source = createEmailProviderMailboxSource({
-      logger: request.logger,
       provider: request.emailProvider,
       accountId: request.auth.emailAccountId,
     });
