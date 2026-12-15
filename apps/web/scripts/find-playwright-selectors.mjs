@@ -39,12 +39,15 @@ for (const file of globSync("**/*.{ts,tsx,js,mjs}", { cwd: root }).sort()) {
       const options = method === "filter" ? first : second;
       let value;
       if (method === "getByRole") value = option(options, "name");
-      if (method === "filter") value = option(options, "hasText");
+      if (method === "filter" || method === "locator") {
+        value = option(options, "hasText");
+      }
       if (textLocators.has(method)) value = first;
       if (
         value &&
         matches(
           value,
+          method,
           option(options, "exact")?.kind === ts.SyntaxKind.TrueKeyword,
         )
       ) {
@@ -65,18 +68,26 @@ function option(node, name) {
   )?.initializer;
 }
 
-function matches(node, exact) {
+function matches(node, method, exact) {
+  const normalize = (text) =>
+    text
+      .replace(/[\u200b\u00ad]/g, "")
+      .trim()
+      .replace(/\s+/g, " ");
   if (ts.isRegularExpressionLiteral(node)) {
     const end = node.text.lastIndexOf("/");
     return new RegExp(node.text.slice(1, end), node.text.slice(end + 1)).test(
-      label,
+      method === "getByRole" ? normalize(label) : label,
     );
   }
   if (!ts.isStringLiteralLike(node)) return false;
-  const normalize = (text) => text.trim().replace(/\s+/g, " ");
-  const expected = normalize(node.text);
+  const attribute =
+    method === "getByTitle" ||
+    method === "getByAltText" ||
+    method === "getByPlaceholder";
+  const expected = attribute ? node.text : normalize(node.text);
   if (!expected) return false;
-  const actual = normalize(label);
+  const actual = attribute ? label : normalize(label);
   return exact
     ? actual === expected
     : actual.toLowerCase().includes(expected.toLowerCase());

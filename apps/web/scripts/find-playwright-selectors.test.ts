@@ -20,14 +20,20 @@ it("finds static accessible names and regexes across specs and helpers", () => {
         'page.getByRole("button", { name: dynamicName });',
         'page.locator("li").filter({ hasText: "later" });',
         '// page.getByText("Send later")',
+        'page.locator("li", { hasText: "Send later" });',
+        'page.getByRole("button", { name: /^send later$/i });',
+        'page.getByPlaceholder("Send later");',
+        'page.getByAltText("Send later");',
+        "page.getByText(/^Send later$/);",
+        'page.getByTitle("Send  later", { exact: true });',
       ].join("\n"),
     );
-    writeFileSync(join(cwd, "helper.ts"), 'page.getByTitle("Send later");');
+    writeFileSync(join(cwd, "helper.ts"), 'page.getByTitle("Send");');
     const output = execFileSync(
       process.execPath,
       [
         join(process.cwd(), "scripts/find-playwright-selectors.mjs"),
-        "Send later",
+        "Send  later",
         cwd,
       ],
       { cwd, encoding: "utf8", timeout: 10_000 },
@@ -43,6 +49,9 @@ it("finds static accessible names and regexes across specs and helpers", () => {
       "mail.spec.ts:5",
       "mail.spec.ts:6",
       "mail.spec.ts:9",
+      "mail.spec.ts:11",
+      "mail.spec.ts:12",
+      "mail.spec.ts:16",
     ]);
   } finally {
     rmSync(cwd, { recursive: true, force: true });
