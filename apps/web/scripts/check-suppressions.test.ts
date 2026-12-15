@@ -35,7 +35,19 @@ it("rejects disabled checks in tracked code while allowing string literals", () 
     );
     writeFileSync(
       join(cwd, "root.config.ts"),
-      "// @ts-nocheck\n// @ts-ignore\nconst value = 1;\n/*\n * @ts-ignore\n * eslint-disable\n */",
+      [
+        "// @ts-nocheck",
+        "// @ts-ignore",
+        "const value = 1;",
+        "/*",
+        " * @ts-ignore",
+        " * eslint-disable",
+        " */",
+        "//\v@ts-ignore",
+        "/*\f@ts-ignore */",
+        "//\u00a0@ts-ignore",
+        "///\u3000@ts-nocheck",
+      ].join("\n"),
     );
     execFileSync("git", ["add", "root.config.ts"], { cwd });
     const result = check();
@@ -53,6 +65,10 @@ it("rejects disabled checks in tracked code while allowing string literals", () 
       "root.config.ts:2",
       "root.config.ts:5",
       "root.config.ts:6",
+      "root.config.ts:8",
+      "root.config.ts:9",
+      "root.config.ts:10",
+      "root.config.ts:11",
     ]);
   } finally {
     rmSync(cwd, { recursive: true, force: true });

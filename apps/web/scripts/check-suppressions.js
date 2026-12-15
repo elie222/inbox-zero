@@ -45,12 +45,14 @@ for (const file of result.stdout.split("\0").filter(Boolean)) {
   }
 
   function check(start, end) {
+    const firstLine = source.getLineAndCharacterOfPosition(start).line + 1;
     const body = text.slice(start + 2, end);
-    for (const match of body.matchAll(
-      /^[\t */]*(?:eslint-disable|@ts-ignore|@ts-nocheck)\b/gm,
-    )) {
-      const position = start + 2 + match.index;
-      lines.add(source.getLineAndCharacterOfPosition(position).line + 1);
+    for (const [offset, line] of body
+      .split(/\r\n|[\r\n\u2028\u2029]/)
+      .entries()) {
+      if (/^[\s*/]*(?:eslint-disable|@ts-ignore|@ts-nocheck)\b/.test(line)) {
+        lines.add(firstLine + offset);
+      }
     }
   }
 }
