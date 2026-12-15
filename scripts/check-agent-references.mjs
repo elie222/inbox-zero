@@ -32,7 +32,7 @@ for (const file of documents) {
   for (const [index, line] of lines.entries()) {
     // Only literal repository paths. Templates use <placeholders>.
     for (const [, path] of line.matchAll(
-      /(?:^|[\s`(])((?:apps|packages|scripts|\.claude|\.cursor)\/[\w.()\[\]/-]+\.(?:[cm]?[jt]sx?|mdc?|prisma|json|sh))(?=$|[\s`),:])/g,
+      /(?:^|[\s`(])((?:apps|packages|scripts|\.claude|\.cursor)\/[\w.()[\]/-]+\.(?:[cm]?[jt]sx?|mdc?|prisma|json|sh))(?=$|[\s`),:])/g,
     )) {
       if (!files.has(path)) report(file, index, path);
     }
@@ -46,9 +46,12 @@ for (const file of documents) {
       if (!files.has(target)) report(file, index, link);
     }
     // Ignore prose about pnpm. Shell examples can start with environment assignments.
-    const commandLine = line.trimStart().replace(/^(?:[A-Z_]+=[^ ]+ +)+/, "");
+    const commandLine = line
+      .trimStart()
+      .replace(/^\/\/ *(?:\w[\w -]*: +)?/, "")
+      .replace(/^(?:[A-Z_]+=[^ ]+ +)+/, "");
     for (const [, workspace, command] of commandLine.matchAll(
-      /(?:^|`|^\/\/ [^:]+: )pnpm (?:(?:-F |--filter[ =])([@\w./-]+) )?(?:run )?([a-z][\w:-]*)\b/g,
+      /(?:^|`)pnpm (?:(?:-F |--filter[ =])([@\w./-]+) )?(?:run )?([a-z][\w:-]*)\b/g,
     )) {
       const scripts = workspace ? workspaces.get(workspace) : rootScripts;
       if (!scripts) {
