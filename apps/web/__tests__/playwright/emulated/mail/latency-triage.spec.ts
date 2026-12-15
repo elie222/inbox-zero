@@ -43,11 +43,8 @@ test("archives a conversation without waiting on the network", async ({
       }).then(() => {}),
     // Other specs share this mailbox, so put the conversation back.
     async () => {
-      const undo = page
-        .getByRole("region", { name: "Notifications alt+T" })
-        .getByRole("button", { name: /^Undo/ });
-      if (await undo.isVisible()) await undo.click();
-      else await page.keyboard.press("z");
+      // The toast can expire while the latency probe is still sampling.
+      await page.keyboard.press("z");
       await expect(row).toBeVisible();
     },
   );
@@ -84,7 +81,6 @@ test("marks a conversation unread without waiting on the network", async ({
         ],
         act: () => markUnread.click(),
       }).then(() => {}),
-    // Later cases rely on this conversation being read.
     async () => {
       const markRead = page.getByRole("button", { name: "Mark as read" });
       if (!(await markRead.isVisible()))
@@ -224,13 +220,10 @@ test("switches split tabs without waiting on the network", async ({
         has: page.locator("[data-split-name]", { hasText: /^Unread$/ }),
       });
       await expect(unreadTab).toBeVisible({ timeout: 60_000 });
-      // A read conversation shows under All and not under Unread.
+      // Use a read seed untouched by the mark-unread case.
+      const readSubject = "Read Command Message";
       await expect(
-        conversationWithSubject(
-          page,
-          conversations,
-          "Collapsed Reader Message",
-        ),
+        conversationWithSubject(page, conversations, readSubject),
       ).toBeVisible();
 
       await measureInteraction({
@@ -250,7 +243,7 @@ test("switches split tabs without waiting on the network", async ({
             name: "readRowHidden",
             kind: "noElement",
             selector: ROW,
-            text: "Collapsed Reader Message",
+            text: readSubject,
           },
         ],
         act: () => unreadTab.click(),
