@@ -673,11 +673,17 @@ function mapProviderError(error: unknown, logger?: Logger) {
   ) {
     return { status: "blocked_auth" as const };
   }
+  const status = extractOutlookErrorInfo(error).status;
   if (message === GRAPH_PAGINATION_ERROR) {
     logger?.warn("Mail sync provider unavailable", {
       errorMessage: GRAPH_PAGINATION_ERROR,
     });
-  } else if (!(error instanceof Error && error.name === "AbortError")) {
+  } else if (
+    typeof status === "number" &&
+    status >= 500 &&
+    status < 600 &&
+    !(error instanceof Error && error.name === "AbortError")
+  ) {
     logger?.warn("Mail sync provider unavailable");
   }
   return {

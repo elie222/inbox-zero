@@ -61,12 +61,18 @@ export function queryCounts(source) {
     ],
     { encoding: "utf8", timeout: 45_000 },
   );
-  if (result.status !== 0 || result.stderr.trim())
-    throw new Error("Axiom query failed or returned warnings");
-  return readCounts(result.stdout);
+  if (result.error) throw result.error;
+  if (result.status !== 0)
+    throw new Error(`Axiom query exited with ${result.signal ?? result.status}. Check authentication and dataset access.`);
+  if (result.stderr.trim()) throw new Error("Axiom query returned warnings.");
+  try {
+    return readCounts(result.stdout);
+  } catch {
+    throw new Error("Axiom returned an invalid or incomplete aggregate.");
+  }
 }
 
-if (import.meta.url === pathToFileURL(process.argv[1]).href) {
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   try {
     const row = queryCounts("['logs']");
     console.log(JSON.stringify({ window: "1h", ...row }));
@@ -82,10 +88,8 @@ if (import.meta.url === pathToFileURL(process.argv[1]).href) {
     ) {
       process.exitCode = 1;
     }
-  } catch {
-    console.error(
-      "Mail health unavailable. Check Axiom CLI access and query completeness.",
-    );
+  } catch (error) {
+    console.error("Mail health unavailable.", error.message);
     process.exitCode = 2;
   }
 }
