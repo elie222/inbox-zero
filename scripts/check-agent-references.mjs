@@ -76,8 +76,7 @@ for (const file of documents) {
     const context = label?.match(/^Run in\s+(.+)$/i)?.[1];
     // A bare context such as "CI" does not change the working directory.
     const directory = context?.includes("/") ? context : undefined;
-    const cwd = directory && posix.normalize(directory).replace(/\/$/, "");
-    const localScripts = directory && cwd !== "." ? workspaces.get(`./${cwd}`) : rootScripts;
+    const localScripts = directory ? scriptsForDirectory(directory) : rootScripts;
     const explicit = label && (/^Run(?: with)?$/i.test(label) || /^[A-Z_]+=/.test(body));
     const commandLine = body.replace(/^(?:[A-Z_]+=[^ ]+ +)+/, "");
     for (const [match, workspace, run, command] of commandLine.matchAll(
@@ -147,4 +146,15 @@ function readPackage(path) {
 function report(file, index, reference) {
   console.error(`${file}:${index + 1}: unknown reference ${reference}`);
   process.exitCode = 1;
+}
+
+function scriptsForDirectory(directory) {
+  let cwd = posix.normalize(directory).replace(/\/$/, "");
+  if (!directories.has(cwd)) return;
+  while (cwd !== ".") {
+    const scripts = workspaces.get(`./${cwd}`);
+    if (scripts) return scripts;
+    cwd = posix.dirname(cwd);
+  }
+  return rootScripts;
 }

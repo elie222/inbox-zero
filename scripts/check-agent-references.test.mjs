@@ -36,6 +36,8 @@ test("checks referenced files, relative links and workspace commands in a fresh 
     '{"name":"inbox-zero-ai","scripts":{"test-ai":"vitest"}}',
   );
   writeFileSync(join(cwd, "apps/web/page.tsx"), "");
+  mkdirSync(join(cwd, "apps/web/src"));
+  writeFileSync(join(cwd, "apps/web/src/index.ts"), "");
   writeFileSync(join(cwd, ".claude/skills/testing.md"), "");
   const guide = join(cwd, ".claude/skills/example/SKILL.md");
   const valid = [
@@ -47,6 +49,8 @@ test("checks referenced files, relative links and workspace commands in a fresh 
     "// Run: EVAL_MODELS=all pnpm -F inbox-zero-ai test-ai",
     "// Run: pnpm -F inbox-zero-ai test-ai",
     "// Run in apps/web: pnpm test-ai",
+    "// Run in apps/web/src: pnpm test-ai",
+    "// Run in apps/web/src: pnpm -F inbox-zero-ai test-ai",
     "// Run in CI: pnpm install",
     "// Run in the repo root: pnpm -F inbox-zero-ai test-ai",
     "// pnpm scripts take --filter",
@@ -123,6 +127,7 @@ test("checks referenced files, relative links and workspace commands in a fresh 
     "// Run in .: pnpm tset",
     "// Run in CI: pnpm tset",
     "// Run in apps/web: pnpm tset",
+    "// Run in apps/web/src: pnpm tset",
     "// Run:pnpm tset foo bar --watch",
     "// Run: pnpm tset foo bar --watch",
     "// Multi-model: MODE=all pnpm tset foo bar --watch",
