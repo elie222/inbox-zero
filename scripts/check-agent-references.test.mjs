@@ -43,6 +43,10 @@ test("checks referenced files, relative links and workspace commands in a fresh 
     "pnpm --filter inbox-zero-ai exec prisma generate",
     "// pnpm -F inbox-zero-ai test-ai",
     "// Multi-model: EVAL_MODELS=all pnpm -F inbox-zero-ai test-ai",
+    "// Run in apps/web (see package.json): pnpm -F inbox-zero-ai test-ai",
+    "// pnpm is the package manager for the workspace",
+    "// pnpm i",
+    "// pnpm setup",
   ].join("\n");
   writeFileSync(guide, valid);
   git("add", "package.json", "scripts", "apps", ".claude");
@@ -66,4 +70,5 @@ test("checks referenced files, relative links and workspace commands in a fresh 
   assert.match(broken.stderr, /SKILL\.md:4: unknown reference inbox-typo/);
   assert.match(broken.stderr, /SKILL\.md:5: unknown reference inbox-typo/);
   assert.match(broken.stderr, /SKILL\.md:6: unknown reference inbox-typo/);
+  assert.match(broken.stderr, /SKILL\.md:7: unknown reference inbox-typo/);
 });

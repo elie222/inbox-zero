@@ -45,10 +45,12 @@ for (const file of documents) {
         : posix.join(posix.dirname(file), link);
       if (!files.has(target)) report(file, index, link);
     }
-    // Ignore prose about pnpm. Shell examples can start with environment assignments.
+    // Bare comments can be prose. Only infer a command there from a flag,
+    // explicit "run", or a compound script name. Labelled examples are explicit.
     const commandLine = line
       .trimStart()
-      .replace(/^\/\/ *(?:\w[\w -]*: +)?/, "")
+      .replace(/^\/\/[^:]+: +/, "")
+      .replace(/^\/\/ +(?=pnpm (?:-|run |\w+[:-]))/, "")
       .replace(/^(?:[A-Z_]+=[^ ]+ +)+/, "");
     for (const [, workspace, command] of commandLine.matchAll(
       /(?:^|`)pnpm (?:(?:-F |--filter[ =])([@\w./-]+) )?(?:run )?([a-z][\w:-]*)\b/g,
