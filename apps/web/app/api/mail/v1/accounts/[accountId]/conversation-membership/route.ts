@@ -9,6 +9,7 @@ import {
   accountMismatchResponse,
   bodyAccountMismatchResponse,
   mailRequestId,
+  readMailRequestBody,
   sourceFailureResponse,
   unsupportedVersionResponse,
 } from "@/utils/mail-api/authorization";
@@ -18,7 +19,7 @@ export const POST = withEmailProvider(
   "mail/v1/conversation-membership",
   async (request, context) => {
     const params = await context.params;
-    const body = await request.json();
+    const body = await readMailRequestBody(request);
     const requestId = mailRequestId(request, body);
     const mismatch = accountMismatchResponse(
       request,

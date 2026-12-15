@@ -66,6 +66,7 @@ import { POST as postEnumeration } from "@/app/api/mail/v1/accounts/[accountId]/
 import { POST as postBatch } from "@/app/api/mail/v1/accounts/[accountId]/changes/batch/route";
 import { POST as postChanges } from "@/app/api/mail/v1/accounts/[accountId]/changes/route";
 import { POST as postHydration } from "@/app/api/mail/v1/accounts/[accountId]/hydration/route";
+import { POST as postSearch } from "@/app/api/mail/v1/accounts/[accountId]/search/route";
 import { POST as postMembership } from "@/app/api/mail/v1/accounts/[accountId]/conversation-membership/route";
 import {
   POST as inspectOperation,
@@ -102,9 +103,11 @@ describe.skipIf(!RUN_INTEGRATION_TESTS)(
       "changes",
       "changes/batch",
       "hydration",
-    ])("rejects malformed JSON and null bodies on %s without a server error", async (resource) => {
+      "conversation-membership",
+      "search",
+    ])("rejects unreadable, malformed and null bodies on %s without a server error", async (resource) => {
       const accountId = harnessState.accountId;
-      for (const body of ["{", "null"]) {
+      for (const body of ["{", "null", "unreadable"]) {
         const request = new NextRequest(
           `http://localhost/api/mail/v1/accounts/${accountId}/${resource}`,
           {
@@ -113,6 +116,10 @@ describe.skipIf(!RUN_INTEGRATION_TESTS)(
             headers: { "content-type": "application/json" },
           },
         );
+        if (body === "unreadable")
+          vi.spyOn(request, "json").mockRejectedValueOnce(
+            new TypeError("terminated"),
+          );
         const response = await dispatchMailV1(request, accountId);
         expect(response.status).toBe(400);
       }
@@ -344,6 +351,8 @@ async function dispatchMailV1(request: NextRequest, accountId: string) {
   if (request.method === "POST" && resource === "hydration") {
     return postHydration(request, context);
   }
+  if (request.method === "POST" && resource === "search")
+    return postSearch(request, context);
   if (request.method === "POST" && resource === "conversation-membership") {
     return postMembership(request, context);
   }

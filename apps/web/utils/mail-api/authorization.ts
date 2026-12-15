@@ -6,13 +6,12 @@ import type { NextRequest } from "next/server";
 import { NextResponse } from "next/server";
 import type { RequestWithEmailProvider } from "@/utils/middleware";
 
-export async function readSyncRequestBody(request: NextRequest) {
+export async function readMailRequestBody(request: NextRequest) {
   try {
     return (await request.json()) ?? {};
-  } catch (error) {
-    // Let the route schema return the standard invalid-request response.
-    if (error instanceof SyntaxError) return {};
-    throw error;
+  } catch {
+    // Unreadable and malformed bodies both fail the route schema with HTTP 400.
+    return {};
   }
 }
 

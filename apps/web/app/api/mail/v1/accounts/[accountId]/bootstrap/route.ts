@@ -9,7 +9,7 @@ import {
   accountMismatchResponse,
   bodyAccountMismatchResponse,
   mailRequestId,
-  readSyncRequestBody,
+  readMailRequestBody,
   sourceFailureResponse,
   unsupportedVersionResponse,
 } from "@/utils/mail-api/authorization";
@@ -19,7 +19,7 @@ export const POST = withEmailProvider(
   "mail/v1/bootstrap",
   async (request, context) => {
     const params = await context.params;
-    const body = await readSyncRequestBody(request);
+    const body = await readMailRequestBody(request);
     const requestId = mailRequestId(request, body);
     const mismatch = accountMismatchResponse(
       request,
