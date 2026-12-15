@@ -207,10 +207,11 @@ test("deletes an open conversation and restores it from Trash", async ({
   ).toBeVisible();
 
   await page.getByRole("button", { name: /^More actions/ }).click();
-  await page.getByRole("menuitem", { name: /^Delete/ }).click();
 
+  let restored = false;
   let advancedThreadId: string | null = null;
   try {
+    await page.getByRole("menuitem", { name: /^Delete/ }).click();
     await expect
       .poll(() => new URL(page.url()).searchParams.get("thread-id"))
       .not.toBe(DELETE_THREAD);
@@ -222,17 +223,35 @@ test("deletes an open conversation and restores it from Trash", async ({
     await expectEngineMutation(page, emailAccountId, "trash", DELETE_THREAD);
 
     await openMailboxFromSidebar(page, "Trash");
+    await expect(page).toHaveURL(
+      (url) => url.searchParams.get("type") === "trash",
+    );
     await expect(deletedConversation).toBeVisible();
     await capturePlaywrightCheckpoint(page, testInfo, "trashed-in-trash-view");
     await undoLastTriage(page);
     await expect(deletedConversation).toHaveCount(0);
     await expectEngineMutation(page, emailAccountId, "untrash", DELETE_THREAD);
+    restored = true;
     await page.goto(`/${emailAccountId}/mail`, {
       waitUntil: "domcontentloaded",
     });
     await expect(conversations).toBeVisible({ timeout: 60_000 });
     await expect(deletedConversation).toBeVisible();
   } finally {
+    if (!restored) {
+      // Preserve the original failure and give retries the seeded inbox.
+      await page.request
+        .post(`/api/threads/${DELETE_THREAD}/untrash`, {
+          headers: { "X-Email-Account-ID": emailAccountId },
+          failOnStatusCode: true,
+        })
+        .catch((error) => {
+          testInfo.annotations.push({
+            type: "cleanup-error",
+            description: String(error),
+          });
+        });
+    }
     // Advancing opened the next conversation and marked it read; later specs
     // expect the seeded unread state.
     if (advancedThreadId) {
