@@ -387,6 +387,7 @@ describe.skipIf(!RUN_INTEGRATION_TESTS)(
             attachments?: Array<{
               name?: string;
               isInline?: boolean;
+              contentType?: string;
               contentId?: string;
             }>;
           }>;

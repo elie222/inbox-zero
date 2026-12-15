@@ -132,17 +132,21 @@ function findClosingTagEnd(lower: string, from: number, tag: string): number {
 
 function findTagEnd(lower: string, start: number): number {
   let quote = 0;
+  let expectValue = false;
   for (let i = start; i < lower.length; i++) {
     const ch = lower.charCodeAt(i);
     if (quote !== 0) {
       if (ch === quote) quote = 0;
       continue;
     }
-    if (ch === 34 || ch === 39) {
-      quote = ch;
+    if (ch === 62) return i;
+    if (expectValue) {
+      if (ch <= 32) continue;
+      if (ch === 34 || ch === 39) quote = ch;
+      expectValue = false;
       continue;
     }
-    if (ch === 62) return i;
+    if (ch === 61) expectValue = true;
   }
   return -1;
 }
