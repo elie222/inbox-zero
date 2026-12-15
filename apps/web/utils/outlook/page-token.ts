@@ -47,10 +47,7 @@ export function resolveMicrosoftGraphNextLink(
   if (!isAllowedMicrosoftGraphPageToken(pageToken)) {
     throw new Error("Invalid Outlook page token");
   }
-  if (pageToken?.startsWith("/v1.0/") || pageToken?.startsWith("/beta/")) {
-    return `https://graph.microsoft.com${pageToken}`;
-  }
-  return isAbsoluteUrlPageToken(pageToken) ? pageToken! : null;
+  return normalizeGraphLink(pageToken);
 }
 
 export const microsoftGraphPageTokenSchema = z
@@ -62,7 +59,7 @@ export const microsoftGraphPageTokenSchema = z
 // cursor, but a complete read must fail before acting on incomplete results.
 export class GraphPagination {
   private readonly seen = new Set<string>();
-  private previousSkip: number | null = null;
+  private previousSkip = 0;
 
   constructor(current?: string) {
     if (current) this.next(current);
@@ -73,15 +70,12 @@ export class GraphPagination {
   }
 
   next(candidate?: string): string | undefined {
-    if (!candidate) return;
+    if (!candidate || !isAllowedMicrosoftGraphPageToken(candidate)) return;
     const { key, skip } = graphCursor(candidate);
-    if (
-      this.seen.has(key) ||
-      (skip !== null && this.previousSkip !== null && skip <= this.previousSkip)
-    )
+    if (this.seen.has(key) || (skip !== null && skip <= this.previousSkip))
       return;
     this.seen.add(key);
-    this.previousSkip = skip;
+    if (skip !== null) this.previousSkip = skip;
     return candidate;
   }
 
@@ -97,8 +91,24 @@ export class GraphPagination {
   }
 }
 
+function normalizeGraphLink(pageToken?: string | null) {
+  if (pageToken?.startsWith("/v1.0/") || pageToken?.startsWith("/beta/")) {
+    return `https://graph.microsoft.com${pageToken}`;
+  }
+  return isAbsoluteUrlPageToken(pageToken) ? pageToken! : null;
+}
+
+const MESSAGE_QUERY_OPTIONS = new Set([
+  "$top",
+  "$orderby",
+  "$filter",
+  "$search",
+  "$expand",
+  "$select",
+]);
+
 function graphCursor(candidate: string) {
-  const link = resolveMicrosoftGraphNextLink(candidate);
+  const link = normalizeGraphLink(candidate);
   if (!link) return { key: `opaque:${candidate}`, skip: null };
   const url = new URL(link);
   const offset = url.searchParams.get("$skip");
@@ -107,5 +117,12 @@ function graphCursor(candidate: string) {
     return { key: `skip:${skip}`, skip };
   }
   const token = url.searchParams.get("$skiptoken");
+  // A message list URL with only the original query options points back to page one.
+  if (
+    url.pathname.endsWith("/messages") &&
+    [...url.searchParams.keys()].every((key) => MESSAGE_QUERY_OPTIONS.has(key))
+  ) {
+    return { key: "skip:0", skip: 0 };
+  }
   return { key: token ? `token:${token}` : url.href, skip: null };
 }

@@ -39,6 +39,7 @@ export async function backfillRecentOutlookMessages({
     provider,
     after,
     maxMessages,
+    logger,
   });
 
   if (!candidateMessages.length) {
@@ -177,8 +178,10 @@ async function listRecentMessages({
   provider,
   after,
   maxMessages,
+  logger,
 }: {
   provider: EmailProvider;
+  logger: Logger;
   after: Date;
   maxMessages: number;
 }) {
@@ -206,6 +209,11 @@ async function listRecentMessages({
     }
 
     pageToken = pagination.next(response.nextPageToken);
+    if (response.nextPageToken && !pageToken) {
+      logger.warn("Stopped Outlook backfill on a non-advancing page", {
+        pageCount,
+      });
+    }
     if (!pageToken || !response.messages.length) break;
   }
 

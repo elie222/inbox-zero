@@ -119,6 +119,7 @@ describe("Outlook folder metadata delta", () => {
     await expect(
       getOutlookMailFolderChangesPage({ ...input(), cursor: done.cursor }),
     ).resolves.toMatchObject({ hasMore: false, cursor: done.cursor });
+    expect(api).toHaveBeenLastCalledWith(link("$deltatoken=done"));
   });
 
   it("binds continuation to the authenticated account and exact folder", async () => {

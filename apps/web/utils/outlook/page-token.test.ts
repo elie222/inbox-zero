@@ -103,6 +103,20 @@ describe("resolveMicrosoftGraphNextLink", () => {
 });
 
 describe("GraphPagination", () => {
+  it("keeps the offset watermark across opaque pages", () => {
+    const pages = new GraphPagination("/v1.0/me/messages?$skip=40");
+    expect(pages.next("opaque")).toBe("opaque");
+    expect(pages.next("/v1.0/me/messages?$skip=20")).toBeUndefined();
+    expect(pages.next("/v1.0/me/messages?$skip=60")).toBeDefined();
+  });
+
+  it("stops partial results but fails a complete read on an invalid link", () => {
+    const pages = new GraphPagination();
+    const invalid = "https://invalid.example.com/v1.0/me/messages?$skip=20";
+    expect(pages.next(invalid)).toBeUndefined();
+    expect(() => pages.requireNext(invalid)).toThrow();
+  });
+
   it("preserves opaque cursors and stops on a cycle", () => {
     const pages = new GraphPagination("first");
     expect(pages.next("second")).toBe("second");

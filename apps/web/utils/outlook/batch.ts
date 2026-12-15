@@ -399,7 +399,6 @@ export async function moveMessagesForSenders({
     const messages = await listSenderMessages({
       client,
       filterExpression,
-      sender,
       action,
       continueOnError,
       logger,
@@ -465,7 +464,6 @@ export async function moveMessagesForSenders({
       } catch (error) {
         logger.error("Failed to move or track messages", {
           action,
-          sender,
           ownerEmail,
           destinationId,
           messageIds,
@@ -493,14 +491,12 @@ function toGraphBatchUrl(nextLink: string): string {
 async function listSenderMessages({
   client,
   filterExpression,
-  sender,
   action,
   continueOnError,
   logger,
 }: {
   client: OutlookClient;
   filterExpression: string;
-  sender: string;
   action: "archive" | "trash";
   continueOnError: boolean;
   logger: Logger;
@@ -509,12 +505,13 @@ async function listSenderMessages({
   const pagination = new GraphPagination();
   let nextLink: string | undefined;
 
-  try {
-    do {
-      const response: {
-        value?: Array<{ id?: string | null; conversationId?: string | null }>;
-        "@odata.nextLink"?: string;
-      } = nextLink
+  do {
+    let response: {
+      value?: Array<{ id?: string | null; conversationId?: string | null }>;
+      "@odata.nextLink"?: string;
+    };
+    try {
+      response = nextLink
         ? await client.getClient().api(nextLink).get()
         : await client
             .getClient()
@@ -523,28 +520,28 @@ async function listSenderMessages({
             .top(SENDER_LIST_PAGE_SIZE)
             .select("id,conversationId")
             .get();
+    } catch (error) {
+      logger.error("Failed to fetch messages from sender", {
+        action,
+        fetchedCount: messages.size,
+        error,
+      });
+      if (!continueOnError) throw error;
+      break;
+    }
 
-      for (const message of response.value ?? []) {
-        if (message.id && message.conversationId) {
-          messages.set(message.id, {
-            id: message.id,
-            conversationId: message.conversationId,
-          });
-        }
+    for (const message of response.value ?? []) {
+      if (message.id && message.conversationId) {
+        messages.set(message.id, {
+          id: message.id,
+          conversationId: message.conversationId,
+        });
       }
+    }
 
-      nextLink = pagination.requireNext(response["@odata.nextLink"]);
-    } while (nextLink);
-  } catch (error) {
-    logger.error("Failed to fetch messages from sender", {
-      sender,
-      action,
-      fetchedCount: messages.size,
-      error,
-    });
-    // With continueOnError, still act on what was listed before the failure.
-    if (!continueOnError) throw error;
-  }
+    // A stalled cursor makes the listing unsafe to mutate even with continueOnError.
+    nextLink = pagination.requireNext(response["@odata.nextLink"]);
+  } while (nextLink);
 
   return [...messages.values()];
 }

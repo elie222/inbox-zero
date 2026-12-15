@@ -27,7 +27,7 @@ describe("listThreadMessages", () => {
     const stopped = sequence.findIndex(
       (cursor, i) =>
         sequence.indexOf(cursor) < i ||
-        (sequence[i - 1] === "$skip=20" && cursor === "$skip=10"),
+        (sequence.slice(0, i).includes("$skip=20") && cursor === "$skip=10"),
     );
     const { client, get } = createListClient([
       ...sequence.map((cursor, i) => ({

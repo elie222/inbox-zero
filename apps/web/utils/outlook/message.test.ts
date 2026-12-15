@@ -736,6 +736,24 @@ describe("queryBatchMessages", () => {
     );
   });
 
+  it.each([
+    "/v1.0/me/messages?$skip=0",
+    "https://graph.microsoft.com/v1.0/me/messages?$top=20&$orderby=receivedDateTime%20DESC",
+  ])("keeps the first page without replaying %s", async (nextLink) => {
+    const request = createMockMessagesRequest();
+    request.get.mockResolvedValue({
+      value: [{ id: "m1", conversationId: "t1" }],
+      "@odata.nextLink": nextLink,
+    });
+    const result = await queryBatchMessages(
+      createCachedOutlookClient(vi.fn().mockReturnValue(request)),
+      {},
+      createTestLogger(),
+    );
+    expect(result.messages.map((m) => m.id)).toEqual(["m1"]);
+    expect(result.nextPageToken).toBeUndefined();
+  });
+
   it("stops paging when Graph returns a next link that does not advance", async () => {
     const pageUrl =
       "https://graph.microsoft.com/v1.0/me/mailFolders('archive')/messages?%24top=20&%24skip=200";

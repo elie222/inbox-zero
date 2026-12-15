@@ -1430,8 +1430,8 @@ function nextMessagePage(
   logger: Logger,
 ) {
   const candidate = response["@odata.nextLink"];
-  if (!current || !candidate) return candidate;
-  const next = new GraphPagination(current).next(candidate);
+  if (!candidate) return;
+  const next = new GraphPagination(current ?? undefined).next(candidate);
   if (!next)
     logger.warn("Stopping Outlook pagination on a non-advancing next link");
   return next;

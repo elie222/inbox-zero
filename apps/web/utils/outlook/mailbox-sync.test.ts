@@ -171,6 +171,31 @@ describe("buildOutlookMailboxSyncPage", () => {
 });
 
 describe("getOutlookMailboxSyncPage", () => {
+  it("accepts an advancing delta page and rejects replaying its cursor", async () => {
+    const nextLink = DELTA_LINK.replace("$deltatoken=abc", "$skiptoken=next");
+    const { client, requestedUrls } = createGraphClient({
+      [DELTA_LINK]: { value: [], "@odata.nextLink": nextLink },
+      [nextLink]: { value: [], "@odata.nextLink": nextLink },
+    });
+    const options = { client, logger, folderId: "inbox", limit: 20 };
+    const page = await getOutlookMailboxSyncPage({
+      ...options,
+      cursor: encodeMailboxSyncCursor({
+        version: 1,
+        provider: "microsoft",
+        deltaLink: DELTA_LINK,
+        after: "2026-07-01T00:00:00.000Z",
+        folderId: "inbox",
+        snapshot: false,
+      }),
+    });
+    expect(page.hasMore).toBe(true);
+    await expect(
+      getOutlookMailboxSyncPage({ ...options, cursor: page.cursor }),
+    ).rejects.toThrow("pagination");
+    expect(requestedUrls).toEqual([DELTA_LINK, nextLink]);
+  });
+
   it("restarts a folder delta when Graph no longer recognizes the saved sync folder", async () => {
     const controller = new AbortController();
     const freshDeltaLink = DELTA_LINK.replace("=abc", "=fresh");

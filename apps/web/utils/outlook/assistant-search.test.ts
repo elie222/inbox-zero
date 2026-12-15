@@ -37,7 +37,9 @@ describe("normalizeOutlookSearchInput folder scope", () => {
       limit: 20,
       logger: createTestLogger(),
     });
-    expect(searchMessages).toHaveBeenCalledTimes(2);
+    expect(
+      searchMessages.mock.calls.map(([options]) => options.pageToken),
+    ).toEqual(["A", "B"]);
     expect(result).toEqual({ messages: [], nextPageToken: undefined });
   });
 
