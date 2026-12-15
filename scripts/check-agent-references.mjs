@@ -1,5 +1,6 @@
 import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
+import { posix } from "node:path";
 import { chdir } from "node:process";
 import { fileURLToPath } from "node:url";
 
@@ -11,8 +12,15 @@ const files = new Set(
   }).split("\0"),
 );
 const pnpmCommands = new Set(["add", "dlx", "exec", "install"]);
-const rootScripts = readScripts("package.json");
-const webScripts = readScripts("apps/web/package.json");
+const rootScripts = readPackage("package.json").scripts;
+const workspaces = new Map();
+for (const file of files) {
+  if (/^(apps|packages)\/[^/]+\/package\.json$/.test(file)) {
+    const pkg = readPackage(file);
+    workspaces.set(pkg.name, pkg.scripts ?? {});
+    workspaces.set(`./${posix.dirname(file)}`, pkg.scripts ?? {});
+  }
+}
 const documents = [...files].filter((file) =>
   /^(?:(?:\.claude|\.cursor\/rules|agents)\/.*\.mdc?|(?:.*\/)?(?:AGENTS|CLAUDE)\.md)$/.test(
     file,
@@ -28,21 +36,34 @@ for (const file of documents) {
     )) {
       if (!files.has(path)) report(file, index, path);
     }
+    for (const [, link] of line.matchAll(
+      /\]\(((?:[^\s()#]|\([^()\s]*\))+)(?:#[^)]*)?\)/g,
+    )) {
+      if (/^(?:[a-z]+:|\/)/i.test(link) && !link.startsWith("mdc:")) continue;
+      const target = link.startsWith("mdc:")
+        ? link.slice(4)
+        : posix.join(posix.dirname(file), link);
+      if (!files.has(target)) report(file, index, link);
+    }
     // Ignore prose about pnpm. Shell examples can start with environment assignments.
     const commandLine = line.trimStart().replace(/^(?:[A-Z_]+=[^ ]+ +)+/, "");
     for (const [, workspace, command] of commandLine.matchAll(
-      /(?:^|`|^\/\/ [^:]+: )pnpm (?:(-F|--filter) inbox-zero-ai )?(?:run )?([a-z][\w:-]*)\b/g,
+      /(?:^|`|^\/\/ [^:]+: )pnpm (?:(?:-F |--filter[ =])([@\w./-]+) )?(?:run )?([a-z][\w:-]*)\b/g,
     )) {
+      const scripts = workspace ? workspaces.get(workspace) : rootScripts;
+      if (!scripts) {
+        report(file, index, workspace);
+        continue;
+      }
       if (pnpmCommands.has(command)) continue;
-      const scripts = workspace ? webScripts : rootScripts;
       if (!Object.hasOwn(scripts, command)) report(file, index, command);
     }
   }
 }
 console.log(`Checked ${documents.length} agent documents`);
 
-function readScripts(path) {
-  return JSON.parse(readFileSync(path, "utf8")).scripts;
+function readPackage(path) {
+  return JSON.parse(readFileSync(path, "utf8"));
 }
 
 function report(file, index, reference) {

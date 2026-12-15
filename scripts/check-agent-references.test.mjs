@@ -1,0 +1,65 @@
+import assert from "node:assert/strict";
+import { execFileSync, spawnSync } from "node:child_process";
+import {
+  copyFileSync,
+  mkdirSync,
+  mkdtempSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { test } from "node:test";
+
+test("checks referenced files, relative links and workspace commands in a fresh checkout", (t) => {
+  const cwd = mkdtempSync(join(tmpdir(), "agent-references-"));
+  t.after(() => rmSync(cwd, { recursive: true, force: true }));
+  const git = (...args) => execFileSync("git", args, { cwd });
+  const run = () =>
+    spawnSync(process.execPath, ["scripts/check-agent-references.mjs"], {
+      cwd,
+      encoding: "utf8",
+    });
+  git("init", "-q");
+  for (const dir of ["scripts", "apps/web", ".claude/skills/example"]) {
+    mkdirSync(join(cwd, dir), { recursive: true });
+  }
+  copyFileSync(
+    new URL("./check-agent-references.mjs", import.meta.url),
+    join(cwd, "scripts/check-agent-references.mjs"),
+  );
+  writeFileSync(join(cwd, "package.json"), '{"scripts":{}}');
+  writeFileSync(
+    join(cwd, "apps/web/package.json"),
+    '{"name":"inbox-zero-ai","scripts":{"test-ai":"vitest"}}',
+  );
+  writeFileSync(join(cwd, "apps/web/page.tsx"), "");
+  writeFileSync(join(cwd, ".claude/skills/testing.md"), "");
+  const guide = join(cwd, ".claude/skills/example/SKILL.md");
+  const valid = [
+    "- apps/web/page.tsx",
+    "[Tests](../testing.md#unit)",
+    "pnpm -F inbox-zero-ai test-ai",
+    "pnpm --filter inbox-zero-ai exec prisma generate",
+  ].join("\n");
+  writeFileSync(guide, valid);
+  git("add", "package.json", "scripts", "apps", ".claude");
+  const clean = run();
+  assert.equal(clean.status, 0, clean.stderr);
+  git("mv", "apps/web/page.tsx", "apps/web/renamed.tsx");
+  assert.match(run().stderr, /unknown reference apps\/web\/page\.tsx/);
+  writeFileSync(
+    guide,
+    valid
+      .replace("testing.md", "missing.md")
+      .replaceAll("inbox-zero-ai", "inbox-typo"),
+  );
+  const broken = run();
+  assert.equal(broken.status, 1);
+  assert.match(
+    broken.stderr,
+    /SKILL\.md:2: unknown reference \.\.\/missing\.md/,
+  );
+  assert.match(broken.stderr, /SKILL\.md:3: unknown reference inbox-typo/);
+  assert.match(broken.stderr, /SKILL\.md:4: unknown reference inbox-typo/);
+});
