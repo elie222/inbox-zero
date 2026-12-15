@@ -73,11 +73,13 @@ for (const file of documents) {
     const comment = example.match(/^\/\/\s*(?:([^:]+?):\s*(?=pnpm |[A-Z_]+=))?/);
     const label = comment?.[1]?.trim();
     const body = example.slice(comment?.[0].length ?? 0);
+    const directory = label?.match(/^Run in (?:\.\/)?((?:apps|packages)\/[\w.-]+)\/?$/i)?.[1];
     const explicit = label && (/^Run(?: with)?$/i.test(label) || /^[A-Z_]+=/.test(body));
     const commandLine = body.replace(/^(?:[A-Z_]+=[^ ]+ +)+/, "");
-    for (const [match, workspace, run, command] of commandLine.matchAll(
+    for (const [match, filter, run, command] of commandLine.matchAll(
       /(?:^|`)pnpm (?:(?:-F |--filter[ =])([@\w./-]+) )?(run(?:-script)? )?([a-z][\w:-]*)\b/g,
     )) {
+      const workspace = filter ?? (directory && `./${directory}`);
       // Bare comments can be prose. Only explicit examples block CI.
       if (
         comment &&
@@ -103,10 +105,12 @@ for (const file of documents) {
         continue;
       }
       if (!run && command === "restart") {
-        // pnpm 12 runs restart at the root even with -F. Explicit run restart honors the filter.
+        // pnpm restart uses the working directory regardless of the filter.
+        const localScripts = directory ? workspaces.get(`./${directory}`) : rootScripts;
         if (
-          !Object.hasOwn(rootScripts, "stop") ||
-          !Object.hasOwn(rootScripts, "start")
+          !localScripts ||
+          !Object.hasOwn(localScripts, "stop") ||
+          !Object.hasOwn(localScripts, "start")
         ) {
           report(file, index, command);
         }
