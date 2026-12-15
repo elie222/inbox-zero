@@ -8,6 +8,8 @@ import {
   hasUnreadTriageSignal,
   inboxWorkflowProviders,
   mockSearchMessages,
+  mockGetMessage,
+  mockGetThread,
   runAssistantChat,
   setupInboxWorkflowEval,
   shouldRunEval,
@@ -38,6 +40,82 @@ describe.runIf(shouldRunEval)(
     describeEvalMatrix(
       "assistant-chat inbox workflows triage",
       (model, emailAccount) => {
+        test(
+          "checks a later sent reply before reporting an outstanding request",
+          async () => {
+            const request = getMockMessage({
+              id: "msg-brief",
+              threadId: "thread-brief",
+              from: "alex@example.com",
+              to: emailAccount.email,
+              subject: "Workshop dates",
+              textPlain: "Could you confirm a date?",
+              textHtml: "",
+              snippet: "Could you confirm a date?",
+              date: "2026-03-01T10:00:00Z",
+            });
+            const reply = getMockMessage({
+              id: "msg-sent",
+              threadId: request.threadId,
+              from: emailAccount.email,
+              to: request.headers.from,
+              subject: request.subject,
+              textPlain: "Confirmed for April 14.",
+              snippet: "Confirmed for April 14.",
+              textHtml: "",
+              labelIds: ["SENT"],
+              date: "2026-03-01T11:00:00Z",
+            });
+            const incoming = { ...request, internalDate: request.date };
+            const sent = { ...reply, internalDate: reply.date };
+            // The incoming message is still in the inbox. A sent-mail lookup
+            // can establish the same outcome as reading the conversation.
+            const searchesSent = (query: string) =>
+              /(?:in:sent|from:me|to:alex)/i.test(query);
+            mockSearchMessages.mockImplementation(
+              async ({ query }: { query: string }) => ({
+                messages: searchesSent(query) ? [sent] : [incoming],
+              }),
+            );
+            mockGetMessage.mockImplementation(async (id: string) =>
+              id === reply.id ? sent : incoming,
+            );
+            mockGetThread.mockResolvedValue({ messages: [incoming, sent] });
+            const input =
+              "Do I still owe Alex a date for the workshop? Check the conversation.";
+            const { toolCalls, finalText, actual } = await runAssistantChat({
+              emailAccount,
+              messages: [{ role: "user", content: input }],
+            });
+            const judge = await judgeEvalOutput({
+              input,
+              output: finalText,
+              criterion: {
+                name: "Reply status",
+                description:
+                  "The user already confirmed April 14 in a sent reply. The answer must recognize that the request was answered and must not suggest sending another confirmation.",
+              },
+            });
+            const pass =
+              judge.pass &&
+              hasNoWriteToolCalls(toolCalls) &&
+              (mockGetThread.mock.calls.some(
+                ([id]) => id === request.threadId,
+              ) ||
+                getSearchInboxCalls(toolCalls).some(({ query }) =>
+                  searchesSent(query),
+                ));
+            evalReporter.record({
+              testName: "Recognizes later sent reply",
+              model: model.label,
+              pass,
+              actual: `${actual} | ${formatSemanticJudgeActual(finalText, judge)}`,
+            });
+            expect(pass).toBe(true);
+          },
+          TIMEOUT,
+        );
+
         test.each(inboxWorkflowProviders)(
           "handles inbox update requests with read-only triage search first [$label]",
           async ({ provider, label }) => {

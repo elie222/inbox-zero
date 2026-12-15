@@ -10,6 +10,7 @@ export const SLACK_SCOPES = [
   "im:read",
   "im:write",
   "im:history",
+  "files:read",
   "assistant:write",
   "reactions:write",
   "users:read",

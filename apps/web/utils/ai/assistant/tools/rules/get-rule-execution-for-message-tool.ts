@@ -38,6 +38,7 @@ type GetRuleExecutionForMessageOutput =
       messageId: string;
       threadId: string | null;
       evidence: RuleExecutionEvidence;
+      onboardingPolicy?: string;
       executions: Array<{
         executedRuleId: string;
         ruleId: string | null;
@@ -153,6 +154,17 @@ export const getRuleExecutionForMessageTool = ({
           messageId,
           threadId: executedRules[0]?.threadId ?? null,
           evidence: getExecutionEvidence(executions),
+          ...(executions.some(
+            (run) =>
+              run.status === "APPLIED" &&
+              run.actions.some((action) => action.type === "LABEL"),
+          ) &&
+            !executions.some((run) =>
+              run.actions.some((action) => action.type === "ARCHIVE"),
+            ) && {
+              onboardingPolicy:
+                "Initial setup intentionally labels existing mail without archiving it. New arrivals follow the configured rule. Explain this distinction when relevant, without assuming when this message was processed.",
+            }),
           executions,
         };
       } catch (error) {

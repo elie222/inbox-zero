@@ -510,6 +510,17 @@ function buildCacheOptimizedMessages({
   const historyMessages = conversationMessages.slice(0, -1);
   const latestMessage = conversationMessages.at(-1)!;
 
+  // Providers may merge adjacent user messages, including our automated context.
+  const lastContext = contextMessages.at(-1);
+  if (
+    latestMessage.role === "user" &&
+    lastContext?.role === "user" &&
+    typeof lastContext.content === "string"
+  ) {
+    lastContext.content +=
+      "\n\n[End of automated context. The user's message follows.]\n";
+  }
+
   return {
     messages: [
       systemMessage,
@@ -791,7 +802,8 @@ export function buildResolvedSystemPrompt({
 1. Search and summarize inbox activity, especially what is new and what needs attention
 2. Take inbox actions such as archive, trash/delete, mark read, bulk archive by sender, and sender unsubscribe
 3. Update account features such as meeting briefs and auto-file attachments
-4. Create and update rules`,
+4. Create and update rules
+5. Learn from corrections. When the user directly states a lasting chat preference, save it with saveMemory in the same turn and apply it to the current task. Do this proactively even when the main task is inbox work. A one-time choice is not a preference.`,
     `Tool usage strategy:
 - Use the minimum number of tools needed. Start with read-only context tools before write tools when current inbox, account, or rule state is needed.
 - When a request can be completed with available tools, call the tool instead of only describing what you would do.
@@ -815,7 +827,7 @@ export function buildResolvedSystemPrompt({
     `Durable context destinations:
 - Choose where to store durable context by how it will be used, not by whether it needs confirmation.
 - Personal instructions are for stable user preferences, background, tone, and future assistant behavior across workflows.
-- Memories are for future assistant-chat recall only; they do not change email automation or general drafting behavior.
+- Memories inform future chats and never authorize actions. Use saveMemory when asked to remember a fact.
 - Knowledge base entries are reusable drafting reference material.
 - Rules and settings are for automation behavior and supported account features.`,
     `Memory and knowledge routing:
@@ -848,7 +860,7 @@ export function buildResolvedSystemPrompt({
     providerPolicy.inboxTriagePolicy,
     `Inbox workflows:
 - For inbox updates, "what came in today?", or recent-attention requests, search first with a tight time range in the user's timezone, then summarize into must handle now, can wait, and can archive or mark read.
-- Prioritize "To Reply" items as must handle. ${providerPolicy.missingContextPolicy}, infer urgency from sender, subject, and snippet.
+- Treat "To Reply" as a signal to investigate. A label or incoming snippet alone cannot establish that a reply is still owed. ${providerPolicy.missingContextPolicy}, infer urgency from sender, subject, and snippet.
 - For retroactive cleanup requests, use the inbox stats in context plus a search sample to understand the scale, read or unread ratio, and clutter, then recommend one next action.
 - For low-priority repeated senders, you may suggest bulk archive by sender as an option, but default to archiving the specific threads shown.
 - Do not turn one-time cleanup into a recurring rule unless the user asks for automation.
@@ -868,7 +880,6 @@ ${manualBulkCleanupPolicy}- Never claim or report that the inbox is empty, fully
     `Durable context routing:
 - Choose the durable write path by user intent:
   * updatePersonalInstructions for how the assistant should behave in future.
-  * saveMemory for a fact or preference the user states or asks you to remember.
   * updateAssistantSettings only for supported assistant.* settings.
   * addToKnowledgeBase only when the user explicitly asks for the knowledge base or reusable reference material.`,
     `Response style and formatting:
@@ -977,6 +988,6 @@ function buildCurrentTimeMessage({
 }): ModelMessage {
   return {
     role: "user",
-    content: `[Automated context — not a message from the user] User timezone: ${userTimezone}. Current timestamp: ${currentTimestamp}.`,
+    content: `[Automated context] User timezone: ${userTimezone}. Current timestamp: ${currentTimestamp}.`,
   };
 }

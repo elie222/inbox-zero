@@ -784,9 +784,9 @@ export const readEmailTool = ({
 }) =>
   tool({
     description:
-      "Read the full content of an email by message ID, up to 4000 characters with HTML converted to plain text. Use this whenever the user asks for the full text, body, or details of a specific email: locate the email with searchInbox first, then call this with the messageId from the search results. Search results only include short snippets, not the full content.",
+      "Read a message (up to 4000 characters) and recent thread excerpts including sent replies, excluding drafts. Use a messageId from searchInbox for details or before claiming a reply is outstanding. Check later messages for resolution. If thread history is missing or incomplete, search sent mail before concluding there was no reply.",
     inputSchema: readEmailInputSchema,
-    execute: async ({ messageId }) => {
+    execute: async ({ messageId }, { abortSignal }) => {
       trackToolCall({ tool: "read_email", email, logger });
 
       try {
@@ -802,6 +802,12 @@ export const readEmailTool = ({
         return {
           messageId: message.id,
           threadId: message.threadId,
+          thread: await readThreadContext({
+            emailProvider,
+            message,
+            logger,
+            abortSignal,
+          }),
           externalUrl: message.externalUrl,
           from: emailForLLM.from,
           to: emailForLLM.to,
@@ -809,7 +815,9 @@ export const readEmailTool = ({
           replyTo: emailForLLM.replyTo,
           subject: emailForLLM.subject,
           content: emailForLLM.content,
-          date: emailForLLM.date?.toISOString() ?? message.date,
+          date: message.internalDate
+            ? emailForLLM.date?.toISOString()
+            : message.date,
           attachments: emailForLLM.attachments,
         };
       } catch (error) {
@@ -2221,3 +2229,40 @@ const THREAD_ACTION_TOTAL_KEYS: Partial<Record<ManageInboxAction, string>> = {
   label_threads: "threads_labeled",
   remove_label_threads: "threads_unlabeled",
 };
+
+async function readThreadContext({
+  emailProvider,
+  message,
+  logger,
+  abortSignal,
+}: {
+  emailProvider: EmailProvider;
+  message: ParsedMessage;
+  logger: Logger;
+  abortSignal?: AbortSignal;
+}) {
+  try {
+    const { messages } = await emailProvider.getThread(message.threadId, {
+      complete: true,
+      signal: abortSignal,
+    });
+    if (!messages.length) return { unavailable: true };
+    const recent = messages.slice(-20);
+    return {
+      omittedEarlierMessages: messages.length - recent.length,
+      messages: recent.map((item) => {
+        const excerpt = getEmailForLLM(item, { maxLength: 1000 });
+        return {
+          messageId: item.id,
+          sent: emailProvider.isSentMessage(item),
+          from: excerpt.from,
+          date: item.internalDate ? excerpt.date?.toISOString() : item.date,
+          content: item.id === message.id ? undefined : excerpt.content,
+        };
+      }),
+    };
+  } catch (error) {
+    logger.warn("Could not load conversation for email", { error });
+    return { unavailable: true };
+  }
+}

@@ -11,6 +11,7 @@ import {
   getAccountOverviewTool,
   getSenderCategorizationStatusTool,
   manageInboxTool,
+  readEmailTool,
   replyEmailTool,
   searchInboxTool,
   sendEmailTool,
@@ -78,6 +79,51 @@ const logger = createTestLogger();
 describe("chat inbox tools", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+  });
+
+  it("shows later sent replies when reading an older inbox message", async () => {
+    const incoming = {
+      ...getMockMessage(),
+      id: "request",
+      threadId: "conversation",
+      internalDate: "1700000000000",
+    };
+    const sent = {
+      ...incoming,
+      id: "reply",
+      internalDate: "1700000010000",
+      textPlain: "Booked for Tuesday.",
+      textHtml: "",
+    };
+    const getThread = vi.fn().mockResolvedValue({ messages: [incoming, sent] });
+    vi.mocked(createEmailProvider).mockResolvedValue({
+      getMessage: async () => incoming,
+      getThread,
+      isSentMessage: (message: ParsedMessage) => message.id === "reply",
+    } as never);
+    const tool = readEmailTool({
+      email: TEST_EMAIL,
+      emailAccountId: "account",
+      provider: "google",
+      logger,
+    });
+    const result = await tool.execute!(
+      { messageId: "request" },
+      { toolCallId: "read", messages: [], context: undefined as never },
+    );
+    expect(getThread).toHaveBeenCalledWith(
+      "conversation",
+      expect.objectContaining({ complete: true }),
+    );
+    expect(result).toMatchObject({
+      messageId: "request",
+      thread: {
+        messages: [
+          { messageId: "request", sent: false },
+          { messageId: "reply", sent: true, content: "Booked for Tuesday." },
+        ],
+      },
+    });
   });
 
   it("adds formatted from header when sending an email", async () => {

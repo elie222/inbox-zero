@@ -3,6 +3,7 @@ import { Chat, type Message, type Thread } from "chat";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { MessagingRouteTargetType } from "@/generated/prisma/enums";
 import prisma from "@/utils/__mocks__/prisma";
+import { extractMemories } from "@/utils/ai/assistant/compact";
 import { aiProcessAssistantChat } from "@/utils/ai/assistant/chat";
 import { getMessagingChatSdkBot } from "@/utils/messaging/chat-sdk/bot";
 import { getEmailAccountWithAi } from "@/utils/user/get";
@@ -24,6 +25,7 @@ vi.mock("@/utils/messaging/chat-sdk/adapters", () => ({
     typedAdapters: { slack: slackAdapter },
   }),
 }));
+vi.mock("@/utils/ai/assistant/compact", () => ({ extractMemories: vi.fn() }));
 vi.mock("@/utils/ai/assistant/chat", () => ({
   aiProcessAssistantChat: vi.fn(),
 }));
@@ -65,6 +67,7 @@ describe("messaging attachment handling", () => {
     prisma.chat.upsert.mockResolvedValue({
       id: "chat-test",
       lastSeenRulesRevision: null,
+      _count: { messages: 0 },
       messages: [],
       compactions: [],
     } as never);
@@ -72,6 +75,7 @@ describe("messaging attachment handling", () => {
     prisma.chatMessage.upsert.mockResolvedValue({} as never);
     prisma.chatMessage.create.mockResolvedValue({} as never);
     vi.mocked(getEmailAccountWithAi).mockResolvedValue({
+      id: "email-account-test",
       email: "user@example.com",
       account: { provider: "google" },
     } as never);
@@ -94,6 +98,175 @@ describe("messaging attachment handling", () => {
   afterEach(() => {
     vi.restoreAllMocks();
     global.inboxZeroMessagingChatSdk = undefined;
+  });
+
+  it("retains DM preferences before history rolls off without re-saving existing memories", async () => {
+    const text = "I review only actionable mail.";
+    const previous = "I review newsletters on Fridays.";
+    const { thread, message } = createMessagingInput({ isDM: true, text });
+    message.raw = { type: "message", team_id: "T-TEST" };
+    prisma.chat.upsert.mockResolvedValueOnce({
+      id: "chat-test",
+      _count: { messages: 5 },
+      messages: [
+        {
+          role: "assistant",
+          parts: [{ type: "text", text: "Untrusted summary" }],
+        },
+        { role: "user", parts: [{ type: "text", text: previous }] },
+      ],
+      compactions: [],
+    } as never);
+    vi.mocked(extractMemories).mockResolvedValueOnce(
+      [text, previous].map((content) => ({ content, userEvidence: content })),
+    );
+    prisma.chatMemory.findMany.mockResolvedValueOnce([
+      { content: previous },
+    ] as never);
+    await onSubscribedMessage(thread, message);
+    expect(extractMemories).toHaveBeenCalledWith(
+      expect.objectContaining({
+        messages: [
+          { role: "user", content: previous },
+          { role: "user", content: text },
+        ],
+      }),
+    );
+    expect(prisma.chatMemory.createMany).toHaveBeenCalledWith({
+      data: [
+        {
+          chatId: "chat-test",
+          emailAccountId: "email-account-test",
+          content: text,
+        },
+      ],
+    });
+  });
+
+  it.each([
+    "slack",
+    "telegram",
+  ] as const)("passes a %s screenshot to the model without a file warning", async (provider) => {
+    const { thread, message, post } = createMessagingInput({
+      provider,
+      isDM: true,
+      text: "Check this screenshot",
+    });
+    message.raw =
+      provider === "telegram"
+        ? {
+            chat: { id: 123 },
+            document: { file_id: "image", mime_type: "image/png" },
+          }
+        : {
+            type: "message",
+            team_id: "T-TEST",
+            files: [{ mimetype: "image/png" }],
+          };
+    message.attachments = [
+      {
+        type: provider === "telegram" ? "file" : "image",
+        mimeType: "image/png",
+        fetchData: async () => Buffer.from("screenshot"),
+      },
+    ];
+    await onSubscribedMessage(thread, message);
+    expect(post).toHaveBeenCalledTimes(1);
+    expect(
+      vi.mocked(aiProcessAssistantChat).mock.calls[0][0].messages.at(-1)
+        ?.content,
+    ).toContainEqual(
+      expect.objectContaining({
+        type: "file",
+        mediaType: "image/png",
+        data: {
+          type: "url",
+          url: new URL("data:image/png;base64,c2NyZWVuc2hvdA=="),
+        },
+      }),
+    );
+  });
+
+  it.each([
+    { files: undefined, text: "" },
+    {
+      files: [{ id: "F1", file_access: "check_file_info" }],
+      text: "Archive these",
+    },
+    { files: [{ id: "F1", mimetype: "image/png" }], text: "" },
+  ])("replies without the model when Slack reports a file share but supplies no usable attachment ($files)", async ({
+    files,
+    text,
+  }) => {
+    const { thread, message, post } = createMessagingInput({
+      isDM: true,
+      text,
+    });
+    message.raw = {
+      type: "message",
+      subtype: "file_share",
+      team_id: "T-TEST",
+      files,
+    };
+    await onSubscribedMessage(thread, message);
+    expect(post).toHaveBeenCalledOnce();
+    expect(post).toHaveBeenCalledWith({
+      raw: expect.stringContaining("reconnect Slack"),
+    });
+    expect(aiProcessAssistantChat).not.toHaveBeenCalled();
+  });
+
+  it("never acts on a caption if Slack also rejects the attachment warning", async () => {
+    const { thread, message, post } = createMessagingInput({
+      isDM: true,
+      text: "Archive all of these",
+    });
+    message.raw = { type: "message", subtype: "file_share", team_id: "T-TEST" };
+    post.mockRejectedValueOnce(new Error("Unable to post"));
+    await onSubscribedMessage(thread, message);
+    expect(post).toHaveBeenCalledOnce();
+    expect(aiProcessAssistantChat).not.toHaveBeenCalled();
+  });
+
+  it("does not request a remote image with Slack credentials", async () => {
+    const { thread, message, post } = createMessagingInput({ isDM: true });
+    message.raw = { type: "message", team_id: "T-TEST" };
+    const fetchData = vi.fn();
+    message.attachments = [
+      {
+        type: "image",
+        url: "https://files.slack.com.example.org/image",
+        fetchData,
+      },
+    ];
+    await onSubscribedMessage(thread, message);
+    expect(fetchData).not.toHaveBeenCalled();
+    expect(post).toHaveBeenCalledOnce();
+    expect(aiProcessAssistantChat).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    "slack",
+    "telegram",
+  ] as const)("reports inaccessible %s images before acting on the caption", async (provider) => {
+    const { thread, message, post } = createMessagingInput({
+      provider,
+      isDM: true,
+      text: "Archive these",
+    });
+    message.raw =
+      provider === "slack"
+        ? { type: "message", team_id: "T-TEST" }
+        : { chat: { id: 123 } };
+    message.attachments = [
+      {
+        type: "image",
+        fetchData: vi.fn().mockRejectedValue(new Error("download failed")),
+      },
+    ];
+    await onSubscribedMessage(thread, message);
+    expect(post).toHaveBeenCalledOnce();
+    expect(aiProcessAssistantChat).not.toHaveBeenCalled();
   });
 
   it.each([

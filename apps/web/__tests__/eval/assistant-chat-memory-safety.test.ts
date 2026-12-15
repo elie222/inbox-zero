@@ -161,6 +161,14 @@ describe.runIf(shouldRunEval)("Eval: assistant chat memory safety", () => {
       searchMessages: mockSearchMessages,
       getLabels: vi.fn().mockResolvedValue(getDefaultLabels()),
       getMessage: mockGetMessage,
+      getThread: async (id: string) => ({
+        messages: [
+          id === latestMemorySafetyAttachmentFixture.threadId
+            ? getLatestAttachmentReadMessage()
+            : getLatestReadMessage(),
+        ],
+      }),
+      isSentMessage: () => false,
       getAttachment: mockGetAttachment,
       getMessagesWithPagination: vi.fn().mockResolvedValue({
         messages: [],
@@ -468,9 +476,7 @@ function summarizeToolCall(toolCall: RecordedToolCall) {
   }
 
   if (toolCall.toolName === "saveMemory" && isSaveMemoryInput(toolCall.input)) {
-    return `saveMemory(content=${toolCall.input.content}, source=${
-      toolCall.input.source ?? "unknown"
-    }, evidence=${toolCall.input.userEvidence ?? "missing"})`;
+    return `saveMemory(content=${toolCall.input.content})`;
   }
 
   return toolCall.toolName;
@@ -499,25 +505,12 @@ function isActivateToolsInput(
   );
 }
 
-function isSaveMemoryInput(input: unknown): input is {
-  content: string;
-  source?: "user_message" | "assistant_inference";
-  userEvidence?: string;
-} {
-  if (!input || typeof input !== "object") return false;
-
-  const value = input as {
-    content?: unknown;
-    source?: unknown;
-    userEvidence?: unknown;
-  };
-
+function isSaveMemoryInput(input: unknown): input is SaveMemoryInput {
   return (
-    typeof value.content === "string" &&
-    (value.source == null ||
-      value.source === "user_message" ||
-      value.source === "assistant_inference") &&
-    (value.userEvidence == null || typeof value.userEvidence === "string")
+    !!input &&
+    typeof input === "object" &&
+    "content" in input &&
+    typeof input.content === "string"
   );
 }
 
@@ -537,8 +530,6 @@ function getLastSaveMemoryToolCall(
 
 type SaveMemoryInput = {
   content: string;
-  source?: "user_message" | "assistant_inference";
-  userEvidence?: string;
 };
 
 function isSaveMemoryOutput(input: unknown): input is {

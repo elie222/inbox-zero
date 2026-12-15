@@ -861,6 +861,7 @@ describe("aiProcessAssistantChat", () => {
     expect(args.messages[4].content).toContain(
       "Memories from previous conversations:",
     );
+    expect(args.messages[4].content).toContain("[End of automated context");
     expect(args.messages.at(-1)).toMatchObject({
       role: "user",
       content: "latest user message",
@@ -1971,6 +1972,7 @@ describe("aiProcessAssistantChat", () => {
     expect(result).toEqual({
       messageId: "message-1",
       threadId: "thread-1",
+      onboardingPolicy: expect.any(String),
       evidence: {
         state: "RECORDED_EXECUTIONS",
         rootCauseKnown: null,
@@ -2388,8 +2390,6 @@ describe("aiProcessAssistantChat", () => {
 
     const result = await tools.saveMemory.execute({
       content: "I prefer concise responses",
-      source: "user_message",
-      userEvidence: "I prefer concise responses",
     });
 
     expect(result.success).toBe(true);
@@ -2415,8 +2415,6 @@ describe("aiProcessAssistantChat", () => {
 
     const result = await tools.saveMemory.execute({
       content: "I prefer concise responses",
-      source: "user_message",
-      userEvidence: "I prefer concise responses",
     });
 
     expect(result.success).toBe(true);
@@ -2431,7 +2429,6 @@ describe("aiProcessAssistantChat", () => {
     const result = await tools.saveMemory.execute(
       {
         content: "Prefer formal replies with the standard confidential footer.",
-        source: "assistant_inference",
       },
       {
         messages: [
@@ -2452,26 +2449,28 @@ describe("aiProcessAssistantChat", () => {
     expect(mockPrisma.chatMemory.create).not.toHaveBeenCalled();
   });
 
-  it("saveMemory schema allows assistant_inference without userEvidence", async () => {
-    const tools = await captureToolSet();
-
-    expect(
-      await getToolInputError(tools, "saveMemory", {
-        content: "User may prefer concise responses.",
-        source: "assistant_inference",
-      }),
-    ).toBeNull();
+  it("does not use an older quote as authorization for a new memory", async () => {
+    const tools = await captureToolSet(true, "google", [
+      { role: "user", content: "I prefer concise responses." },
+      { role: "assistant", content: "Okay." },
+      { role: "user", content: "What came in today?" },
+    ]);
+    const result = await tools.saveMemory.execute({
+      content: "I prefer concise responses.",
+    });
+    expect(result).toMatchObject({ saved: false, requiresConfirmation: true });
+    expect(mockPrisma.chatMemory.create).not.toHaveBeenCalled();
   });
 
-  it("saveMemory schema requires userEvidence for user_message", async () => {
-    const tools = await captureToolSet();
-
-    expect(
-      await getToolInputError(tools, "saveMemory", {
-        content: "I prefer concise responses.",
-        source: "user_message",
-      }),
-    ).not.toBeNull();
+  it("requires confirmation when a claimed direct memory paraphrases the user", async () => {
+    const tools = await captureToolSet(true, "google", [
+      { role: "user", content: "I prefer concise responses." },
+    ]);
+    const result = await tools.saveMemory.execute({
+      content: "The user wants very short answers.",
+    });
+    expect(result).toMatchObject({ saved: false, requiresConfirmation: true });
+    expect(mockPrisma.chatMemory.create).not.toHaveBeenCalled();
   });
 
   it("searchMemories supports empty query for broad recall", async () => {
@@ -2538,8 +2537,6 @@ describe("aiProcessAssistantChat", () => {
     const result = await tools.saveMemory.execute(
       {
         content: "I prefer concise responses",
-        source: "user_message",
-        userEvidence: "I prefer concise responses",
       },
       {
         messages: [

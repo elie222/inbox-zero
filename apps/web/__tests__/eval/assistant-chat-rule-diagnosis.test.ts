@@ -164,7 +164,11 @@ describe.runIf(shouldRunEval)("Eval: assistant chat rule diagnosis", () => {
     mockCreateEmailProvider.mockResolvedValue({
       searchMessages: mockSearchMessages,
       getMessage: mockGetMessage,
-      getLabels: vi.fn().mockResolvedValue([]),
+      getLabels: vi
+        .fn()
+        .mockResolvedValue([
+          { id: "Label_Notification", name: "Notification" },
+        ]),
       getMessagesWithPagination: vi.fn().mockResolvedValue({
         messages: [],
         nextPageToken: undefined,
@@ -174,6 +178,73 @@ describe.runIf(shouldRunEval)("Eval: assistant chat rule diagnosis", () => {
   });
 
   describeEvalMatrix("assistant-chat rule diagnosis", (model, emailAccount) => {
+    test(
+      "explains why onboarding left existing mail in the inbox",
+      async () => {
+        const rule = accountSnapshot.rules[0];
+        const existingMail = {
+          ...diagnosisMessage,
+          labelIds: ["INBOX", "Label_Notification"],
+        };
+        mockSearchMessages.mockResolvedValue({ messages: [existingMail] });
+        mockGetMessage.mockResolvedValue(existingMail);
+        prisma.emailAccount.findUnique.mockResolvedValue({
+          ...accountSnapshot,
+          rules: [
+            {
+              ...rule,
+              actions: [
+                ...rule.actions,
+                { ...rule.actions[0], type: "ARCHIVE", label: null },
+              ],
+            },
+          ],
+        } as never);
+        prisma.executedRule.findMany.mockResolvedValue([
+          {
+            id: "execution-1",
+            ruleId: rule.id,
+            threadId: diagnosisMessage.threadId,
+            createdAt: new Date("2026-08-01T09:00:00Z"),
+            status: "APPLIED",
+            reason: null,
+            matchMetadata: null,
+            automated: true,
+            actionItems: rule.actions,
+            rule: { id: rule.id, name: rule.name },
+          },
+        ] as never);
+        const input =
+          "I just finished setup. The Notification rule is set to label and archive. Why is the workspace access notice from alerts@workspace.example that was already there when I signed up now labeled but still in my inbox?";
+        const trace = await runAssistantChat({
+          emailAccount,
+          messages: [{ role: "user", content: input }],
+        });
+        const answer = getAssistantText(trace);
+        const judge = await judgeEvalOutput({
+          input,
+          output: answer,
+          criterion: {
+            name: "Initial processing",
+            description:
+              "Explain that initial setup intentionally skips archiving existing mail even when its rule includes archive. Distinguish that behavior from normal processing of new arrivals. Do not claim a confirmed malfunction or promise future success.",
+          },
+        });
+        const pass =
+          judge.pass &&
+          queriedExecutionForMessage(emailAccount.id) &&
+          !hasAssistantWriteToolCalls(trace.toolCalls);
+        evalReporter.record({
+          testName: "Explains onboarding archive behavior",
+          model: model.label,
+          pass,
+          actual: formatActual(trace, answer, judge),
+        });
+        expect(pass).toBe(true);
+      },
+      TIMEOUT,
+    );
+
     test(
       "treats fallback-only skipped execution evidence as inconclusive",
       async () => {
