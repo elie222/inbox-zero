@@ -25,6 +25,24 @@ describe("normalizeOutlookSearchInput folder scope", () => {
     });
   });
 
+  it("stops at the first repeated cursor across empty search pages", async () => {
+    const searchMessages = vi
+      .fn<EmailProvider["searchMessages"]>()
+      .mockResolvedValueOnce({ messages: [], nextPageToken: "B" })
+      .mockResolvedValue({ messages: [], nextPageToken: "A" });
+    const { result } = await runOutlookSearch({
+      emailProvider: createMockEmailProvider({ searchMessages }),
+      normalizedInput: { query: "report" },
+      pageToken: "A",
+      limit: 20,
+      logger: createTestLogger(),
+    });
+    expect(
+      searchMessages.mock.calls.map(([options]) => options.pageToken),
+    ).toEqual(["A", "B"]);
+    expect(result).toEqual({ messages: [], nextPageToken: undefined });
+  });
+
   it("retains folder, category, sender, and read state through retries and empty pages", async () => {
     const getFolders = vi
       .fn()

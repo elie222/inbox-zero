@@ -58,6 +58,36 @@ describe("getThreadParticipantMessagesInBatches", () => {
     expect(result.has("conversation-20")).toBe(false);
   });
 
+  it("stops a thread when its continuation repeats", async () => {
+    const page = (id: string) => ({
+      responses: [
+        {
+          id: "thread-0",
+          status: 200,
+          body: {
+            value: [{ id }],
+            "@odata.nextLink": "/v1.0/me/messages?$skiptoken=next",
+          },
+        },
+      ],
+    });
+    const batchPost = vi
+      .fn()
+      .mockResolvedValueOnce(page("first"))
+      .mockResolvedValueOnce(page("second"))
+      .mockResolvedValue({ responses: [] });
+    const result = await getThreadParticipantMessagesInBatches({
+      client: createMockOutlookClient({
+        listMessages: async () => ({ value: [] }),
+        batchPost,
+      }),
+      threadIds: ["thread-1"],
+      logger: createTestLogger(),
+    });
+    expect(batchPost).toHaveBeenCalledTimes(2);
+    expect(result.get("thread-1")).toEqual([{ id: "first" }, { id: "second" }]);
+  });
+
   it("filters by conversation and follows continuation pages", async () => {
     const nextLink =
       "https://graph.microsoft.com/v1.0/me/messages?$skiptoken=next-page";
@@ -233,6 +263,52 @@ describe("moveMessagesForSenders with offset paging", () => {
     mockPublishBulkActionToTinybird.mockReset();
   });
 
+  it.each([
+    true,
+    false,
+  ])("discards a stalled listing with continueOnError=%s", async (continueOnError) => {
+    mockGetFolderIds.mockResolvedValue({ inbox: "inbox-folder-id" });
+    const listMessages = vi
+      .fn()
+      .mockResolvedValueOnce({
+        value: [{ id: "m1", conversationId: "thread" }],
+        "@odata.nextLink": "/v1.0/me/messages?$skip=40",
+      })
+      .mockResolvedValueOnce({
+        value: [],
+        "@odata.nextLink": "/v1.0/me/messages?$skip=20",
+      })
+      .mockResolvedValue({ value: [{ id: "m2", conversationId: "thread2" }] });
+    const batchPost = vi.fn().mockResolvedValue({
+      responses: [{ id: "archive-0", status: 201, body: {} }],
+    });
+    const result = moveMessagesForSenders({
+      client: createMockOutlookClient({ listMessages, batchPost }),
+      senders: ["stalled@example.com", "next@example.com"],
+      destinationId: "archive",
+      action: "archive",
+      ownerEmail: "owner@example.com",
+      emailAccountId: "account-1",
+      continueOnError,
+      logger: createTestLogger(),
+    });
+    if (!continueOnError) {
+      await expect(result).rejects.toThrow("pagination");
+      expect(listMessages).toHaveBeenCalledTimes(2);
+      expect(batchPost).not.toHaveBeenCalled();
+      return;
+    }
+    await expect(result).resolves.toBe(1);
+    expect(batchPost).toHaveBeenCalledTimes(1);
+    expect(mockUpdateEmailMessagesForSender).toHaveBeenCalledTimes(1);
+    expect(mockUpdateEmailMessagesForSender).toHaveBeenCalledWith(
+      expect.objectContaining({
+        sender: "next@example.com",
+        messageIds: ["m2"],
+      }),
+    );
+  });
+
   it("archives every message from a sender even though archiving shrinks the paged inbox", async () => {
     mockGetFolderIds.mockResolvedValue({ inbox: "inbox-folder-id" });
     const { client, inbox } = createOffsetPagedInbox(250);
@@ -371,6 +447,8 @@ function createMockOutlookClient({
   }>;
 }): OutlookClient {
   const api = vi.fn((path: string) => {
+    if (path.startsWith("https://graph.microsoft.com/v1.0/me/messages?"))
+      return { get: listMessages };
     if (path === "/me/messages") {
       return {
         filter: () => ({

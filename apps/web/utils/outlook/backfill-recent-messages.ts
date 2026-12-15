@@ -1,3 +1,4 @@
+import { GraphPagination } from "@/utils/outlook/page-token";
 import { processHistoryForUser } from "@/utils/webhook/outlook/process-history";
 import { createEmailProvider } from "@/utils/email/provider";
 import {
@@ -38,6 +39,7 @@ export async function backfillRecentOutlookMessages({
     provider,
     after,
     maxMessages,
+    logger,
   });
 
   if (!candidateMessages.length) {
@@ -176,13 +178,16 @@ async function listRecentMessages({
   provider,
   after,
   maxMessages,
+  logger,
 }: {
   provider: EmailProvider;
+  logger: Logger;
   after: Date;
   maxMessages: number;
 }) {
   const messages: ParsedMessage[] = [];
   const seenMessageIds = new Set<string>();
+  const pagination = new GraphPagination();
   let pageToken: string | undefined;
   let pageCount = 0;
 
@@ -203,8 +208,13 @@ async function listRecentMessages({
       messages.push(message);
     }
 
-    if (!response.nextPageToken || !response.messages.length) break;
-    pageToken = response.nextPageToken;
+    pageToken = pagination.next(response.nextPageToken);
+    if (response.nextPageToken && !pageToken) {
+      logger.warn("Stopped Outlook backfill on a non-advancing page", {
+        pageCount,
+      });
+    }
+    if (!pageToken || !response.messages.length) break;
   }
 
   return { messages, pageCount };

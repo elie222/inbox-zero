@@ -99,6 +99,29 @@ describe("Outlook folder metadata delta", () => {
     expect(api).not.toHaveBeenCalled();
   });
 
+  it("rejects a stalled next link but accepts an unchanged terminal delta link", async () => {
+    request.get.mockResolvedValue({
+      value: [],
+      "@odata.nextLink": link("$skiptoken=next"),
+    });
+    const page = await getOutlookMailFolderChangesPage(input());
+    if (page.resetRequired) throw new Error("Unexpected reset");
+    await expect(
+      getOutlookMailFolderChangesPage({ ...input(), cursor: page.cursor }),
+    ).rejects.toThrow("pagination");
+
+    request.get.mockResolvedValue({
+      value: [],
+      "@odata.deltaLink": link("$deltatoken=done"),
+    });
+    const done = await getOutlookMailFolderChangesPage(input());
+    if (done.resetRequired) throw new Error("Unexpected reset");
+    await expect(
+      getOutlookMailFolderChangesPage({ ...input(), cursor: done.cursor }),
+    ).resolves.toMatchObject({ hasMore: false, cursor: done.cursor });
+    expect(api).toHaveBeenLastCalledWith(link("$deltatoken=done"));
+  });
+
   it("binds continuation to the authenticated account and exact folder", async () => {
     request.get.mockResolvedValue({
       value: [],

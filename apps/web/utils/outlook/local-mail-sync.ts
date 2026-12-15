@@ -1,3 +1,4 @@
+import { GraphPagination } from "@/utils/outlook/page-token";
 import { redis } from "@/utils/redis";
 import { WELL_KNOWN_FOLDERS } from "@/utils/outlook/constants";
 import { RetryHandlerOptions } from "@microsoft/microsoft-graph-client";
@@ -184,7 +185,7 @@ export async function getOutlookMailFoldersPage(
         .get();
     },
   );
-  validatePage(response);
+  validatePage(response, link);
   const folders = response.value.map((folder) => {
     if (!folder.id) throw new Error("Outlook returned a folder without an ID");
     return {
@@ -250,7 +251,7 @@ export async function getOutlookMailFolderChangesPage(input: FolderInput) {
     if (!isExpiredState(error)) throw error;
     return { resetRequired: true as const };
   }
-  validatePage(response);
+  validatePage(response, link);
   const nextLink = response["@odata.nextLink"];
   const deltaLink = response["@odata.deltaLink"];
   if ((!nextLink && !deltaLink) || (nextLink && deltaLink))
@@ -346,7 +347,7 @@ export async function getOutlookMailBackfillPage(
     if (!isExpiredState(error)) throw error;
     return { resetRequired: true as const };
   }
-  validatePage(response);
+  validatePage(response, link);
   const retained = response.value.filter((message) => {
     const timestamp = messageTimestamp(message);
     return (
@@ -466,7 +467,7 @@ async function resolveLocalMailCategories(
         .get();
     },
   );
-  validatePage(response);
+  validatePage(response, link);
   for (const category of response.value) {
     if (
       typeof category.id !== "string" ||
@@ -724,7 +725,9 @@ function validateLink(cursor: Cursor) {
   )
     invalid();
 }
-function validatePage<T>(response: Page<T>) {
+function validatePage<T>(response: Page<T>, current: string | undefined) {
   if (!Array.isArray(response.value))
     throw new Error("Outlook local mail response omitted its records");
+  if (current)
+    new GraphPagination(current).requireNext(response["@odata.nextLink"]);
 }

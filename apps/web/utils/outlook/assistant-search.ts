@@ -1,3 +1,4 @@
+import { GraphPagination } from "@/utils/outlook/page-token";
 import type { EmailProvider } from "@/utils/email/types";
 import type { Logger } from "@/utils/logger";
 import { extractErrorInfo, isRetryableError } from "@/utils/outlook/retry";
@@ -120,6 +121,7 @@ export async function runOutlookSearch({
   result = await skipEmptyOutlookSearchPages({
     emailProvider,
     searchResult: result,
+    pageToken,
     query: executedQuery,
     limit,
     readState: normalizedInput.readState,
@@ -155,6 +157,7 @@ export async function runOutlookSearch({
 async function skipEmptyOutlookSearchPages({
   emailProvider,
   searchResult,
+  pageToken,
   query,
   limit,
   readState,
@@ -164,6 +167,7 @@ async function skipEmptyOutlookSearchPages({
 }: {
   emailProvider: EmailProvider;
   searchResult: SearchMessagesResult;
+  pageToken?: string | null;
   query: string;
   limit: number;
   readState?: OutlookReadState | null;
@@ -171,27 +175,27 @@ async function skipEmptyOutlookSearchPages({
   fromEmail?: string | null;
   folderId?: string;
 }) {
+  const pagination = new GraphPagination(pageToken ?? undefined);
   let result = searchResult;
-  let emptyPageSkips = 0;
-
-  while (
-    result.messages.length === 0 &&
-    result.nextPageToken &&
-    emptyPageSkips < OUTLOOK_EMPTY_PAGE_AUTOPAGINATION_LIMIT
-  ) {
-    emptyPageSkips += 1;
+  for (let skipped = 0; ; skipped++) {
+    const nextPageToken = pagination.next(result.nextPageToken);
+    if (
+      result.messages.length ||
+      !nextPageToken ||
+      skipped >= OUTLOOK_EMPTY_PAGE_AUTOPAGINATION_LIMIT
+    ) {
+      return { ...result, nextPageToken };
+    }
     result = await emailProvider.searchMessages({
       query,
       maxResults: limit,
-      pageToken: result.nextPageToken,
+      pageToken: nextPageToken,
       fromEmail: fromEmail ?? undefined,
       readState: readState ?? undefined,
       labelName: categoryName ?? undefined,
       ...(folderId && { folderId }),
     });
   }
-
-  return result;
 }
 
 type NormalizedOutlookSearchInput = {

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
-  isAdvancingGraphNextLink,
+  GraphPagination,
   isAllowedMicrosoftGraphPageToken,
   resolveMicrosoftGraphNextLink,
 } from "@/utils/outlook/page-token";
@@ -102,31 +102,51 @@ describe("resolveMicrosoftGraphNextLink", () => {
   });
 });
 
-describe("isAdvancingGraphNextLink", () => {
-  const link = (skip: number) =>
-    `https://graph.microsoft.com/v1.0/me/mailFolders('archive')/messages?%24top=20&%24skip=${skip}`;
-
-  it("advances only when $skip increases", () => {
-    expect(isAdvancingGraphNextLink(link(200), link(220))).toBe(true);
-    expect(isAdvancingGraphNextLink(link(200), link(200))).toBe(false);
-    expect(isAdvancingGraphNextLink(link(200), link(0))).toBe(false);
+describe("GraphPagination", () => {
+  it("follows changing tokens at the same offset and rejects a replay", () => {
+    const pages = new GraphPagination(
+      "/v1.0/me/messages?$skip=20&$skiptoken=a",
+    );
+    const next = "/v1.0/me/messages?$skip=20&$skiptoken=b";
+    expect(pages.next(next)).toBe(next);
+    expect(
+      pages.next("/v1.0/me/messages?$skip=10&$skiptoken=d"),
+    ).toBeUndefined();
+    expect(pages.next("/v1.0/me/messages?$skip=10")).toBeUndefined();
+    expect(
+      pages.requireNext("/v1.0/me/messages?$skip=20&$skiptoken=c"),
+    ).toContain("$skiptoken=c");
+    expect(
+      pages.next("/v1.0/me/messages?$skip=40&$skiptoken=a"),
+    ).toBeUndefined();
   });
 
-  it("treats a relative link to the same page as not advancing", () => {
-    expect(
-      isAdvancingGraphNextLink(
-        "https://graph.microsoft.com/v1.0/me/messages?$skiptoken=abc",
-        "/v1.0/me/messages?$skiptoken=abc",
-      ),
-    ).toBe(false);
+  it("keeps the offset watermark across opaque pages", () => {
+    const pages = new GraphPagination("/v1.0/me/messages?$skip=40");
+    expect(pages.next("opaque")).toBe("opaque");
+    expect(pages.next("/v1.0/me/messages?$skip=20")).toBeUndefined();
+    expect(pages.next("/v1.0/me/messages?$skip=60")).toBeDefined();
   });
 
-  it("advances on a new $skiptoken", () => {
-    expect(
-      isAdvancingGraphNextLink(
-        "https://graph.microsoft.com/v1.0/me/messages?$skiptoken=abc",
-        "https://graph.microsoft.com/v1.0/me/messages?$skiptoken=def",
-      ),
-    ).toBe(true);
+  it("stops partial results but fails a complete read on an invalid link", () => {
+    const pages = new GraphPagination();
+    const invalid = "https://invalid.example.com/v1.0/me/messages?$skip=20";
+    expect(pages.next(invalid)).toBeUndefined();
+    expect(() => pages.requireNext(invalid)).toThrow();
+  });
+
+  it("preserves opaque cursors and stops on a cycle", () => {
+    const pages = new GraphPagination("first");
+    expect(pages.next("second")).toBe("second");
+    expect(pages.next("first")).toBeUndefined();
+  });
+
+  it("recognizes equivalent Graph links and preserves changing skip tokens", () => {
+    const pages = new GraphPagination(
+      "https://graph.microsoft.com/v1.0/me/messages?$skiptoken=abc",
+    );
+    const next = "/v1.0/me/messages?$skiptoken=def";
+    expect(pages.next(next)).toBe(next);
+    expect(pages.next("/v1.0/me/messages?%24skiptoken=abc")).toBeUndefined();
   });
 });

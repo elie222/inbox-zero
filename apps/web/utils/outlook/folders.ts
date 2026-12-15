@@ -5,7 +5,7 @@ import {
   encodeODataFilter,
   escapeODataString,
 } from "@/utils/outlook/odata-escape";
-import { resolveMicrosoftGraphNextLink } from "@/utils/outlook/page-token";
+import { GraphPagination } from "@/utils/outlook/page-token";
 import {
   withMicrosoftGraphRetry,
   withMicrosoftGraphWriteRetry,
@@ -316,6 +316,7 @@ async function findRootOutlookFolderByListing(
   logger: Logger,
 ): Promise<OutlookFolder | undefined> {
   const normalizedName = folderName.toLowerCase();
+  const pagination = new GraphPagination();
   let nextLink: string | undefined;
   do {
     const link = nextLink;
@@ -336,7 +337,6 @@ async function findRootOutlookFolderByListing(
       (folder) => folder.displayName?.toLowerCase() === normalizedName,
     );
     if (folder) return convertMailFolderToOutlookFolder(folder);
-    nextLink =
-      resolveMicrosoftGraphNextLink(response["@odata.nextLink"]) ?? undefined;
+    nextLink = pagination.requireNext(response["@odata.nextLink"]);
   } while (nextLink);
 }

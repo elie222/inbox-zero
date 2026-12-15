@@ -221,18 +221,49 @@ describe("searchContacts", () => {
     ]);
   });
 
+  it("follows a relative saved contact page once and stops on a repeated cursor", async () => {
+    const contactsGet = vi
+      .fn()
+      .mockResolvedValueOnce({
+        value: [],
+        "@odata.nextLink": "/me/contacts?$skiptoken=next",
+      })
+      .mockResolvedValueOnce({
+        value: [
+          {
+            displayName: "Target",
+            emailAddresses: [{ address: "target@example.com" }],
+          },
+        ],
+        "@odata.nextLink":
+          "https://graph.microsoft.com/v1.0/me/contacts?$skiptoken=next",
+      })
+      .mockResolvedValue({ value: [] });
+    const { api } = createGraphClient({ contactsGet });
+    const result = await searchContacts(
+      { getClient: () => ({ api }) } as never,
+      "target",
+      createTestLogger(),
+    );
+    expect(contactsGet).toHaveBeenCalledTimes(2);
+    expect(result).toEqual([
+      { emailAddress: "target@example.com", name: "Target" },
+    ]);
+  });
+
   it("stops paging after the max page count when nothing matches", async () => {
     const nextLink =
       "https://graph.microsoft.com/v1.0/me/contacts?$skiptoken=next";
-    const contactsGet = vi.fn().mockResolvedValue({
+    let index = 0;
+    const contactsGet = vi.fn().mockImplementation(async () => ({
       value: [
         {
           displayName: "Other Contact",
           emailAddresses: [{ address: "other@example.com" }],
         },
       ],
-      "@odata.nextLink": nextLink,
-    });
+      "@odata.nextLink": `${nextLink}${++index}`,
+    }));
     const { api } = createGraphClient({ contactsGet });
 
     const result = await searchContacts(

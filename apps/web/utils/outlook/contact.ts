@@ -1,3 +1,7 @@
+import {
+  GraphPagination,
+  resolveMicrosoftGraphNextLink,
+} from "@/utils/outlook/page-token";
 import { escapeSearchValue } from "@/utils/outlook/search-escape";
 import type { Contact, Person } from "@microsoft/microsoft-graph-types";
 import type { Logger } from "@/utils/logger";
@@ -98,6 +102,7 @@ async function listSavedContacts(
     .select("displayName,emailAddresses")
     .top(CONTACTS_PAGE_SIZE);
 
+  const pagination = new GraphPagination();
   for (let pageIndex = 0; pageIndex < MAX_CONTACT_PAGES; pageIndex++) {
     const page: OutlookContactsPage = await withMicrosoftGraphRetry(
       () => request.get(),
@@ -128,8 +133,19 @@ async function listSavedContacts(
     contacts = normalizeContactCandidates(candidates, MAX_CONTACT_RESULTS);
     if (contacts.length === MAX_CONTACT_RESULTS) return contacts;
 
-    const nextLink = page["@odata.nextLink"];
-    if (!nextLink) return contacts;
+    const candidate = page["@odata.nextLink"];
+    if (!candidate) return contacts;
+    const nextLink = resolveMicrosoftGraphNextLink(
+      pagination.next(
+        candidate.startsWith("/me/contacts?") ? `/v1.0${candidate}` : candidate,
+      ),
+    );
+    if (!nextLink) {
+      logger.warn(
+        "Stopped Outlook contact search on an invalid or repeated page",
+      );
+      return contacts;
+    }
     request = graphClient.api(nextLink);
   }
 
