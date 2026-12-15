@@ -52,12 +52,7 @@ jobs:
         if: matrix.shard == 1
         run: |
           pnpm check
-          if git grep -nE '^[[:space:]]*(//|/\*+)[[:space:]]*eslint-disable' -- '*.[cm]ts' '*.[cm]js' '*.ts' '*.tsx' '*.js' '*.jsx'; then
-            echo "::error::Remove obsolete ESLint directives. This repository uses Biome."
-            exit 1
-          else
-            test "$?" -eq 1
-          fi
+          node apps/web/scripts/check-suppressions.js
 
       - name: Type check packages
         if: matrix.shard == 1
