@@ -106,6 +106,50 @@ describe("messaging attachment handling", () => {
     global.inboxZeroMessagingChatSdk = undefined;
   });
 
+  it("keeps pending DM preferences separate when the same chat switches accounts", async () => {
+    const { thread, message } = createMessagingInput({
+      isDM: true,
+      text: "I prefer short summaries.",
+    });
+    message.raw = { type: "message", team_id: "T-TEST" };
+    message.attachments = [];
+    prisma.chatMessage.findMany.mockResolvedValue([]);
+    for (const id of ["account-a", "account-b"]) {
+      prisma.messagingChannel.findMany.mockResolvedValueOnce([
+        {
+          id: "channel",
+          accessToken: "test-token",
+          botUserId: "UBOT123",
+          emailAccountId: id,
+          routes: [],
+        },
+      ] as never);
+      vi.mocked(getEmailAccountWithAi).mockResolvedValueOnce({
+        id,
+        email: `${id}@example.com`,
+        account: { provider: "google" },
+      } as never);
+      await onSubscribedMessage(thread, { ...message, id } as Message);
+      const metadata =
+        prisma.chatMessage.upsert.mock.calls.at(-1)?.[0].create.metadata;
+      expect(metadata).toEqual({ pendingMemoryExtractionFor: id });
+    }
+    await afterTasks[0]();
+    await afterTasks[1]();
+    expect(
+      prisma.chatMessage.findMany.mock.calls.map(
+        ([args]) => args?.where?.metadata,
+      ),
+    ).toEqual(
+      ["account-a", "account-b"].map((equals) => ({
+        path: ["pendingMemoryExtractionFor"],
+        equals,
+      })),
+    );
+    expect(extractMemories).not.toHaveBeenCalled();
+    expect(prisma.chatMessage.updateMany).not.toHaveBeenCalled();
+  });
+
   it("retains DM preferences before history rolls off without re-saving existing memories", async () => {
     const text = "I review only actionable mail.";
     const previous = "I review newsletters on Fridays.";
@@ -132,7 +176,7 @@ describe("messaging attachment handling", () => {
     expect(prisma.chatMessage.upsert).toHaveBeenCalledWith(
       expect.objectContaining({
         create: expect.objectContaining({
-          metadata: { pendingMemoryExtraction: true },
+          metadata: { pendingMemoryExtractionFor: "email-account-test" },
         }),
       }),
     );
@@ -146,7 +190,10 @@ describe("messaging attachment handling", () => {
         where: {
           chatId: "chat-test",
           role: "user",
-          metadata: { path: ["pendingMemoryExtraction"], equals: true },
+          metadata: {
+            path: ["pendingMemoryExtractionFor"],
+            equals: "email-account-test",
+          },
         },
       }),
     );
@@ -171,7 +218,7 @@ describe("messaging attachment handling", () => {
     });
     expect(prisma.chatMessage.updateMany).toHaveBeenCalledWith({
       where: { chatId: "chat-test", id: { in: batch.map((m) => m.id) } },
-      data: { metadata: { pendingMemoryExtraction: false } },
+      data: { metadata: {} },
     });
   });
 

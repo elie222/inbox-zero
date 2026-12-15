@@ -687,7 +687,10 @@ async function processMessagingAssistantMessage({
         chat: { connect: { id: chat.id } },
         role: "user",
         parts: newUserMessage.parts as Prisma.InputJsonValue,
-        ...(thread.isDM && { metadata: { pendingMemoryExtraction: true } }),
+        // /switch changes the account on the chat but keeps its messages.
+        ...(thread.isDM && {
+          metadata: { pendingMemoryExtractionFor: emailAccountUser.id },
+        }),
       },
       update: {},
     });
@@ -3233,7 +3236,7 @@ async function rememberMessagingPreferences({
       where: {
         chatId,
         role: "user",
-        metadata: { path: ["pendingMemoryExtraction"], equals: true },
+        metadata: { path: ["pendingMemoryExtractionFor"], equals: user.id },
       },
       orderBy: [{ createdAt: "asc" }, { id: "asc" }],
       take: batchSize,
@@ -3271,7 +3274,7 @@ async function rememberMessagingPreferences({
     // Leave failed batches pending so the next DM retries them.
     await prisma.chatMessage.updateMany({
       where: { chatId, id: { in: messages.map((message) => message.id) } },
-      data: { metadata: { pendingMemoryExtraction: false } },
+      data: { metadata: {} },
     });
   } catch (error) {
     logger.warn("Could not extract messaging chat memories", { error });
