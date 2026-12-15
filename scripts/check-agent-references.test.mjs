@@ -68,6 +68,24 @@ test("checks referenced files, relative links and workspace commands in a fresh 
   git("add", "package.json", "scripts", "apps", ".claude");
   const clean = run();
   assert.equal(clean.status, 0, clean.stderr);
+  writeFileSync(guide, "// Run: pnpm start\npnpm stop\npnpm -F inbox-zero-ai restart");
+  const missing = run();
+  assert.equal(missing.status, 1);
+  assert.match(missing.stderr, /unknown reference start/);
+  assert.match(missing.stderr, /unknown reference stop/);
+  assert.match(missing.stderr, /unknown reference restart/);
+  writeFileSync(join(cwd, "server.js"), "");
+  git("add", "server.js");
+  writeFileSync(
+    join(cwd, "apps/web/package.json"),
+    '{"name":"inbox-zero-ai","scripts":{"test-ai":"vitest","stop":"echo stop","start":"echo start"}}',
+  );
+  writeFileSync(guide, "pnpm start\npnpm -F inbox-zero-ai restart");
+  assert.equal(run().status, 0);
+  writeFileSync(guide, "pnpm -F inbox-zero-ai run restart\npnpm stop");
+  const explicit = run();
+  assert.match(explicit.stderr, /unknown reference restart/);
+  assert.match(explicit.stderr, /unknown reference stop/);
   writeFileSync(guide, valid.replace("testing.md#", "testing.md/#"));
   assert.match(run().stderr, /unknown reference \.\.\/testing\.md\//);
   writeFileSync(

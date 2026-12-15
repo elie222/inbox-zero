@@ -11,7 +11,7 @@ const files = new Set(
     maxBuffer: 16 * 1024 * 1024,
   }).split("\0"),
 );
-// Commands and aliases from pnpm 12.18.0 help. This job runs before dependencies are installed.
+// pnpm 12.18.0 commands excluding package-dependent lifecycle commands. This job runs before dependencies are installed.
 const pnpmCommands = new Set(
   `access add adduser approve approve-builds audit bin bugs c cache cat-file
 cat-index change ci clean clean-install completion config create dedupe deploy
@@ -20,9 +20,9 @@ find-hash get help home i ic ignored-builds import info init install
 install-clean install-test issues it la lane licences licenses link list ll ln
 login logout ls m multi outdated owner owners pack pack-app patch patch-commit
 patch-remove peers permissions ping pipeline pkg prefix profile prune publish
-purge rb rebuild recursive remove repo restart rm root rt run run-script
+purge rb rebuild recursive remove repo rm root rt run run-script
 runtime s sbom se search self-update set set-script setup shim show ss stage
-star stars start stop store t tasks team test token tst un undeprecate uni
+star stars store t tasks team test token tst un undeprecate uni
 uninstall unlink unpublish unstar up update upgrade v version view whoami why
 with`.split(/\s+/),
 );
@@ -39,8 +39,8 @@ const workspaces = new Map();
 for (const file of files) {
   if (/^(apps|packages)\/[^/]+\/package\.json$/.test(file)) {
     const pkg = readPackage(file);
-    workspaces.set(pkg.name, pkg.scripts ?? {});
-    workspaces.set(`./${posix.dirname(file)}`, pkg.scripts ?? {});
+    workspaces.set(pkg.name, pkg.scripts);
+    workspaces.set(`./${posix.dirname(file)}`, pkg.scripts);
   }
 }
 const documents = [...files].filter((file) =>
@@ -74,6 +74,13 @@ for (const file of documents) {
       const scripts = workspace ? workspaces.get(workspace) : rootScripts;
       if (!scripts) {
         report(file, index, workspace);
+        continue;
+      }
+      if (!run && command === "restart") {
+        // pnpm restart runs stop and start. Only the restart script is optional.
+        if (!Object.hasOwn(scripts, "stop") || !Object.hasOwn(scripts, "start")) {
+          report(file, index, command);
+        }
         continue;
       }
       if (!run && pnpmCommands.has(command)) continue;
@@ -120,7 +127,12 @@ function getCommandLine(line, file, index) {
 }
 
 function readPackage(path) {
-  return JSON.parse(readFileSync(path, "utf8"));
+  const pkg = JSON.parse(readFileSync(path, "utf8"));
+  pkg.scripts ??= {};
+  if (files.has(posix.join(posix.dirname(path), "server.js"))) {
+    pkg.scripts.start ??= "node server.js";
+  }
+  return pkg;
 }
 
 function report(file, index, reference) {
