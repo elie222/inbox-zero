@@ -22,10 +22,9 @@ because they share a database and some tests scan entire tables.
 
 Use a fresh disposable PostgreSQL 15 database. Tests delete rows, and newer
 PostgreSQL versions can mask whitespace escape bugs in the group item migration.
-Check your shell, `apps/web/.env` and `apps/web/.env.test` for conflicting
-`DATABASE_URL`, `PREVIEW_DATABASE_URL` and `PREVIEW_DATABASE_URL_UNPOOLED`
-values before migrating. The test runner requires an explicit `DATABASE_URL`
-and rejects conflicting preview or test database targets.
+The test migration config ignores application `.env` defaults. Both migrations
+and fixtures require an explicit `DATABASE_URL`. Remove conflicting direct,
+unpooled or preview URLs from your shell and `apps/web/.env.test` first.
 
 From the repository root, substitute the host and port of your disposable database
 for the example loopback address below. Run these commands in a subshell so the
@@ -35,10 +34,7 @@ test URLs cannot affect later commands.
 (
 set -e
 export DATABASE_URL="postgresql://postgres:postgres@127.0.0.1:5433/inboxzero_test"
-export DIRECT_URL="$DATABASE_URL"
-export PREVIEW_DATABASE_URL="$DATABASE_URL"
-export PREVIEW_DATABASE_URL_UNPOOLED="$DATABASE_URL"
-pnpm -F inbox-zero-ai exec prisma migrate deploy
+pnpm -F inbox-zero-ai exec prisma migrate deploy --config prisma.test-db.config.ts
 pnpm -F inbox-zero-ai test-db --no-file-parallelism
 )
 ```

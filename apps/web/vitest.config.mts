@@ -4,6 +4,7 @@ import { lingui } from "@lingui/vite-plugin";
 import { config } from "dotenv";
 import { configDefaults, defineConfig } from "vitest/config";
 import tsconfigPaths from "vite-tsconfig-paths";
+import { getTestDatabaseUrl } from "./scripts/test-database-url";
 
 const require = createRequire(import.meta.url);
 const zodV4CorePath = require.resolve("zod/v4/core");
@@ -13,24 +14,12 @@ const zodV4CorePath = require.resolve("zod/v4/core");
 const bullmqPath = require.resolve("bullmq");
 const ioredisPath = require.resolve("ioredis");
 const isE2E = process.env.RUN_E2E_FLOW_TESTS === "true";
-const databaseUrl = process.env.DATABASE_URL;
+const shell = { ...process.env };
 const envFile = isE2E ? "./.env.e2e" : "./.env.test";
 const env = existsSync(envFile) ? config({ path: envFile }).parsed : undefined;
 
-// Prisma prefers preview URLs while pg fixtures use DATABASE_URL directly.
-if (process.env.RUN_DB_TESTS === "true") {
-  if (
-    !databaseUrl ||
-    [
-      process.env.PREVIEW_DATABASE_URL,
-      env?.PREVIEW_DATABASE_URL,
-      env?.DATABASE_URL,
-    ].some((url) => url !== undefined && url !== databaseUrl)
-  ) {
-    throw new Error(
-      "Set DATABASE_URL explicitly for database tests and remove conflicting DATABASE_URL or PREVIEW_DATABASE_URL values from the environment and test env file.",
-    );
-  }
+if (shell.RUN_DB_TESTS || env?.RUN_DB_TESTS) {
+  getTestDatabaseUrl(shell, env);
 }
 
 export default defineConfig({

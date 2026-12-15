@@ -40,7 +40,7 @@ jobs:
         run: bash scripts/pnpm-install-without-desktop.sh --frozen-lockfile
 
       - name: Apply migrations
-        run: pnpm -F inbox-zero-ai exec prisma migrate deploy
+        run: pnpm -F inbox-zero-ai exec prisma migrate deploy --config prisma.test-db.config.ts
 
       - name: Run all database tests
         run: pnpm -F inbox-zero-ai test-db --no-file-parallelism
