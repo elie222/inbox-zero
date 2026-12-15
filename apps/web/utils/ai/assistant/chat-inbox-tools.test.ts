@@ -143,12 +143,16 @@ describe("chat inbox tools", () => {
     });
   });
 
-  it("keeps unmarked messages uncertain on failed alias lookups", async () => {
+  it("distinguishes incoming mail from possible alias replies when alias lookup fails", async () => {
     const message = getMockMessage({ from: "alias@example.com" });
     vi.mocked(createEmailProvider).mockResolvedValue({
       getMessage: async () => message,
       getThread: async () => ({
-        messages: [message, { ...message, id: "sent" }],
+        messages: [
+          getMockMessage({ from: "sender@example.com", to: TEST_EMAIL }),
+          message,
+          { ...message, id: "sent" },
+        ],
       }),
       getSendAsAddresses: vi.fn().mockRejectedValue(new Error("unavailable")),
       isSentMessage: (item: ParsedMessage) => item.id === "sent",
@@ -166,6 +170,7 @@ describe("chat inbox tools", () => {
     expect(result).toMatchObject({
       thread: {
         messages: [
+          { sent: false },
           { sent: null, verificationRequired: expect.any(String) },
           { sent: true },
         ],

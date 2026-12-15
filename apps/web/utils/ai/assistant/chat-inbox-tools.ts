@@ -2257,19 +2257,26 @@ async function readThreadContext({
       userEmail: email,
       logger,
     });
-    const userEmails = aliases && [email, ...aliases];
+    const userEmails = [email, ...(aliases ?? [])];
     return {
       omittedEarlierMessages: messages.length - recent.length,
       messages: recent.map((item) => {
         const excerpt = getEmailForLLM(item, { maxLength: 1000 });
         let sent: boolean | null = emailProvider.isSentMessage(item);
-        if (!sent && (!userEmails || matchesUserAddress(item, userEmails)))
-          sent = null;
+        const matchesSender = matchesUserAddress(item, userEmails);
+        const possibleUnknownAlias =
+          aliases === null &&
+          !splitRecipientList(item.headers.to).some(
+            (recipient) =>
+              extractEmailAddress(recipient).toLowerCase() ===
+              email.toLowerCase(),
+          );
+        if (!sent && (matchesSender || possibleUnknownAlias)) sent = null;
         return {
           messageId: item.id,
           sent,
           ...(sent === null && {
-            verificationRequired: userEmails
+            verificationRequired: matchesSender
               ? "The sender matches the user or an alias. Check sent mail. A missing sent copy leaves the reply unverified. Do not claim the request is still outstanding or suggest a duplicate reply."
               : "Alias lookup failed. Check sent mail before deciding whether the user replied. If unverified, report uncertainty.",
           }),

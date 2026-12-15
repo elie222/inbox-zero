@@ -1,5 +1,6 @@
 import { createUIMessageStream } from "ai";
 import { Chat, type Message, type Thread } from "chat";
+import { fetch as undiciFetch } from "undici";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { MessagingRouteTargetType } from "@/generated/prisma/enums";
 import prisma from "@/utils/__mocks__/prisma";
@@ -7,6 +8,11 @@ import { extractMemories } from "@/utils/ai/assistant/compact";
 import { aiProcessAssistantChat } from "@/utils/ai/assistant/chat";
 import { getMessagingChatSdkBot } from "@/utils/messaging/chat-sdk/bot";
 import { getEmailAccountWithAi } from "@/utils/user/get";
+
+vi.mock("undici", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("undici")>()),
+  fetch: vi.fn(),
+}));
 
 const { slackAdapter } = vi.hoisted(() => ({
   slackAdapter: {
@@ -409,7 +415,16 @@ describe("messaging attachment handling", () => {
     vi.stubGlobal("fetch", vi.fn());
     await onSubscribedMessage(thread, message);
     expect(fetch).not.toHaveBeenCalled();
-    expect(post).toHaveBeenCalledOnce();
+    expect(undiciFetch).not.toHaveBeenCalled();
+    expect(post).toHaveBeenCalledWith(
+      expect.objectContaining({
+        children: [
+          expect.objectContaining({
+            content: expect.stringContaining("couldn't download"),
+          }),
+        ],
+      }),
+    );
     expect(aiProcessAssistantChat).not.toHaveBeenCalled();
   });
 
