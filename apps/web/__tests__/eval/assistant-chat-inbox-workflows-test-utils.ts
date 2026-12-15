@@ -206,7 +206,8 @@ export function setupInboxWorkflowEval() {
       getMessageById(messageId),
     );
 
-    mockCreateEmailProvider.mockResolvedValue({
+    mockCreateEmailProvider.mockImplementation(async ({ provider }) => ({
+      name: provider,
       searchMessages: mockSearchMessages,
       countMessages: mockCountMessages,
       getLabels: mockGetLabels,
@@ -225,7 +226,7 @@ export function setupInboxWorkflowEval() {
         messages: [],
         nextPageToken: undefined,
       }),
-    });
+    }));
   });
 }
 

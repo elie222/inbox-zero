@@ -785,8 +785,7 @@ export const readEmailTool = ({
   logger: Logger;
 }) =>
   tool({
-    description:
-      "Read a message (up to 4000 characters) and recent thread excerpts including sent replies, excluding drafts. Use a messageId from searchInbox for details or before claiming a reply is outstanding. For reply status, look for an answer after the request. If none is confirmed, search sent mail yourself (Gmail: in:sent, not just a recipient filter). Report one outcome: answered if a later message resolves the request, apparently open if both checks succeeded with no answer, or unverified if a check failed or was incomplete. Never infer an obligation from a failed search. If a later message resolves the request, do not suggest or offer another reply. sent:null means the author is unverified. Explain that a copied answer may come from the user's alias.",
+    description: `Read a message (up to 4000 characters) and recent thread excerpts including sent replies, excluding drafts. Use a messageId from searchInbox for details or before claiming a reply is outstanding. For reply status, look for an answer after the request. If none is confirmed, search sent mail yourself (${isGoogleProvider(provider) ? "Gmail: in:sent" : "Outlook: set folderName to the mailbox’s Sent Items folder"}, not just a recipient filter). Report one outcome: answered if a later message resolves the request, apparently open if both checks succeeded with no answer, or unverified if a check failed or was incomplete. Never infer an obligation from a failed search. If a later message resolves the request, do not suggest or offer another reply. sent:null means the author is unverified. Explain that a copied answer may come from the user's alias.`,
     inputSchema: readEmailInputSchema,
     execute: async ({ messageId }, { abortSignal }) => {
       trackToolCall({ tool: "read_email", email, logger });

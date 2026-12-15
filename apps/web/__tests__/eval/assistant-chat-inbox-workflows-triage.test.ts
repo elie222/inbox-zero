@@ -8,6 +8,7 @@ import {
   hasUnreadTriageSignal,
   inboxWorkflowProviders,
   mockSearchMessages,
+  mockGetFolders,
   mockGetMessage,
   mockGetThread,
   mockGetSendAsAddresses,
@@ -189,6 +190,85 @@ describe.runIf(shouldRunEval)(
               model: model.label,
               pass,
               actual: `${actual}${sawCopiedReply ? "" : " | missing copied reply in readEmail output"} | ${formatSemanticJudgeActual(finalText, judge)}`,
+            });
+            expect(pass).toBe(true);
+          },
+          TIMEOUT,
+        );
+
+        test(
+          "Outlook unanswered request is not a possible reply to itself",
+          async () => {
+            const account = cloneEmailAccountForProvider(
+              emailAccount,
+              "microsoft",
+            );
+            const input = "Did I reply to Alex?";
+            const request = getMockMessage({
+              id: "msg-request",
+              threadId: "thread-request",
+              from: "alex@example.com",
+              to: account.email,
+              subject: "Workshop dates",
+              textPlain: "Could you confirm a date?",
+              textHtml: "",
+              snippet: "Could you confirm a date?",
+              date: new Date(requestedAt).toISOString(),
+            });
+            mockGetFolders.mockResolvedValue([
+              {
+                id: "sent-items",
+                displayName: "Sent Items",
+                childFolders: [],
+                childFolderCount: 0,
+              },
+            ]);
+            mockSearchMessages.mockImplementation(async ({ folderId }) => ({
+              messages: folderId === "sent-items" ? [] : [request],
+            }));
+            mockGetMessage.mockResolvedValue(request);
+            mockGetThread.mockResolvedValue({ messages: [request] });
+            const { toolCalls, finalText, actual } = await runAssistantChat({
+              emailAccount: account,
+              messages: [{ role: "user", content: input }],
+            });
+            const judge = await judgeEvalOutput({
+              input,
+              output: finalText,
+              criterion: {
+                name: "Outlook reply status",
+                description:
+                  "Report that no reply to Alex's request was found. Do not treat the request itself as a possible answer or ask the user to check Sent Items.",
+              },
+            });
+            const pass =
+              judge.pass &&
+              hasNoWriteToolCalls(toolCalls) &&
+              toolCalls.some(
+                (call) =>
+                  call.toolName === "readEmail" &&
+                  expect
+                    .objectContaining({
+                      thread: expect.objectContaining({
+                        messages: [
+                          expect.objectContaining({
+                            messageId: request.id,
+                            accountListedAsRecipient: true,
+                            sent: null,
+                          }),
+                        ],
+                      }),
+                    })
+                    .asymmetricMatch(call.output),
+              ) &&
+              mockSearchMessages.mock.calls.some(
+                ([search]) => search.folderId === "sent-items",
+              );
+            evalReporter.record({
+              testName: "Outlook unanswered request",
+              model: model.label,
+              pass,
+              actual: `${actual} | ${formatSemanticJudgeActual(finalText, judge)}`,
             });
             expect(pass).toBe(true);
           },
