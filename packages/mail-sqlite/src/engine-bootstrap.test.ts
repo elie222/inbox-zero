@@ -491,7 +491,7 @@ describe("engine bootstrap coverage", () => {
                 status: "paused",
                 reason: "unavailable",
                 retryAfterMs: 600_000,
-                scopeMissing: true,
+                missingScopePriority: "unknown",
               };
           }
           return {
@@ -547,6 +547,96 @@ describe("engine bootstrap coverage", () => {
       ]);
     } finally {
       await engine.close();
+    }
+  });
+
+  it.each([
+    "unknown",
+    "low",
+    "high",
+  ] as const)("handles a saved folder omitted after restart with %s provider priority", async (priority) => {
+    let now = 1000;
+    const scopes: ScopeDescriptor[] = [
+      { id: "inbox", kind: "folder", folderId: "inbox" },
+      { id: "saved", kind: "folder", folderId: "saved" },
+    ];
+    const store = await createSqliteMailStore(createNodeSqliteDriver());
+    await store.ensureAccount({
+      accountId: "acc-1",
+      provider: "microsoft",
+      generation: "g1",
+    });
+    const reads: string[] = [];
+    const createEngine = () =>
+      createMailEngine({
+        store: { ...store, async close() {} },
+        source: {
+          ...slowBootstrapSource({
+            onBootstrap() {},
+            onEnumerate() {},
+            scopes,
+          }),
+          async readChanges({ position, session, requestId }) {
+            reads.push(position.streamId);
+            if (position.streamId === "saved")
+              return {
+                status: "paused",
+                reason: "unavailable",
+                retryAfterMs: 600_000,
+                missingScopePriority: priority,
+              };
+            return {
+              status: "page",
+              page: {
+                session,
+                requestId,
+                from: position,
+                to: position,
+                changes: [],
+                requiredHydration: [],
+                roundComplete: true,
+              },
+            };
+          },
+        },
+        executor: uncertainExecutor(),
+        runtime: createHostRuntime({ nowMs: () => now }),
+      });
+    let engine = createEngine();
+    try {
+      await engine.runUntil(now + 1000);
+      await engine.close();
+      scopes.pop();
+      engine = createEngine();
+      await engine.runUntil(now + 1000);
+      expect(reads.splice(0)).toEqual(["inbox", "saved"]);
+      expect(await engine.getSyncFreshness()).toMatchObject([
+        {
+          connection: priority === "high" ? "offline" : "ready",
+          streamsPaused: 1,
+        },
+      ]);
+      now += 60_000;
+      await engine.runUntil(now + 1000);
+      expect(await engine.getSyncFreshness()).toMatchObject([
+        {
+          streamsPaused: 1,
+          oldestStreamCaughtUpAgeMs: priority === "high" ? 60_000 : 0,
+        },
+      ]);
+      now += 540_000;
+      await engine.runUntil(now + 1000);
+      expect(reads.filter((id) => id === "saved")).toHaveLength(
+        priority === "low" ? 0 : 1,
+      );
+      expect(await engine.getSyncFreshness()).toMatchObject([
+        {
+          connection: priority === "high" ? "offline" : "ready",
+        },
+      ]);
+    } finally {
+      await engine.close();
+      await store.close();
     }
   });
 

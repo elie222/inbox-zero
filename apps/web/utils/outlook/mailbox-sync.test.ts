@@ -247,8 +247,14 @@ describe("getOutlookMailboxSyncPage", () => {
     ]);
   });
 
-  it("reports an unavailable folder when Graph also rejects the fresh delta request", async () => {
-    const folderId = "custom-folder";
+  it.each([
+    { folderId: "custom-folder", priority: "unknown" },
+    { folderId: "inbox-folder-id", priority: "high" },
+    { folderId: "custom-folder", priority: "low" },
+  ])("reports $priority priority when Graph also rejects the fresh delta request", async ({
+    folderId,
+    priority,
+  }) => {
     const savedLink = DELTA_LINK.replace("/inbox/", `/${folderId}/`);
     const freshPath = `/me/mailFolders/${folderId}/messages/delta`;
     const { client, requestedUrls } = createGraphClient({
@@ -262,6 +268,16 @@ describe("getOutlookMailboxSyncPage", () => {
       }),
     });
 
+    if (priority === "low") {
+      vi.spyOn(client, "getFolderIdCache").mockReturnValue({
+        inbox: "inbox-folder-id",
+        drafts: "drafts-id",
+        sentitems: "sent-id",
+        archive: "archive-id",
+        deleteditems: "trash-id",
+        junkemail: "spam-id",
+      });
+    }
     await expect(
       getOutlookMailboxSyncPage({
         client,
@@ -277,7 +293,10 @@ describe("getOutlookMailboxSyncPage", () => {
         folderId,
         limit: 20,
       }),
-    ).rejects.toBeInstanceOf(OutlookSyncFolderUnavailableError);
+    ).rejects.toMatchObject({
+      name: OutlookSyncFolderUnavailableError.name,
+      priority,
+    });
     expect(requestedUrls).toEqual([savedLink, freshPath]);
   });
 

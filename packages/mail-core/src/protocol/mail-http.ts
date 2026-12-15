@@ -161,7 +161,7 @@ export const changesResultSchema = z.discriminatedUnion("status", [
     requestId: z.string(),
     retryAfterMs: z.number().int(),
     reason: z.enum(["throttled", "unavailable"]),
-    scopeMissing: z.literal(true).optional(),
+    missingScopePriority: z.enum(["high", "low", "unknown"]).optional(),
   }),
   z.object({
     status: z.literal("blocked_auth"),

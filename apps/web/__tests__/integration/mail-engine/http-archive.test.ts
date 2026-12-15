@@ -138,7 +138,7 @@ describe.skipIf(!RUN_INTEGRATION_TESTS)(
       harnessState.provider = {
         name: "microsoft",
         async getMailboxSyncPage() {
-          throw new OutlookSyncFolderUnavailableError();
+          throw new OutlookSyncFolderUnavailableError("low");
         },
       } as unknown as EmailProvider;
       try {
@@ -169,7 +169,7 @@ describe.skipIf(!RUN_INTEGRATION_TESTS)(
             status: "paused",
             reason: "unavailable",
             retryAfterMs: 600_000,
-            scopeMissing: true,
+            missingScopePriority: "low",
           },
         ]);
       } finally {

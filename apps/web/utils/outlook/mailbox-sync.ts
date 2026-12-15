@@ -1,3 +1,4 @@
+import { WELL_KNOWN_FOLDERS } from "@/utils/outlook/constants";
 import { GraphPagination } from "@/utils/outlook/page-token";
 import {
   type GraphRequest,
@@ -248,7 +249,9 @@ async function getInitialPage({
     signal,
   ).catch((error: unknown) => {
     if (recoveringMissingFolder && extractErrorInfo(error).status === 404) {
-      throw new OutlookSyncFolderUnavailableError();
+      throw new OutlookSyncFolderUnavailableError(
+        missingFolderPriority(resolvedFolderId, client.getFolderIdCache()),
+      );
     }
     throw error;
   });
@@ -432,4 +435,16 @@ function mailboxSyncDiagnosticCode(code: string | undefined) {
     default:
       return "other";
   }
+}
+
+function missingFolderPriority(
+  folderId: string,
+  ids: Record<string, string> | null,
+) {
+  // A partial cache can confirm a system folder but cannot rule one out.
+  const names = Object.values(WELL_KNOWN_FOLDERS);
+  if (names.some((name) => name === folderId || ids?.[name] === folderId))
+    return "high";
+  if (names.every((name) => ids?.[name])) return "low";
+  return "unknown";
 }

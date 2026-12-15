@@ -292,7 +292,7 @@ export function createEmailProviderMailboxSource(input: {
             reason: "unavailable",
             retryAfterMs: 10 * 60_000,
             ...(position.streamId !== "primary" && {
-              scopeMissing: true as const,
+              missingScopePriority: error.priority,
             }),
           };
         }
