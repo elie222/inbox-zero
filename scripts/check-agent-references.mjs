@@ -53,13 +53,7 @@ for (const file of documents) {
         : posix.join(posix.dirname(file), link);
       if (!files.has(target) && !directories.has(target.replace(/\/$/, ""))) report(file, index, link);
     }
-    // Leave ambiguous prose like "// pnpm is the package manager" alone.
-    const commandLine = line
-      .trim()
-      .replace(/^\/\/[^:]+: +/, "")
-      .replace(/^\/\/ +(?=[A-Z_]+=)/, "")
-      .replace(/^\/\/ +(?=pnpm (?:-|run |\w+[:-]|\w+$|\w+ +(?:-|\S*[./])))/, "")
-      .replace(/^(?:[A-Z_]+=[^ ]+ +)+/, "");
+    const commandLine = getCommandLine(line.trim());
     for (const [, workspace, run, command] of commandLine.matchAll(
       /(?:^|`)pnpm (?:(?:-F |--filter[ =])([@\w./-]+) )?(run )?([a-z][\w:-]*)\b/g,
     )) {
@@ -74,6 +68,24 @@ for (const file of documents) {
   }
 }
 console.log(`Checked ${documents.length} agent documents`);
+
+function getCommandLine(line) {
+  const example = line.replace(/^\/\/[^:]+: +/, "");
+  const body = example.replace(/^\/\/ +/, "");
+  const command = body.replace(/^(?:[A-Z_]+=[^ ]+ +)+/, "");
+  if (body === example) return command;
+
+  // Bare comments can be prose. A path or assignment alone isn't enough
+  // to treat a sentence with several words as a shell invocation.
+  const [tool, script, ...args] = command.split(/ +/);
+  if (tool !== "pnpm" || !script) return line;
+  if (script === "run" || /[:-]/.test(script) || !args.length) return command;
+  if (args[0].startsWith("-")) return command;
+  if (args.length === 1 && (body !== command || /[./]/.test(args[0]))) {
+    return command;
+  }
+  return line;
+}
 
 function readPackage(path) {
   return JSON.parse(readFileSync(path, "utf8"));
