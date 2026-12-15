@@ -32,10 +32,10 @@ if (isMainThread) {
     argv: process.argv.slice(2),
   });
   let files;
-  let current = 0;
+  let completed = 0;
   worker.on("message", (progress) => {
     if (Array.isArray(progress)) files = progress;
-    else current = progress;
+    else completed = progress;
   });
   const timer = setTimeout(() => {
     console.error("Selector scan exceeded 10 seconds. Results are incomplete.");
@@ -45,7 +45,7 @@ if (isMainThread) {
       console.error("Source file discovery did not finish.");
       return;
     }
-    for (const file of files.slice(current)) {
+    for (const file of files.slice(completed)) {
       console.error(`Scan unfinished: ${escapeControls(file)}`);
     }
   }, 10_000);
@@ -66,7 +66,6 @@ function scan() {
   const files = listSourceFiles(base);
   parentPort.postMessage(files);
   for (const [index, file] of files.entries()) {
-    parentPort.postMessage(index);
     let contents;
     try {
       const path = realpathSync(join(base, file));
@@ -87,12 +86,14 @@ function scan() {
         `${escapeControls(file)}: unreadable, external or non-regular file. Results are incomplete.`,
       );
       process.exitCode = 1;
+      parentPort.postMessage(index + 1);
       continue;
     }
     const source = ts.createSourceFile(file, contents, ts.ScriptTarget.Latest);
     let regexTimeMs = 0;
     let reportedLimit = false;
     visit(source);
+    parentPort.postMessage(index + 1);
 
     function visit(node) {
       if (
@@ -153,7 +154,6 @@ function scan() {
       ts.forEachChild(node, visit);
     }
   }
-  parentPort.postMessage(files.length);
 }
 
 function listSourceFiles(base) {
