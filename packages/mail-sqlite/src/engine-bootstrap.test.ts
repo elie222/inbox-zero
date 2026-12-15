@@ -457,11 +457,13 @@ describe("engine bootstrap coverage", () => {
     "rediscovery",
     "safety probe",
     "system folder retry",
+    "provider system folder retry",
   ])("resumes a missing folder from its checkpoint on %s", async (recovery) => {
     let now = 1000;
-    const system = recovery === "system folder retry";
+    const providerSystem = recovery === "provider system folder retry";
+    const system = recovery === "system folder retry" || providerSystem;
     const folder = {
-      priority: system ? "high" : "low",
+      priority: recovery === "system folder retry" ? "high" : "low",
       id: "projects",
       kind: "folder",
       folderId: "projects",
@@ -491,7 +493,7 @@ describe("engine bootstrap coverage", () => {
                 status: "paused",
                 reason: "unavailable",
                 retryAfterMs: 600_000,
-                missingScopePriority: "unknown",
+                missingScopePriority: providerSystem ? "high" : "unknown",
               };
           }
           return {
@@ -621,7 +623,7 @@ describe("engine bootstrap coverage", () => {
       expect(await engine.getSyncFreshness()).toMatchObject([
         {
           streamsPaused: 1,
-          oldestStreamCaughtUpAgeMs: 60_000,
+          oldestStreamCaughtUpAgeMs: priority === "low" ? 0 : 60_000,
         },
       ]);
       now += 540_000;

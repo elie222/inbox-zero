@@ -785,10 +785,16 @@ export function createMailEngine(input: {
               scopeId: changes.scopeId,
             });
           } else {
-            await noteSyncConnection(
-              work.session.accountId,
+            const gate = idleCatchUpGates.get(work.session.accountId);
+            const priority = recordMissingFolderPriority(
+              gate?.generation === work.session.generation ? gate : undefined,
               work.position.streamId,
               changes,
+            );
+            await noteConnection(
+              work.session.accountId,
+              changes.status,
+              priority,
             );
           }
         } finally {
@@ -1539,18 +1545,27 @@ export function createMailEngine(input: {
       await rememberBootstrapContinuation(idleGate, session, changes.scopeId);
     } else {
       const nowMs = runtime.nowMs();
+      const priority = recordMissingFolderPriority(
+        idleGate,
+        stream.streamId,
+        changes,
+      );
       if (changes.status === "paused" && changes.retryAfterMs > 0) {
         const retryAtMs = nowMs + changes.retryAfterMs;
         await persistStreamDeferral({
           idleGate,
           stream,
-          schedule: isMissingCustomFolder(idleGate, stream.streamId, changes)
-            ? {
-                kind: "missing",
-                retryAtMs,
-                probeAtMs: Math.max(nowMs + MISSING_SCOPE_PROBE_MS, retryAtMs),
-              }
-            : { kind: "retry", retryAtMs },
+          schedule:
+            priority === "low"
+              ? {
+                  kind: "missing",
+                  retryAtMs,
+                  probeAtMs: Math.max(
+                    nowMs + MISSING_SCOPE_PROBE_MS,
+                    retryAtMs,
+                  ),
+                }
+              : { kind: "retry", retryAtMs },
           errors: deferralErrors,
         });
         if (signal.aborted) return null;
@@ -1559,7 +1574,7 @@ export function createMailEngine(input: {
         stream.streamId,
         nowMs + streamCatchUpInterval(idleGate, stream.streamId),
       );
-      await noteSyncConnection(session.accountId, stream.streamId, changes);
+      await noteConnection(session.accountId, changes.status, priority);
     }
     return null;
   }
@@ -1908,19 +1923,12 @@ export function createMailEngine(input: {
     }
   }
 
-  async function noteSyncConnection(
+  async function noteConnection(
     accountId: string,
-    streamId: string,
-    changes: SyncReadResult,
+    status: string,
+    missingFolderPriority?: ScopeDescriptor["priority"],
   ) {
-    if (
-      isMissingCustomFolder(idleCatchUpGates.get(accountId), streamId, changes)
-    )
-      return;
-    await noteConnection(accountId, changes.status);
-  }
-
-  async function noteConnection(accountId: string, status: string) {
+    if (missingFolderPriority === "low") return;
     const connection = CONNECTION_BY_SOURCE_STATUS[status];
     if (!connection) return;
     if (await store.recordConnection({ accountId, connection })) {
@@ -1969,17 +1977,19 @@ type StreamSchedule =
   | { kind: "retry"; retryAtMs: number }
   | { kind: "missing"; retryAtMs: number; probeAtMs: number };
 
-function isMissingCustomFolder(
+function recordMissingFolderPriority(
   gate: IdleCatchUpGate | undefined,
   streamId: string,
   changes: SyncReadResult,
 ) {
-  if (changes.status !== "paused" || !changes.missingScopePriority)
-    return false;
+  if (changes.status !== "paused" || !changes.missingScopePriority) return;
   const known = gate?.streamPriorities.get(streamId);
-  // A system-folder identification from either source takes precedence.
-  if (known === "high" || changes.missingScopePriority === "high") return false;
-  return known === "low" || changes.missingScopePriority === "low";
+  // Discovery can omit a saved folder after restart. Keep provider evidence
+  // for freshness too, without downgrading a known system folder.
+  if (known === "high" || changes.missingScopePriority === "unknown")
+    return known;
+  gate?.streamPriorities.set(streamId, changes.missingScopePriority);
+  return changes.missingScopePriority;
 }
 
 function streamWakeTime(schedule: StreamSchedule) {
