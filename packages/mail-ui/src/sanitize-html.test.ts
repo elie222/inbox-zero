@@ -218,4 +218,64 @@ describe("sanitizeMailHtml", () => {
       "example.com/theme",
     );
   });
+
+  it("does not let nested quoted html/body tags pollute the root document", () => {
+    const sanitized = sanitizeMailHtml(`
+      <p dir="ltr">Hi there,</p>
+      <div class="gmail_quote gmail_quote_container">
+        <blockquote class="gmail_quote">
+          <!doctype html>
+          <html lang="und" style="background-color:transparent">
+            <head><style>body { color: black; }</style></head>
+            <body class="email-body" style="word-spacing:normal;background-color:transparent">
+              <div>Welcome to Example</div>
+            </body>
+          </html>
+        </blockquote>
+      </div>
+    `);
+    const parsedDocument = new DOMParser().parseFromString(
+      sanitized,
+      "text/html",
+    );
+
+    expect(parsedDocument.documentElement.hasAttribute("style")).toBe(false);
+    expect(parsedDocument.body.hasAttribute("style")).toBe(false);
+    expect(parsedDocument.body.hasAttribute("class")).toBe(false);
+    expect(parsedDocument.querySelector("style")).toBeNull();
+    expect(parsedDocument.body.textContent).toContain("Hi there,");
+    expect(parsedDocument.body.textContent).toContain("Welcome to Example");
+  });
+
+  it("preserves an outer document shell while stripping a nested quoted shell", () => {
+    const sanitized = sanitizeMailHtml(`
+      <!doctype html>
+      <html>
+        <head><style>.outer { color: navy; }</style></head>
+        <body style="background:#fff">
+          <div class="outer">Reply</div>
+          <blockquote class="gmail_quote">
+            <html style="background-color:transparent">
+              <head><style>.nested { color: red; }</style></head>
+              <body style="background-color:transparent">Nested quote</body>
+            </html>
+          </blockquote>
+        </body>
+      </html>
+    `);
+    const parsedDocument = new DOMParser().parseFromString(
+      sanitized,
+      "text/html",
+    );
+
+    expect(parsedDocument.documentElement.hasAttribute("style")).toBe(false);
+    expect(parsedDocument.body.getAttribute("style")).toBe("background:#fff");
+    expect(parsedDocument.head.querySelector("style")?.textContent).toContain(
+      ".outer",
+    );
+    expect(
+      parsedDocument.head.querySelector("style")?.textContent,
+    ).not.toContain(".nested");
+    expect(parsedDocument.body.textContent).toContain("Nested quote");
+  });
 });

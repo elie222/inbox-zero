@@ -1,5 +1,8 @@
 import { splitRecipientList, unquoteDisplayName } from "@/utils/email";
-import { formatEmailDate } from "@/utils/email/reply-quote";
+import {
+  formatEmailDate,
+  unwrapQuotedHtmlDocument,
+} from "@/utils/email/reply-quote";
 import type { ParsedMessage } from "@/utils/types";
 import { escapeHtml, textToHtmlParagraphs } from "@/utils/string";
 
@@ -13,8 +16,9 @@ export const forwardEmailHtml = ({
   message: ParsedMessage;
 }) => {
   const quotedDate = formatEmailDate(new Date(message.headers.date));
-  const messageContent =
-    message.textHtml || textToHtmlParagraphs(message.textPlain);
+  const messageContent = message.textHtml
+    ? unwrapQuotedHtmlDocument(message.textHtml)
+    : textToHtmlParagraphs(message.textPlain);
 
   // Escape content and subject to prevent prompt injection attacks
   return `<div dir="ltr">${escapeHtml(content)}<br><br>

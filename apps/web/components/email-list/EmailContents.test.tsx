@@ -184,9 +184,30 @@ describe("HtmlEmail", () => {
       "Email content preview",
     )) as HTMLIFrameElement;
     expect(iframe.style.colorScheme).toBe("light");
+    expect(iframe.style.backgroundColor).toBe("white");
     expect(iframe.srcdoc).toContain(
       "prefers-color-scheme: inbox-zero-authored",
     );
+  });
+
+  it("keeps a plain reply in dark mode when its quote contains a full html email", async () => {
+    mockTheme.theme = "dark";
+    mockTheme.resolvedTheme = "dark";
+    const html = `<p dir="ltr">Hi there,</p><div data-smartmail="gmail_signature"><div>Sent with <a href="https://example.com">Inbox Zero</a></div></div><br><div class="gmail_quote gmail_quote_container"><blockquote class="gmail_quote"><html style="background-color:transparent"><head><style>body { margin: 0; }</style></head><body style="word-spacing:normal;background-color:transparent"><div>Welcome email</div></body></html></blockquote></div>`;
+    const { findByTitle } = render(
+      <HtmlEmail html={html} messageId="reply-quoting-full-doc" />,
+    );
+    const iframe = (await findByTitle(
+      "Email content preview",
+    )) as HTMLIFrameElement;
+    const doc = new DOMParser().parseFromString(iframe.srcdoc, "text/html");
+
+    expect(iframe.style.colorScheme).toBe("dark");
+    expect(iframe.style.backgroundColor).toBe("");
+    expect(doc.documentElement.classList.contains("dark")).toBe(true);
+    expect(doc.documentElement.hasAttribute("style")).toBe(false);
+    expect(doc.body.classList.contains("dark")).toBe(true);
+    expect(doc.body.hasAttribute("style")).toBe(false);
   });
 
   it("shows the body before the proxy answers without loading remote images", async () => {
