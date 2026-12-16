@@ -229,7 +229,9 @@ export const ListToolbar = memo(function ListToolbar({
             </button>
           </Tooltip>
 
-          <SnoozeButton compact />
+          <SnoozeButton
+            compactClassName={cn(toolbarButton, "w-8 justify-center px-0")}
+          />
 
           <Tooltip shortcuts={["star"]}>
             <button
