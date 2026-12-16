@@ -362,6 +362,10 @@ msgstr "Scarica per Windows"
 msgid "Download on the App Store"
 msgstr "Scarica dall'App Store"
 
+#: app/(landing)/home/Footer.tsx
+msgid "DPA"
+msgstr "DPA"
+
 #: app/(app)/premium/config-messages.ts
 #: app/(landing)/pricing/PricingComparisonTable.tsx
 msgid "Drafts replies in your voice"
