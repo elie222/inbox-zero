@@ -324,7 +324,10 @@ export class OutlookProvider implements EmailProvider {
 
   async getMessage(
     messageId: string,
-    options?: { includeCalendarContent?: boolean },
+    options?: {
+      includeCalendarContent?: boolean;
+      format?: "full" | "metadata";
+    },
   ): Promise<ParsedMessage> {
     return getMessage(messageId, this.client, this.logger, options);
   }

@@ -19,6 +19,7 @@ export async function hasUserSentEmail({
       query: { type: "sent", toEmail: sender },
       maxResults: 10,
       includeBccRecipients: true,
+      messageFormat: "metadata",
       pageToken,
     });
 

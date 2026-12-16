@@ -349,9 +349,16 @@ export class GmailProvider implements EmailProvider {
 
   async getMessage(
     messageId: string,
-    options?: { includeCalendarContent?: boolean },
+    options?: {
+      includeCalendarContent?: boolean;
+      format?: "full" | "metadata";
+    },
   ): Promise<ParsedMessage> {
-    const message = await getMessage(messageId, this.client, "full");
+    const message = await getMessage(
+      messageId,
+      this.client,
+      options?.format ?? "full",
+    );
     return parseMessage(message, options);
   }
 

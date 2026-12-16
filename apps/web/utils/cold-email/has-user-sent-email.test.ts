@@ -63,7 +63,10 @@ describe("hasUserSentEmail", () => {
 
     expect(await hasUserSentEmail(options)).toBe(true);
     expect(provider.getThreadsWithQuery).toHaveBeenCalledWith(
-      expect.objectContaining({ includeBccRecipients: true }),
+      expect.objectContaining({
+        includeBccRecipients: true,
+        messageFormat: "metadata",
+      }),
     );
   });
 
