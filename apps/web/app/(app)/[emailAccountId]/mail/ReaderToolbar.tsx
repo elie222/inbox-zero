@@ -38,6 +38,7 @@ type ReaderToolbarProps = {
   labelHref: (labelId: string) => string;
   onRemoveLabel?: (labelId: string) => void;
   onBackToInbox: () => void;
+  onSnooze: () => void;
   onArchive: () => void;
   /** Set when the thread is already archived; swaps out the Archive button. */
   onMoveToInbox?: () => void;
@@ -64,6 +65,7 @@ export function ReaderToolbar({
   labelHref,
   onRemoveLabel,
   onBackToInbox,
+  onSnooze,
   onArchive,
   onMoveToInbox,
   onMarkRead,
@@ -98,7 +100,7 @@ export function ReaderToolbar({
       ))}
       menu={
         <>
-          <SnoozeButton />
+          <SnoozeButton onClick={onSnooze} />
           {showChat && (
             <Button
               aria-label={t`Chat about this email`}

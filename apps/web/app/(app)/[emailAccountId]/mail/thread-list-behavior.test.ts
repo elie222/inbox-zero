@@ -56,6 +56,22 @@ describe("resolveThreadActionTargets", () => {
     ).toEqual([target("missing", "account-1")]);
   });
 
+  it("limits selection toolbar actions to checked rows even with an unlisted reader", () => {
+    const selected = target("one", "account-1");
+    const context = {
+      source: "selection" as const,
+      focusedKey: "one",
+      listTargets: [selected],
+      openTarget: target("missing", "account-2"),
+    };
+    expect(
+      resolveThreadActionTargets({ ...context, selectedKeys: ["one"] }),
+    ).toEqual([selected]);
+    expect(
+      resolveThreadActionTargets({ ...context, selectedKeys: [] }),
+    ).toEqual([]);
+  });
+
   it("preserves row selection when a listed reader is open", () => {
     expect(
       resolveThreadActionTargets({

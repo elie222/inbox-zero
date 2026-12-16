@@ -73,6 +73,7 @@ export type ThreadReaderProps = {
   labelHref: (labelId: string) => string;
   onRemoveLabel?: (labelId: string) => void;
   onBackToInbox: () => void;
+  onSnooze: () => void;
   onArchive: () => void;
   onMoveToInbox?: () => void;
   isUnread: boolean;
@@ -112,6 +113,7 @@ export function ThreadReader({
   labelHref,
   onRemoveLabel,
   onBackToInbox,
+  onSnooze,
   onArchive,
   onMoveToInbox,
   isUnread,
@@ -201,6 +203,7 @@ export function ThreadReader({
       labels={labels}
       menu={menu}
       showChat={showChat}
+      onSnooze={onSnooze}
       onArchive={onArchive}
       onMoveToInbox={onMoveToInbox}
       onMarkRead={onMarkRead}

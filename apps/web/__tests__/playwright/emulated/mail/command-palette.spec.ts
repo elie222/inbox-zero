@@ -15,6 +15,7 @@ import {
   conversationWithSubject,
   openMail,
   readLatestMailMutation,
+  toggleMailLayout,
 } from "./mail-test-helpers";
 
 import {
@@ -260,6 +261,49 @@ test("Command K acts on highlighted and selected conversations", async ({
   await page.getByRole("button", { name: "Snooze", exact: true }).click();
   await palette.getByRole("option", { name: /^Tomorrow/ }).click();
   await expect(options).toHaveCount(initialConversationCount - 2);
+});
+
+test("reader Snooze acts on the open thread when a different row is checked", async ({
+  page,
+}, testInfo) => {
+  const { conversations, emailAccountId } = await openMail(page);
+  emailAccountIdForCleanup = emailAccountId;
+  const readerRow = conversationWithSubject(
+    page,
+    conversations,
+    "Playwright Test Message",
+  );
+  const otherRow = conversationWithSubject(
+    page,
+    conversations,
+    "Read Command Message",
+  );
+  await expect(readerRow).toBeVisible({ timeout: 60_000 });
+  const emptyReader = page.getByText("Nothing selected", { exact: true });
+  const changeLayout = !(await emptyReader.isVisible());
+  if (changeLayout) await toggleMailLayout(page);
+  try {
+    await expect(emptyReader).toBeVisible();
+    await readerRow.click();
+    const actions = page.getByRole("group", { name: "Thread actions" });
+    await expect(actions).toBeVisible();
+    await otherRow.getByRole("checkbox").click();
+    await expect(otherRow.getByRole("checkbox")).toBeChecked();
+    await capturePlaywrightCheckpoint(
+      page,
+      testInfo,
+      "Reader with another thread selected",
+    );
+    await actions.getByRole("button", { name: "Snooze" }).click();
+    await page.getByRole("option", { name: /^Tomorrow/ }).click();
+    await expect(readerRow).toHaveCount(0);
+    await expect(otherRow).toBeVisible();
+  } finally {
+    if (changeLayout) {
+      await page.goto(`/${emailAccountId}/mail`);
+      await toggleMailLayout(page);
+    }
+  }
 });
 
 test("Command K opens a searchable account list and switches the mailbox", async ({

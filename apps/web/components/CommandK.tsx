@@ -153,10 +153,14 @@ function CommandPaletteContent({
   const setShortcutsOpen = useSetAtom(shortcutsDialogOpenAtom);
   const setFeedbackOpen = useSetAtom(feedbackDialogOpenAtom);
   const [search, setSearch] = React.useState("");
-  const page =
-    activePage === "snooze" && !mailCommandContext?.actions.snooze
-      ? "root"
-      : (activePage ?? "root");
+  const page = activePage?.page ?? "root";
+  const onSnooze = mailCommandContext?.actions.snooze;
+  const openSnooze = onSnooze
+    ? () => {
+        setSearch("");
+        setPage({ page: "snooze", onSnooze });
+      }
+    : undefined;
   const { setTheme } = useTheme();
 
   const { emailAccountId } = useAccount();
@@ -172,7 +176,7 @@ function CommandPaletteContent({
   const shortcutHandlers: ShortcutHandlers = {
     commandPalette: () => {
       setSearch("");
-      setPage((current) => (current === null ? "root" : null));
+      setPage((current) => (current === null ? { page: "root" } : null));
     },
     compose: env.NEXT_PUBLIC_MAIL_APP_ENABLED ? onOpenComposeModal : undefined,
     help: () => setShortcutsOpen(true),
@@ -263,12 +267,7 @@ function CommandPaletteContent({
             });
           }
         : undefined,
-    snooze: mailCommandContext?.actions.snooze
-      ? () => {
-          setSearch("");
-          setPage("snooze");
-        }
-      : undefined,
+    snooze: openSnooze,
     // While the palette is open, Escape belongs to the dialog.
     backToList: open || !threadId ? undefined : () => showEmail(null),
   };
@@ -289,9 +288,7 @@ function CommandPaletteContent({
           markSpam: mailCommandContext.actions.markSpam,
           markUnread: mailCommandContext.actions.markUnread,
           move: mailCommandContext.actions.move,
-          openSnooze: mailCommandContext.actions.snooze
-            ? () => setPage("snooze")
-            : undefined,
+          openSnooze,
           trash: mailCommandContext.actions.trash,
           openExternal: mailCommandContext.actions.openExternal,
           translate: mailCommandContext.actions.translate,
@@ -342,7 +339,7 @@ function CommandPaletteContent({
       section: "accounts",
       keywords: ["switch", "accounts", "email", "inbox"],
       closeOnSelect: false,
-      action: () => setPage("accounts"),
+      action: () => setPage({ page: "accounts" }),
     },
     ...commands,
     ...themeCommands,
@@ -374,7 +371,7 @@ function CommandPaletteContent({
   };
 
   const handleOpenChange = (isOpen: boolean) => {
-    setPage(isOpen ? "root" : null);
+    setPage(isOpen ? { page: "root" } : null);
     setSearch("");
   };
 
@@ -385,7 +382,7 @@ function CommandPaletteContent({
       onEscapeKeyDown={(event) => {
         if (page === "root") return;
         event.preventDefault();
-        setPage("root");
+        setPage({ page: "root" });
         setSearch("");
       }}
       commandProps={{
@@ -415,14 +412,14 @@ function CommandPaletteContent({
             search={search}
             onClose={() => handleOpenChange(false)}
             onBack={() => {
-              setPage("root");
+              setPage({ page: "root" });
               setSearch("");
             }}
           />
-        ) : page === "snooze" && mailCommandContext?.actions.snooze ? (
+        ) : activePage?.page === "snooze" ? (
           <SnoozeCommandList
             search={search}
-            onSnooze={mailCommandContext.actions.snooze}
+            onSnooze={activePage.onSnooze}
             onExecute={executeCommand}
           />
         ) : isLoading ? (

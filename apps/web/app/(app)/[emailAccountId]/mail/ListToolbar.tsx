@@ -97,6 +97,7 @@ export type ListToolbarProps = {
   /** Rendered here only when the split tabs row isn't showing to hold it. */
   selectAll?: ReactNode;
   selectedCount: number;
+  onSnoozeSelected: () => void;
   onArchiveSelected: () => void;
   /** Set when every selected conversation is already archived; replaces Archive. */
   onMoveToInboxSelected?: () => void;
@@ -139,6 +140,7 @@ export const ListToolbar = memo(function ListToolbar({
   isSetupSuggested,
   selectAll,
   selectedCount,
+  onSnoozeSelected,
   onArchiveSelected,
   onMoveToInboxSelected,
   onDeleteSelected,
@@ -230,6 +232,7 @@ export const ListToolbar = memo(function ListToolbar({
           </Tooltip>
 
           <SnoozeButton
+            onClick={onSnoozeSelected}
             compactClassName={cn(toolbarButton, "w-8 justify-center px-0")}
           />
 

@@ -114,6 +114,7 @@ import { useAtom, useAtomValue, useSetAtom } from "jotai";
 import { mailPreviewAtom, mailScreenMountedAtom } from "@/store/mail-preview";
 import {
   commandPaletteOpenAtom,
+  commandPalettePageAtom,
   mailCommandContextAtom,
   senderCommandContextAtom,
   shortcutsDialogOpenAtom,
@@ -194,6 +195,7 @@ export function MailShell() {
   const { folders } = useFolders(provider);
   const { data: settings, mutate: mutateSettings } = useMailSettings();
   const { toggleSidebar, state: sidebarState } = useSidebar();
+  const setPalettePage = useSetAtom(commandPalettePageAtom);
   const isPaletteOpen = useAtomValue(commandPaletteOpenAtom);
   const isHelpOpen = useAtomValue(shortcutsDialogOpenAtom);
   const setIsHelpOpen = useSetAtom(shortcutsDialogOpenAtom);
@@ -878,74 +880,82 @@ export function MailShell() {
     openThreadSelection,
     readerSelectionSettled,
   ]);
-  const actionTargets = useMemo(() => {
-    // Navigation can outpace the visible reader; do not act on an unseen email.
-    if (
-      openReaderThreadKey &&
-      openReaderThreadKey !== visibleReaderThreadKey &&
-      !selection.hasSelection
-    )
-      return [];
-    const listTargets = listedThreads.map((thread) => ({
-      key: getListThreadKey(thread),
-      messages: thread.messages,
-      selection: getListThreadSelection(thread, emailAccountId),
-    }));
-    const openTarget =
-      openThreadKey && openThreadSelection && (openThread || readerTarget)
-        ? {
-            key: openThreadKey,
-            messages: openThread?.messages ?? openMessages,
-            selection: openThreadSelection,
-          }
-        : undefined;
+  const getActionTargets = useCallback(
+    (source: "context" | "selection") => {
+      // Navigation can outpace the visible reader; do not act on an unseen email.
+      if (
+        openReaderThreadKey &&
+        openReaderThreadKey !== visibleReaderThreadKey &&
+        !selection.hasSelection
+      )
+        return [];
+      const listTargets = listedThreads.map((thread) => ({
+        key: getListThreadKey(thread),
+        messages: thread.messages,
+        selection: getListThreadSelection(thread, emailAccountId),
+      }));
+      const openTarget =
+        openThreadKey && openThreadSelection && (openThread || readerTarget)
+          ? {
+              key: openThreadKey,
+              messages: openThread?.messages ?? openMessages,
+              selection: openThreadSelection,
+            }
+          : undefined;
 
-    const targets = resolveThreadActionTargets({
-      focusedKey: focusedThread ? getListThreadKey(focusedThread) : undefined,
-      listTargets,
-      openTarget,
-      selectedKeys: [...selection.selectedIds],
-    });
-    if (!rowBundles) return targets;
-    // A collapsed bundle row acts on every thread it stands for.
-    const targetsByKey = new Map(
-      listTargets.map((target) => [target.key, target]),
-    );
-    return [
-      ...new Map(
-        targets
-          .flatMap((target) => {
-            const bundleRow = rowBundles.get(target.key);
-            // An open email acts alone only when it's the implicit target;
-            // a selected bundle row always means the whole bundle.
-            if (
-              bundleRow?.kind !== "collapsed" ||
-              (target.key === openThreadKey && !selection.hasSelection)
-            )
-              return [target];
-            return bundleRow.bundle.threads.flatMap((thread) => {
-              const memberTarget = targetsByKey.get(getListThreadKey(thread));
-              return memberTarget ? [memberTarget] : [];
-            });
-          })
-          .map((target) => [target.key, target]),
-      ).values(),
-    ];
-  }, [
-    listedThreads,
-    rowBundles,
-    emailAccountId,
-    focusedThread,
-    openReaderThreadKey,
-    visibleReaderThreadKey,
-    selection.hasSelection,
-    openMessages,
-    openThread,
-    openThreadKey,
-    openThreadSelection,
-    readerTarget,
-    selection.selectedIds,
-  ]);
+      const targets = resolveThreadActionTargets({
+        source,
+        focusedKey: focusedThread ? getListThreadKey(focusedThread) : undefined,
+        listTargets,
+        openTarget,
+        selectedKeys: [...selection.selectedIds],
+      });
+      if (!rowBundles) return targets;
+      // A collapsed bundle row acts on every thread it stands for.
+      const targetsByKey = new Map(
+        listTargets.map((target) => [target.key, target]),
+      );
+      return [
+        ...new Map(
+          targets
+            .flatMap((target) => {
+              const bundleRow = rowBundles.get(target.key);
+              // An open email acts alone only when it's the implicit target;
+              // a selected bundle row always means the whole bundle.
+              if (
+                bundleRow?.kind !== "collapsed" ||
+                (target.key === openThreadKey && !selection.hasSelection)
+              )
+                return [target];
+              return bundleRow.bundle.threads.flatMap((thread) => {
+                const memberTarget = targetsByKey.get(getListThreadKey(thread));
+                return memberTarget ? [memberTarget] : [];
+              });
+            })
+            .map((target) => [target.key, target]),
+        ).values(),
+      ];
+    },
+    [
+      listedThreads,
+      rowBundles,
+      emailAccountId,
+      focusedThread,
+      openReaderThreadKey,
+      visibleReaderThreadKey,
+      selection.hasSelection,
+      openMessages,
+      openThread,
+      openThreadKey,
+      openThreadSelection,
+      readerTarget,
+      selection.selectedIds,
+    ],
+  );
+  const actionTargets = useMemo(
+    () => getActionTargets("context"),
+    [getActionTargets],
+  );
   // Undo brings the thread back into the list, so return focus to it, and to
   // the reader if one is showing, rather than leaving it where archive advanced.
   const [restoredFocusKey, setRestoredFocusKey] = useState<string>();
@@ -1119,8 +1129,8 @@ export function MailShell() {
       action: (ids: string[]) => Promise<string[]>,
       removeFromList: boolean,
       autoAdvanceReader = false,
+      ids = actionTargets.map((target) => target.key),
     ) => {
-      const ids = actionTargets.map((target) => target.key);
       if (!ids.length) return;
       const hadSelection = selection.hasSelection;
       const removedOpenThreadKey =
@@ -1322,9 +1332,25 @@ export function MailShell() {
     [runOn, setStarredState, allStarred],
   );
   const snoozeTargets = useCallback(
-    (until: Date) => runOn((ids) => snooze(ids, until), true, true),
+    (until: Date, keys?: string[]) =>
+      runOn((ids) => snooze(ids, until), true, true, keys),
     [runOn, snooze],
   );
+  const openReaderSnooze = useCallback(() => {
+    if (!openThreadKey) return;
+    setPalettePage({
+      page: "snooze",
+      onSnooze: (until) => snoozeTargets(until, [openThreadKey]),
+    });
+  }, [openThreadKey, setPalettePage, snoozeTargets]);
+  const openSelectionSnooze = useStableCallback(() => {
+    const keys = getActionTargets("selection").map((target) => target.key);
+    if (!keys.length) return;
+    setPalettePage({
+      page: "snooze",
+      onSnooze: (until) => snoozeTargets(until, keys),
+    });
+  });
   const currentLabelTargets = useMemo(
     () => actionTargets.map((target) => target.selection),
     [actionTargets],
@@ -1475,6 +1501,7 @@ export function MailShell() {
       requestForwardTarget,
       singleActionTarget,
       snoozeTargets,
+      copyOpenThread,
       translateOpenThread,
       openTeamComments,
       trashTargets,
@@ -2331,6 +2358,7 @@ export function MailShell() {
                 isSetupSuggested={settings?.setup !== MailSetupState.DONE}
                 selectAll={showSplitTabs ? null : selectAllCheckbox}
                 selectedCount={selection.selectedCount}
+                onSnoozeSelected={openSelectionSnooze}
                 onArchiveSelected={archiveTargets}
                 onMoveToInboxSelected={
                   targetsArchived ? moveToInboxTargets : undefined
@@ -2558,6 +2586,7 @@ export function MailShell() {
                 layout={layout}
                 labelHref={labelHref}
                 onRemoveLabel={onRemoveLabel}
+                onSnooze={openReaderSnooze}
                 onArchive={archiveTargets}
                 onMoveToInbox={targetsArchived ? moveToInboxTargets : undefined}
                 isUnread={isOpenThreadUnread}

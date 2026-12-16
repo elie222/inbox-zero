@@ -1,7 +1,9 @@
 import { atom } from "jotai";
 
 export const commandPalettePageAtom = atom<
-  "root" | "snooze" | "accounts" | null
+  | { page: "root" | "accounts" }
+  | { page: "snooze"; onSnooze: (until: Date) => void }
+  | null
 >(null);
 export const commandPaletteOpenAtom = atom(
   (get) => get(commandPalettePageAtom) !== null,
