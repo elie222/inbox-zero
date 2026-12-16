@@ -3,6 +3,9 @@ import { redis } from "@/utils/redis";
 import type { Logger } from "@/utils/logger";
 
 const FOLLOW_UP_PROCESSED_HISTORY_TTL_SECONDS = 7 * 24 * 60 * 60;
+// Prefix numeric Gmail historyIds so @upstash/redis doesn't auto-deserialize
+// them into JS numbers (which would fail string checks and risk precision loss).
+const HISTORY_ID_PREFIX = "h:";
 
 /**
  * Returns cached Gmail historyIds for threads already verified as processed in
@@ -32,9 +35,13 @@ export async function getCachedProcessedFollowUpHistoryIds({
     if (!values) return result;
 
     for (const threadId of threadIds) {
-      const historyId = values[threadId];
-      if (typeof historyId === "string" && historyId.length > 0) {
-        result.set(threadId, historyId);
+      const rawValue = values[threadId];
+      if (
+        typeof rawValue === "string" &&
+        rawValue.startsWith(HISTORY_ID_PREFIX) &&
+        rawValue.length > HISTORY_ID_PREFIX.length
+      ) {
+        result.set(threadId, rawValue.slice(HISTORY_ID_PREFIX.length));
       }
     }
   } catch (error) {
@@ -64,7 +71,7 @@ export async function cacheProcessedFollowUpHistoryIds({
     const record: Record<string, string> = {};
     for (const { threadId, historyId } of entries) {
       if (threadId && historyId) {
-        record[threadId] = historyId;
+        record[threadId] = `${HISTORY_ID_PREFIX}${historyId}`;
       }
     }
     if (Object.keys(record).length === 0) return;

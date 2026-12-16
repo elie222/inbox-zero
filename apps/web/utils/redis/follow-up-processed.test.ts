@@ -27,9 +27,9 @@ describe("follow-up processed history cache", () => {
 
   it("reads cached historyIds for candidate threadIds", async () => {
     vi.mocked(redis.hmget).mockResolvedValue({
-      t1: "1001",
+      t1: "h:1001",
       t2: null,
-      t3: "1003",
+      t3: "h:1003",
     });
 
     const result = await getCachedProcessedFollowUpHistoryIds({
@@ -76,7 +76,7 @@ describe("follow-up processed history cache", () => {
 
     expect(redis.hset).toHaveBeenCalledWith(
       "follow-up:processed-history:acct-1:AWAITING_REPLY",
-      { t1: "2001", t2: "2002" },
+      { t1: "h:2001", t2: "h:2002" },
     );
     expect(redis.expire).toHaveBeenCalledWith(
       "follow-up:processed-history:acct-1:AWAITING_REPLY",
