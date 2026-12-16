@@ -30,6 +30,16 @@ import {
   GraphPagination,
   resolveMicrosoftGraphNextLink,
 } from "@/utils/outlook/page-token";
+import {
+  getCachedOutlookCategoryMap,
+  getCachedOutlookFolderIds,
+  setCachedOutlookCategoryMap,
+  setCachedOutlookFolderIds,
+} from "@/utils/redis/outlook-metadata-cache";
+
+// Microsoft Graph enforces a 4-concurrent-request limit per mailbox. Cap cold
+// well-known folder lookups below 4 so a single request never self-throttles.
+const WELL_KNOWN_FOLDER_FETCH_CONCURRENCY = 3;
 
 // Standard fields to select when fetching messages from Microsoft Graph API
 // internetMessageId is the RFC 5322 Message-ID header, needed for cross-provider email threading
@@ -55,9 +65,21 @@ export async function getFolderIds(
 ) {
   options.signal?.throwIfAborted();
   const includeDrafts = options.includeDrafts ?? true;
-  const cachedFolderIds = client.getFolderIdCache();
+  let cachedFolderIds = client.getFolderIdCache();
   if (cachedFolderIds && (!includeDrafts || cachedFolderIds.drafts)) {
     return cachedFolderIds;
+  }
+
+  const emailAccountId = client.getEmailAccountId?.();
+  if (!cachedFolderIds && emailAccountId) {
+    const redisCached = await getCachedOutlookFolderIds(emailAccountId, logger);
+    if (redisCached) {
+      client.setFolderIdCache(redisCached);
+      cachedFolderIds = redisCached;
+      if (!includeDrafts || redisCached.drafts) {
+        return redisCached;
+      }
+    }
   }
 
   const folderEntries = Object.entries(WELL_KNOWN_FOLDERS).filter(
@@ -73,31 +95,43 @@ export async function getFolderIds(
     return existingFolderIds;
   }
 
-  const wellKnownFolders = await Promise.all(
-    entriesToFetch.map(async ([key, folderName]) => {
-      const response: { id?: string | null } = await withMicrosoftGraphRetry(
-        () => {
+  const wellKnownFolders: Array<[string, string | null]> = [];
+  for (
+    let i = 0;
+    i < entriesToFetch.length;
+    i += WELL_KNOWN_FOLDER_FETCH_CONCURRENCY
+  ) {
+    const batch = entriesToFetch.slice(
+      i,
+      i + WELL_KNOWN_FOLDER_FETCH_CONCURRENCY,
+    );
+    const batchResults = await Promise.all(
+      batch.map(async ([key, folderName]) => {
+        const response: { id?: string | null } = await withMicrosoftGraphRetry(
+          () => {
+            options.signal?.throwIfAborted();
+            const request = client
+              .getClient()
+              .api(`/me/mailFolders/${folderName}`)
+              .select("id");
+            return (
+              options.signal
+                ? request.options({ signal: options.signal })
+                : request
+            ).get();
+          },
+          logger,
+        ).catch((error) => {
           options.signal?.throwIfAborted();
-          const request = client
-            .getClient()
-            .api(`/me/mailFolders/${folderName}`)
-            .select("id");
-          return (
-            options.signal
-              ? request.options({ signal: options.signal })
-              : request
-          ).get();
-        },
-        logger,
-      ).catch((error) => {
-        options.signal?.throwIfAborted();
-        logWellKnownFolderFetchError(logger, folderName, error);
-        return { id: null };
-      });
+          logWellKnownFolderFetchError(logger, folderName, error);
+          return { id: null };
+        });
 
-      return [key, response.id ?? null] as [string, string | null];
-    }),
-  );
+        return [key, response.id ?? null] as [string, string | null];
+      }),
+    );
+    wellKnownFolders.push(...batchResults);
+  }
 
   const fetchedFolderIds = wellKnownFolders.reduce(
     (acc, [key, id]) => {
@@ -109,6 +143,9 @@ export async function getFolderIds(
 
   const mergedFolderIds = { ...existingFolderIds, ...fetchedFolderIds };
   client.setFolderIdCache(mergedFolderIds);
+  if (emailAccountId) {
+    await setCachedOutlookFolderIds(emailAccountId, mergedFolderIds, logger);
+  }
 
   return mergedFolderIds;
 }
@@ -121,6 +158,18 @@ export async function getCategoryMap(
   signal?.throwIfAborted();
   const cachedMap = client.getCategoryMapCache();
   if (cachedMap) return cachedMap;
+
+  const emailAccountId = client.getEmailAccountId?.();
+  if (emailAccountId) {
+    const redisCached = await getCachedOutlookCategoryMap(
+      emailAccountId,
+      logger,
+    );
+    if (redisCached) {
+      client.setCategoryMapCache(redisCached);
+      return redisCached;
+    }
+  }
 
   try {
     const response: { value: Array<{ id?: string; displayName?: string }> } =
@@ -138,6 +187,9 @@ export async function getCategoryMap(
     }
 
     client.setCategoryMapCache(categoryMap);
+    if (emailAccountId) {
+      await setCachedOutlookCategoryMap(emailAccountId, categoryMap, logger);
+    }
     return categoryMap;
   } catch (error) {
     signal?.throwIfAborted();
