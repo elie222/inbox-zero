@@ -2155,11 +2155,15 @@ export class OutlookProvider implements EmailProvider {
 
       const filter = filters.length > 0 ? filters.join(" and ") : undefined;
 
+      const metadataSelectFields = options.includeBccRecipients
+        ? `${MESSAGE_LIST_SELECT_FIELDS},bccRecipients`
+        : MESSAGE_LIST_SELECT_FIELDS;
+
       let request = client
         .api(endpoint)
         .select(
           options.messageFormat === "metadata"
-            ? MESSAGE_LIST_SELECT_FIELDS
+            ? metadataSelectFields
             : MESSAGE_SELECT_FIELDS,
         )
         .top(maxResults);
