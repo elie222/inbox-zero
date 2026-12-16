@@ -392,6 +392,30 @@ describe("useShortcuts", () => {
     expect(backToApp).not.toHaveBeenCalled();
   });
 
+  it("runs each of several G sequences registered together", () => {
+    const backToApp = vi.fn();
+    const openExternal = vi.fn();
+    const star = vi.fn();
+    renderShortcuts({ backToApp, openExternal, star });
+
+    press({ key: "g", code: "KeyG" });
+    expect(openExternal).not.toHaveBeenCalled();
+    press({ key: "a", code: "KeyA" });
+    expect(backToApp).toHaveBeenCalledOnce();
+
+    press({ key: "g", code: "KeyG" });
+    press({ key: "g", code: "KeyG" });
+    expect(openExternal).toHaveBeenCalledOnce();
+
+    press({ key: "g", code: "KeyG" });
+    press({ key: "a", code: "KeyA" });
+    expect(backToApp).toHaveBeenCalledTimes(2);
+    expect(openExternal).toHaveBeenCalledOnce();
+
+    press({ key: "s", code: "KeyS" });
+    expect(star).toHaveBeenCalledOnce();
+  });
+
   it("does not bind keys that have no handler", () => {
     const archive = vi.fn();
     renderShortcuts({ archive });

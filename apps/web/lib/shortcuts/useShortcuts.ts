@@ -13,7 +13,6 @@ import {
   createSequencePrefixTracker,
   isTypingTarget,
   SEQUENCE_SPLIT_KEY,
-  SEQUENCE_TIMEOUT_MS,
   type ShortcutEntry,
   type ShortcutHandlers,
   type ShortcutId,
@@ -33,9 +32,15 @@ const SPLIT_CYCLE_IDS = ["nextSplit", "previousSplit"];
 /** Marks the mail list and the split tabs, where Tab cycles splits. */
 const SPLIT_CYCLE_ZONE = "[data-split-cycle-zone]";
 
-type ShortcutTarget =
-  | { type: "entry"; entry: ShortcutEntry }
-  | { type: "prefix"; key: string };
+/**
+ * What one registered key can do: run its own entry, start a sequence (`g`),
+ * and finish sequences whose prefix is pending (`a` after `g`).
+ */
+type ShortcutTarget = {
+  entry?: ShortcutEntry;
+  isPrefix?: boolean;
+  sequenceEntries?: Map<string, ShortcutEntry>;
+};
 
 type ShortcutBucket = {
   scope: ShortcutScope;
@@ -102,39 +107,23 @@ function useShortcutBucket(
       const target = resolveTarget(bucket, event, hotkeysEvent);
       if (!target) return;
 
-      if (target.type === "prefix") {
-        sequence.start(target.key);
-        return;
-      }
-
       const pendingPrefix = sequence.pendingPrefix();
-      if (isSequence(hotkeysEvent)) {
-        sequence.resolve(event);
-      } else if (sequence.wasResolvedBy(event)) {
-        // A sequence owns this press: `a` belongs to `g>a`, not to reply all.
-        sequence.clear();
+      const sequenceEntry = pendingPrefix
+        ? target.sequenceEntries?.get(pendingPrefix)
+        : undefined;
+      // An abandoned prefix must not eat the next key: after `g`, a `j` still
+      // moves.
+      if (pendingPrefix) sequence.clear();
+      if (sequenceEntry) {
+        runEntry(sequenceEntry, event, hotkeysEvent, handlersRef);
         return;
-      } else if (pendingPrefix) {
-        // An abandoned prefix must not eat the next key: after `g`, a `j` still
-        // moves. Only suppress when the press really does complete a sequence,
-        // since then the `g>a` hotkey fires for the same keydown.
-        const completesSequence = bucket.targets.has(
-          `${pendingPrefix}${SEQUENCE_SPLIT_KEY}${hotkeysEvent.hotkey}`,
-        );
-        sequence.clear();
-        if (completesSequence) return;
       }
-
-      const { entry } = target;
-      const handler =
-        handlersRef.current[entry.id as ShortcutId] ?? entry.action;
-      if (!handler) return;
-      handler(event);
-      trackMailAction({
-        action: entry.id,
-        source: "shortcut",
-        shortcut: hotkeysEvent.hotkey,
-      });
+      if (target.isPrefix && !target.entry) {
+        sequence.start(hotkeysEvent.hotkey);
+        return;
+      }
+      if (target.entry)
+        runEntry(target.entry, event, hotkeysEvent, handlersRef);
     },
     [bucket, handlersRef, sequence],
   );
@@ -142,9 +131,13 @@ function useShortcutBucket(
   const preventDefault = useCallback(
     (event: KeyboardEvent, hotkeysEvent: HotkeysEvent) => {
       const target = resolveTarget(bucket, event, hotkeysEvent);
-      return !!target && target.type === "entry";
+      if (!target) return false;
+      const pendingPrefix = sequence.pendingPrefix();
+      if (pendingPrefix && target.sequenceEntries?.has(pendingPrefix))
+        return true;
+      return Boolean(target.entry);
     },
-    [bucket],
+    [bucket, sequence],
   );
 
   useHotkeys(bucket.keys, onHotkey, {
@@ -157,7 +150,6 @@ function useShortcutBucket(
     enableOnContentEditable: bucket.allowWhileTyping,
     delimiter: HOTKEYS_DELIMITER,
     eventListenerOptions: bucket.capture ? { capture: true } : undefined,
-    sequenceTimeoutMs: SEQUENCE_TIMEOUT_MS,
     ignoreEventWhen: (event: KeyboardEvent) => event.defaultPrevented,
     preventDefault,
   });
@@ -179,6 +171,14 @@ function buildBuckets(signature: string): ShortcutBucket[] {
 
   return BUCKET_SPECS.map((spec) => {
     const targets = new Map<string, ShortcutTarget>();
+    const targetFor = (key: string) => {
+      let target = targets.get(key);
+      if (!target) {
+        target = {};
+        targets.set(key, target);
+      }
+      return target;
+    };
 
     for (const entry of SHORTCUTS) {
       if (!activeIds.has(entry.id)) continue;
@@ -187,11 +187,16 @@ function buildBuckets(signature: string): ShortcutBucket[] {
       if (!!entry.capture !== spec.capture) continue;
 
       for (const key of entry.keys) {
-        targets.set(key, { type: "entry", entry });
-
-        const [prefix] = key.split(SEQUENCE_SPLIT_KEY);
-        if (prefix !== key && !targets.has(prefix)) {
-          targets.set(prefix, { type: "prefix", key: prefix });
+        const [prefix, tail] = key.split(SEQUENCE_SPLIT_KEY);
+        if (tail === undefined) {
+          targetFor(key).entry = entry;
+          continue;
+        }
+        targetFor(prefix).isPrefix = true;
+        for (const tailKey of sequenceTailKeys(tail)) {
+          const target = targetFor(tailKey);
+          target.sequenceEntries ??= new Map();
+          target.sequenceEntries.set(prefix, entry);
         }
       }
     }
@@ -206,6 +211,28 @@ function buildBuckets(signature: string): ShortcutBucket[] {
   });
 }
 
+// Hotkeys match modifiers exactly, so a symbol typed with shift (`!` on a US
+// layout) is registered both ways, as the single-key `!` and `#` entries are.
+function sequenceTailKeys(tail: string): string[] {
+  return /^[a-z0-9]$/.test(tail) ? [tail] : [tail, `shift+${tail}`];
+}
+
+function runEntry(
+  entry: ShortcutEntry,
+  event: KeyboardEvent,
+  hotkeysEvent: HotkeysEvent,
+  handlersRef: RefObject<ShortcutHandlers>,
+) {
+  const handler = handlersRef.current[entry.id as ShortcutId] ?? entry.action;
+  if (!handler) return;
+  handler(event);
+  trackMailAction({
+    action: entry.id,
+    source: "shortcut",
+    shortcut: hotkeysEvent.hotkey,
+  });
+}
+
 function resolveTarget(
   bucket: ShortcutBucket,
   event: KeyboardEvent,
@@ -214,15 +241,14 @@ function resolveTarget(
   if (!bucket.allowWhileTyping && isTypingTarget(event.target)) return;
   const target = bucket.targets.get(hotkeysEvent.hotkey);
   if (
-    target?.type === "entry" &&
-    target.entry.id === "commandPalette" &&
+    target?.entry?.id === "commandPalette" &&
     event.target instanceof Element &&
     event.target.closest("[data-email-editor-root]")
   ) {
     return;
   }
   if (
-    target?.type === "entry" &&
+    target?.entry &&
     ["backToList", "open", "search", ...SPLIT_CYCLE_IDS].includes(
       target.entry.id,
     ) &&
@@ -234,7 +260,7 @@ function resolveTarget(
   // Tab keeps moving focus between controls (composer, toolbar, sidebar);
   // it only cycles splits from the list, the tabs, or with nothing focused.
   if (
-    target?.type === "entry" &&
+    target?.entry &&
     SPLIT_CYCLE_IDS.includes(target.entry.id) &&
     event.target instanceof Element &&
     event.target !== document.body &&
@@ -243,8 +269,4 @@ function resolveTarget(
     return;
   }
   return target;
-}
-
-function isSequence(hotkeysEvent: HotkeysEvent): boolean {
-  return hotkeysEvent.hotkey.includes(SEQUENCE_SPLIT_KEY);
 }
