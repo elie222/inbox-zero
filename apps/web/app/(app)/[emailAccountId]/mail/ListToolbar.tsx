@@ -184,11 +184,11 @@ export const ListToolbar = memo(function ListToolbar({
           </span>
 
           {onMoveToInboxSelected ? (
-            <Tooltip content={t`Move to inbox`}>
+            <Tooltip shortcuts={["markNotDone"]}>
               <button
                 type="button"
                 onClick={onMoveToInboxSelected}
-                aria-label={t`Move to inbox`}
+                aria-label={t`Mark not done`}
                 className={cn(toolbarButton, "w-8 justify-center px-0")}
               >
                 <ArchiveRestoreIcon className="size-3.5" />
@@ -199,7 +199,7 @@ export const ListToolbar = memo(function ListToolbar({
               <button
                 type="button"
                 onClick={onArchiveSelected}
-                aria-label={t`Archive`}
+                aria-label={t`Mark done`}
                 className={cn(toolbarButton, "w-8 justify-center px-0")}
               >
                 <ArchiveIcon className="size-3.5" />
@@ -207,10 +207,7 @@ export const ListToolbar = memo(function ListToolbar({
             </Tooltip>
           )}
 
-          <Tooltip
-            content={isUnreadSelected ? t`Mark as read` : undefined}
-            shortcuts={isUnreadSelected ? undefined : ["markUnread"]}
-          >
+          <Tooltip shortcuts={["toggleRead"]}>
             <button
               type="button"
               onClick={
@@ -248,7 +245,7 @@ export const ListToolbar = memo(function ListToolbar({
             <button
               type="button"
               onClick={onDeleteSelected}
-              aria-label={t`Delete`}
+              aria-label={t`Trash`}
               className={cn(
                 toolbarButton,
                 "w-8 justify-center px-0 hover:bg-destructive/10 hover:text-destructive",

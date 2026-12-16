@@ -4,7 +4,13 @@ import type { MessageDescriptor } from "@lingui/core";
 import { msg } from "@lingui/core/macro";
 import { Trans, useLingui } from "@lingui/react/macro";
 import { ChevronDownIcon } from "lucide-react";
-import { type ReactNode, type RefObject, useRef, useState } from "react";
+import {
+  type ReactNode,
+  type RefObject,
+  useImperativeHandle,
+  useRef,
+  useState,
+} from "react";
 import type { FieldError, UseFormRegisterReturn } from "react-hook-form";
 import type { GetEmailAccountsResponse } from "@/app/api/user/email-accounts/route";
 import { Input } from "@/components/Input";
@@ -47,6 +53,7 @@ export function ComposeHeaderFields({
   subjectRegisterProps,
   subjectError,
   popOutButton,
+  handleRef,
 }: {
   isComposeWindow: boolean;
   isInlineReply: boolean;
@@ -74,6 +81,7 @@ export function ComposeHeaderFields({
   subjectRegisterProps: UseFormRegisterReturn<"subject">;
   subjectError?: FieldError;
   popOutButton: ReactNode;
+  handleRef?: RefObject<ComposeHeaderFieldsHandle | null>;
 }) {
   const { t, i18n } = useLingui();
   const { userEmail } = useAccount();
@@ -165,6 +173,23 @@ export function ComposeHeaderFields({
       );
     }
   };
+
+  useImperativeHandle(handleRef, () => ({
+    focus(field) {
+      if (showInlineReplySummary) setEditReply(true);
+      if ((field === "cc" || field === "bcc") && !showCcBcc)
+        setCcBccRequested(true);
+      requestAnimationFrame(() => {
+        const selector =
+          field === "from"
+            ? "#from-account, #from-address"
+            : field === "subject"
+              ? "input[name='subject']"
+              : `#${field}`;
+        containerRef.current?.querySelector<HTMLElement>(selector)?.focus();
+      });
+    },
+  }));
 
   const summaryRecipients =
     formatRecipientNames(
@@ -342,6 +367,10 @@ export function ComposeHeaderFields({
     </div>
   );
 }
+
+export type ComposeHeaderFieldsHandle = {
+  focus: (field: ComposeRecipientField | "from" | "subject") => void;
+};
 
 const RECIPIENT_LABELS: Record<ComposeRecipientField, MessageDescriptor> = {
   to: msg`To`,

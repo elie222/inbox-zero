@@ -119,7 +119,7 @@ export function ReaderToolbar({
       onMarkRead={onMarkRead}
       onMarkUnread={onMarkUnread}
       renderActionTooltip={(button, children) =>
-        renderActionTooltip(button, children, i18n)
+        renderActionTooltip(button, children)
       }
       renderButton={(button) => renderButton(button, i18n)}
       strings={{
@@ -150,19 +150,15 @@ function renderButton(button: MailReaderToolbarButton, i18n: I18n) {
 function renderActionTooltip(
   button: MailReaderToolbarButton,
   children: ReactElement,
-  i18n: I18n,
 ) {
   if (button.action === "archive") {
     return <Tooltip shortcuts={["archive"]}>{children}</Tooltip>;
   }
   if (button.action === "move_to_inbox") {
-    return <Tooltip content={i18n._(msg`Move to inbox`)}>{children}</Tooltip>;
+    return <Tooltip shortcuts={["markNotDone"]}>{children}</Tooltip>;
   }
-  if (button.action === "mark_unread") {
-    return <Tooltip shortcuts={["markUnread"]}>{children}</Tooltip>;
-  }
-  if (button.action === "mark_read") {
-    return <Tooltip content={i18n._(msg`Mark as read`)}>{children}</Tooltip>;
+  if (button.action === "mark_unread" || button.action === "mark_read") {
+    return <Tooltip shortcuts={["toggleRead"]}>{children}</Tooltip>;
   }
   return children;
 }
@@ -174,8 +170,8 @@ const TOOLBAR_BUTTON_LABELS: Record<
   back: msg`Back to inbox`,
   expand_all: msg`Expand all messages`,
   collapse_all: msg`Collapse all messages`,
-  archive: msg`Archive`,
-  move_to_inbox: msg`Move to inbox`,
+  archive: msg`Mark done`,
+  move_to_inbox: msg`Mark not done`,
   mark_read: msg`Mark as read`,
   mark_unread: msg`Mark as unread`,
 };

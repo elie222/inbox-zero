@@ -28,21 +28,25 @@ export const MAIL_SHORTCUT_SCOPES: readonly ShortcutScope[] = [
 
 /** Display order of the `?` help dialog sections. */
 export const SHORTCUT_GROUPS = [
-  "Navigate",
-  "Triage",
-  "View",
+  "Navigation",
+  "Conversations",
+  "Messages",
+  "Labels",
+  "Filters",
   "Compose",
-  "Assistant & rules",
+  "Actions",
 ] as const;
 
 export type ShortcutGroup = (typeof SHORTCUT_GROUPS)[number];
 
 export const SHORTCUT_GROUP_LABELS: Record<ShortcutGroup, MessageDescriptor> = {
-  Navigate: msg`Navigate`,
-  Triage: msg`Triage`,
-  View: msg`View`,
+  Navigation: msg`Navigation`,
+  Conversations: msg`Conversations`,
+  Messages: msg`Messages`,
+  Labels: msg`Labels`,
+  Filters: msg`Filters`,
   Compose: msg`Compose`,
-  "Assistant & rules": msg`Assistant & rules`,
+  Actions: msg`Actions`,
 };
 
 /** `g` then `a`: the second key has to land inside this window. */
@@ -88,62 +92,169 @@ export type ShortcutEntry = {
 };
 
 const SHORTCUT_DEFINITIONS = [
-  {
-    id: "unsubscribe",
-    keys: ["shift+u"],
-    scope: "mail",
-    group: "Triage",
-    label: msg`Unsubscribe or block sender`,
-  },
-  {
-    id: "toggleAutoArchive",
-    keys: ["shift+e"],
-    scope: "mail",
-    group: "Triage",
-    label: msg`Toggle auto archive for sender`,
-  },
+  // Navigation
   {
     id: "next",
     keys: ["j", "arrowdown"],
     scope: "mail",
-    group: "Navigate",
-    label: msg`Next message`,
+    group: "Navigation",
+    label: msg`Next conversation`,
   },
   {
     id: "previous",
     keys: ["k", "arrowup"],
     scope: "mail",
-    group: "Navigate",
-    label: msg`Previous message`,
+    group: "Navigation",
+    label: msg`Previous conversation`,
+  },
+  {
+    id: "jumpToTop",
+    keys: ["mod+arrowup"],
+    scope: "mail",
+    group: "Navigation",
+    label: msg`Jump to top`,
+  },
+  {
+    id: "jumpToBottom",
+    keys: ["mod+arrowdown"],
+    scope: "mail",
+    group: "Navigation",
+    label: msg`Jump to bottom`,
   },
   {
     id: "open",
     keys: ["enter"],
     scope: "mail",
-    group: "Navigate",
-    label: msg`Open message`,
+    group: "Navigation",
+    label: msg`Open conversation / reply all`,
   },
   {
     id: "backToList",
     keys: ["escape"],
     scope: "mail",
-    group: "Navigate",
-    label: msg`Back to the list`,
+    group: "Navigation",
+    label: msg`Back`,
     allowWhileTyping: true,
+  },
+  {
+    id: "scrollDown",
+    keys: ["space"],
+    scope: "mail",
+    group: "Navigation",
+    label: msg`Scroll down`,
+  },
+  {
+    id: "scrollUp",
+    keys: ["shift+space"],
+    scope: "mail",
+    group: "Navigation",
+    label: msg`Scroll up`,
   },
   {
     id: "nextSplit",
     keys: ["tab"],
     scope: "mail",
-    group: "Navigate",
+    group: "Navigation",
     label: msg`Next split`,
   },
   {
     id: "previousSplit",
     keys: ["shift+tab"],
     scope: "mail",
-    group: "Navigate",
+    group: "Navigation",
     label: msg`Previous split`,
+  },
+  {
+    id: "goToInbox",
+    keys: ["g>i"],
+    scope: "mail",
+    group: "Navigation",
+    label: msg`Go to Inbox`,
+  },
+  {
+    id: "goToOther",
+    keys: ["g>o"],
+    scope: "mail",
+    group: "Navigation",
+    label: msg`Go to Other`,
+  },
+  {
+    id: "goToStarred",
+    keys: ["g>s"],
+    scope: "mail",
+    group: "Navigation",
+    label: msg`Go to Starred`,
+  },
+  {
+    id: "goToDrafts",
+    keys: ["g>d"],
+    scope: "mail",
+    group: "Navigation",
+    label: msg`Go to Drafts`,
+  },
+  {
+    id: "goToSent",
+    keys: ["g>t"],
+    scope: "mail",
+    group: "Navigation",
+    label: msg`Go to Sent`,
+  },
+  {
+    id: "goToDone",
+    keys: ["g>e"],
+    scope: "mail",
+    group: "Navigation",
+    label: msg`Go to Done`,
+  },
+  {
+    id: "goToReminders",
+    keys: ["g>h"],
+    scope: "mail",
+    group: "Navigation",
+    label: msg`Go to Reminders`,
+  },
+  {
+    // Superhuman has no key for its scheduled view; U for "upcoming".
+    id: "goToScheduled",
+    keys: ["g>u"],
+    scope: "mail",
+    group: "Navigation",
+    label: msg`Go to Scheduled`,
+  },
+  {
+    id: "goToSnippets",
+    keys: ["g>;"],
+    scope: "mail",
+    group: "Navigation",
+    label: msg`Go to Snippets`,
+  },
+  {
+    id: "goToSpam",
+    keys: ["g>!"],
+    scope: "mail",
+    group: "Navigation",
+    label: msg`Go to Spam`,
+  },
+  {
+    id: "goToTrash",
+    keys: ["g>#"],
+    scope: "mail",
+    group: "Navigation",
+    label: msg`Go to Trash`,
+  },
+  {
+    id: "goToAllMail",
+    keys: ["g>a"],
+    scope: "mail",
+    group: "Navigation",
+    label: msg`Go to All Mail`,
+  },
+  {
+    id: "goToLabel",
+    keys: ["g>l"],
+    scope: "mail",
+    group: "Navigation",
+    label: msg`Go to label`,
   },
   {
     id: "switchAccount",
@@ -160,7 +271,7 @@ const SHORTCUT_DEFINITIONS = [
     ],
     display: ["modorctrl+1–9"],
     scope: "mail",
-    group: "Navigate",
+    group: "Navigation",
     label: msg`Switch account`,
     allowWhileTyping: true,
     desktopOnly: true,
@@ -170,7 +281,7 @@ const SHORTCUT_DEFINITIONS = [
     keys: ["mod+0"],
     display: ["modorctrl+0"],
     scope: "mail",
-    group: "Navigate",
+    group: "Navigation",
     label: msg`All accounts`,
     allowWhileTyping: true,
     desktopOnly: true,
@@ -181,7 +292,7 @@ const SHORTCUT_DEFINITIONS = [
     keys: ["mod+["],
     display: ["modorctrl+["],
     scope: "mail",
-    group: "Navigate",
+    group: "Navigation",
     label: msg`Go back`,
     desktopOnly: true,
   },
@@ -190,29 +301,37 @@ const SHORTCUT_DEFINITIONS = [
     keys: ["mod+]"],
     display: ["modorctrl+]"],
     scope: "mail",
-    group: "Navigate",
+    group: "Navigation",
     label: msg`Go forward`,
     desktopOnly: true,
   },
   {
+    // Superhuman uses G A for All Mail.
     id: "backToApp",
-    keys: ["g>a"],
+    keys: ["g>z"],
     scope: "mail",
-    group: "Navigate",
+    group: "Navigation",
     label: msg`Back to the app`,
   },
   {
     id: "openExternal",
     keys: ["g>g"],
     scope: "mail",
-    group: "Navigate",
+    group: "Navigation",
     label: msg`Open in email provider`,
+  },
+  {
+    id: "copyPageLink",
+    keys: ["ctrl+/"],
+    scope: "mail",
+    group: "Navigation",
+    label: msg`Copy page link`,
   },
   {
     id: "commandPalette",
     keys: ["mod+k"],
     scope: "global",
-    group: "Navigate",
+    group: "Actions",
     label: msg`Command palette`,
     allowWhileTyping: true,
     capture: true,
@@ -221,56 +340,43 @@ const SHORTCUT_DEFINITIONS = [
     id: "search",
     keys: ["/"],
     scope: "mail",
-    group: "Navigate",
+    group: "Actions",
     label: msg`Search`,
   },
-  {
-    id: "select",
-    keys: ["x"],
-    scope: "mail",
-    group: "Triage",
-    label: msg`Select`,
-  },
-  {
-    id: "selectAll",
-    keys: ["mod+a"],
-    scope: "mail",
-    group: "Triage",
-    label: msg`Select all`,
-  },
-  {
-    id: "extendSelectionDown",
-    keys: ["shift+arrowdown", "shift+j"],
-    scope: "mail",
-    group: "Triage",
-    label: msg`Extend the selection down`,
-  },
-  {
-    id: "extendSelectionUp",
-    keys: ["shift+arrowup", "shift+k"],
-    scope: "mail",
-    group: "Triage",
-    label: msg`Extend the selection up`,
-  },
+  // Conversations
   {
     id: "archive",
     keys: ["e"],
     scope: "mail",
-    group: "Triage",
-    label: msg`Archive`,
+    group: "Conversations",
+    label: msg`Mark done`,
     palette: {
       section: "actions",
-      description: msg`Archive current email`,
-      keywords: ["archive", "remove", "delete"],
+      description: msg`Mark the current email done`,
+      keywords: ["done", "archive", "remove"],
       priority: 0,
       icon: ArchiveIcon,
     },
   },
   {
+    id: "markNotDone",
+    keys: ["shift+e"],
+    scope: "mail",
+    group: "Conversations",
+    label: msg`Mark not done`,
+  },
+  {
+    id: "snooze",
+    keys: ["h"],
+    scope: "mail",
+    group: "Conversations",
+    label: msg`Remind me`,
+  },
+  {
     id: "star",
     keys: ["s"],
     scope: "mail",
-    group: "Triage",
+    group: "Conversations",
     label: msg`Star / unstar`,
     palette: {
       section: "actions",
@@ -279,41 +385,11 @@ const SHORTCUT_DEFINITIONS = [
     },
   },
   {
-    id: "label",
-    keys: ["l"],
-    scope: "mail",
-    group: "Triage",
-    label: msg`Label`,
-  },
-  {
-    id: "markUnread",
+    id: "toggleRead",
     keys: ["u"],
     scope: "mail",
-    group: "Triage",
-    label: msg`Mark as unread`,
-  },
-  {
-    id: "move",
-    keys: ["v"],
-    scope: "mail",
-    group: "Triage",
-    label: msg`Move`,
-  },
-  {
-    // `!` sits behind shift on US layouts and in front of it on others.
-    id: "markSpam",
-    keys: ["shift+!", "!"],
-    display: ["!"],
-    scope: "mail",
-    group: "Triage",
-    label: msg`Mark as spam`,
-  },
-  {
-    id: "snooze",
-    keys: ["h"],
-    scope: "mail",
-    group: "Triage",
-    label: msg`Snooze`,
+    group: "Conversations",
+    label: msg`Mark read or unread`,
   },
   {
     // `#` sits behind shift on US layouts and in front of it on others.
@@ -321,28 +397,96 @@ const SHORTCUT_DEFINITIONS = [
     keys: ["shift+#", "#"],
     display: ["#"],
     scope: "mail",
-    group: "Triage",
-    label: msg`Delete`,
+    group: "Conversations",
+    label: msg`Trash`,
   },
+  {
+    // `!` sits behind shift on US layouts and in front of it on others.
+    id: "markSpam",
+    keys: ["shift+!", "!"],
+    display: ["!"],
+    scope: "mail",
+    group: "Conversations",
+    label: msg`Mark spam`,
+  },
+  {
+    id: "unsubscribe",
+    keys: ["mod+u"],
+    display: ["modorctrl+u"],
+    scope: "mail",
+    group: "Conversations",
+    label: msg`Unsubscribe or block sender`,
+  },
+  {
+    // Inbox Zero only. Superhuman's Shift+E is "mark not done".
+    id: "toggleAutoArchive",
+    keys: ["shift+a"],
+    scope: "mail",
+    group: "Conversations",
+    label: msg`Toggle auto archive for sender`,
+  },
+  {
+    id: "select",
+    keys: ["x"],
+    scope: "mail",
+    group: "Conversations",
+    label: msg`Select conversation`,
+  },
+  {
+    id: "selectAll",
+    keys: ["mod+a"],
+    scope: "mail",
+    group: "Conversations",
+    label: msg`Select all`,
+  },
+  {
+    id: "extendSelectionDown",
+    keys: ["shift+arrowdown", "shift+j"],
+    scope: "mail",
+    group: "Conversations",
+    label: msg`Add to selection (down)`,
+  },
+  {
+    id: "extendSelectionUp",
+    keys: ["shift+arrowup", "shift+k"],
+    scope: "mail",
+    group: "Conversations",
+    label: msg`Add to selection (up)`,
+  },
+  {
+    id: "moreActions",
+    keys: ["."],
+    scope: "mail",
+    group: "Conversations",
+    label: msg`More actions`,
+  },
+  {
+    id: "undo",
+    keys: ["z"],
+    scope: "mail",
+    group: "Actions",
+    label: msg`Undo`,
+  },
+  // Messages
   {
     id: "reply",
     keys: ["r"],
     scope: "mail",
-    group: "Triage",
+    group: "Messages",
     label: msg`Reply`,
   },
   {
     id: "replyAll",
     keys: ["a"],
     scope: "mail",
-    group: "Triage",
+    group: "Messages",
     label: msg`Reply all`,
   },
   {
     id: "forward",
     keys: ["f"],
     scope: "mail",
-    group: "Triage",
+    group: "Messages",
     label: msg`Forward`,
     palette: {
       section: "actions",
@@ -352,52 +496,133 @@ const SHORTCUT_DEFINITIONS = [
     },
   },
   {
-    id: "moreActions",
-    keys: ["."],
+    id: "expandMessage",
+    keys: ["o"],
     scope: "mail",
-    group: "Triage",
-    label: msg`More actions`,
+    group: "Messages",
+    label: msg`Expand message`,
+  },
+  {
+    id: "expandAllMessages",
+    keys: ["shift+o"],
+    scope: "mail",
+    group: "Messages",
+    label: msg`Expand all messages`,
+  },
+  {
+    id: "nextMessage",
+    keys: ["n"],
+    scope: "mail",
+    group: "Messages",
+    label: msg`Next message`,
+  },
+  {
+    id: "previousMessage",
+    keys: ["shift+n"],
+    scope: "mail",
+    group: "Messages",
+    label: msg`Previous message`,
   },
   {
     id: "openTeamComments",
     keys: ["m"],
     scope: "mail",
-    group: "View",
+    group: "Messages",
     label: msg`Comment`,
-  },
-  {
-    id: "undo",
-    keys: ["z"],
-    scope: "mail",
-    group: "Triage",
-    label: msg`Undo last action`,
   },
   {
     id: "translate",
     keys: ["shift+t"],
     scope: "mail",
-    group: "View",
+    group: "Messages",
     label: msg`Translate / show original`,
   },
   {
+    // Inbox Zero only. Superhuman's Shift+C opens a new message.
     id: "copyEmail",
-    keys: ["shift+c"],
+    keys: ["shift+d"],
     scope: "mail",
-    group: "View",
+    group: "Messages",
     label: msg`Copy email with details`,
   },
+  // Labels
+  {
+    id: "label",
+    keys: ["l"],
+    scope: "mail",
+    group: "Labels",
+    label: msg`Add or remove label`,
+  },
+  {
+    id: "move",
+    keys: ["v"],
+    scope: "mail",
+    group: "Labels",
+    label: msg`Move`,
+  },
+  {
+    id: "removeLabel",
+    keys: ["y"],
+    scope: "mail",
+    group: "Labels",
+    label: msg`Remove label`,
+  },
+  {
+    id: "removeLabelNext",
+    keys: ["["],
+    scope: "mail",
+    group: "Labels",
+    label: msg`Remove label, next`,
+  },
+  {
+    id: "removeLabelPrevious",
+    keys: ["]"],
+    scope: "mail",
+    group: "Labels",
+    label: msg`Remove label, previous`,
+  },
+  {
+    id: "removeAllLabels",
+    keys: ["shift+y"],
+    scope: "mail",
+    group: "Labels",
+    label: msg`Remove all labels`,
+  },
+  // Filters
+  {
+    id: "filterUnread",
+    keys: ["shift+u"],
+    scope: "mail",
+    group: "Filters",
+    label: msg`Unread`,
+  },
+  {
+    id: "filterStarred",
+    keys: ["shift+s"],
+    scope: "mail",
+    group: "Filters",
+    label: msg`Starred`,
+  },
+  {
+    id: "filterImportant",
+    keys: ["shift+i"],
+    scope: "mail",
+    group: "Filters",
+    label: msg`Important`,
+  },
+  // Actions
   {
     id: "toggleLayout",
     keys: ["shift+v"],
     scope: "mail",
-    group: "View",
+    group: "Actions",
     label: msg`List view / split view`,
   },
   {
     id: "togglePreview",
     keys: ["shift+p"],
     scope: "mail",
-    group: "View",
+    group: "Actions",
     label: msg`Short / expanded preview text`,
   },
   {
@@ -405,7 +630,7 @@ const SHORTCUT_DEFINITIONS = [
     keys: ["shift+?", "?"],
     display: ["?"],
     scope: "mail",
-    group: "View",
+    group: "Actions",
     label: msg`Keyboard shortcuts`,
     palette: {
       section: "settings",
@@ -414,17 +639,34 @@ const SHORTCUT_DEFINITIONS = [
     },
   },
   {
+    id: "toggleAssistant",
+    keys: ["mod+j"],
+    scope: "mail",
+    group: "Actions",
+    label: msg`Assistant`,
+    allowWhileTyping: true,
+  },
+  // Compose
+  {
     id: "compose",
     keys: ["c"],
     scope: "global",
     group: "Compose",
-    label: msg`New message`,
+    label: msg`Compose`,
     palette: {
       section: "actions",
       keywords: ["compose", "write", "email"],
       priority: 20,
       icon: PenLineIcon,
     },
+  },
+  {
+    // The composer already opens in its own window, so both keys open it.
+    id: "composePopOut",
+    keys: ["shift+c"],
+    scope: "mail",
+    group: "Compose",
+    label: msg`Pop-out new message`,
   },
   {
     id: "send",
@@ -441,6 +683,15 @@ const SHORTCUT_DEFINITIONS = [
     scope: "mail",
     group: "Compose",
     label: msg`Send and mark done`,
+    allowWhileTyping: true,
+    capture: true,
+  },
+  {
+    id: "instantSend",
+    keys: ["mod+shift+z"],
+    scope: "mail",
+    group: "Compose",
+    label: msg`Instant send`,
     allowWhileTyping: true,
     capture: true,
   },
@@ -464,10 +715,92 @@ const SHORTCUT_DEFINITIONS = [
   },
   {
     id: "attachFiles",
-    keys: ["mod+shift+u"],
+    keys: ["mod+shift+a", "mod+shift+u"],
+    display: ["mod+shift+a"],
     scope: "mail",
     group: "Compose",
-    label: msg`Attach files`,
+    label: msg`Attach`,
+    allowWhileTyping: true,
+    capture: true,
+  },
+  {
+    id: "focusTo",
+    keys: ["mod+shift+o"],
+    scope: "mail",
+    group: "Compose",
+    label: msg`To`,
+    allowWhileTyping: true,
+    capture: true,
+  },
+  {
+    id: "focusCc",
+    keys: ["mod+shift+c"],
+    scope: "mail",
+    group: "Compose",
+    label: msg`Cc`,
+    allowWhileTyping: true,
+    capture: true,
+  },
+  {
+    id: "focusBcc",
+    keys: ["mod+shift+b"],
+    scope: "mail",
+    group: "Compose",
+    label: msg`Bcc`,
+    allowWhileTyping: true,
+    capture: true,
+  },
+  {
+    id: "focusFrom",
+    keys: ["mod+shift+f"],
+    scope: "mail",
+    group: "Compose",
+    label: msg`From`,
+    allowWhileTyping: true,
+    capture: true,
+  },
+  {
+    id: "focusSubject",
+    keys: ["mod+shift+s"],
+    scope: "mail",
+    group: "Compose",
+    label: msg`Edit subject`,
+    allowWhileTyping: true,
+    capture: true,
+  },
+  {
+    id: "focusBody",
+    keys: ["mod+shift+m"],
+    scope: "mail",
+    group: "Compose",
+    label: msg`Edit message`,
+    allowWhileTyping: true,
+    capture: true,
+  },
+  {
+    id: "moveToBcc",
+    keys: ["mod+shift+i"],
+    scope: "mail",
+    group: "Compose",
+    label: msg`Move contacts to Bcc`,
+    allowWhileTyping: true,
+    capture: true,
+  },
+  {
+    id: "insertSnippet",
+    keys: ["mod+;"],
+    scope: "mail",
+    group: "Compose",
+    label: msg`Use snippet`,
+    allowWhileTyping: true,
+    capture: true,
+  },
+  {
+    id: "switchToDraft",
+    keys: ["mod+d"],
+    scope: "mail",
+    group: "Compose",
+    label: msg`Switch to or from draft`,
     allowWhileTyping: true,
     capture: true,
   },
@@ -476,7 +809,7 @@ const SHORTCUT_DEFINITIONS = [
     keys: ["mod+shift+p"],
     scope: "mail",
     group: "Compose",
-    label: msg`Pop out draft`,
+    label: msg`Pop draft in or out`,
     allowWhileTyping: true,
     capture: true,
   },
@@ -489,14 +822,6 @@ const SHORTCUT_DEFINITIONS = [
     label: msg`Discard draft`,
     allowWhileTyping: true,
     capture: true,
-  },
-  {
-    id: "toggleAssistant",
-    keys: ["mod+j"],
-    scope: "mail",
-    group: "Assistant & rules",
-    label: msg`Assistant`,
-    allowWhileTyping: true,
   },
 ] as const satisfies readonly ShortcutEntry[];
 
@@ -667,34 +992,22 @@ export function isTypingTarget(target: EventTarget | null): boolean {
 }
 
 /**
- * Tracks a pending sequence prefix (`g`) so the plain binding for the second
- * key (`a` = reply all) stays quiet while a sequence is in flight.
+ * Tracks a pending sequence prefix (`g`). Sequences are resolved here rather
+ * than by react-hotkeys-hook, whose sequence buffer is shared by every hotkey
+ * in a hook: with `g>a` and `g>i` registered together neither would ever fire.
  */
 export function createSequencePrefixTracker(now: () => number = Date.now) {
   let prefix: string | null = null;
   let startedAt = 0;
-  let resolvedBy: KeyboardEvent | null = null;
 
   return {
     start(key: string) {
       prefix = key;
       startedAt = now();
-      resolvedBy = null;
     },
     pendingPrefix(): string | null {
       if (prefix && now() - startedAt >= SEQUENCE_TIMEOUT_MS) prefix = null;
       return prefix;
-    },
-    /**
-     * A completed sequence and the plain binding for its last key are matched
-     * by the same event, in an order we do not control.
-     */
-    resolve(event: KeyboardEvent) {
-      prefix = null;
-      resolvedBy = event;
-    },
-    wasResolvedBy(event: KeyboardEvent): boolean {
-      return resolvedBy === event;
     },
     clear() {
       prefix = null;

@@ -71,6 +71,7 @@ export function EmailMessage({
   refetch,
   showReplyButton,
   defaultComposeMode,
+  defaultReplyAll = false,
   hideComposer,
   onStartCompose,
   draftMessages,
@@ -102,6 +103,8 @@ export function EmailMessage({
   refetch: () => void;
   showReplyButton: boolean;
   defaultComposeMode?: ReplyDraftMode;
+  /** A reply opened by `defaultComposeMode` goes to everyone. */
+  defaultReplyAll?: boolean;
   hideComposer?: boolean;
   onStartCompose?: () => void;
   expanded: boolean;
@@ -245,10 +248,13 @@ export function EmailMessage({
     },
     [onExpand, onStartCompose, serverDrafts, setDraftDismissed],
   );
-  const onReplyAll = useCallback(() => {
-    onReply();
-    setReplyAll(true);
-  }, [onReply]);
+  const onReplyAll = useCallback(
+    (quote?: string) => {
+      onReply(quote);
+      setReplyAll(true);
+    },
+    [onReply],
+  );
   const onForward = useCallback(() => {
     onStartCompose?.();
     composeSessionRef.current += 1;
@@ -314,13 +320,14 @@ export function EmailMessage({
         return;
       event.preventDefault();
       event.stopPropagation();
+      // Enter replies to everyone, as in Superhuman; R replies to the sender.
       if (event.key === "Enter" && expanded && showReplyButton) {
-        onReply(getSelectedText(event.currentTarget));
+        onReplyAll(getSelectedText(event.currentTarget));
       } else {
         onToggle?.();
       }
     },
-    [expanded, onReply, onToggle, showReplyButton],
+    [expanded, onReplyAll, onToggle, showReplyButton],
   );
 
   return (
@@ -473,7 +480,9 @@ export function EmailMessage({
               draftSessionMessageId={composerSessionMessageId}
               message={message}
               replyAnchor={replyAnchor}
-              replyAll={replyAll}
+              replyAll={
+                replyAll || (composeOverride === null && defaultReplyAll)
+              }
               onCloseCompose={onCloseComposeAfterSend}
               onRestore={onRestoreComposeAfterSend}
               onRestoreCompose={onRestoreCompose}
@@ -715,7 +724,7 @@ function MessageHeader({
                 {canReplyAll && (
                   <Tooltip content="Reply all">
                     <Button
-                      onClick={compose(onReplyAll)}
+                      onClick={compose(() => onReplyAll())}
                       size="iconXs"
                       variant="ghostMuted"
                     >

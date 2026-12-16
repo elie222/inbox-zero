@@ -45,6 +45,7 @@ msgstr "(standaard)"
 msgid "(disabled)"
 msgstr "(uitgeschakeld)"
 
+#: app/(app)/[emailAccountId]/mail/RemindersList.tsx
 #: app/(app)/[emailAccountId]/mail/ScheduledEmailList.tsx
 #: app/(app)/[emailAccountId]/onboarding/StepInboxProcessed.tsx
 #: components/assistant-chat/chat.tsx
@@ -244,6 +245,11 @@ msgstr "{0, plural, one {# e-mail naar prullenbak verplaatsen} other {# e-mails 
 msgid "{0, plural, one {Opened # time · Last opened {lastOpened}} other {Opened # times · Last opened {lastOpened}}}"
 msgstr "{0, plural, one {# keer geopend · Laatst geopend {lastOpened}} other {# keer geopend · Laatst geopend {lastOpened}}}"
 
+#. placeholder {0}: snapshots.length
+#: app/(app)/[emailAccountId]/mail/use-thread-actions.ts
+msgid "{0, plural, one {Reminder set for {snoozedUntilLabel}} other {Reminders set for # conversations}}"
+msgstr "{0, plural, one {Herinnering ingesteld voor {snoozedUntilLabel}} other {Herinneringen ingesteld voor # gesprekken}}"
+
 #. placeholder {0}: data.updated
 #: app/(app)/[emailAccountId]/settings/ResetLabelColorsSection.tsx
 msgid "{0, plural, one {Reset # label to the default colors.} other {Reset # labels to the default colors.}}"
@@ -263,11 +269,6 @@ msgstr "{0, plural, one {# voorgestelde selecteren} other {# voorgestelde select
 #: app/(app)/[emailAccountId]/bulk-unsubscribe/BulkUnsubscribeSection.tsx
 msgid "{0, plural, one {Showing # suggested} other {Showing # suggested}}"
 msgstr "{0, plural, one {# voorgestelde weergegeven} other {# voorgestelde weergegeven}}"
-
-#. placeholder {0}: snapshots.length
-#: app/(app)/[emailAccountId]/mail/use-thread-actions.ts
-msgid "{0, plural, one {Snoozed until {snoozedUntilLabel}} other {Snoozed # conversations}}"
-msgstr "{0, plural, one {Uitgesteld tot {snoozedUntilLabel}} other {# gesprekken uitgesteld}}"
 
 #. placeholder {0}: selectedRuleIds.size
 #: app/(app)/[emailAccountId]/settings/CopyRulesDialog.tsx
@@ -413,10 +414,6 @@ msgid "{count, plural, one {# sender unsubscribed} other {# senders unsubscribed
 msgstr "{count, plural, one {Uitgeschreven bij # afzender} other {Uitgeschreven bij # afzenders}}"
 
 #: app/(app)/[emailAccountId]/mail/use-thread-actions.ts
-msgid "{count, plural, one {Archived} other {Archived # conversations}}"
-msgstr "{count, plural, one {Gearchiveerd} other {# gesprekken gearchiveerd}}"
-
-#: app/(app)/[emailAccountId]/mail/use-thread-actions.ts
 msgid "{count, plural, one {Deleted} other {Deleted # conversations}}"
 msgstr "{count, plural, one {Verwijderd} other {# gesprekken verwijderd}}"
 
@@ -425,8 +422,16 @@ msgid "{count, plural, one {Label applied} other {Label applied to # conversatio
 msgstr "{count, plural, one {Label toegepast} other {Label toegepast op # gesprekken}}"
 
 #: app/(app)/[emailAccountId]/mail/use-thread-actions.ts
-msgid "{count, plural, one {Moved to inbox} other {Moved # conversations to inbox}}"
-msgstr "{count, plural, one {Verplaatst naar inbox} other {# gesprekken verplaatst naar inbox}}"
+msgid "{count, plural, one {Label removed} other {Labels removed from # conversations}}"
+msgstr "{count, plural, one {Label verwijderd} other {Labels verwijderd van # gesprekken}}"
+
+#: app/(app)/[emailAccountId]/mail/use-thread-actions.ts
+msgid "{count, plural, one {Marked done} other {Marked # conversations done}}"
+msgstr "{count, plural, one {Gemarkeerd als klaar} other {# gesprekken gemarkeerd als klaar}}"
+
+#: app/(app)/[emailAccountId]/mail/use-thread-actions.ts
+msgid "{count, plural, one {Marked not done} other {Marked # conversations not done}}"
+msgstr "{count, plural, one {Gemarkeerd als niet klaar} other {# gesprekken gemarkeerd als niet klaar}}"
 
 #: app/(app)/[emailAccountId]/mail/use-thread-actions.ts
 msgid "{count, plural, one {Moved} other {Moved # conversations}}"
@@ -527,6 +532,10 @@ msgstr "{failedCount, plural, one {# van {total} kon niet in de wachtrij worden 
 #: app/(app)/[emailAccountId]/mail/use-thread-actions.ts
 msgid "{failedCount, plural, one {Couldn't queue # of {total} for moving} other {Couldn't queue # of {total} for moving}}"
 msgstr "{failedCount, plural, one {# van {total} kon niet in de wachtrij worden gezet om te verplaatsen} other {# van {total} konden niet in de wachtrij worden gezet om te verplaatsen}}"
+
+#: app/(app)/[emailAccountId]/mail/use-thread-actions.ts
+msgid "{failedCount, plural, one {Couldn't queue # of {total} for removing labels} other {Couldn't queue # of {total} for removing labels}}"
+msgstr "{failedCount, plural, one {Kon # van {total} niet in de wachtrij zetten om labels te verwijderen} other {Kon # van {total} niet in de wachtrij zetten om labels te verwijderen}}"
 
 #: app/(app)/[emailAccountId]/mail/use-thread-actions.ts
 msgid "{failedCount, plural, one {Couldn't queue # of {total} for snoozing} other {Couldn't queue # of {total} for snoozing}}"
@@ -738,14 +747,6 @@ msgid "{summary} This usually means your Microsoft 365 organization allowed sign
 msgstr "{summary} Dit betekent meestal dat je Microsoft 365-organisatie het inloggen heeft toegestaan, maar niet alle machtigingen heeft teruggegeven die nodig zijn om het account te koppelen."
 
 #: app/(app)/[emailAccountId]/mail/mail-command-palette.ts
-msgid "{targetCount, plural, one {Archive conversation} other {Archive # conversations}}"
-msgstr "{targetCount, plural, one {Gesprek archiveren} other {# gesprekken archiveren}}"
-
-#: app/(app)/[emailAccountId]/mail/mail-command-palette.ts
-msgid "{targetCount, plural, one {Delete conversation} other {Delete # conversations}}"
-msgstr "{targetCount, plural, one {Gesprek verwijderen} other {# gesprekken verwijderen}}"
-
-#: app/(app)/[emailAccountId]/mail/mail-command-palette.ts
 msgid "{targetCount, plural, one {Mark as read} other {Mark # as read}}"
 msgstr "{targetCount, plural, one {Markeren als gelezen} other {# markeren als gelezen}}"
 
@@ -754,16 +755,24 @@ msgid "{targetCount, plural, one {Mark as unread} other {Mark # as unread}}"
 msgstr "{targetCount, plural, one {Markeren als ongelezen} other {# markeren als ongelezen}}"
 
 #: app/(app)/[emailAccountId]/mail/mail-command-palette.ts
-msgid "{targetCount, plural, one {Move to inbox} other {Move # conversations to inbox}}"
-msgstr "{targetCount, plural, one {Naar inbox verplaatsen} other {# gesprekken naar inbox verplaatsen}}"
+msgid "{targetCount, plural, one {Mark done} other {Mark # conversations done}}"
+msgstr "{targetCount, plural, one {Markeren als klaar} other {# gesprekken markeren als klaar}}"
 
 #: app/(app)/[emailAccountId]/mail/mail-command-palette.ts
-msgid "{targetCount, plural, one {Snooze} other {Snooze # conversations}}"
-msgstr "{targetCount, plural, one {Uitstellen} other {# gesprekken uitstellen}}"
+msgid "{targetCount, plural, one {Mark not done} other {Mark # conversations not done}}"
+msgstr "{targetCount, plural, one {Markeren als niet klaar} other {# gesprekken markeren als niet klaar}}"
+
+#: app/(app)/[emailAccountId]/mail/mail-command-palette.ts
+msgid "{targetCount, plural, one {Remind me} other {Remind me about # conversations}}"
+msgstr "{targetCount, plural, one {Herinner me} other {Herinner me aan # gesprekken}}"
 
 #: app/(app)/[emailAccountId]/mail/mail-command-palette.ts
 msgid "{targetCount, plural, one {Star} other {Star # conversations}}"
 msgstr "{targetCount, plural, one {Met ster markeren} other {# gesprekken met ster markeren}}"
+
+#: app/(app)/[emailAccountId]/mail/mail-command-palette.ts
+msgid "{targetCount, plural, one {Trash} other {Trash # conversations}}"
+msgstr "{targetCount, plural, one {Prullenbak} other {# gesprekken naar de prullenbak}}"
 
 #: app/(app)/[emailAccountId]/mail/mail-command-palette.ts
 msgid "{targetCount, plural, one {Unstar} other {Unstar # conversations}}"
@@ -1166,6 +1175,7 @@ msgstr "Actie vereist"
 #: app/(app)/[emailAccountId]/cold-email-blocker/ColdEmailList.tsx
 #: app/(app)/organization/[organizationId]/rules/OrgRules.tsx
 #: components/CommandK.tsx
+#: lib/shortcuts/registry.ts
 msgid "Actions"
 msgstr "Acties"
 
@@ -1325,6 +1335,10 @@ msgstr "OneDrive toevoegen"
 msgid "Add or manage accounts"
 msgstr "Accounts toevoegen of beheren"
 
+#: lib/shortcuts/registry.ts
+msgid "Add or remove label"
+msgstr "Label toevoegen of verwijderen"
+
 #: hooks/useCommandPaletteCommands.ts
 msgid "Add or switch email accounts"
 msgstr "E-mailaccounts toevoegen of wisselen"
@@ -1397,6 +1411,14 @@ msgstr "Toevoegen aan samenvatting"
 #: utils/mcp/tool-specs-messages.ts
 msgid "Add to integration"
 msgstr "Toevoegen aan integratie"
+
+#: lib/shortcuts/registry.ts
+msgid "Add to selection (down)"
+msgstr "Aan selectie toevoegen (omlaag)"
+
+#: lib/shortcuts/registry.ts
+msgid "Add to selection (up)"
+msgstr "Aan selectie toevoegen (omhoog)"
 
 #: utils/mcp/tool-specs-messages.ts
 msgid "Add Todoist task"
@@ -1583,6 +1605,7 @@ msgid "All inboxes"
 msgstr "Alle inboxen"
 
 #: app/(app)/[emailAccountId]/mail/mail-search-query.ts
+#: app/(app)/[emailAccountId]/mail/MailSidebar.tsx
 #: app/(app)/[emailAccountId]/mail/outlook-search-query.ts
 msgid "All Mail"
 msgstr "Alle e-mail"
@@ -1860,12 +1883,9 @@ msgstr "Goedkeuren"
 #: app/(app)/[emailAccountId]/bulk-unsubscribe/BulkActions.tsx
 #: app/(app)/[emailAccountId]/clean/ActionSelectionStep.tsx
 #: app/(app)/[emailAccountId]/clean/EmailFirehoseItem.tsx
-#: app/(app)/[emailAccountId]/mail/ListToolbar.tsx
 #: app/(app)/[emailAccountId]/mail/outlook-search-query.ts
-#: app/(app)/[emailAccountId]/mail/ReaderToolbar.tsx
 #: components/assistant-chat/inline-email-card.tsx
 #: components/PlanBadge.tsx
-#: lib/shortcuts/registry.ts
 #: utils/action-display-messages.ts
 #: utils/action-display.tsx
 msgid "Archive"
@@ -1897,10 +1917,6 @@ msgstr "Archiveer alle nieuwsbrieven van vorige week"
 msgid "Archive by category"
 msgstr "Archiveren per categorie"
 
-#: lib/shortcuts/registry.ts
-msgid "Archive current email"
-msgstr "Huidige e-mail archiveren"
-
 #: app/(app)/[emailAccountId]/bulk-unsubscribe/common.tsx
 msgid "Archive existing emails"
 msgstr "Bestaande e-mails archiveren"
@@ -1924,7 +1940,6 @@ msgstr "Archiveer, verwijder of markeer e-mails in bulk per categorie als geleze
 #: app/(app)/[emailAccountId]/bulk-archive/BulkArchiveSettingsModal.tsx
 #: app/(app)/[emailAccountId]/clean/EmailFirehose.tsx
 #: app/(app)/[emailAccountId]/clean/EmailFirehoseItem.tsx
-#: app/(app)/[emailAccountId]/mail/MailSidebar.tsx
 #: app/(app)/[emailAccountId]/onboarding/illustrations/BulkUnsubscribeIllustration.tsx
 #: app/(app)/[emailAccountId]/quick-bulk-archive/BulkArchiveTab.tsx
 #: app/(app)/[emailAccountId]/stats/EmailActionsAnalytics.tsx
@@ -2090,10 +2105,6 @@ msgstr "Vraag je Microsoft 365-beheerder om {BRAND_NAME} goed te keuren voor de 
 msgid "Assistant"
 msgstr "Assistent"
 
-#: lib/shortcuts/registry.ts
-msgid "Assistant & rules"
-msgstr "Assistent en regels"
-
 #: app/(app)/[emailAccountId]/settings/api-key-messages.ts
 msgid "Assistant chat"
 msgstr "Assistent-chat"
@@ -2114,8 +2125,11 @@ msgstr "om"
 msgid "At their current pace, that's about {yearlyEmails, plural, one {# fewer email} other {# fewer emails}} a year."
 msgstr "In het huidige tempo zijn dat ongeveer {yearlyEmails, plural, one {# e-mail} other {# e-mails}} minder per jaar."
 
-#: app/(app)/[emailAccountId]/compose/ComposeEmailForm.tsx
 #: lib/shortcuts/registry.ts
+msgid "Attach"
+msgstr "Bijvoegen"
+
+#: app/(app)/[emailAccountId]/compose/ComposeEmailForm.tsx
 msgid "Attach files"
 msgstr "Bestanden bijvoegen"
 
@@ -2282,6 +2296,7 @@ msgstr "Gemiddelde reactietijd"
 #: app/(app)/[emailAccountId]/mail/MailSetupPanel.tsx
 #: app/(app)/[emailAccountId]/mail/NewSplitDialog.tsx
 #: components/SideNav.tsx
+#: lib/shortcuts/registry.ts
 msgid "Back"
 msgstr "Terug"
 
@@ -2301,10 +2316,6 @@ msgstr "Terug naar persona's"
 msgid "Back to the app"
 msgstr "Terug naar de app"
 
-#: lib/shortcuts/registry.ts
-msgid "Back to the list"
-msgstr "Terug naar de lijst"
-
 #: app/(app)/[emailAccountId]/stats/RuleStatsChart.tsx
 msgid "Bar Chart"
 msgstr "Staafdiagram"
@@ -2320,6 +2331,7 @@ msgstr "BASISLABELS"
 #: app/(app)/[emailAccountId]/compose/ComposeContactRecipientField.tsx
 #: app/(app)/[emailAccountId]/compose/ComposeHeaderFields.tsx
 #: components/email-list/EmailDetails.tsx
+#: lib/shortcuts/registry.ts
 msgid "Bcc"
 msgstr "Bcc"
 
@@ -3061,6 +3073,7 @@ msgstr "Categorie bijgewerkt"
 #: app/(app)/[emailAccountId]/compose/ComposeContactRecipientField.tsx
 #: app/(app)/[emailAccountId]/compose/ComposeHeaderFields.tsx
 #: components/email-list/EmailDetails.tsx
+#: lib/shortcuts/registry.ts
 msgid "Cc"
 msgstr "Cc"
 
@@ -3311,6 +3324,7 @@ msgid "Cleanup"
 msgstr "Opschonen"
 
 #: app/(app)/[emailAccountId]/assistant/settings/PersonalSignatureSetting.tsx
+#: app/(app)/[emailAccountId]/mail/MailShell.tsx
 msgid "Clear"
 msgstr "Wissen"
 
@@ -3777,6 +3791,7 @@ msgstr "Gesprek gedeeld door jou"
 #: app/(app)/[emailAccountId]/clean/CleanInstructionsStep.tsx
 #: app/(app)/[emailAccountId]/mail/ThreadList.tsx
 #: app/(app)/shared/SharedTabs.tsx
+#: lib/shortcuts/registry.ts
 msgid "Conversations"
 msgstr "Gesprekken"
 
@@ -3825,6 +3840,10 @@ msgstr "Bericht kopiëren"
 #: app/(app)/[emailAccountId]/integrations/RequestAccessDialog.tsx
 msgid "Copy Message"
 msgstr "Bericht kopiëren"
+
+#: lib/shortcuts/registry.ts
+msgid "Copy page link"
+msgstr "Paginalink kopiëren"
 
 #: app/(app)/[emailAccountId]/settings/CopyRulesSection.tsx
 msgid "Copy Rules"
@@ -4010,6 +4029,10 @@ msgstr "Deze zoekopdracht kon niet worden voltooid."
 msgid "Couldn't confirm delivery"
 msgstr "Bezorging kon niet worden bevestigd"
 
+#: app/(app)/[emailAccountId]/mail/MailShell.tsx
+msgid "Couldn't copy link"
+msgstr "Kon de link niet kopiëren"
+
 #: app/(app)/[emailAccountId]/mail/use-unsubscribe-sender.ts
 msgid "Couldn't disable auto archive for {senderName}"
 msgstr "Automatisch archiveren kon niet worden uitgeschakeld voor {senderName}"
@@ -4080,6 +4103,10 @@ msgstr "Verplaatsen kon niet in de wachtrij worden gezet"
 msgid "Couldn't queue moving to inbox"
 msgstr "Verplaatsen naar de inbox kon niet in de wachtrij worden gezet"
 
+#: app/(app)/[emailAccountId]/mail/use-thread-actions.ts
+msgid "Couldn't queue removing labels"
+msgstr "Kon het verwijderen van labels niet in de wachtrij zetten"
+
 #: app/(app)/[emailAccountId]/compose/undo-send.ts
 msgid "Couldn't reach the server to undo. Try again."
 msgstr "De server kon niet worden bereikt om ongedaan te maken. Probeer het opnieuw."
@@ -4091,6 +4118,10 @@ msgstr "Zoekresultaten konden niet worden vernieuwd. De eerder geladen e-mails w
 #: app/(app)/[emailAccountId]/mail/MailShell.tsx
 msgid "Couldn't remove label"
 msgstr "Label kon niet worden verwijderd"
+
+#: app/(app)/[emailAccountId]/mail/RemindersList.tsx
+msgid "Couldn't remove the reminder"
+msgstr "Kon de herinnering niet verwijderen"
 
 #: app/(app)/[emailAccountId]/mail/SenderContextPanel.tsx
 msgid "Couldn't research this sender right now."
@@ -4384,9 +4415,7 @@ msgstr "Definitie"
 #: app/(app)/[emailAccountId]/bulk-archive/BulkArchiveSettingsModal.tsx
 #: app/(app)/[emailAccountId]/bulk-unsubscribe/BulkActions.tsx
 #: app/(app)/[emailAccountId]/calendars/ConfigureBookingLinkDialog.tsx
-#: app/(app)/[emailAccountId]/mail/ListToolbar.tsx
 #: app/(app)/[emailAccountId]/mail/MailboxItemContextMenu.tsx
-#: app/(app)/[emailAccountId]/mail/ThreadActionsMenu.tsx
 #: app/(app)/[emailAccountId]/meetings/MeetingDetail.tsx
 #: app/(app)/[emailAccountId]/settings/DeleteSection.tsx
 #: app/(app)/accounts/page.tsx
@@ -4395,7 +4424,6 @@ msgstr "Definitie"
 #: components/assistant-chat/DeleteChatDialog.tsx
 #: components/ConfirmDialog.tsx
 #: components/snippets/SnippetsManager.tsx
-#: lib/shortcuts/registry.ts
 #: utils/action-display-messages.ts
 #: utils/action-display.tsx
 msgid "Delete"
@@ -4848,6 +4876,7 @@ msgstr "klaar"
 
 #: app/(app)/[emailAccountId]/bulk-unsubscribe/ResubscribeDialog.tsx
 #: app/(app)/[emailAccountId]/mail/MailSetupPanel.tsx
+#: app/(app)/[emailAccountId]/mail/MailSidebar.tsx
 msgid "Done"
 msgstr "Klaar"
 
@@ -5099,6 +5128,10 @@ msgstr "Kennis bewerken"
 msgid "Edit manually"
 msgstr "Handmatig bewerken"
 
+#: lib/shortcuts/registry.ts
+msgid "Edit message"
+msgstr "Bericht bewerken"
+
 #: app/(app)/organization/[organizationId]/rules/OrgRuleDialog.tsx
 msgid "Edit organization rule"
 msgstr "Organisatieregel bewerken"
@@ -5130,6 +5163,10 @@ msgstr "Snippet bewerken"
 #: app/(app)/[emailAccountId]/mail/NewSplitDialog.tsx
 msgid "Edit split"
 msgstr "Tabblad bewerken"
+
+#: lib/shortcuts/registry.ts
+msgid "Edit subject"
+msgstr "Onderwerp bewerken"
 
 #. placeholder {0}: split.name
 #: app/(app)/[emailAccountId]/mail/NewSplitDialog.tsx
@@ -5801,6 +5838,7 @@ msgid "Expand {labelName}"
 msgstr "{labelName} uitklappen"
 
 #: app/(app)/[emailAccountId]/mail/ReaderToolbar.tsx
+#: lib/shortcuts/registry.ts
 msgid "Expand all messages"
 msgstr "Alle berichten uitklappen"
 
@@ -5811,6 +5849,10 @@ msgstr "Opstellen vergroten"
 #: app/(app)/[emailAccountId]/assistant/History.tsx
 msgid "Expand conversation"
 msgstr "Gesprek uitklappen"
+
+#: lib/shortcuts/registry.ts
+msgid "Expand message"
+msgstr "Bericht uitvouwen"
 
 #: app/(app)/[emailAccountId]/mail/ListToolbar.tsx
 msgid "Expanded preview text"
@@ -5831,14 +5873,6 @@ msgstr "Vervaldatum"
 #: app/(app)/[emailAccountId]/assistant/settings/RuleImportExportSetting.tsx
 msgid "Export"
 msgstr "Exporteren"
-
-#: lib/shortcuts/registry.ts
-msgid "Extend the selection down"
-msgstr "Selectie naar beneden uitbreiden"
-
-#: lib/shortcuts/registry.ts
-msgid "Extend the selection up"
-msgstr "Selectie naar boven uitbreiden"
 
 #: utils/action-item.ts
 msgid "Extra Content"
@@ -6317,6 +6351,14 @@ msgstr "Archiefmeldingen gebruiken de bestemming voor directe berichten van deze
 msgid "Filing your {0, plural, one {# most recent attachment} other {# most recent attachments}}..."
 msgstr "{0, plural, one {Je # meest recente bijlage} other {Je # meest recente bijlagen}} archiveren..."
 
+#: app/(app)/[emailAccountId]/mail/MailShell.tsx
+msgid "Filter:"
+msgstr "Filter:"
+
+#: lib/shortcuts/registry.ts
+msgid "Filters"
+msgstr "Filters"
+
 #: app/(app)/[emailAccountId]/assistant/settings/FollowUpRemindersSetting.tsx
 msgid "Find follow-ups"
 msgstr "Opvolgingen zoeken"
@@ -6538,6 +6580,7 @@ msgstr "van"
 #: app/(app)/[emailAccountId]/mail/NewSplitDialog.tsx
 #: components/assistant-chat/tools.tsx
 #: components/email-list/EmailDetails.tsx
+#: lib/shortcuts/registry.ts
 msgid "From"
 msgstr "Van"
 
@@ -6714,6 +6757,10 @@ msgstr "Vooruit"
 msgid "Go to {mailbox}"
 msgstr "Ga naar {mailbox}"
 
+#: lib/shortcuts/registry.ts
+msgid "Go to All Mail"
+msgstr "Naar Alle e-mail"
+
 #: hooks/useCommandPaletteCommands.ts
 msgid "Go to Analytics"
 msgstr "Ga naar Statistieken"
@@ -6746,18 +6793,39 @@ msgstr "Ga naar Koude e-mails blokkeren"
 msgid "Go to Deep Clean"
 msgstr "Ga naar Diepe opruiming"
 
+#: lib/shortcuts/registry.ts
+msgid "Go to Done"
+msgstr "Naar Klaar"
+
 #: app/(app)/[emailAccountId]/meetings/MeetingDetail.tsx
 msgid "Go to drafts"
 msgstr "Ga naar concepten"
+
+#: lib/shortcuts/registry.ts
+msgid "Go to Drafts"
+msgstr "Naar Concepten"
 
 #: app/(app)/[emailAccountId]/mail/MailShell.tsx
 #: app/(app)/shared/SharedEmptyState.tsx
 msgid "Go to inbox"
 msgstr "Ga naar inbox"
 
+#: lib/shortcuts/registry.ts
+msgid "Go to Inbox"
+msgstr "Naar Inbox"
+
 #: hooks/useCommandPaletteCommands.ts
 msgid "Go to Integrations"
 msgstr "Ga naar Integraties"
+
+#: app/(app)/[emailAccountId]/mail/LabelPickerDialog.tsx
+#: lib/shortcuts/registry.ts
+msgid "Go to label"
+msgstr "Naar label"
+
+#: app/(app)/[emailAccountId]/mail/LabelPickerDialog.tsx
+msgid "Go to label…"
+msgstr "Naar label…"
 
 #: hooks/useCommandPaletteCommands.ts
 msgid "Go to Mail"
@@ -6766,6 +6834,38 @@ msgstr "Ga naar E-mail"
 #: hooks/useCommandPaletteCommands.ts
 msgid "Go to Meeting Briefs"
 msgstr "Ga naar Vergaderbriefings"
+
+#: lib/shortcuts/registry.ts
+msgid "Go to Other"
+msgstr "Naar Overig"
+
+#: lib/shortcuts/registry.ts
+msgid "Go to Reminders"
+msgstr "Naar Herinneringen"
+
+#: lib/shortcuts/registry.ts
+msgid "Go to Scheduled"
+msgstr "Naar Gepland"
+
+#: lib/shortcuts/registry.ts
+msgid "Go to Sent"
+msgstr "Naar Verzonden"
+
+#: lib/shortcuts/registry.ts
+msgid "Go to Snippets"
+msgstr "Naar Fragmenten"
+
+#: lib/shortcuts/registry.ts
+msgid "Go to Spam"
+msgstr "Naar Spam"
+
+#: lib/shortcuts/registry.ts
+msgid "Go to Starred"
+msgstr "Naar Met ster"
+
+#: lib/shortcuts/registry.ts
+msgid "Go to Trash"
+msgstr "Naar Prullenbak"
 
 #: components/assistant-chat/chat.tsx
 msgid "Good afternoon"
@@ -7299,7 +7399,9 @@ msgstr "Importeren mislukt"
 msgid "Import rules from JSON file"
 msgstr "Regels importeren uit een JSON-bestand"
 
+#: app/(app)/[emailAccountId]/mail/MailShell.tsx
 #: app/(app)/[emailAccountId]/mail/MailSplitTabs.tsx
+#: lib/shortcuts/registry.ts
 msgid "Important"
 msgstr "Belangrijk"
 
@@ -7479,6 +7581,10 @@ msgstr "Extensie installeren"
 msgid "Install manually"
 msgstr "Handmatig installeren"
 
+#: lib/shortcuts/registry.ts
+msgid "Instant send"
+msgstr "Direct verzenden"
+
 #: components/assistant-chat/tools.tsx
 msgid "Instructions:"
 msgstr "Instructies:"
@@ -7629,6 +7735,14 @@ msgstr "Deelnemen"
 msgid "Joins as a visible participant called {botName}."
 msgstr "Neemt deel als zichtbare deelnemer met de naam {botName}."
 
+#: lib/shortcuts/registry.ts
+msgid "Jump to bottom"
+msgstr "Naar onderen springen"
+
+#: lib/shortcuts/registry.ts
+msgid "Jump to top"
+msgstr "Naar boven springen"
+
 #: app/(app)/[emailAccountId]/mail/outlook-search-query.ts
 msgid "Junk Email"
 msgstr "Ongewenste e-mail"
@@ -7705,7 +7819,6 @@ msgstr "label"
 #: app/(app)/[emailAccountId]/mail/NewSplitDialog.tsx
 #: app/(app)/[emailAccountId]/mail/ThreadActionsMenu.tsx
 #: app/(app)/[emailAccountId]/onboarding/OnboardingCategories.tsx
-#: lib/shortcuts/registry.ts
 #: utils/action-item.ts
 #: utils/terminology-messages.ts
 msgid "Label"
@@ -8074,6 +8187,7 @@ msgstr "labels"
 
 #: app/(app)/[emailAccountId]/mail/MailSearchFilters.tsx
 #: app/(app)/[emailAccountId]/mail/MailShellSidebar.tsx
+#: lib/shortcuts/registry.ts
 #: utils/terminology-messages.ts
 msgid "Labels"
 msgstr "Labels"
@@ -8237,6 +8351,10 @@ msgstr "Licentie geactiveerd!"
 #: app/(app)/license/page.tsx
 msgid "License Key"
 msgstr "Licentiesleutel"
+
+#: app/(app)/[emailAccountId]/mail/MailShell.tsx
+msgid "Link copied"
+msgstr "Link gekopieerd"
 
 #: app/(app)/[emailAccountId]/bulk-unsubscribe/UnsubscribeCelebrationDialog.tsx
 msgid "Link copied to clipboard!"
@@ -8520,18 +8638,21 @@ msgid "Mark as Read"
 msgstr "Als gelezen markeren"
 
 #: app/(app)/[emailAccountId]/assistant/AvailableActionsPanel.tsx
-#: app/(app)/[emailAccountId]/mail/mail-command-palette.ts
 #: app/(app)/[emailAccountId]/mail/ThreadActionsMenu.tsx
 #: components/PlanBadge.tsx
-#: lib/shortcuts/registry.ts
 msgid "Mark as spam"
 msgstr "Als spam markeren"
 
 #: app/(app)/[emailAccountId]/mail/ListToolbar.tsx
 #: app/(app)/[emailAccountId]/mail/ReaderToolbar.tsx
-#: lib/shortcuts/registry.ts
 msgid "Mark as unread"
 msgstr "Als ongelezen markeren"
+
+#: app/(app)/[emailAccountId]/mail/ListToolbar.tsx
+#: app/(app)/[emailAccountId]/mail/ReaderToolbar.tsx
+#: lib/shortcuts/registry.ts
+msgid "Mark done"
+msgstr "Markeren als klaar"
 
 #: app/(app)/[emailAccountId]/setup/SetupContent.tsx
 msgid "Mark Done"
@@ -8540,6 +8661,12 @@ msgstr "Als gedaan markeren"
 #: app/(app)/[emailAccountId]/cold-email-blocker/ColdEmailList.tsx
 msgid "Mark Not Cold Email"
 msgstr "Markeren als geen koude e-mail"
+
+#: app/(app)/[emailAccountId]/mail/ListToolbar.tsx
+#: app/(app)/[emailAccountId]/mail/ReaderToolbar.tsx
+#: lib/shortcuts/registry.ts
+msgid "Mark not done"
+msgstr "Markeren als niet klaar"
 
 #: utils/action-display.tsx
 msgid "Mark read"
@@ -8550,6 +8677,12 @@ msgstr "Als gelezen markeren"
 msgid "Mark Read"
 msgstr "Als gelezen markeren"
 
+#: lib/shortcuts/registry.ts
+msgid "Mark read or unread"
+msgstr "Markeren als gelezen of ongelezen"
+
+#: app/(app)/[emailAccountId]/mail/mail-command-palette.ts
+#: lib/shortcuts/registry.ts
 #: utils/action-display.tsx
 msgid "Mark spam"
 msgstr "Als spam markeren"
@@ -8557,6 +8690,10 @@ msgstr "Als spam markeren"
 #: utils/action-display-messages.ts
 msgid "Mark Spam"
 msgstr "Als spam markeren"
+
+#: lib/shortcuts/registry.ts
+msgid "Mark the current email done"
+msgstr "De huidige e-mail markeren als klaar"
 
 #. placeholder {0}: remainingReadThreadIds.length
 #: components/assistant-chat/inline-email-card.tsx
@@ -8784,6 +8921,10 @@ msgstr "Bericht gekopieerd"
 msgid "Message copied to clipboard"
 msgstr "Bericht gekopieerd naar het klembord"
 
+#: lib/shortcuts/registry.ts
+msgid "Messages"
+msgstr "Berichten"
+
 #: providers/ChatProvider.tsx
 msgid "Messages can be up to {maxLength} characters."
 msgstr "Berichten mogen maximaal {maxLength} tekens bevatten."
@@ -8938,6 +9079,10 @@ msgstr "{0} omlaag verplaatsen"
 msgid "Move {0} up"
 msgstr "{0} omhoog verplaatsen"
 
+#: lib/shortcuts/registry.ts
+msgid "Move contacts to Bcc"
+msgstr "Contacten naar Bcc verplaatsen"
+
 #: app/(app)/[emailAccountId]/mail/LabelPickerDialog.tsx
 msgid "Move conversations"
 msgstr "Gesprekken verplaatsen"
@@ -8952,11 +9097,6 @@ msgstr "Verplaatsen naar map {quotedFolderName}"
 #: utils/action-display.tsx
 msgid "Move to folder"
 msgstr "Verplaatsen naar map"
-
-#: app/(app)/[emailAccountId]/mail/ListToolbar.tsx
-#: app/(app)/[emailAccountId]/mail/ReaderToolbar.tsx
-msgid "Move to inbox"
-msgstr "Verplaatsen naar inbox"
 
 #: app/(app)/[emailAccountId]/bulk-unsubscribe/BulkActions.tsx
 #: app/(app)/[emailAccountId]/bulk-unsubscribe/common.tsx
@@ -9055,11 +9195,8 @@ msgstr "Naam:"
 msgid "name@company.com or @company.com"
 msgstr "naam@bedrijf.com of @bedrijf.com"
 
-#: lib/shortcuts/registry.ts
-msgid "Navigate"
-msgstr "Navigeren"
-
 #: components/CommandK.tsx
+#: lib/shortcuts/registry.ts
 msgid "Navigation"
 msgstr "Navigatie"
 
@@ -9098,10 +9235,6 @@ msgstr "Nieuwe opruiming"
 #: app/(app)/shared/activity/ConversationActivity.tsx
 msgid "New comment"
 msgstr "Nieuwe opmerking"
-
-#: lib/shortcuts/registry.ts
-msgid "New message"
-msgstr "Nieuw bericht"
 
 #: providers/ComposeModalProvider.tsx
 msgid "New Message"
@@ -9149,6 +9282,10 @@ msgstr "Nieuwsbrieven, blogs en publicaties"
 #: app/(app)/[emailAccountId]/mail/MailSetupPanel.tsx
 msgid "Next"
 msgstr "Volgende"
+
+#: lib/shortcuts/registry.ts
+msgid "Next conversation"
+msgstr "Volgend gesprek"
 
 #. placeholder {0}: formatDigestDeliveryTime( new Date(digestStatus.delivery.estimatedNextDeliveryAt), digestStatus.delivery.timezone, i18n.locale, )
 #: app/(app)/[emailAccountId]/settings/DigestSettingsForm.tsx
@@ -9513,6 +9650,10 @@ msgstr "Geen recent gearchiveerde documenten."
 #: app/(app)/[emailAccountId]/mail/ScheduledEmailList.tsx
 msgid "No recipient"
 msgstr "Geen ontvanger"
+
+#: app/(app)/[emailAccountId]/mail/RemindersList.tsx
+msgid "No reminders. Press H on a conversation to bring it back to your inbox later."
+msgstr "Geen herinneringen. Druk op H bij een gesprek om het later terug in je inbox te zetten."
 
 #: app/(app)/[emailAccountId]/stats/ResponseTimeAnalytics.tsx
 msgid "No response time data available for this period."
@@ -9935,6 +10076,10 @@ msgstr "{filename} openen in drive"
 msgid "Open booking link"
 msgstr "Boekingslink openen"
 
+#: lib/shortcuts/registry.ts
+msgid "Open conversation / reply all"
+msgstr "Gesprek openen / allen beantwoorden"
+
 #: app/(app)/[emailAccountId]/drive/DriveSetup.tsx
 #: components/assistant-chat/inline-email-card.tsx
 msgid "Open email"
@@ -9962,10 +10107,6 @@ msgstr "Openen in lezer"
 #: app/(app)/early-access/page.tsx
 msgid "Open Mail"
 msgstr "E-mail openen"
-
-#: lib/shortcuts/registry.ts
-msgid "Open message"
-msgstr "Bericht openen"
 
 #: app/(app)/accounts/page.tsx
 msgid "Open Microsoft admin approval"
@@ -10340,10 +10481,17 @@ msgstr "Plus een verdiepende blik op prijspagina's die converteren"
 msgid "Plus Plan Required"
 msgstr "Plus-abonnement vereist"
 
-#: app/(app)/[emailAccountId]/compose/ComposeEmailForm.tsx
 #: lib/shortcuts/registry.ts
+msgid "Pop draft in or out"
+msgstr "Concept los- of vastmaken"
+
+#: app/(app)/[emailAccountId]/compose/ComposeEmailForm.tsx
 msgid "Pop out draft"
 msgstr "Concept in apart venster openen"
+
+#: lib/shortcuts/registry.ts
+msgid "Pop-out new message"
+msgstr "Nieuw bericht in apart venster"
 
 #: app/(app)/premium/Pricing.tsx
 msgid "Popular"
@@ -10438,6 +10586,10 @@ msgstr "Proefrun"
 #: app/(app)/[emailAccountId]/drive/DriveSetup.tsx
 msgid "Preview with my recent emails"
 msgstr "Voorbeeld met mijn recente e-mails"
+
+#: lib/shortcuts/registry.ts
+msgid "Previous conversation"
+msgstr "Vorig gesprek"
 
 #: app/(app)/[emailAccountId]/mail/MailPreviewOverlay.tsx
 msgid "Previous email from chat"
@@ -10881,6 +11033,11 @@ msgstr "Afgewezen"
 msgid "Remind me"
 msgstr "Herinner me"
 
+#. placeholder {0}: formatDayAtTime(naturalLanguageDate, i18n)
+#: app/(app)/[emailAccountId]/mail/snooze-command-palette.ts
+msgid "Remind me {0}"
+msgstr "Herinner me {0}"
+
 #: app/(app)/[emailAccountId]/compose/DeliveryOptions.tsx
 msgid "Remind me date and time"
 msgstr "Datum en tijd van herinnering"
@@ -10901,6 +11058,11 @@ msgstr "Herinner me als ze niet hebben geantwoord na"
 #: components/email-list/ThreadDeliveryStatus.tsx
 msgid "Reminder if no reply by {0}"
 msgstr "Herinnering als er geen antwoord is vóór {0}"
+
+#: app/(app)/[emailAccountId]/mail/MailSidebar.tsx
+#: app/(app)/[emailAccountId]/mail/RemindersList.tsx
+msgid "Reminders"
+msgstr "Herinneringen"
 
 #: app/(app)/[emailAccountId]/assistant/ActionAttachmentsField.tsx
 #: app/(app)/[emailAccountId]/integrations/IntegrationRow.tsx
@@ -10939,6 +11101,10 @@ msgstr "Actie verwijderen"
 msgid "Remove All From Category"
 msgstr "Alles uit categorie verwijderen"
 
+#: lib/shortcuts/registry.ts
+msgid "Remove all labels"
+msgstr "Alle labels verwijderen"
+
 #: components/assistant-chat/preview-attachment.tsx
 msgid "Remove attachment"
 msgstr "Bijlage verwijderen"
@@ -10964,6 +11130,18 @@ msgstr "Uitnodiging verwijderen"
 msgid "Remove just one account instead"
 msgstr "Verwijder in plaats daarvan slechts één account"
 
+#: lib/shortcuts/registry.ts
+msgid "Remove label"
+msgstr "Label verwijderen"
+
+#: lib/shortcuts/registry.ts
+msgid "Remove label, next"
+msgstr "Label verwijderen, volgende"
+
+#: lib/shortcuts/registry.ts
+msgid "Remove label, previous"
+msgstr "Label verwijderen, vorige"
+
 #: app/(app)/[emailAccountId]/settings/McpSection.tsx
 msgid "Remove optional access below, or disconnect to remove all access. To add permissions, reconnect from the application and approve the new access."
 msgstr "Verwijder hieronder optionele toegang, of verbreek de verbinding om alle toegang te verwijderen. Om machtigingen toe te voegen, verbind je opnieuw vanuit de applicatie en keur je de nieuwe toegang goed."
@@ -10975,6 +11153,10 @@ msgstr "Bericht in wachtrij verwijderen"
 #: app/(app)/[emailAccountId]/calendars/WeeklyHoursEditor.tsx
 msgid "Remove range"
 msgstr "Bereik verwijderen"
+
+#: app/(app)/[emailAccountId]/mail/RemindersList.tsx
+msgid "Remove reminder"
+msgstr "Herinnering verwijderen"
 
 #: app/(app)/[emailAccountId]/settings/CleanupDraftsSection.tsx
 msgid "Remove unedited drafts created by {BRAND_NAME} that are older than {savedCleanupDays, plural, one {# day} other {# days}}."
@@ -11537,6 +11719,14 @@ msgstr "Plannen"
 msgid "Scheduling for {sendAt}…"
 msgstr "Plannen voor {sendAt}…"
 
+#: lib/shortcuts/registry.ts
+msgid "Scroll down"
+msgstr "Omlaag scrollen"
+
+#: lib/shortcuts/registry.ts
+msgid "Scroll up"
+msgstr "Omhoog scrollen"
+
 #: app/(app)/[emailAccountId]/mail/MailSearchFilters.tsx
 #: app/(app)/[emailAccountId]/onboarding/StepHowYouHeard.tsx
 #: lib/shortcuts/registry.ts
@@ -11636,7 +11826,6 @@ msgid "See which emails you never read. One-click unsubscribe and archive them i
 msgstr "Ontdek welke e-mails je nooit leest. Meld je met één klik af en archiveer ze in bulk."
 
 #: app/(app)/[emailAccountId]/assistant/ConditionSteps.tsx
-#: lib/shortcuts/registry.ts
 msgid "Select"
 msgstr "Selecteren"
 
@@ -11719,6 +11908,10 @@ msgstr "Categorie kiezen"
 #: components/SlackNotificationTargetSelect.tsx
 msgid "Select channel"
 msgstr "Kanaal kiezen"
+
+#: lib/shortcuts/registry.ts
+msgid "Select conversation"
+msgstr "Gesprek selecteren"
 
 #: app/(app)/[emailAccountId]/mail/ThreadRow.tsx
 msgid "Select conversation with {participants}"
@@ -12485,18 +12678,9 @@ msgstr "Fragment bijgewerkt"
 msgid "Snippets"
 msgstr "Fragmenten"
 
-#: lib/shortcuts/registry.ts
-msgid "Snooze"
-msgstr "Snoozen"
-
 #: components/SnoozeCommandList.tsx
 msgid "Snooze until"
 msgstr "Snoozen tot"
-
-#. placeholder {0}: formatDayAtTime(naturalLanguageDate, i18n)
-#: app/(app)/[emailAccountId]/mail/snooze-command-palette.ts
-msgid "Snooze until {0}"
-msgstr "Snoozen tot {0}"
 
 #: app/(app)/[emailAccountId]/mail/LabelPickerDialog.tsx
 #: app/(app)/[emailAccountId]/mail/MailSidebar.tsx
@@ -12588,9 +12772,11 @@ msgid "Star / unstar"
 msgstr "Ster geven / weghalen"
 
 #: app/(app)/[emailAccountId]/mail/mail-search-query.ts
+#: app/(app)/[emailAccountId]/mail/MailShell.tsx
 #: app/(app)/[emailAccountId]/mail/MailSidebar.tsx
 #: app/(app)/[emailAccountId]/mail/NewSplitDialog.tsx
 #: app/(app)/[emailAccountId]/onboarding/illustrations/SplitInboxIllustration.tsx
+#: lib/shortcuts/registry.ts
 msgid "Starred"
 msgstr "Met ster"
 
@@ -12795,6 +12981,10 @@ msgstr "Wissel tussen handtekeningen terwijl je schrijft, bijvoorbeeld één per
 #: components/PremiumAlert.tsx
 msgid "Switch Plan"
 msgstr "Abonnement wijzigen"
+
+#: lib/shortcuts/registry.ts
+msgid "Switch to or from draft"
+msgstr "Naar concept of terug"
 
 #: components/PremiumAlert.tsx
 msgid "Switch to the {starterTierName} plan to use this feature."
@@ -13432,6 +13622,7 @@ msgstr "Titel"
 #: app/(app)/organization/[organizationId]/rules/OrgActionSteps.tsx
 #: components/assistant-chat/tools.tsx
 #: components/email-list/EmailDetails.tsx
+#: lib/shortcuts/registry.ts
 #: utils/action-item.ts
 msgid "To"
 msgstr "Aan"
@@ -13617,8 +13808,11 @@ msgstr "Vertalen"
 msgid "Translate / show original"
 msgstr "Vertalen / origineel tonen"
 
+#: app/(app)/[emailAccountId]/mail/ListToolbar.tsx
 #: app/(app)/[emailAccountId]/mail/mail-search-query.ts
 #: app/(app)/[emailAccountId]/mail/MailSidebar.tsx
+#: app/(app)/[emailAccountId]/mail/ThreadActionsMenu.tsx
+#: lib/shortcuts/registry.ts
 msgid "Trash"
 msgstr "Prullenbak"
 
@@ -13629,10 +13823,6 @@ msgstr "E-mails in prullenbak"
 #: components/assistant-chat/tools.tsx
 msgid "Trashing emails"
 msgstr "E-mails naar de prullenbak verplaatsen"
-
-#: lib/shortcuts/registry.ts
-msgid "Triage"
-msgstr "Triage"
 
 #. placeholder {0}: TRIAL_BULK_PROCESS_EMAIL_LIMIT.toLocaleString()
 #: app/(app)/[emailAccountId]/assistant/BulkRunRules.tsx
@@ -13794,6 +13984,7 @@ msgstr "Begrijp wat je inbox volstopt"
 
 #: app/(app)/[emailAccountId]/assistant/group/ViewLearnedPatterns.tsx
 #: app/(app)/[emailAccountId]/clean/EmailFirehoseItem.tsx
+#: lib/shortcuts/registry.ts
 msgid "Undo"
 msgstr "Ongedaan maken"
 
@@ -13801,10 +13992,6 @@ msgstr "Ongedaan maken"
 #: app/(app)/[emailAccountId]/assistant/group/ViewLearnedPatterns.tsx
 msgid "Undo exclusion for {0}"
 msgstr "Uitsluiting voor {0} ongedaan maken"
-
-#: lib/shortcuts/registry.ts
-msgid "Undo last action"
-msgstr "Laatste actie ongedaan maken"
 
 #: app/(app)/[emailAccountId]/clean/EmailFirehoseItem.tsx
 msgid "Undoing..."
@@ -13846,11 +14033,13 @@ msgstr "Onbeperkt"
 msgid "Unmute"
 msgstr "Dempen opheffen"
 
+#: app/(app)/[emailAccountId]/mail/MailShell.tsx
 #: app/(app)/[emailAccountId]/mail/NewSplitDialog.tsx
 #: app/(app)/[emailAccountId]/stats/EmailsToIncludeFilter.tsx
 #: app/(app)/[emailAccountId]/stats/MainStatChart.tsx
 #: app/(app)/shared/activity/ConversationActivity.tsx
 #: app/(app)/shared/SharedConversationList.tsx
+#: lib/shortcuts/registry.ts
 msgid "Unread"
 msgstr "Ongelezen"
 
@@ -14152,6 +14341,10 @@ msgstr "Prompt gebruiken"
 msgid "Use public channel"
 msgstr "Openbaar kanaal gebruiken"
 
+#: lib/shortcuts/registry.ts
+msgid "Use snippet"
+msgstr "Fragment gebruiken"
+
 #: app/(app)/[emailAccountId]/drive/ConnectDrive.tsx
 msgid "Use your existing folders"
 msgstr "Gebruik je bestaande mappen"
@@ -14203,7 +14396,6 @@ msgstr "Videolinks zijn niet beschikbaar voor deze agenda."
 #: app/(app)/[emailAccountId]/compose/undo-send.ts
 #: app/(app)/[emailAccountId]/compose/useComposeSend.ts
 #: app/(app)/[emailAccountId]/setup/SetupContent.tsx
-#: lib/shortcuts/registry.ts
 msgid "View"
 msgstr "Bekijken"
 

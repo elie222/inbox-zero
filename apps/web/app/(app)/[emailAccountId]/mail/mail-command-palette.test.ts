@@ -35,7 +35,7 @@ describe("buildMailCommandPalette", () => {
 
     expect(
       commands.find((command) => command.id === "mail-archive"),
-    ).toMatchObject({ label: "Archive conversation" });
+    ).toMatchObject({ label: "Mark done" });
     expect(commands.map((command) => command.id)).toEqual(
       expect.arrayContaining(["mail-mark-read", "mail-snooze"]),
     );
@@ -57,7 +57,7 @@ describe("buildMailCommandPalette", () => {
     expect(commands.map((command) => command.id)).not.toContain("mail-archive");
     expect(
       commands.find((command) => command.id === "mail-move-to-inbox"),
-    ).toMatchObject({ label: "Move 2 conversations to inbox" });
+    ).toMatchObject({ label: "Mark 2 conversations not done" });
   });
 
   it("labels commands for the full multi-selection", () => {
@@ -71,7 +71,7 @@ describe("buildMailCommandPalette", () => {
 
     expect(
       commands.find((command) => command.id === "mail-archive"),
-    ).toMatchObject({ label: "Archive 3 conversations" });
+    ).toMatchObject({ label: "Mark 3 conversations done" });
     expect(commands.map((command) => command.id)).toEqual(
       expect.arrayContaining([
         "mail-mark-read",
@@ -82,7 +82,7 @@ describe("buildMailCommandPalette", () => {
 
     const snooze = commands.find((command) => command.id === "mail-snooze");
     expect(snooze).toMatchObject({
-      label: "Snooze 3 conversations",
+      label: "Remind me about 3 conversations",
       shortcut: "H",
       closeOnSelect: false,
     });

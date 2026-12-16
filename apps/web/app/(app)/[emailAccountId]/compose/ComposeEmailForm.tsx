@@ -75,7 +75,12 @@ import { useComposeAttachments } from "./useComposeAttachments";
 import { useComposeSend } from "./useComposeSend";
 import type { ComposeAttachment } from "./compose-attachments";
 import { ComposeAttachmentList } from "./ComposeAttachmentList";
-import { ComposeHeaderFields } from "./ComposeHeaderFields";
+import {
+  ComposeHeaderFields,
+  type ComposeHeaderFieldsHandle,
+} from "./ComposeHeaderFields";
+import { mergeAndDedupeRecipients } from "@/utils/email/reply-all";
+import { splitRecipientList } from "@/utils/email";
 import { ComposeSignaturePicker } from "./ComposeSignaturePicker";
 import { findSignatureId, getDraftSignatureHtml } from "./find-signature-id";
 import {
@@ -372,6 +377,8 @@ function ComposeEmailFormContent({
   const focusRecipientField = draftMode === "forward" || !replyingToEmail;
   const isMountedRef = useRef(true);
   const editorRef = useRef<EmailEditorHandle>(null);
+  const headerFieldsRef = useRef<ComposeHeaderFieldsHandle>(null);
+  const instantSendRef = useRef(false);
   const formRef = useRef<HTMLFormElement>(null);
   const attachmentInputRef = useRef<HTMLInputElement>(null);
   const inlineImageInputRef = useRef<HTMLInputElement>(null);
@@ -405,6 +412,7 @@ function ComposeEmailFormContent({
   const {
     onSlashKeyDown,
     onSlashTrigger,
+    openPicker: openSnippetPicker,
     toolbar: snippetToolbar,
   } = useComposeSnippets({
     editorRef,
@@ -504,6 +512,7 @@ function ComposeEmailFormContent({
       onSubmitting,
       onClose,
       onRestore,
+      instantSendRef,
     });
 
   const updatePendingRecipient = useCallback(
@@ -602,9 +611,38 @@ function ComposeEmailFormContent({
       canScheduleDelivery && !isSubmitting
         ? forThisForm(() => deliveryOptionsRef.current?.open("remindMe"))
         : undefined,
+    instantSend: forThisForm(() => {
+      if (isSubmitting) return;
+      instantSendRef.current = true;
+      formRef.current?.requestSubmit();
+    }),
     attachFiles: forThisForm(() => {
       if (!isSubmitting) attachmentInputRef.current?.click();
     }),
+    focusTo: forThisForm(() => headerFieldsRef.current?.focus("to")),
+    focusCc: forThisForm(() => headerFieldsRef.current?.focus("cc")),
+    focusBcc: forThisForm(() => headerFieldsRef.current?.focus("bcc")),
+    focusFrom: forThisForm(() => headerFieldsRef.current?.focus("from")),
+    focusSubject: isInlineReply
+      ? undefined
+      : forThisForm(() => headerFieldsRef.current?.focus("subject")),
+    focusBody: forThisForm(() => editorRef.current?.focus()),
+    // For an introduction: the introducer leaves for Bcc and the people
+    // introduced move up to To.
+    moveToBcc: forThisForm(() => {
+      const to = watch("to") ?? "";
+      if (!to.trim()) return;
+      const bcc = mergeAndDedupeRecipients(
+        splitRecipientList(watch("bcc") ?? ""),
+        to,
+      ).join(",");
+      setValue("bcc", bcc);
+      setValue("to", watch("cc") ?? "");
+      setValue("cc", "");
+      captureDraft();
+      headerFieldsRef.current?.focus("to");
+    }),
+    insertSnippet: forThisForm(openSnippetPicker),
     popOutDraft: onPopOut ? forThisForm(handlePopOut) : undefined,
     discardDraft: onDiscard ? forThisForm(handleDiscard) : undefined,
   });
@@ -657,6 +695,7 @@ function ComposeEmailFormContent({
         subjectRegisterProps={register("subject", { required: !isInlineReply })}
         subjectError={errors.subject}
         popOutButton={popOutButton}
+        handleRef={headerFieldsRef}
       />
 
       <EmailEditor

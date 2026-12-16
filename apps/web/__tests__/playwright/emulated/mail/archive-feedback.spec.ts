@@ -179,7 +179,7 @@ test("archives from the keyboard with immediate feedback and supports undo", asy
   await expect(
     page
       .locator('[data-sonner-toast][data-removed="false"]')
-      .filter({ has: page.getByText("Archived", { exact: true }) }),
+      .filter({ has: page.getByText("Marked done", { exact: true }) }),
   ).toBeVisible();
   await page.keyboard.press("z");
   await expect(row).toBeVisible();
@@ -202,14 +202,14 @@ test("archives from the keyboard with immediate feedback and supports undo", asy
   );
   expect(unselectedKeys.length).toBeGreaterThan(0);
 
-  await page.getByRole("button", { name: "Archive", exact: true }).click();
+  await page.getByRole("button", { name: "Mark done", exact: true }).click();
   await expect(page.locator("[data-archive-exit]")).toHaveCount(0);
   for (const conversation of batch) await expect(conversation).toHaveCount(0);
   await expect
     .poll(() => readKeys())
     .toEqual(expect.arrayContaining(unselectedKeys));
   await expect(
-    page.getByText("Archived 2 conversations", { exact: true }),
+    page.getByText("Marked 2 conversations done", { exact: true }),
   ).toBeVisible();
   await page.getByRole("button", { name: /^Undo/ }).last().click();
   for (const conversation of batch) await expect(conversation).toBeVisible();

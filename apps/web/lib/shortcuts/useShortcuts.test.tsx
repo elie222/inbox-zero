@@ -16,7 +16,10 @@ import { useShortcuts } from "./useShortcuts";
 const MAIL_SCOPES: ShortcutScope[] = ["global", "mail"];
 const GLOBAL_SCOPES: ShortcutScope[] = ["global"];
 
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  vi.restoreAllMocks();
+});
 
 describe("useShortcuts", () => {
   it("keeps shortcuts on the visible state while a transition is suspended", async () => {
@@ -313,7 +316,7 @@ describe("useShortcuts", () => {
 
   it("uses the reader action shortcuts", () => {
     const backToList = vi.fn();
-    const markUnread = vi.fn();
+    const toggleRead = vi.fn();
     const markSpam = vi.fn();
     const move = vi.fn();
     const openExternal = vi.fn();
@@ -321,7 +324,7 @@ describe("useShortcuts", () => {
     renderShortcuts({
       backToList,
       markSpam,
-      markUnread,
+      toggleRead,
       move,
       openExternal,
       toggleLayout,
@@ -334,7 +337,7 @@ describe("useShortcuts", () => {
     press({ key: "u", code: "KeyU" });
 
     expect(backToList).toHaveBeenCalledOnce();
-    expect(markUnread).toHaveBeenCalledOnce();
+    expect(toggleRead).toHaveBeenCalledOnce();
 
     press({ key: "v", code: "KeyV" });
 
@@ -355,16 +358,113 @@ describe("useShortcuts", () => {
     expect(openExternal).toHaveBeenCalledOnce();
   });
 
-  it("treats G then A as back to the app rather than reply all", () => {
-    const backToApp = vi.fn();
+  it("treats G then A as All Mail rather than reply all", () => {
+    const goToAllMail = vi.fn();
     const replyAll = vi.fn();
-    renderShortcuts({ backToApp, replyAll });
+    renderShortcuts({ goToAllMail, replyAll });
 
     press({ key: "g", code: "KeyG" });
     press({ key: "a", code: "KeyA" });
 
-    expect(backToApp).toHaveBeenCalledOnce();
+    expect(goToAllMail).toHaveBeenCalledOnce();
     expect(replyAll).not.toHaveBeenCalled();
+  });
+
+  // react-hotkeys-hook shares one sequence buffer per hook, which made every
+  // sequence after the first unreachable once several were registered.
+  it("runs each of several G sequences registered together", () => {
+    const handlers = {
+      goToInbox: vi.fn(),
+      goToDrafts: vi.fn(),
+      goToSent: vi.fn(),
+      goToAllMail: vi.fn(),
+      openExternal: vi.fn(),
+      star: vi.fn(),
+    };
+    renderShortcuts(handlers);
+
+    for (const [key, id] of [
+      ["i", "goToInbox"],
+      ["d", "goToDrafts"],
+      ["t", "goToSent"],
+      ["a", "goToAllMail"],
+      ["g", "openExternal"],
+    ] as const) {
+      press({ key: "g", code: "KeyG" });
+      expect(handlers[id]).not.toHaveBeenCalled();
+      const event = press({ key, code: `Key${key.toUpperCase()}` });
+      expect(handlers[id]).toHaveBeenCalledOnce();
+      expect(event.defaultPrevented).toBe(true);
+    }
+    expect(handlers.star).not.toHaveBeenCalled();
+
+    press({ key: "s", code: "KeyS" });
+    expect(handlers.star).toHaveBeenCalledOnce();
+  });
+
+  it("goes to Spam and Trash with G then a shifted symbol", () => {
+    const goToSpam = vi.fn();
+    const goToTrash = vi.fn();
+    const markSpam = vi.fn();
+    const deleteThread = vi.fn();
+    renderShortcuts({ goToSpam, goToTrash, markSpam, delete: deleteThread });
+
+    press({ key: "g", code: "KeyG" });
+    press({ key: "!", code: "Digit1", shiftKey: true });
+    press({ key: "g", code: "KeyG" });
+    press({ key: "#", code: "Digit3", shiftKey: true });
+
+    expect(goToSpam).toHaveBeenCalledOnce();
+    expect(goToTrash).toHaveBeenCalledOnce();
+    expect(markSpam).not.toHaveBeenCalled();
+    expect(deleteThread).not.toHaveBeenCalled();
+  });
+
+  it("toggles read state with U and marks not done with Shift+E", () => {
+    const toggleRead = vi.fn();
+    const markNotDone = vi.fn();
+    const archive = vi.fn();
+    renderShortcuts({ toggleRead, markNotDone, archive });
+
+    press({ key: "u", code: "KeyU" });
+    press({ key: "E", code: "KeyE", shiftKey: true });
+
+    expect(toggleRead).toHaveBeenCalledOnce();
+    expect(markNotDone).toHaveBeenCalledOnce();
+    expect(archive).not.toHaveBeenCalled();
+  });
+
+  it("unsubscribes with Cmd+U and filters unread with Shift+U", () => {
+    vi.spyOn(window.navigator, "userAgent", "get").mockReturnValue("Macintosh");
+    const unsubscribe = vi.fn();
+    const filterUnread = vi.fn();
+    const toggleRead = vi.fn();
+    renderShortcuts({ unsubscribe, filterUnread, toggleRead });
+
+    press({ key: "u", code: "KeyU", metaKey: true });
+    press({ key: "U", code: "KeyU", shiftKey: true });
+
+    expect(unsubscribe).toHaveBeenCalledOnce();
+    expect(filterUnread).toHaveBeenCalledOnce();
+    expect(toggleRead).not.toHaveBeenCalled();
+  });
+
+  it("scrolls with Space and moves through messages with N", () => {
+    const scrollDown = vi.fn();
+    const scrollUp = vi.fn();
+    const nextMessage = vi.fn();
+    const previousMessage = vi.fn();
+    renderShortcuts({ scrollDown, scrollUp, nextMessage, previousMessage });
+
+    press({ key: " ", code: "Space" });
+    press({ key: " ", code: "Space", shiftKey: true });
+    press({ key: "n", code: "KeyN" });
+    press({ key: "N", code: "KeyN", shiftKey: true });
+
+    expect(scrollDown).toHaveBeenCalledOnce();
+    expect(scrollUp).toHaveBeenCalledOnce();
+    expect(nextMessage).toHaveBeenCalledOnce();
+    expect(previousMessage).toHaveBeenCalledOnce();
   });
 
   it("lets an abandoned sequence prefix through to the next shortcut", () => {
@@ -390,30 +490,6 @@ describe("useShortcuts", () => {
 
     expect(replyAll).toHaveBeenCalledOnce();
     expect(backToApp).not.toHaveBeenCalled();
-  });
-
-  it("runs each of several G sequences registered together", () => {
-    const backToApp = vi.fn();
-    const openExternal = vi.fn();
-    const star = vi.fn();
-    renderShortcuts({ backToApp, openExternal, star });
-
-    press({ key: "g", code: "KeyG" });
-    expect(openExternal).not.toHaveBeenCalled();
-    press({ key: "a", code: "KeyA" });
-    expect(backToApp).toHaveBeenCalledOnce();
-
-    press({ key: "g", code: "KeyG" });
-    press({ key: "g", code: "KeyG" });
-    expect(openExternal).toHaveBeenCalledOnce();
-
-    press({ key: "g", code: "KeyG" });
-    press({ key: "a", code: "KeyA" });
-    expect(backToApp).toHaveBeenCalledTimes(2);
-    expect(openExternal).toHaveBeenCalledOnce();
-
-    press({ key: "s", code: "KeyS" });
-    expect(star).toHaveBeenCalledOnce();
   });
 
   it("does not bind keys that have no handler", () => {

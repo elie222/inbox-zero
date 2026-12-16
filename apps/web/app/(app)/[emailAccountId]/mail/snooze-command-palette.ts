@@ -24,9 +24,7 @@ export function buildSnoozeCommandPalette({
     return [
       {
         id: "mail-snooze-natural-language",
-        label: t(
-          i18n,
-        )`Snooze until ${formatDayAtTime(naturalLanguageDate, i18n)}`,
+        label: t(i18n)`Remind me ${formatDayAtTime(naturalLanguageDate, i18n)}`,
         section: "actions",
         priority: 0,
         keywords: [query],
