@@ -1,3 +1,4 @@
+import { stripDocumentShellTags } from "@inboxzero/mail-ui/sanitize-html";
 import type { ParsedMessage } from "@/utils/types";
 import {
   buildQuotedPlainText,
@@ -55,11 +56,7 @@ export function formatEmailDate(date: Date): string {
  * the outer message.
  */
 export function unwrapQuotedHtmlDocument(html: string): string {
-  return html
-    .replace(/<!doctype\b[^>]*>/gi, "")
-    .replace(/<head\b[^>]*>[\s\S]*?<\/head>/gi, "")
-    .replace(/<\/?(?:html|head|body)\b[^>]*>/gi, "")
-    .trim();
+  return stripDocumentShellTags(html).trim();
 }
 
 function detectTextDirection(text: string): "ltr" | "rtl" {

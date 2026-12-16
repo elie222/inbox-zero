@@ -2,7 +2,7 @@
 
 import { describe, expect, it } from "vitest";
 import { EMAIL_DOCUMENT_MARKER, buildMailHtmlDocument } from "./MailBody";
-import { sanitizeMailHtml } from "./sanitize-html";
+import { sanitizeMailHtml, stripDocumentShellTags } from "./sanitize-html";
 
 describe("sanitizeMailHtml", () => {
   it("removes executable content from complete email documents", () => {
@@ -277,5 +277,25 @@ describe("sanitizeMailHtml", () => {
       parsedDocument.head.querySelector("style")?.textContent,
     ).not.toContain(".nested");
     expect(parsedDocument.body.textContent).toContain("Nested quote");
+  });
+
+  it("keeps tag-shaped text inside style blocks and attribute values", () => {
+    const stripped = stripDocumentShellTags(`
+      <style>.note::after { content: "<body></body>"; }</style>
+      <div title="<body>">Visible text</div>
+    `);
+    expect(stripped).toContain('content: "<body></body>"');
+    expect(stripped).toContain('title="<body>"');
+
+    const sanitized = sanitizeMailHtml(
+      '<div title="<body>">Visible text</div>',
+    );
+    const parsedDocument = new DOMParser().parseFromString(
+      sanitized,
+      "text/html",
+    );
+    expect(parsedDocument.querySelector("div")?.getAttribute("title")).toBe(
+      "<body>",
+    );
   });
 });
