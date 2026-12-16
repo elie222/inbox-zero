@@ -203,15 +203,34 @@ test("archives from the keyboard with immediate feedback and supports undo", asy
   expect(unselectedKeys.length).toBeGreaterThan(0);
 
   await page.getByRole("button", { name: "Mark done", exact: true }).click();
-  await expect(page.locator("[data-archive-exit]")).toHaveCount(0);
-  for (const conversation of batch) await expect(conversation).toHaveCount(0);
-  await expect
-    .poll(() => readKeys())
-    .toEqual(expect.arrayContaining(unselectedKeys));
-  await expect(
-    page.getByText("Marked 2 conversations done", { exact: true }),
-  ).toBeVisible();
-  await page.getByRole("button", { name: /^Undo/ }).last().click();
+  // The seeded conversations are shared with retries and later specs, so an
+  // assertion failing here must still put them back in the inbox.
+  let undone = false;
+  let cleanupError: unknown;
+  try {
+    await expect(page.locator("[data-archive-exit]")).toHaveCount(0);
+    for (const conversation of batch) await expect(conversation).toHaveCount(0);
+    await expect
+      .poll(() => readKeys())
+      .toEqual(expect.arrayContaining(unselectedKeys));
+    await expect(
+      page.getByText("Marked 2 conversations done", { exact: true }),
+    ).toBeVisible();
+    await page.getByRole("button", { name: /^Undo/ }).last().click();
+    undone = true;
+  } finally {
+    if (!undone) {
+      try {
+        await page
+          .getByRole("button", { name: /^Undo/ })
+          .last()
+          .click({ timeout: 5000 });
+      } catch (error) {
+        cleanupError = error;
+      }
+    }
+  }
+  expect(cleanupError).toBeUndefined();
   for (const conversation of batch) await expect(conversation).toBeVisible();
   await expect
     .poll(() => readKeys())

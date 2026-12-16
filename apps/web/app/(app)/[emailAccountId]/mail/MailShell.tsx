@@ -507,8 +507,11 @@ export function MailShell() {
     (split) => split.id === displayedActiveSplitId,
   )?.labelNames;
   // Superhuman's Shift+U / Shift+S / Shift+I narrow the view being shown.
-  const listFilter =
-    !isAllAccounts && !searchQuery ? parseListFilter(listFilterParam) : null;
+  // Scheduled and Reminders are not thread queries, so a filter means nothing
+  // there and a stale one in the address is ignored.
+  const canFilterList =
+    !isAllAccounts && !searchQuery && !isScheduledView && !isRemindersView;
+  const listFilter = canFilterList ? parseListFilter(listFilterParam) : null;
   const query: ThreadsQuery = useMemo(() => {
     // Search overrides split/scope and covers the whole mailbox, matching
     // what Gmail's and Outlook's own search boxes do by default.
@@ -1744,12 +1747,11 @@ export function MailShell() {
     }
     const canGo = !isAllAccounts && !isMailOverlayOpen;
     const go = (type: string) => (canGo ? () => goToMailbox(type) : undefined);
+    // O and N mean the same on a focused message row as anywhere in the
+    // reader; only Enter and Space belong to the row itself.
     const readerCommand =
-      (command: Parameters<typeof dispatchReaderCommand>[0]) =>
-      (event?: KeyboardEvent) => {
-        if (isOnThreadMessage(event)) return;
+      (command: Parameters<typeof dispatchReaderCommand>[0]) => () =>
         dispatchReaderCommand(command);
-      };
     const scrollReader = (direction: 1 | -1) => (event?: KeyboardEvent) => {
       if (isOnThreadMessage(event)) return;
       const reader = document.querySelector<HTMLElement>("[data-mail-reader]");
@@ -1777,7 +1779,7 @@ export function MailShell() {
           ),
         ].filter((labelId) => Boolean(userLabels[labelId]));
     const toggleListFilter = (filter: ListFilter) =>
-      !isAllAccounts && !searchQuery && !isMailOverlayOpen
+      canFilterList && !isMailOverlayOpen
         ? () => setListFilter(listFilter === filter ? null : filter)
         : undefined;
     const startReply = (replyAll: boolean) => {

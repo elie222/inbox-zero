@@ -441,6 +441,19 @@ describe("useShortcuts", () => {
     expect(snooze).toHaveBeenCalledOnce();
   });
 
+  it("drops a pending G when a key no shortcut binds comes next", () => {
+    const goToAllMail = vi.fn();
+    const replyAll = vi.fn();
+    renderShortcuts({ goToAllMail, replyAll });
+
+    press({ key: "g", code: "KeyG" });
+    press({ key: "q", code: "KeyQ" });
+    press({ key: "a", code: "KeyA" });
+
+    expect(goToAllMail).not.toHaveBeenCalled();
+    expect(replyAll).toHaveBeenCalledOnce();
+  });
+
   it("goes to Spam and Trash with G then a shifted symbol", () => {
     const goToSpam = vi.fn();
     const goToTrash = vi.fn();

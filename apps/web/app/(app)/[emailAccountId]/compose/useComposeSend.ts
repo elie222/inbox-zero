@@ -88,7 +88,6 @@ export function useComposeSend({
   onSubmitting,
   onClose,
   onRestore,
-  instantSendRef,
 }: {
   draft: ReturnType<typeof useComposeDraft>;
   initialComposer: ReturnType<typeof createInitialComposeContent>;
@@ -115,8 +114,6 @@ export function useComposeSend({
   /** Given the send's operation id when the email was queued to the outbox. */
   onClose?: (queuedOperationId?: string) => void;
   onRestore?: (emailAccountId: string) => void;
-  /** Set for one submit to send without the undo window. */
-  instantSendRef: RefObject<boolean>;
 }) {
   const { t, i18n } = useLingui();
   const { emailAccountId } = useAccount();
@@ -156,8 +153,6 @@ export function useComposeSend({
       const submitter = (event?.nativeEvent as SubmitEvent | undefined)
         ?.submitter;
       const markDoneAfterSend = submitter === sendAndMarkDoneButtonRef.current;
-      const instantSend = instantSendRef.current;
-      instantSendRef.current = false;
       const skipSendWarnings = skipSendWarningsRef.current;
       skipSendWarningsRef.current = false;
       const recipients = resolveComposeRecipientFields({
@@ -442,7 +437,7 @@ export function useComposeSend({
             email: enrichedData,
             mutationId: requestId,
             emailAccountId: selectedEmailAccountId,
-            holdForUndo: online && !instantSend,
+            holdForUndo: online,
             messageIds: isNewCompose ? [] : [readerMessageId],
             providerDraftMessageIds: draftMessageIds,
             attachments: attachments.flatMap(toAttachmentReference),
@@ -666,7 +661,6 @@ export function useComposeSend({
       editorRef,
       pendingRecipientsRef,
       sendAndMarkDoneButtonRef,
-      instantSendRef,
       setSubmissionError,
       t,
       i18n,

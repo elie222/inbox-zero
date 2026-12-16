@@ -97,8 +97,12 @@ export function useShortcuts(
 
   useLayoutEffect(() => {
     mountedSequenceTails.set(hookKey, sequenceTailsOf(buckets));
+    // One listener for every hook (the same function is added once).
+    document.addEventListener("keydown", cancelAbandonedPrefix, true);
     return () => {
       mountedSequenceTails.delete(hookKey);
+      if (mountedSequenceTails.size === 0)
+        document.removeEventListener("keydown", cancelAbandonedPrefix, true);
     };
   }, [hookKey, buckets]);
 
@@ -246,6 +250,25 @@ function sequenceTailsOf(buckets: ShortcutBucket[]): SequenceTails {
         tails.set(key, prefixes);
       }
   return tails;
+}
+
+const MODIFIER_KEYS = new Set(["Shift", "Control", "Alt", "Meta", "CapsLock"]);
+
+// A key no shortcut binds never reaches a hook, so it would leave `g` pending
+// and let a later `a` still run `g` then `a`. Any key that does not finish a
+// sequence drops the prefix before the hooks see it.
+function cancelAbandonedPrefix(event: KeyboardEvent) {
+  const prefix = sharedSequence.pendingPrefix();
+  if (!prefix || MODIFIER_KEYS.has(event.key)) return;
+  const key = event.key.toLowerCase();
+  const modified = event.metaKey || event.ctrlKey || event.altKey;
+  if (
+    !modified &&
+    (finishesMountedSequence(key, prefix) ||
+      (event.shiftKey && finishesMountedSequence(`shift+${key}`, prefix)))
+  )
+    return;
+  sharedSequence.clear();
 }
 
 function finishesMountedSequence(key: string, prefix: string) {

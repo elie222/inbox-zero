@@ -92,6 +92,8 @@ export function ComposeHeaderFields({
   const [isReconnectingContacts, setIsReconnectingContacts] = useState(false);
   const [editReply, setEditReply] = useState(false);
   const [ccBccRequested, setCcBccRequested] = useState(false);
+  // Remounting the rows drops text typed but not yet turned into an address.
+  const [recipientRowsGeneration, setRecipientRowsGeneration] = useState(0);
   const containerRef = useRef<HTMLDivElement>(null);
   const inlineReplySummaryButtonRef = useRef<HTMLButtonElement>(null);
   const collapseInlineReplyFieldsButtonRef = useRef<HTMLButtonElement>(null);
@@ -188,6 +190,9 @@ export function ComposeHeaderFields({
               : `#${field}`;
         containerRef.current?.querySelector<HTMLElement>(selector)?.focus();
       });
+    },
+    clearPendingRecipients() {
+      setRecipientRowsGeneration((generation) => generation + 1);
     },
   }));
 
@@ -314,6 +319,7 @@ export function ComposeHeaderFields({
                 />
                 <div className="min-w-0 flex-1">
                   <ComposeContactRecipientField
+                    key={recipientRowsGeneration}
                     {...recipientFieldProps}
                     active={activeRecipientField === field}
                     autoFocus={field === "to" && focusRecipientField}
@@ -370,6 +376,7 @@ export function ComposeHeaderFields({
 
 export type ComposeHeaderFieldsHandle = {
   focus: (field: ComposeRecipientField | "from" | "subject") => void;
+  clearPendingRecipients: () => void;
 };
 
 const RECIPIENT_LABELS: Record<ComposeRecipientField, MessageDescriptor> = {

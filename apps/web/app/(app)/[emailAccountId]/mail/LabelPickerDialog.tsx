@@ -244,7 +244,13 @@ export function LabelPickerDialog({
           >
             <Loader2Icon aria-hidden className="size-4 animate-spin" />
             <span className="sr-only">
-              {isMove ? <Trans>Moving…</Trans> : <Trans>Applying label…</Trans>}
+              {isGo ? (
+                <Trans>Opening label…</Trans>
+              ) : isMove ? (
+                <Trans>Moving…</Trans>
+              ) : (
+                <Trans>Applying label…</Trans>
+              )}
             </span>
           </div>
         )}

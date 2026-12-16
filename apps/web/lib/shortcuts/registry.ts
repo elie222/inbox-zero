@@ -687,15 +687,6 @@ const SHORTCUT_DEFINITIONS = [
     capture: true,
   },
   {
-    id: "instantSend",
-    keys: ["mod+shift+z"],
-    scope: "mail",
-    group: "Compose",
-    label: msg`Instant send`,
-    allowWhileTyping: true,
-    capture: true,
-  },
-  {
     id: "sendLater",
     keys: ["mod+shift+l"],
     scope: "mail",

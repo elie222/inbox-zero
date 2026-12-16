@@ -535,7 +535,7 @@ msgstr "{failedCount, plural, one {# van {total} kon niet in de wachtrij worden 
 
 #: app/(app)/[emailAccountId]/mail/use-thread-actions.ts
 msgid "{failedCount, plural, one {Couldn't queue # of {total} for removing labels} other {Couldn't queue # of {total} for removing labels}}"
-msgstr "{failedCount, plural, one {Kon # van {total} niet in de wachtrij zetten om labels te verwijderen} other {Kon # van {total} niet in de wachtrij zetten om labels te verwijderen}}"
+msgstr "{failedCount, plural, one {Kon # van {total} niet in de wachtrij zetten om labels te verwijderen} other {Konden # van {total} niet in de wachtrij zetten om labels te verwijderen}}"
 
 #: app/(app)/[emailAccountId]/mail/use-thread-actions.ts
 msgid "{failedCount, plural, one {Couldn't queue # of {total} for snoozing} other {Couldn't queue # of {total} for snoozing}}"
@@ -7581,10 +7581,6 @@ msgstr "Extensie installeren"
 msgid "Install manually"
 msgstr "Handmatig installeren"
 
-#: lib/shortcuts/registry.ts
-msgid "Instant send"
-msgstr "Direct verzenden"
-
 #: components/assistant-chat/tools.tsx
 msgid "Instructions:"
 msgstr "Instructies:"
@@ -10095,6 +10091,7 @@ msgid "Open in email"
 msgstr "Openen in e-mail"
 
 #: app/(app)/[emailAccountId]/mail/mail-command-palette.ts
+#: app/(app)/[emailAccountId]/mail/RemindersList.tsx
 #: app/(app)/[emailAccountId]/mail/ThreadActionsMenu.tsx
 #: lib/shortcuts/registry.ts
 msgid "Open in email provider"
@@ -10153,6 +10150,10 @@ msgstr "Open je inbox in de Inbox Zero-mailclient."
 #: components/email-list/SentMessageOpenStatus.tsx
 msgid "Opened {firstOpened}"
 msgstr "Geopend {firstOpened}"
+
+#: app/(app)/[emailAccountId]/mail/LabelPickerDialog.tsx
+msgid "Opening label…"
+msgstr "Label openen…"
 
 #: components/assistant-chat/message-part.tsx
 msgid "Opening the email on screen"

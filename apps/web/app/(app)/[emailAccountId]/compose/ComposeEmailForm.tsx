@@ -59,7 +59,10 @@ import type {
 } from "@/utils/mail-engine/reply-drafts";
 import type { SendEmailBody } from "@/utils/types/mail";
 import { cn } from "@/utils";
-import type { ComposeRecipientField } from "./compose-recipients";
+import {
+  type ComposeRecipientField,
+  resolveComposeRecipientFields,
+} from "./compose-recipients";
 import { DeliveryOptions, type DeliveryOptionsHandle } from "./DeliveryOptions";
 import { resolveRemoteImages } from "./resolve-remote-images";
 import { useComposeSnippets } from "./useComposeSnippets";
@@ -378,7 +381,6 @@ function ComposeEmailFormContent({
   const isMountedRef = useRef(true);
   const editorRef = useRef<EmailEditorHandle>(null);
   const headerFieldsRef = useRef<ComposeHeaderFieldsHandle>(null);
-  const instantSendRef = useRef(false);
   const formRef = useRef<HTMLFormElement>(null);
   const attachmentInputRef = useRef<HTMLInputElement>(null);
   const inlineImageInputRef = useRef<HTMLInputElement>(null);
@@ -512,7 +514,6 @@ function ComposeEmailFormContent({
       onSubmitting,
       onClose,
       onRestore,
-      instantSendRef,
     });
 
   const updatePendingRecipient = useCallback(
@@ -611,11 +612,6 @@ function ComposeEmailFormContent({
       canScheduleDelivery && !isSubmitting
         ? forThisForm(() => deliveryOptionsRef.current?.open("remindMe"))
         : undefined,
-    instantSend: forThisForm(() => {
-      if (isSubmitting) return;
-      instantSendRef.current = true;
-      formRef.current?.requestSubmit();
-    }),
     attachFiles: forThisForm(() => {
       if (!isSubmitting) attachmentInputRef.current?.click();
     }),
@@ -630,14 +626,23 @@ function ComposeEmailFormContent({
     // For an introduction: the introducer leaves for Bcc and the people
     // introduced move up to To.
     moveToBcc: forThisForm(() => {
-      const to = watch("to") ?? "";
-      if (!to.trim()) return;
+      // Text still being typed counts as a recipient, as it does on send.
+      const recipients = resolveComposeRecipientFields({
+        selectedRecipients: {
+          to: watch("to"),
+          cc: watch("cc"),
+          bcc: watch("bcc"),
+        },
+        pendingRecipients: pendingRecipientsRef.current,
+      });
+      if (!recipients.to.trim()) return;
       const bcc = mergeAndDedupeRecipients(
-        splitRecipientList(watch("bcc") ?? ""),
-        to,
+        splitRecipientList(recipients.bcc ?? ""),
+        recipients.to,
       ).join(",");
+      headerFieldsRef.current?.clearPendingRecipients();
       setValue("bcc", bcc);
-      setValue("to", watch("cc") ?? "");
+      setValue("to", recipients.cc ?? "");
       setValue("cc", "");
       captureDraft();
       headerFieldsRef.current?.focus("to");

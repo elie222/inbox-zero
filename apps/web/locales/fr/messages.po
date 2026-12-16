@@ -7581,10 +7581,6 @@ msgstr "Installer l’extension"
 msgid "Install manually"
 msgstr "Installer manuellement"
 
-#: lib/shortcuts/registry.ts
-msgid "Instant send"
-msgstr "Envoi immédiat"
-
 #: components/assistant-chat/tools.tsx
 msgid "Instructions:"
 msgstr "Instructions :"
@@ -10095,6 +10091,7 @@ msgid "Open in email"
 msgstr "Ouvrir dans la messagerie"
 
 #: app/(app)/[emailAccountId]/mail/mail-command-palette.ts
+#: app/(app)/[emailAccountId]/mail/RemindersList.tsx
 #: app/(app)/[emailAccountId]/mail/ThreadActionsMenu.tsx
 #: lib/shortcuts/registry.ts
 msgid "Open in email provider"
@@ -10153,6 +10150,10 @@ msgstr "Ouvre ta boîte de réception dans le client de messagerie Inbox Zero."
 #: components/email-list/SentMessageOpenStatus.tsx
 msgid "Opened {firstOpened}"
 msgstr "Ouvert {firstOpened}"
+
+#: app/(app)/[emailAccountId]/mail/LabelPickerDialog.tsx
+msgid "Opening label…"
+msgstr "Ouverture du libellé…"
 
 #: components/assistant-chat/message-part.tsx
 msgid "Opening the email on screen"

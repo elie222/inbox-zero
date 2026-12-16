@@ -61,7 +61,7 @@ import {
   useTranslateThread,
 } from "@/app/(app)/[emailAccountId]/mail/use-thread-translation";
 
-type ComposeSession = { id: number; mode: ReplyDraftMode };
+type ComposeSession = { id: number; mode: ReplyDraftMode; replyAll: boolean };
 
 export function EmailMessage({
   message,
@@ -221,6 +221,10 @@ export function EmailMessage({
   }>();
   const clearPendingQuote = useCallback(() => setPendingQuote(undefined), []);
   const [replyAll, setReplyAll] = useState(false);
+  // Reply all from the reader's default (Enter) sets no state of its own, so a
+  // restored composer needs the effective value carried in its session.
+  const effectiveReplyAll =
+    replyAll || (composeOverride === null && defaultReplyAll);
 
   const onReply = useCallback(
     (quote?: string) => {
@@ -279,14 +283,16 @@ export function EmailMessage({
     const composeSession = {
       id: composeSessionRef.current,
       mode: composeMode,
+      replyAll: effectiveReplyAll,
     };
     onCloseCompose();
     return composeSession;
-  }, [composeMode, onCloseCompose]);
+  }, [composeMode, effectiveReplyAll, onCloseCompose]);
 
   const onRestoreCompose = useCallback((composeSession: ComposeSession) => {
     if (composeSessionRef.current !== composeSession.id) return;
     composeSessionRef.current += 1;
+    setReplyAll(composeSession.replyAll);
     setComposeOverride(composeSession.mode);
   }, []);
   const onCloseComposeAfterSend = useCallback(() => {
@@ -294,15 +300,17 @@ export function EmailMessage({
       undoSendSessionRef.current = {
         id: composeSessionRef.current,
         mode: composeMode,
+        replyAll: effectiveReplyAll,
       };
     }
     onCloseCompose();
-  }, [composeMode, onCloseCompose]);
+  }, [composeMode, effectiveReplyAll, onCloseCompose]);
   const onRestoreComposeAfterSend = useCallback(() => {
     const session = undoSendSessionRef.current;
     if (!session) return;
     composeSessionRef.current += 1;
     setComposerKey((key) => key + 1);
+    setReplyAll(session.replyAll);
     setComposeOverride(session.mode);
   }, []);
 
@@ -462,10 +470,12 @@ export function EmailMessage({
               }
               onQuoteInserted={clearPendingQuote}
               onStartDiscard={() => {
+                const restoredReplyAll = effectiveReplyAll;
                 closeMailboxDraft(sessionMessageId);
                 return {
                   id: composeSessionRef.current,
                   mode: "reply" as const,
+                  replyAll: restoredReplyAll,
                 };
               }}
               refetch={refetch}
@@ -480,9 +490,7 @@ export function EmailMessage({
               draftSessionMessageId={composerSessionMessageId}
               message={message}
               replyAnchor={replyAnchor}
-              replyAll={
-                replyAll || (composeOverride === null && defaultReplyAll)
-              }
+              replyAll={effectiveReplyAll}
               onCloseCompose={onCloseComposeAfterSend}
               onRestore={onRestoreComposeAfterSend}
               onRestoreCompose={onRestoreCompose}

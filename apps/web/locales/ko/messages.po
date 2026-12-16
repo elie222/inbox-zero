@@ -248,7 +248,7 @@ msgstr "{0, plural, one {#번 열람 · 마지막 열람 {lastOpened}} other {#�
 #. placeholder {0}: snapshots.length
 #: app/(app)/[emailAccountId]/mail/use-thread-actions.ts
 msgid "{0, plural, one {Reminder set for {snoozedUntilLabel}} other {Reminders set for # conversations}}"
-msgstr "{0, plural, other {{snoozedUntilLabel}에 알림 설정됨}}"
+msgstr "{0, plural, =1 {{snoozedUntilLabel}에 알림 설정됨} other {대화 #개에 알림 설정됨}}"
 
 #. placeholder {0}: data.updated
 #: app/(app)/[emailAccountId]/settings/ResetLabelColorsSection.tsx
@@ -7581,10 +7581,6 @@ msgstr "확장 프로그램 설치"
 msgid "Install manually"
 msgstr "수동으로 설치"
 
-#: lib/shortcuts/registry.ts
-msgid "Instant send"
-msgstr "즉시 보내기"
-
 #: components/assistant-chat/tools.tsx
 msgid "Instructions:"
 msgstr "지침:"
@@ -10095,6 +10091,7 @@ msgid "Open in email"
 msgstr "이메일에서 열기"
 
 #: app/(app)/[emailAccountId]/mail/mail-command-palette.ts
+#: app/(app)/[emailAccountId]/mail/RemindersList.tsx
 #: app/(app)/[emailAccountId]/mail/ThreadActionsMenu.tsx
 #: lib/shortcuts/registry.ts
 msgid "Open in email provider"
@@ -10153,6 +10150,10 @@ msgstr "Inbox Zero 메일 클라이언트에서 받은편지함을 열어 보세
 #: components/email-list/SentMessageOpenStatus.tsx
 msgid "Opened {firstOpened}"
 msgstr "{firstOpened}에 열람함"
+
+#: app/(app)/[emailAccountId]/mail/LabelPickerDialog.tsx
+msgid "Opening label…"
+msgstr "라벨 여는 중…"
 
 #: components/assistant-chat/message-part.tsx
 msgid "Opening the email on screen"

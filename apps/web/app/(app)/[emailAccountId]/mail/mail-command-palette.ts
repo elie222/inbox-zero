@@ -176,7 +176,8 @@ export function buildMailCommandPalette({
         other: "Mark # as unread",
       })}`,
       icon: MailIcon,
-      shortcut: getShortcutHint("toggleRead"),
+      // U toggles: with any unread message selected it marks read instead.
+      shortcut: hasUnread ? undefined : getShortcutHint("toggleRead"),
       section: "actions",
       priority: 2,
       keywords: ["unread", "unseen", "new"],

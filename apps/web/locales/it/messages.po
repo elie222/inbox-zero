@@ -7581,10 +7581,6 @@ msgstr "Installa l'estensione"
 msgid "Install manually"
 msgstr "Installa manualmente"
 
-#: lib/shortcuts/registry.ts
-msgid "Instant send"
-msgstr "Invio immediato"
-
 #: components/assistant-chat/tools.tsx
 msgid "Instructions:"
 msgstr "Istruzioni:"
@@ -10095,6 +10091,7 @@ msgid "Open in email"
 msgstr "Apri nell'email"
 
 #: app/(app)/[emailAccountId]/mail/mail-command-palette.ts
+#: app/(app)/[emailAccountId]/mail/RemindersList.tsx
 #: app/(app)/[emailAccountId]/mail/ThreadActionsMenu.tsx
 #: lib/shortcuts/registry.ts
 msgid "Open in email provider"
@@ -10153,6 +10150,10 @@ msgstr "Apri la tua posta in arrivo nel client di posta Inbox Zero."
 #: components/email-list/SentMessageOpenStatus.tsx
 msgid "Opened {firstOpened}"
 msgstr "Aperta {firstOpened}"
+
+#: app/(app)/[emailAccountId]/mail/LabelPickerDialog.tsx
+msgid "Opening label…"
+msgstr "Apertura dell'etichetta…"
 
 #: components/assistant-chat/message-part.tsx
 msgid "Opening the email on screen"

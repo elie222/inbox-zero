@@ -4,6 +4,7 @@ import useSWR from "swr";
 import { AlarmClockIcon } from "lucide-react";
 import { Trans, useLingui } from "@lingui/react/macro";
 import type { SnoozedThreadsResponse } from "@/app/api/user/snoozed-threads/route";
+import { getEmailMessageCellActions } from "@/components/EmailMessageCellActions";
 import { InlineActionButton } from "@/components/InlineActionButton";
 import { LoadingContent } from "@/components/LoadingContent";
 import { toastError } from "@/components/Toast";
@@ -13,6 +14,10 @@ import { extractNameFromEmail } from "@/utils/email";
 import { fetchWithAccount } from "@/utils/fetch";
 
 type SnoozedThread = SnoozedThreadsResponse["threads"][number];
+
+/** Refresh shortly after the next reminder is due, so it leaves the list. */
+const DUE_REFRESH_DELAY_MS = 5000;
+const MIN_REFRESH_MS = 15_000;
 
 /**
  * Snoozes live in our database rather than in the mailbox, and the local mail
@@ -24,11 +29,11 @@ export function RemindersList({
   onOpen: (threadId: string) => void;
 }) {
   const { t } = useLingui();
-  const { emailAccountId } = useAccount();
-  const { data, isLoading, error, mutate } = useSWR<SnoozedThreadsResponse>([
-    "/api/user/snoozed-threads",
-    emailAccountId,
-  ]);
+  const { emailAccountId, provider, userEmail } = useAccount();
+  const { data, isLoading, error, mutate } = useSWR<SnoozedThreadsResponse>(
+    ["/api/user/snoozed-threads", emailAccountId],
+    { refreshInterval: nextDueRefreshMs },
+  );
   const rows = data?.threads ?? [];
 
   const removeReminder = async (threadId: string) => {
@@ -66,6 +71,8 @@ export function RemindersList({
                 <ReminderRow
                   key={row.id}
                   row={row}
+                  provider={provider}
+                  userEmail={userEmail}
                   onOpen={onOpen}
                   onRemove={removeReminder}
                 />
@@ -80,17 +87,36 @@ export function RemindersList({
 
 function ReminderRow({
   row,
+  provider,
+  userEmail,
   onOpen,
   onRemove,
 }: {
   row: SnoozedThread;
+  provider: string | undefined;
+  userEmail: string | undefined;
   onOpen: (threadId: string) => void;
   onRemove: (threadId: string) => void;
 }) {
   const { t, i18n } = useLingui();
+  // The server reads subject and sender from the mailbox; the local store is
+  // only a fallback and tells whether the reader can open the conversation.
   const { data } = useThread({ id: row.threadId });
   const latest = data?.thread.messages.at(-1);
-  const from = latest?.headers.from;
+  const subject =
+    row.subject?.trim() ||
+    latest?.subject?.trim() ||
+    latest?.headers.subject?.trim();
+  const from = row.from || latest?.headers.from;
+  const externalUrl =
+    !latest && row.messageId && provider
+      ? getEmailMessageCellActions({
+          messageId: row.messageId,
+          provider,
+          threadId: row.threadId,
+          userEmail: userEmail ?? "",
+        })?.openUrl
+      : undefined;
 
   return (
     <li className="flex flex-wrap items-center gap-x-3 gap-y-1 border-border border-b px-4 py-3">
@@ -100,9 +126,7 @@ function ReminderRow({
         className="min-w-0 flex-1 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
       >
         <p className="truncate font-medium text-foreground text-sm">
-          {latest?.subject?.trim() ||
-            latest?.headers.subject?.trim() ||
-            t`(no subject)`}
+          {subject || t`(no subject)`}
         </p>
         <p className="truncate text-muted-foreground text-xs">
           {from ? extractNameFromEmail(from) || from : "\u00a0"}
@@ -117,9 +141,27 @@ function ReminderRow({
           minute: "2-digit",
         })}
       </p>
+      {externalUrl && (
+        <InlineActionButton
+          onClick={() =>
+            window.open(externalUrl, "_blank", "noopener,noreferrer")
+          }
+        >
+          <Trans>Open in email provider</Trans>
+        </InlineActionButton>
+      )}
       <InlineActionButton onClick={() => onRemove(row.threadId)}>
         <Trans>Remove reminder</Trans>
       </InlineActionButton>
     </li>
   );
+}
+
+function nextDueRefreshMs(data: SnoozedThreadsResponse | undefined) {
+  const next = data?.threads
+    .map((thread) => new Date(thread.scheduledFor).getTime())
+    .filter((time) => Number.isFinite(time))
+    .sort((a, b) => a - b)[0];
+  if (next === undefined) return 0;
+  return Math.max(next - Date.now() + DUE_REFRESH_DELAY_MS, MIN_REFRESH_MS);
 }
