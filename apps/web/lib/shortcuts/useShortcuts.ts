@@ -23,7 +23,8 @@ import { trackMailAction } from "@/utils/analytics/mail-usage";
 
 type HotkeysEvent = Parameters<HotkeyCallback>[1];
 
-type SequenceTracker = ReturnType<typeof createSequencePrefixTracker>;
+/** Tail key to the prefixes whose sequences it finishes, for one hook. */
+type SequenceTails = Map<string, Set<string>>;
 
 const HOTKEYS_DELIMITER = "|";
 
@@ -31,6 +32,13 @@ const SPLIT_CYCLE_IDS = ["nextSplit", "previousSplit"];
 
 /** Marks the mail list and the split tabs, where Tab cycles splits. */
 const SPLIT_CYCLE_ZONE = "[data-split-cycle-zone]";
+
+// Several components on one screen call useShortcuts, and a sequence one of
+// them registers (`g` then `h`) can end on a key another binds alone (`h`).
+// The pending prefix and every mounted hook's sequence tails are therefore
+// shared, so the hook that does not own the sequence stays out of the way.
+const sharedSequence = createSequencePrefixTracker();
+const mountedSequenceTails = new Map<object, SequenceTails>();
 
 /**
  * What one registered key can do: run its own entry, start a sequence (`g`),
@@ -82,62 +90,79 @@ export function useShortcuts(
     handlersRef.current = handlers;
   }, [handlers]);
 
-  const [sequence] = useState(createSequencePrefixTracker);
+  const [hookKey] = useState(() => ({}));
 
   const signature = activeShortcutIds(handlers, isDesktopApp).join(",");
   const buckets = useMemo(() => buildBuckets(signature), [signature]);
 
-  useShortcutBucket(buckets[0], handlersRef, sequence);
-  useShortcutBucket(buckets[1], handlersRef, sequence);
-  useShortcutBucket(buckets[2], handlersRef, sequence);
-  useShortcutBucket(buckets[3], handlersRef, sequence);
-  useShortcutBucket(buckets[4], handlersRef, sequence);
-  useShortcutBucket(buckets[5], handlersRef, sequence);
-  useShortcutBucket(buckets[6], handlersRef, sequence);
-  useShortcutBucket(buckets[7], handlersRef, sequence);
+  useLayoutEffect(() => {
+    mountedSequenceTails.set(hookKey, sequenceTailsOf(buckets));
+    return () => {
+      mountedSequenceTails.delete(hookKey);
+    };
+  }, [hookKey, buckets]);
+
+  useShortcutBucket(buckets[0], handlersRef);
+  useShortcutBucket(buckets[1], handlersRef);
+  useShortcutBucket(buckets[2], handlersRef);
+  useShortcutBucket(buckets[3], handlersRef);
+  useShortcutBucket(buckets[4], handlersRef);
+  useShortcutBucket(buckets[5], handlersRef);
+  useShortcutBucket(buckets[6], handlersRef);
+  useShortcutBucket(buckets[7], handlersRef);
 }
 
 function useShortcutBucket(
   bucket: ShortcutBucket,
   handlersRef: RefObject<ShortcutHandlers>,
-  sequence: SequenceTracker,
 ) {
   const onHotkey = useCallback<HotkeyCallback>(
     (event, hotkeysEvent) => {
       const target = resolveTarget(bucket, event, hotkeysEvent);
       if (!target) return;
 
-      const pendingPrefix = sequence.pendingPrefix();
+      const pendingPrefix = sharedSequence.pendingPrefix();
       const sequenceEntry = pendingPrefix
         ? target.sequenceEntries?.get(pendingPrefix)
         : undefined;
+      if (
+        pendingPrefix &&
+        !sequenceEntry &&
+        finishesMountedSequence(hotkeysEvent.hotkey, pendingPrefix)
+      )
+        return;
       // An abandoned prefix must not eat the next key: after `g`, a `j` still
       // moves.
-      if (pendingPrefix) sequence.clear();
+      if (pendingPrefix) sharedSequence.clear();
       if (sequenceEntry) {
         runEntry(sequenceEntry, event, hotkeysEvent, handlersRef);
         return;
       }
       if (target.isPrefix && !target.entry) {
-        sequence.start(hotkeysEvent.hotkey);
+        sharedSequence.start(hotkeysEvent.hotkey);
         return;
       }
       if (target.entry)
         runEntry(target.entry, event, hotkeysEvent, handlersRef);
     },
-    [bucket, handlersRef, sequence],
+    [bucket, handlersRef],
   );
 
   const preventDefault = useCallback(
     (event: KeyboardEvent, hotkeysEvent: HotkeysEvent) => {
       const target = resolveTarget(bucket, event, hotkeysEvent);
       if (!target) return false;
-      const pendingPrefix = sequence.pendingPrefix();
+      const pendingPrefix = sharedSequence.pendingPrefix();
       if (pendingPrefix && target.sequenceEntries?.has(pendingPrefix))
         return true;
+      if (
+        pendingPrefix &&
+        finishesMountedSequence(hotkeysEvent.hotkey, pendingPrefix)
+      )
+        return false;
       return Boolean(target.entry);
     },
-    [bucket, sequence],
+    [bucket],
   );
 
   useHotkeys(bucket.keys, onHotkey, {
@@ -209,6 +234,24 @@ function buildBuckets(signature: string): ShortcutBucket[] {
       targets,
     };
   });
+}
+
+function sequenceTailsOf(buckets: ShortcutBucket[]): SequenceTails {
+  const tails: SequenceTails = new Map();
+  for (const bucket of buckets)
+    for (const [key, target] of bucket.targets)
+      for (const prefix of target.sequenceEntries?.keys() ?? []) {
+        const prefixes = tails.get(key) ?? new Set<string>();
+        prefixes.add(prefix);
+        tails.set(key, prefixes);
+      }
+  return tails;
+}
+
+function finishesMountedSequence(key: string, prefix: string) {
+  for (const tails of mountedSequenceTails.values())
+    if (tails.get(key)?.has(prefix)) return true;
+  return false;
 }
 
 // Hotkeys match modifiers exactly, so a symbol typed with shift (`!` on a US

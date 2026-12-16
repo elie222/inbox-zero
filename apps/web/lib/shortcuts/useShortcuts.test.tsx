@@ -402,6 +402,45 @@ describe("useShortcuts", () => {
     expect(handlers.star).toHaveBeenCalledOnce();
   });
 
+  // The mail screen binds keys from several components, each with its own
+  // useShortcuts call. A key that finishes a G sequence in one hook must not
+  // also run a single-key shortcut another hook binds (G then H is Reminders,
+  // never Remind me; G then E is Done, never archive).
+  it.each([
+    ["sequence hook first", true],
+    ["single-key hook first", false],
+  ])("finishes a G sequence another hook's single key shares (%s)", (_, sequenceFirst) => {
+    const goToReminders = vi.fn();
+    const goToDone = vi.fn();
+    const snooze = vi.fn();
+    const archive = vi.fn();
+    const sequences = (
+      <Bindings handlers={{ goToReminders, goToDone }} isDesktopApp={false} />
+    );
+    const singles = (
+      <Bindings handlers={{ snooze, archive }} isDesktopApp={false} />
+    );
+    render(
+      <ShortcutsProvider scopes={MAIL_SCOPES}>
+        {sequenceFirst ? sequences : singles}
+        {sequenceFirst ? singles : sequences}
+      </ShortcutsProvider>,
+    );
+
+    press({ key: "g", code: "KeyG" });
+    press({ key: "h", code: "KeyH" });
+    press({ key: "g", code: "KeyG" });
+    press({ key: "e", code: "KeyE" });
+
+    expect(goToReminders).toHaveBeenCalledOnce();
+    expect(goToDone).toHaveBeenCalledOnce();
+    expect(snooze).not.toHaveBeenCalled();
+    expect(archive).not.toHaveBeenCalled();
+
+    press({ key: "h", code: "KeyH" });
+    expect(snooze).toHaveBeenCalledOnce();
+  });
+
   it("goes to Spam and Trash with G then a shifted symbol", () => {
     const goToSpam = vi.fn();
     const goToTrash = vi.fn();
