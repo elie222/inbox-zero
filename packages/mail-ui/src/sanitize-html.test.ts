@@ -298,4 +298,23 @@ describe("sanitizeMailHtml", () => {
       "<body>",
     );
   });
+
+  it("preserves outer head styles after an XML declaration prefix", () => {
+    const sanitized = sanitizeMailHtml(`
+      <?xml version="1.0" encoding="UTF-8"?>
+      <!doctype html>
+      <html>
+        <head><style>.outer { color: navy; }</style></head>
+        <body><div class="outer">Content</div></body>
+      </html>
+    `);
+    const parsedDocument = new DOMParser().parseFromString(
+      sanitized,
+      "text/html",
+    );
+
+    expect(parsedDocument.head.querySelector("style")?.textContent).toContain(
+      ".outer",
+    );
+  });
 });

@@ -25,7 +25,7 @@ describe("buildReplyQuote", () => {
     });
 
     expect(result.quotedContentHtml).not.toMatch(
-      /<(?:!doctype|html|head|body)\b/i,
+      /<(?:!doctype|\/?(?:html|head|body))\b/i,
     );
     expect(result.quotedContentHtml).not.toContain("<style>");
     expect(result.quotedContentHtml).toContain(

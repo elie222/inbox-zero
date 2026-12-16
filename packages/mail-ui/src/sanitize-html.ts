@@ -42,6 +42,8 @@ export function stripDocumentShellTags(html: string) {
   const lower = html.toLowerCase();
   let result = "";
   let index = 0;
+  let noMoreHeadClose = false;
+  let noMoreStyleClose = false;
 
   while (index < html.length) {
     const tagStart = html.indexOf("<", index);
@@ -82,14 +84,24 @@ export function stripDocumentShellTags(html: string) {
     }
 
     if (!token.closing && token.name === "head") {
-      const closeIndex = findClosingTagEnd(lower, "head", tagEnd + 1);
-      index = closeIndex === -1 ? tagEnd + 1 : closeIndex;
+      const closeIndex = noMoreHeadClose
+        ? -1
+        : findClosingTagEnd(lower, "head", tagEnd + 1);
+      if (closeIndex === -1) {
+        noMoreHeadClose = true;
+        index = tagEnd + 1;
+      } else {
+        index = closeIndex;
+      }
       continue;
     }
 
     if (!token.closing && token.name === "style") {
-      const closeIndex = findClosingTagEnd(lower, "style", tagEnd + 1);
+      const closeIndex = noMoreStyleClose
+        ? -1
+        : findClosingTagEnd(lower, "style", tagEnd + 1);
       if (closeIndex === -1) {
+        noMoreStyleClose = true;
         result += html.slice(tagStart);
         break;
       }
@@ -139,6 +151,13 @@ function findOuterBodyContentStart(html: string) {
       const commentEnd = html.indexOf("-->", index + 4);
       if (commentEnd === -1) return -1;
       index = commentEnd + 3;
+      continue;
+    }
+
+    if (html.startsWith("<?", index)) {
+      const instructionEnd = html.indexOf("?>", index + 2);
+      if (instructionEnd === -1) return -1;
+      index = instructionEnd + 2;
       continue;
     }
 
