@@ -65,6 +65,12 @@ export async function getFolderIds(
 ) {
   options.signal?.throwIfAborted();
   const includeDrafts = options.includeDrafts ?? true;
+  const folderEntries = Object.entries(WELL_KNOWN_FOLDERS).filter(
+    ([key]) => includeDrafts || key !== "drafts",
+  );
+  const hasAllRequestedFolders = (folders: Record<string, string>) =>
+    folderEntries.every(([key]) => Boolean(folders[key]));
+
   let cachedFolderIds = client.getFolderIdCache();
   if (cachedFolderIds && (!includeDrafts || cachedFolderIds.drafts)) {
     return cachedFolderIds;
@@ -76,15 +82,11 @@ export async function getFolderIds(
     if (redisCached) {
       client.setFolderIdCache(redisCached);
       cachedFolderIds = redisCached;
-      if (!includeDrafts || redisCached.drafts) {
+      if (hasAllRequestedFolders(redisCached)) {
         return redisCached;
       }
     }
   }
-
-  const folderEntries = Object.entries(WELL_KNOWN_FOLDERS).filter(
-    ([key]) => includeDrafts || key !== "drafts",
-  );
 
   const existingFolderIds = cachedFolderIds ?? {};
   const entriesToFetch = folderEntries.filter(
@@ -143,7 +145,7 @@ export async function getFolderIds(
 
   const mergedFolderIds = { ...existingFolderIds, ...fetchedFolderIds };
   client.setFolderIdCache(mergedFolderIds);
-  if (emailAccountId) {
+  if (emailAccountId && hasAllRequestedFolders(mergedFolderIds)) {
     await setCachedOutlookFolderIds(emailAccountId, mergedFolderIds, logger);
   }
 

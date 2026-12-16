@@ -94,7 +94,7 @@ export async function setCachedOutlookCategoryMap(
   if (!emailAccountId || !isRedisConfigured()) return;
 
   try {
-    const record: Record<string, string> = {};
+    const record: Record<string, string> = Object.create(null);
     for (const [displayName, id] of categoryMap.entries()) {
       record[displayName] = id;
     }
