@@ -1,3 +1,4 @@
+import { stripDocumentShellTags } from "@inboxzero/mail-ui/sanitize-html";
 import type { ParsedMessage } from "@/utils/types";
 import {
   buildQuotedPlainText,
@@ -17,11 +18,11 @@ export function buildReplyQuote({
   return {
     dirAttribute: `dir="${detectTextDirection(textContent || "")}"`,
     quotedHeaderHtml: escapeHtml(quotedHeader),
-    quotedContentHtml:
-      message.textHtml ||
-      (message.textPlain
+    quotedContentHtml: message.textHtml
+      ? unwrapQuotedHtmlDocument(message.textHtml)
+      : message.textPlain
         ? convertNewlinesToBr(escapeHtml(message.textPlain))
-        : ""),
+        : "",
     text: buildQuotedPlainText({
       textContent,
       quotedHeader,
@@ -46,6 +47,16 @@ export function formatEmailDate(date: Date): string {
 
   // Format: "Thu, 6 Feb 2025 at 23:23"
   return `${weekday}, ${day} ${month} ${year} at ${hour}:${minute.toString().padStart(2, "0")}`;
+}
+
+/**
+ * Strips full-document shell tags (`<!doctype>`, `<html>`, `<head>...</head>`,
+ * `<body>`) before embedding a message inside a reply or forward quote so the
+ * recipient's HTML parser does not hoist quoted attributes or stylesheets onto
+ * the outer message.
+ */
+export function unwrapQuotedHtmlDocument(html: string): string {
+  return stripDocumentShellTags(html).trim();
 }
 
 function detectTextDirection(text: string): "ltr" | "rtl" {

@@ -473,6 +473,10 @@ function MailHtmlFrame({
         top: pending ? 0 : undefined,
         visibility: pending ? "hidden" : undefined,
         colorScheme: isDarkMode ? "dark" : "light",
+        // Designed HTML emails often set background-color: transparent on
+        // <html>/<body> assuming a white canvas; without this, the dark card
+        // bleeds through behind black text.
+        backgroundColor: isDarkMode ? undefined : "white",
       }}
       aria-hidden={pending || undefined}
       title={
