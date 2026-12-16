@@ -176,6 +176,16 @@ test("Command K acts on highlighted and selected conversations", async ({
   const snoozeInput = palette.getByPlaceholder(
     "When should it return? Try Friday at 3pm",
   );
+  await snoozeInput.fill("2 hou");
+  await expect(
+    palette.getByRole("option", { name: "In 2 hours", exact: true }),
+  ).toHaveAttribute("aria-selected", "true");
+  await capturePlaywrightCheckpoint(
+    palette,
+    testInfo,
+    "Relative snooze suggestion",
+  );
+
   await snoozeInput.fill("tomorrow at 3pm");
   const naturalLanguageOption = palette.getByRole("option", {
     name: /^Snooze until /,
