@@ -196,9 +196,10 @@ describe("mcp-server", () => {
       );
     });
 
-    it("limits the server to accounts, rules, and stats when mailbox tools are off", async () => {
+    it("keeps only tools that never touch the mailbox when mailbox tools are off", async () => {
       env.MCP_MAILBOX_TOOLS_ENABLED = false;
-      expect(await registered()).toEqual([
+      const tools = await registered();
+      expect(tools.slice(0, 8)).toEqual([
         "list_email_accounts",
         "list_rules",
         "get_rule",
@@ -208,6 +209,17 @@ describe("mcp-server", () => {
         "get_stats_by_period",
         "get_response_time_stats",
       ]);
+      expect(tools).toContain("list_splits");
+      expect(tools).toContain("get_assistant_settings");
+      for (const mailboxTool of [
+        "search_inbox",
+        "update_threads",
+        "move_thread",
+        "create_ai_draft",
+        "mark_not_cold_email",
+        "run_rules_on_thread",
+      ])
+        expect(tools).not.toContain(mailboxTool);
     });
 
     it("drops the mail client tools when the mail app is off", async () => {

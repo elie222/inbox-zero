@@ -1,0 +1,247 @@
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import prisma from "@/utils/__mocks__/prisma";
+import { createTestLogger } from "@/__tests__/helpers";
+import { env } from "@/env";
+import { runRulesForMessage } from "@/utils/ai/choose-rule/run-rules-for-message";
+import { updateCategoryForSender } from "@/utils/categorize/senders/categorize";
+import { createEmailProvider } from "@/utils/email/provider";
+import { addGroupItem } from "@/utils/group/group-item";
+import { resolveMcpEmailAccount } from "@/utils/mcp/account-selection";
+import type { McpToolContext } from "@/utils/mcp/tools/context";
+import { updateMailSplit } from "@/utils/split-inbox/splits.server";
+import { registerOrganizeTools } from "./organize-tools";
+
+vi.mock("server-only", () => ({}));
+vi.mock("@/utils/prisma");
+vi.mock("@/env", async (importActual) => {
+  const actual = await importActual<typeof import("@/env")>();
+  return { env: { ...actual.env, MCP_MAILBOX_TOOLS_ENABLED: true } };
+});
+vi.mock("@/utils/mcp/account-selection", () => ({
+  resolveMcpEmailAccount: vi.fn(),
+}));
+vi.mock("@/utils/email/provider", () => ({ createEmailProvider: vi.fn() }));
+vi.mock("@/utils/split-inbox/splits.server", () => ({
+  addSendersToMailSplit: vi.fn(),
+  createMailSplitOrThrow: vi.fn(),
+  deleteMailSplit: vi.fn(),
+  updateMailSplit: vi.fn(),
+}));
+vi.mock("@/utils/categorize/senders/categorize", () => ({
+  updateCategoryForSender: vi.fn(),
+}));
+vi.mock("@/utils/category.server", () => ({
+  getUserCategories: vi.fn(async () => [
+    { id: "cat-1", name: "Newsletter", description: null },
+  ]),
+}));
+vi.mock("@/utils/ai/choose-rule/run-rules-for-message", () => ({
+  runRulesForMessage: vi.fn(),
+  testRulesOnContent: vi.fn(),
+}));
+vi.mock("@/utils/group/group-item", () => ({
+  addGroupItem: vi.fn(),
+  deleteGroupItem: vi.fn(),
+}));
+
+const logger = createTestLogger();
+const emailAccount = {
+  id: "acc-1",
+  email: "owner@example.com",
+  name: null,
+  provider: "google",
+};
+const provider = { getLatestMessageInThread: vi.fn() };
+
+type Handler = (args: Record<string, unknown>) => Promise<unknown>;
+
+function register() {
+  const tools = new Map<string, { scope: string; handler: Handler }>();
+  const ctx = {
+    server: {
+      registerTool: vi.fn((name: string, _spec: unknown, handler: Handler) => {
+        tools.set(name, { ...tools.get(name)!, handler });
+      }),
+    },
+    userId: "user-1",
+    logger,
+    runTool: (name: string, scope: string, handler: Handler) => {
+      tools.set(name, { scope, handler });
+      return handler;
+    },
+  } as unknown as McpToolContext;
+  registerOrganizeTools(ctx);
+  return tools;
+}
+
+function setMailboxTools(enabled: boolean) {
+  (env as { MCP_MAILBOX_TOOLS_ENABLED: boolean }).MCP_MAILBOX_TOOLS_ENABLED =
+    enabled;
+}
+
+function call(name: string, args: Record<string, unknown>) {
+  const tool = register().get(name);
+  if (!tool) throw new Error(`Tool not registered: ${name}`);
+  return tool.handler(args);
+}
+
+describe("registerOrganizeTools", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    setMailboxTools(true);
+    vi.mocked(resolveMcpEmailAccount).mockResolvedValue(emailAccount);
+    vi.mocked(createEmailProvider).mockResolvedValue(provider as never);
+  });
+
+  it("gives every changing tool the write scope and every listing tool read", () => {
+    const tools = register();
+    for (const [name, { scope }] of tools) {
+      const reads = /^(list|get|check)_/.test(name);
+      expect(`${name}:${scope}`).toBe(
+        `${name}:${reads ? "mcp:read" : "mcp:write"}`,
+      );
+    }
+  });
+
+  it("leaves out tools that touch mail when the mailbox tools are off", () => {
+    setMailboxTools(false);
+    const names = [...register().keys()];
+    expect(names).toContain("list_splits");
+    expect(names).toContain("list_knowledge");
+    expect(names).not.toContain("mark_not_cold_email");
+    expect(names).not.toContain("run_rules_on_thread");
+  });
+
+  it("keeps a split's name and match mode when only its conditions change", async () => {
+    prisma.mailSplit.findFirst.mockResolvedValue({
+      name: "Finance",
+      matchAll: false,
+      filters: [{ kind: "FROM", value: "@bank.com" }],
+    } as never);
+
+    await call("update_split", {
+      id: "split-1",
+      filters: [
+        { kind: "FROM", value: "@bank.com" },
+        { kind: "FROM", value: "@stripe.com" },
+      ],
+    });
+
+    expect(updateMailSplit).toHaveBeenCalledWith(
+      expect.objectContaining({
+        emailAccountId: "acc-1",
+        id: "split-1",
+        name: "Finance",
+        matchAll: false,
+      }),
+    );
+  });
+
+  it("refuses a split of another mailbox", async () => {
+    prisma.mailSplit.findFirst.mockResolvedValue(null);
+    await expect(
+      call("update_split", { id: "foreign", name: "Mine" }),
+    ).rejects.toThrow("Split not found");
+    expect(updateMailSplit).not.toHaveBeenCalled();
+  });
+
+  it("files a sender under a category named in any case", async () => {
+    await call("set_sender_category", {
+      sender: "news@example.com",
+      category: "newsletter",
+    });
+    expect(updateCategoryForSender).toHaveBeenCalledWith({
+      emailAccountId: "acc-1",
+      sender: "news@example.com",
+      categoryId: "cat-1",
+    });
+    await expect(
+      call("set_sender_category", {
+        sender: "news@example.com",
+        category: "Receipts",
+      }),
+    ).rejects.toThrow('Unknown category "Receipts"');
+  });
+
+  it("runs the rules on a thread's latest message, as a dry run when asked", async () => {
+    provider.getLatestMessageInThread.mockResolvedValue({ id: "msg-9" });
+    vi.mocked(runRulesForMessage).mockResolvedValue([
+      {
+        rule: { id: "r1", name: "Receipts" } as never,
+        actionItems: [{ type: "LABEL", label: "Receipt" } as never],
+        reason: "It is a receipt",
+        status: "APPLIED",
+        createdAt: new Date(),
+      },
+    ]);
+
+    const result = await call("run_rules_on_thread", {
+      threadId: "thread-1",
+      dryRun: true,
+    });
+
+    expect(runRulesForMessage).toHaveBeenCalledWith(
+      expect.objectContaining({
+        emailAccountId: "acc-1",
+        userId: "user-1",
+        threadId: "thread-1",
+        messageId: "msg-9",
+        isTest: true,
+        rerun: false,
+      }),
+    );
+    expect(result).toMatchObject({
+      results: [
+        {
+          rule: { id: "r1", name: "Receipts" },
+          actions: [{ type: "LABEL", label: "Receipt" }],
+        },
+      ],
+    });
+  });
+
+  it("keeps follow-up settings that are left out", async () => {
+    prisma.emailAccount.findUnique.mockResolvedValue({
+      followUpAwaitingReplyDays: 3,
+      followUpNeedsReplyDays: 2,
+      followUpAutoDraftEnabled: true,
+    } as never);
+
+    await call("update_follow_up_settings", { followUpNeedsReplyDays: null });
+
+    expect(prisma.emailAccount.update).toHaveBeenCalledWith({
+      where: { id: "acc-1" },
+      data: expect.objectContaining({
+        followUpAwaitingReplyDays: 3,
+        followUpNeedsReplyDays: null,
+      }),
+    });
+  });
+
+  it("creates a rule's pattern group on its first learned pattern", async () => {
+    prisma.rule.findFirst.mockResolvedValue({
+      id: "r1",
+      name: "Receipts",
+      groupId: null,
+    } as never);
+    prisma.group.create.mockResolvedValue({ id: "g1" } as never);
+
+    await call("add_learned_pattern", {
+      ruleId: "r1",
+      type: "FROM",
+      value: "@shop.com",
+    });
+
+    expect(prisma.group.create).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({ emailAccountId: "acc-1" }),
+      }),
+    );
+    expect(addGroupItem).toHaveBeenCalledWith({
+      groupId: "g1",
+      type: "FROM",
+      value: "@shop.com",
+      exclude: false,
+    });
+  });
+});
