@@ -39,7 +39,6 @@ const OUTER_SHELL_TAG_NAMES = new Set(["html", "head", "body"]);
  * `<style>` blocks intact.
  */
 export function stripDocumentShellTags(html: string) {
-  const lower = html.toLowerCase();
   let result = "";
   let index = 0;
   let noMoreHeadClose = false;
@@ -55,13 +54,13 @@ export function stripDocumentShellTags(html: string) {
     result += html.slice(index, tagStart);
 
     if (html.startsWith("<!--", tagStart)) {
-      const commentEnd = html.indexOf("-->", tagStart + 4);
+      const commentEnd = findHtmlCommentEnd(html, tagStart);
       if (commentEnd === -1) {
         result += html.slice(tagStart);
         break;
       }
-      result += html.slice(tagStart, commentEnd + 3);
-      index = commentEnd + 3;
+      result += html.slice(tagStart, commentEnd);
+      index = commentEnd;
       continue;
     }
 
@@ -86,7 +85,7 @@ export function stripDocumentShellTags(html: string) {
     if (!token.closing && token.name === "head") {
       const closeIndex = noMoreHeadClose
         ? -1
-        : findClosingTagEnd(lower, "head", tagEnd + 1);
+        : findClosingTagEnd(html, "head", tagEnd + 1);
       if (closeIndex === -1) {
         noMoreHeadClose = true;
         index = tagEnd + 1;
@@ -99,7 +98,7 @@ export function stripDocumentShellTags(html: string) {
     if (!token.closing && token.name === "style") {
       const closeIndex = noMoreStyleClose
         ? -1
-        : findClosingTagEnd(lower, "style", tagEnd + 1);
+        : findClosingTagEnd(html, "style", tagEnd + 1);
       if (closeIndex === -1) {
         noMoreStyleClose = true;
         result += html.slice(tagStart);
@@ -139,7 +138,6 @@ function stripNestedDocumentShells(html: string) {
 // Returns the index where outer body content begins when the input starts with
 // a document shell (`<html>`, `<head>`, or `<body>`), or -1 for fragments.
 function findOuterBodyContentStart(html: string) {
-  const lower = html.toLowerCase();
   let index = 0;
   let sawOuterShell = false;
 
@@ -148,9 +146,9 @@ function findOuterBodyContentStart(html: string) {
     if (index >= html.length) return -1;
 
     if (html.startsWith("<!--", index)) {
-      const commentEnd = html.indexOf("-->", index + 4);
+      const commentEnd = findHtmlCommentEnd(html, index);
       if (commentEnd === -1) return -1;
-      index = commentEnd + 3;
+      index = commentEnd;
       continue;
     }
 
@@ -182,7 +180,7 @@ function findOuterBodyContentStart(html: string) {
 
     if (!token.closing && token.name === "head") {
       sawOuterShell = true;
-      const closeIndex = findClosingTagEnd(lower, "head", tagEnd + 1);
+      const closeIndex = findClosingTagEnd(html, "head", tagEnd + 1);
       if (closeIndex === -1) return -1;
       index = closeIndex;
       continue;
@@ -204,19 +202,40 @@ function skipWhitespace(html: string, start: number) {
   return index;
 }
 
+// HTML5 closes comments on `-->`, `--!>`, and abrupt `<!-->` / `<!--->`.
+function findHtmlCommentEnd(html: string, start: number) {
+  const afterOpen = start + 4;
+  if (html[afterOpen] === ">") return afterOpen + 1;
+  if (html.startsWith("->", afterOpen)) return afterOpen + 2;
+  for (let index = afterOpen; index < html.length; index += 1) {
+    if (html[index] !== "-") continue;
+    if (html.startsWith("-->", index)) return index + 3;
+    if (html.startsWith("--!>", index)) return index + 4;
+  }
+  return -1;
+}
+
+// In HTML5, quotes only delimit an attribute value immediately after `=`
+// (and optional whitespace), not inside an unquoted attribute value.
 function findHtmlTagEnd(html: string, start: number) {
   let quote = "";
+  let expectValue = false;
   for (let index = start; index < html.length; index += 1) {
     const char = html[index];
     if (quote) {
       if (char === quote) quote = "";
       continue;
     }
-    if (char === '"' || char === "'") {
-      quote = char;
+    if (char === ">") return index;
+    if (char === "=") {
+      expectValue = true;
       continue;
     }
-    if (char === ">") return index;
+    if (html.charCodeAt(index) <= 32) continue;
+    if (expectValue) {
+      if (char === '"' || char === "'") quote = char;
+      expectValue = false;
+    }
   }
   return -1;
 }
@@ -250,23 +269,39 @@ function parseTagName(html: string, start: number, tagEnd: number) {
   };
 }
 
-function findClosingTagEnd(lower: string, tagName: string, start: number) {
-  const needle = `</${tagName}`;
+// Compares ASCII letters directly against `html` so non-ASCII case folds
+// (such as `İ` expanding to two code units) cannot shift string indices.
+function findClosingTagEnd(html: string, tagName: string, start: number) {
   let searchFrom = start;
-  while (searchFrom < lower.length) {
-    const match = lower.indexOf(needle, searchFrom);
+  while (searchFrom < html.length) {
+    const match = html.indexOf("</", searchFrom);
     if (match === -1) return -1;
-    const afterName = match + needle.length;
-    const nextChar = lower[afterName];
+    const nameStart = match + 2;
+    const afterName = nameStart + tagName.length;
     if (
-      nextChar === ">" ||
-      nextChar === "/" ||
-      (nextChar !== undefined && nextChar.charCodeAt(0) <= 32)
+      afterName <= html.length &&
+      matchesAsciiLower(html, nameStart, tagName)
     ) {
-      const closeEnd = lower.indexOf(">", afterName);
-      return closeEnd === -1 ? -1 : closeEnd + 1;
+      const nextChar = html[afterName];
+      if (
+        nextChar === ">" ||
+        nextChar === "/" ||
+        (nextChar !== undefined && nextChar.charCodeAt(0) <= 32)
+      ) {
+        const closeEnd = html.indexOf(">", afterName);
+        return closeEnd === -1 ? -1 : closeEnd + 1;
+      }
     }
-    searchFrom = afterName;
+    searchFrom = nameStart;
   }
   return -1;
+}
+
+function matchesAsciiLower(html: string, start: number, lowerTag: string) {
+  for (let i = 0; i < lowerTag.length; i += 1) {
+    let code = html.charCodeAt(start + i);
+    if (code >= 65 && code <= 90) code += 32;
+    if (code !== lowerTag.charCodeAt(i)) return false;
+  }
+  return true;
 }

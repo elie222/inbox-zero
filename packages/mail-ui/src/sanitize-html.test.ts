@@ -317,4 +317,17 @@ describe("sanitizeMailHtml", () => {
       ".outer",
     );
   });
+
+  it("strips nested shells after abrupt HTML5 comments, unquoted quotes, and non-ASCII case folds", () => {
+    const cases = [
+      '<!--><html style="background:red"><head><style>body{color:red}</style></head><body style="color:red"><p>hi</p></body></html>',
+      '<a b=x"><body style="color:red"><p>hi</p></body></a>',
+      '<style>İ</style><body style="color:red"><p>hi</p></body>',
+    ];
+    for (const input of cases) {
+      const stripped = stripDocumentShellTags(input);
+      expect(stripped).not.toMatch(/<(?:!doctype|\/?(?:html|head|body))\b/i);
+      expect(stripped).toContain("<p>hi</p>");
+    }
+  });
 });
