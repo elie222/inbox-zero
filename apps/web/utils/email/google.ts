@@ -2341,7 +2341,15 @@ export class GmailProvider implements EmailProvider {
   }
 
   async getSignatures(): Promise<EmailSignature[]> {
-    const gmailSignatures = await this.getSendAs();
+    const gmailSignatures = await getGmailSignatures(this.client);
+    if (this.emailAccountId) {
+      await setCachedGmailSendAs(
+        this.emailAccountId,
+        gmailSignatures,
+        this.logger,
+      );
+    }
+    this.sendAsPromise = Promise.resolve(gmailSignatures);
     return gmailSignatures.map((sig) => ({
       email: sig.email,
       signature: sig.signature,

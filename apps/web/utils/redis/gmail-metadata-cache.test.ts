@@ -52,7 +52,7 @@ describe("gmail metadata cache", () => {
           messageListVisibility: "show",
         },
       ],
-      { ex: 600 },
+      { ex: 300 },
     );
 
     await invalidateCachedGmailLabels("acct-1");
@@ -69,7 +69,7 @@ describe("gmail metadata cache", () => {
     expect(await getCachedGmailSendAs("acct-1")).toBeNull();
   });
 
-  it("caches sendAs signatures with a 1-hour TTL", async () => {
+  it("caches sendAs signatures with a 15-minute TTL", async () => {
     const signatures = [
       {
         email: "user@example.com",
@@ -82,7 +82,7 @@ describe("gmail metadata cache", () => {
 
     await setCachedGmailSendAs("acct-1", signatures);
     expect(redis.set).toHaveBeenCalledWith("gmail:send-as:acct-1", signatures, {
-      ex: 3600,
+      ex: 900,
     });
   });
 });

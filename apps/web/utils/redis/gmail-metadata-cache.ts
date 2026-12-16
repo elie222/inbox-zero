@@ -4,10 +4,10 @@ import { redis } from "@/utils/redis";
 import type { GmailSignature } from "@/utils/gmail/signature-settings";
 import type { Logger } from "@/utils/logger";
 
-const GMAIL_LABELS_CACHE_TTL_SECONDS = 10 * 60;
-const GMAIL_SEND_AS_CACHE_TTL_SECONDS = 60 * 60;
+const GMAIL_LABELS_CACHE_TTL_SECONDS = 5 * 60;
+const GMAIL_SEND_AS_CACHE_TTL_SECONDS = 15 * 60;
 
-export type CachedGmailLabel = Pick<
+type CachedGmailLabel = Pick<
   gmail_v1.Schema$Label,
   | "id"
   | "name"
@@ -16,18 +16,6 @@ export type CachedGmailLabel = Pick<
   | "labelListVisibility"
   | "messageListVisibility"
 >;
-
-function isRedisConfigured() {
-  return Boolean(env.REDIS_HTTP_URL && env.REDIS_HTTP_TOKEN);
-}
-
-function labelsKey(emailAccountId: string) {
-  return `gmail:labels:${emailAccountId}`;
-}
-
-function sendAsKey(emailAccountId: string) {
-  return `gmail:send-as:${emailAccountId}`;
-}
 
 export async function getCachedGmailLabels(
   emailAccountId: string,
@@ -112,4 +100,16 @@ export async function setCachedGmailSendAs(
   } catch (error) {
     logger?.warn("Failed to write cached Gmail sendAs", { error });
   }
+}
+
+function isRedisConfigured() {
+  return Boolean(env.REDIS_HTTP_URL && env.REDIS_HTTP_TOKEN);
+}
+
+function labelsKey(emailAccountId: string) {
+  return `gmail:labels:${emailAccountId}`;
+}
+
+function sendAsKey(emailAccountId: string) {
+  return `gmail:send-as:${emailAccountId}`;
 }

@@ -4,14 +4,6 @@ import type { Logger } from "@/utils/logger";
 
 const FOLLOW_UP_PROCESSED_HISTORY_TTL_SECONDS = 7 * 24 * 60 * 60;
 
-function getKey(emailAccountId: string, systemType: string) {
-  return `follow-up:processed-history:${emailAccountId}:${systemType}`;
-}
-
-function isRedisConfigured() {
-  return Boolean(env.REDIS_HTTP_URL && env.REDIS_HTTP_TOKEN);
-}
-
 /**
  * Returns cached Gmail historyIds for threads already verified as processed in
  * the follow-up ledger. Stores only opaque threadId -> historyId pairs (no email
@@ -84,4 +76,12 @@ export async function cacheProcessedFollowUpHistoryIds({
       error,
     });
   }
+}
+
+function getKey(emailAccountId: string, systemType: string) {
+  return `follow-up:processed-history:${emailAccountId}:${systemType}`;
+}
+
+function isRedisConfigured() {
+  return Boolean(env.REDIS_HTTP_URL && env.REDIS_HTTP_TOKEN);
 }
