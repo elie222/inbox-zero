@@ -31,7 +31,7 @@ import {
 import { useComposeModal } from "@/providers/ComposeModalProvider";
 import { env } from "@/env";
 import {
-  commandPaletteOpenAtom,
+  commandPalettePageAtom,
   feedbackDialogOpenAtom,
   mailCommandContextAtom,
   senderCommandContextAtom,
@@ -148,17 +148,15 @@ function CommandPaletteContent({
   senderCommandContext: SenderCommandContext | null;
 }) {
   const { i18n, t } = useLingui();
-  const [open, setOpen] = useAtom(commandPaletteOpenAtom);
+  const [activePage, setPage] = useAtom(commandPalettePageAtom);
+  const open = activePage !== null;
   const setShortcutsOpen = useSetAtom(shortcutsDialogOpenAtom);
   const setFeedbackOpen = useSetAtom(feedbackDialogOpenAtom);
-  const [activePage, setPage] = React.useState<"root" | "snooze" | "accounts">(
-    "root",
-  );
   const [search, setSearch] = React.useState("");
   const page =
     activePage === "snooze" && !mailCommandContext?.actions.snooze
       ? "root"
-      : activePage;
+      : (activePage ?? "root");
   const { setTheme } = useTheme();
 
   const { emailAccountId } = useAccount();
@@ -173,9 +171,8 @@ function CommandPaletteContent({
 
   const shortcutHandlers: ShortcutHandlers = {
     commandPalette: () => {
-      setPage("root");
       setSearch("");
-      setOpen((wasOpen) => !wasOpen);
+      setPage((current) => (current === null ? "root" : null));
     },
     compose: env.NEXT_PUBLIC_MAIL_APP_ENABLED ? onOpenComposeModal : undefined,
     help: () => setShortcutsOpen(true),
@@ -270,7 +267,6 @@ function CommandPaletteContent({
       ? () => {
           setSearch("");
           setPage("snooze");
-          setOpen(true);
         }
       : undefined,
     // While the palette is open, Escape belongs to the dialog.
@@ -371,19 +367,15 @@ function CommandPaletteContent({
     if (command.disabled) return;
     setSearch("");
     if (command.closeOnSelect !== false) {
-      setOpen(false);
-      setPage("root");
+      setPage(null);
     }
     command.action();
     trackMailAction({ action: command.id, source: "palette" });
   };
 
   const handleOpenChange = (isOpen: boolean) => {
-    setOpen(isOpen);
-    if (!isOpen) {
-      setPage("root");
-      setSearch("");
-    }
+    setPage(isOpen ? "root" : null);
+    setSearch("");
   };
 
   return (

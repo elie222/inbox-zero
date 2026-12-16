@@ -1,11 +1,11 @@
 import { atom } from "jotai";
 
-/**
- * Open state for the command palette. It lives outside CommandK so surfaces
- * elsewhere — the combined inbox's toolbar search button, for one — can open
- * it without faking a ⌘K keystroke.
- */
-export const commandPaletteOpenAtom = atom(false);
+export const commandPalettePageAtom = atom<
+  "root" | "snooze" | "accounts" | null
+>(null);
+export const commandPaletteOpenAtom = atom(
+  (get) => get(commandPalettePageAtom) !== null,
+);
 
 /**
  * Open state for the keyboard shortcuts dialog. Command K and the `?` shortcut

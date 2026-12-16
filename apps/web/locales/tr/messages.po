@@ -12485,6 +12485,7 @@ msgstr "Parça güncellendi"
 msgid "Snippets"
 msgstr "Parçalar"
 
+#: app/(app)/[emailAccountId]/mail/SnoozeButton.tsx
 #: lib/shortcuts/registry.ts
 msgid "Snooze"
 msgstr "Ertele"

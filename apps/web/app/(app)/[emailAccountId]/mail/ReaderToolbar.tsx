@@ -20,6 +20,7 @@ import {
 } from "@inboxzero/mail-ui/MailReaderSurface";
 import { MailLabelChip } from "@/app/(app)/[emailAccountId]/mail/MailLabelChip";
 import type { EmailMessageCellLabel } from "@/components/EmailMessageCellLabels";
+import { SnoozeButton } from "@/app/(app)/[emailAccountId]/mail/SnoozeButton";
 import { Tooltip } from "@/components/Tooltip";
 import { useSidebar } from "@/components/ui/sidebar";
 import { Button } from "@/components/ui/button";
@@ -54,7 +55,6 @@ type ReaderToolbarProps = {
 
 /**
  * The reader's header: what the thread is, and what you can do to it.
- * Archive and read state stay visible; everything else lives in `menu`.
  */
 export function ReaderToolbar({
   subject,
@@ -98,6 +98,7 @@ export function ReaderToolbar({
       ))}
       menu={
         <>
+          <SnoozeButton />
           {showChat && (
             <Button
               aria-label={t`Chat about this email`}

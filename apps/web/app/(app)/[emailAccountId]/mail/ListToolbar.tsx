@@ -44,6 +44,7 @@ import {
   rememberRecentSearch,
 } from "@/store/mail-search-history";
 import type { MailLayoutMode } from "@/app/(app)/[emailAccountId]/mail/types";
+import { SnoozeButton } from "@/app/(app)/[emailAccountId]/mail/SnoozeButton";
 import { Tooltip } from "@/components/Tooltip";
 import { useSidebar } from "@/components/ui/sidebar";
 import { getShortcutHint } from "@/lib/shortcuts/registry";
@@ -159,6 +160,7 @@ export const ListToolbar = memo(function ListToolbar({
     <MailListToolbarSurface
       className={cn(
         "mail-list-toolbar",
+        selectedCount > 0 && "flex-wrap !gap-1",
         isSidebarCollapsed && "sidebar-collapsed",
       )}
     >
@@ -172,13 +174,11 @@ export const ListToolbar = memo(function ListToolbar({
       </button>
       {selectAll}
 
-      {/* Selection swaps the toolbar's controls in place so the list never
-          shifts down to make room for a new row. */}
       {selectedCount > 0 ? (
         <>
           <span
             aria-live="polite"
-            className="min-w-0 flex-1 truncate font-medium text-sm"
+            className="min-w-16 flex-1 truncate font-medium text-sm"
           >
             <Plural value={selectedCount} one="# selected" other="# selected" />
           </span>
@@ -228,6 +228,8 @@ export const ListToolbar = memo(function ListToolbar({
               )}
             </button>
           </Tooltip>
+
+          <SnoozeButton compact />
 
           <Tooltip shortcuts={["star"]}>
             <button

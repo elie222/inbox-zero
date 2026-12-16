@@ -12485,6 +12485,7 @@ msgstr "Extrait mis à jour"
 msgid "Snippets"
 msgstr "Extraits"
 
+#: app/(app)/[emailAccountId]/mail/SnoozeButton.tsx
 #: lib/shortcuts/registry.ts
 msgid "Snooze"
 msgstr "Reporter"

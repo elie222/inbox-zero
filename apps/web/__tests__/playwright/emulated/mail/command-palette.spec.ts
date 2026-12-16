@@ -255,7 +255,9 @@ test("Command K acts on highlighted and selected conversations", async ({
   await expect(
     palette.getByRole("option", { name: "Snooze 2 conversations" }),
   ).toBeVisible();
-  await palette.getByRole("option", { name: "Snooze 2 conversations" }).click();
+  await page.keyboard.press("Escape");
+  await capturePlaywrightCheckpoint(page, testInfo, "Selection snooze button");
+  await page.getByRole("button", { name: "Snooze", exact: true }).click();
   await palette.getByRole("option", { name: /^Tomorrow/ }).click();
   await expect(options).toHaveCount(initialConversationCount - 2);
 });
@@ -397,7 +399,7 @@ test("sender actions are available for a selected list row and match the reader"
 
 test("the open reader exposes its actions in Command K and forwards with F", async ({
   page,
-}) => {
+}, testInfo) => {
   const { conversations } = await openMail(page);
   await conversationWithSubject(
     page,
@@ -407,6 +409,15 @@ test("the open reader exposes its actions in Command K and forwards with F", asy
   await expect(
     page.getByRole("heading", { name: "Reader Visual Message" }),
   ).toBeVisible();
+
+  const actions = page.getByRole("group", { name: "Thread actions" });
+  await capturePlaywrightCheckpoint(actions, testInfo, "Reader snooze button");
+  await actions.getByRole("button", { name: "Snooze" }).click();
+  await expect(
+    page.getByPlaceholder("When should it return? Try Friday at 3pm"),
+  ).toBeFocused();
+  await page.keyboard.press("Escape");
+  await page.keyboard.press("Escape");
 
   await page.keyboard.press(`${commandModifier}+KeyK`);
   const palette = page.getByRole("dialog");
