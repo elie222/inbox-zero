@@ -198,6 +198,17 @@ describe("buildSnoozeCommandPalette", () => {
     expect(onSnooze).toHaveBeenCalledWith(new Date(2026, 7, 19, 1, 45));
   });
 
+  it("shows typed durations in the app locale even when they match a preset", () => {
+    const [command] = buildSnoozeCommandPalette({
+      i18n: setupI18n({ locale: "es", messages: { es: {} } }),
+      onSnooze: vi.fn(),
+      query: "3 hours",
+    });
+
+    expect(command.label).toBe("Dentro de 3 horas");
+    expect(command.description).toBeUndefined();
+  });
+
   it("completes partial minutes without rounding the wake time", () => {
     const onSnooze = vi.fn();
     const [command] = buildSnoozeCommandPalette({
