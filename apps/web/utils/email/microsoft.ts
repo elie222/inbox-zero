@@ -2008,6 +2008,9 @@ export class OutlookProvider implements EmailProvider {
     messageFormat?: "full" | "metadata";
     includeBccRecipients?: boolean;
     skipParticipantMessages?: boolean;
+    filterThreadsBeforeHydration?: (
+      candidates: Array<{ id: string; historyId?: string }>,
+    ) => Promise<Set<string>>;
   }): Promise<{
     threads: EmailThread[];
     nextPageToken?: string;

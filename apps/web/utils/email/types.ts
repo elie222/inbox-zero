@@ -413,6 +413,12 @@ export interface EmailProvider {
     // Outlook metadata pages otherwise make an extra Graph request per thread
     // to fill participantMessages for mail list rows.
     skipParticipantMessages?: boolean;
+    // Optional pre-hydration filter for providers that list thread stubs before
+    // fetching each thread (e.g. Gmail `threads.list` -> `threads.get`).
+    // Returns the subset of thread IDs that still need hydration.
+    filterThreadsBeforeHydration?: (
+      candidates: Array<{ id: string; historyId?: string }>,
+    ) => Promise<Set<string>>;
   }): Promise<{
     threads: EmailThread[];
     nextPageToken?: string;

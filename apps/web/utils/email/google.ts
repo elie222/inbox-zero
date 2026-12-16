@@ -33,7 +33,6 @@ import {
 } from "@/utils/email/bulk-action-tracking";
 import {
   getLabels,
-  getLabel,
   getLabelById,
   createLabel,
   getOrCreateLabel,
@@ -151,6 +150,15 @@ import { extractUniqueEmailAddresses } from "@/utils/email";
 import { requireSentMessageId } from "@/utils/email/sent-message-id";
 import { getGmailMailboxSyncPage } from "@/utils/gmail/mailbox-sync";
 import { isGoogleOauthEmulationEnabled } from "@/utils/gmail/oauth";
+import { findLabelByName } from "@/utils/label/find-label-by-name";
+import { normalizeLabelName } from "@/utils/label/normalize-label-name";
+import {
+  getCachedGmailLabels,
+  getCachedGmailSendAs,
+  invalidateCachedGmailLabels,
+  setCachedGmailLabels,
+  setCachedGmailSendAs,
+} from "@/utils/redis/gmail-metadata-cache";
 
 const GMAIL_MESSAGE_WRITE_CONCURRENCY = 5;
 const SENDER_ARCHIVE_PAGE_SIZE = 500;
@@ -161,6 +169,7 @@ export class GmailProvider implements EmailProvider {
   private readonly client: gmail_v1.Gmail;
   private readonly logger: Logger;
   private readonly emailAccountId?: string;
+  private labelsPromise?: Promise<gmail_v1.Schema$Label[]>;
   private sendAsPromise?: Promise<GmailSignature[]>;
 
   constructor(
@@ -253,8 +262,8 @@ export class GmailProvider implements EmailProvider {
     includeHidden?: boolean;
   }): Promise<EmailLabel[]> {
     return this.withRateLimitTracking("get-labels", async () => {
-      const labels = await getLabels(this.client, { logger: this.logger });
-      return (labels || [])
+      const labels = await this.getRawLabels();
+      return labels
         .filter(
           (label) =>
             label.type === "user" &&
@@ -334,7 +343,13 @@ export class GmailProvider implements EmailProvider {
   }
 
   async getLabelByName(name: string): Promise<EmailLabel | null> {
-    const label = await getLabel({ gmail: this.client, name });
+    const labels = await this.getRawLabels();
+    const label = findLabelByName({
+      labels,
+      name,
+      getLabelName: (item) => item.name,
+      normalize: normalizeLabelName,
+    });
     if (!label) return null;
     return {
       id: label.id!,
@@ -1366,6 +1381,7 @@ export class GmailProvider implements EmailProvider {
       messageListVisibility: messageVisibility.show,
       labelListVisibility: labelVisibility.labelShow,
     });
+    await this.invalidateLabelsCache();
 
     return {
       id: label.id!,
@@ -1386,6 +1402,7 @@ export class GmailProvider implements EmailProvider {
       if (extractErrorInfo(error).status !== 404) throw error;
       this.logger.info("Label was already deleted", { labelId });
     }
+    await this.invalidateLabelsCache();
   }
 
   getDefaultLabelColor(colorName: LabelColorName): EmailLabelColor {
@@ -1398,6 +1415,7 @@ export class GmailProvider implements EmailProvider {
       id: labelId,
       requestBody: update,
     });
+    await this.invalidateLabelsCache();
   }
 
   async getOrCreateInboxZeroLabel(key: InboxZeroLabel): Promise<EmailLabel> {
@@ -1405,6 +1423,7 @@ export class GmailProvider implements EmailProvider {
       gmail: this.client,
       key,
     });
+    await this.invalidateLabelsCache();
     return {
       id: label.id!,
       name: label.name!,
@@ -1951,6 +1970,9 @@ export class GmailProvider implements EmailProvider {
     pageToken?: string;
     messageFormat?: "full" | "metadata";
     includeBccRecipients?: boolean;
+    filterThreadsBeforeHydration?: (
+      candidates: Array<{ id: string; historyId?: string }>,
+    ) => Promise<Set<string>>;
   }): Promise<{
     threads: EmailThread[];
     nextPageToken?: string;
@@ -2067,8 +2089,22 @@ export class GmailProvider implements EmailProvider {
           ),
           logger: this.logger,
         });
+        let threadsToHydrate = result.threads;
+        if (options.filterThreadsBeforeHydration && threadsToHydrate.length) {
+          const candidates = threadsToHydrate
+            .filter((t): t is typeof t & { id: string } => Boolean(t.id))
+            .map((t) => ({
+              id: t.id,
+              historyId: t.historyId ?? undefined,
+            }));
+          const idsToHydrate =
+            await options.filterThreadsBeforeHydration(candidates);
+          threadsToHydrate = threadsToHydrate.filter(
+            (t) => Boolean(t.id) && idsToHydrate.has(t.id!),
+          );
+        }
         const hydrated = await this.hydrateThreads(
-          result.threads,
+          threadsToHydrate,
           options.messageFormat,
           resolvedLabelIds?.some(
             (labelId) =>
@@ -2305,7 +2341,7 @@ export class GmailProvider implements EmailProvider {
   }
 
   async getSignatures(): Promise<EmailSignature[]> {
-    const gmailSignatures = await getGmailSignatures(this.client);
+    const gmailSignatures = await this.getSendAs();
     return gmailSignatures.map((sig) => ({
       email: sig.email,
       signature: sig.signature,
@@ -2368,8 +2404,53 @@ export class GmailProvider implements EmailProvider {
     }
   }
 
+  private getRawLabels(): Promise<gmail_v1.Schema$Label[]> {
+    this.labelsPromise ??= (async () => {
+      if (this.emailAccountId) {
+        const cached = await getCachedGmailLabels(
+          this.emailAccountId,
+          this.logger,
+        );
+        if (cached) return cached;
+      }
+
+      const labels =
+        (await getLabels(this.client, { logger: this.logger })) || [];
+      if (this.emailAccountId) {
+        await setCachedGmailLabels(this.emailAccountId, labels, this.logger);
+      }
+      return labels;
+    })().catch((error) => {
+      this.labelsPromise = undefined;
+      throw error;
+    });
+
+    return this.labelsPromise;
+  }
+
+  private async invalidateLabelsCache(): Promise<void> {
+    this.labelsPromise = undefined;
+    if (this.emailAccountId) {
+      await invalidateCachedGmailLabels(this.emailAccountId, this.logger);
+    }
+  }
+
   private getSendAs(): Promise<GmailSignature[]> {
-    this.sendAsPromise ??= getGmailSignatures(this.client).catch((error) => {
+    this.sendAsPromise ??= (async () => {
+      if (this.emailAccountId) {
+        const cached = await getCachedGmailSendAs(
+          this.emailAccountId,
+          this.logger,
+        );
+        if (cached) return cached;
+      }
+
+      const sendAs = await getGmailSignatures(this.client);
+      if (this.emailAccountId) {
+        await setCachedGmailSendAs(this.emailAccountId, sendAs, this.logger);
+      }
+      return sendAs;
+    })().catch((error) => {
       this.sendAsPromise = undefined;
       throw error;
     });
