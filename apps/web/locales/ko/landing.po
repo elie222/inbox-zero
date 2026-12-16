@@ -362,6 +362,10 @@ msgstr "Windows용 다운로드"
 msgid "Download on the App Store"
 msgstr "App Store에서 다운로드"
 
+#: app/(landing)/home/Footer.tsx
+msgid "DPA"
+msgstr "DPA"
+
 #: app/(app)/premium/config-messages.ts
 #: app/(landing)/pricing/PricingComparisonTable.tsx
 msgid "Drafts replies in your voice"

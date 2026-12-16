@@ -134,6 +134,7 @@ export const footerNavigation = {
   legal: [
     { name: msg`Terms`, href: "/terms" },
     { name: msg`Privacy`, href: "/privacy" },
+    { name: msg`DPA`, href: "/dpa" },
     {
       name: msg`SOC2 Compliant`,
       href: "https://security.getinboxzero.com",
