@@ -279,7 +279,42 @@ describe("ensureEmailAccountsWatched", () => {
     );
   });
 
-  it("updates a renamed Google mailbox address once a day so webhooks keep matching", async () => {
+  it("only queries accounts with missing or expiring watches on cron runs", async () => {
+    vi.useFakeTimers({
+      now: Date.UTC(2026, 0, 1, 12, 0, 0),
+      toFake: ["Date"],
+    });
+    vi.mocked(prisma.emailAccount.findMany).mockResolvedValue([]);
+
+    await ensureEmailAccountsWatched({ userIds: null, logger });
+
+    expect(prisma.emailAccount.findMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: expect.objectContaining({
+          OR: [
+            { watchEmailsExpirationDate: null },
+            {
+              watchEmailsExpirationDate: {
+                lte: new Date(Date.UTC(2026, 0, 2, 12, 0, 0)),
+              },
+            },
+          ],
+        }),
+      }),
+    );
+  });
+
+  it("watches targeted users immediately regardless of watch expiration", async () => {
+    vi.mocked(prisma.emailAccount.findMany).mockResolvedValue([]);
+
+    await ensureEmailAccountsWatched({ userIds: ["user-1"], logger });
+
+    const callArg = vi.mocked(prisma.emailAccount.findMany).mock.calls[0]?.[0];
+    expect(callArg?.where).toMatchObject({ userId: { in: ["user-1"] } });
+    expect(callArg?.where).not.toHaveProperty("OR");
+  });
+
+  it("updates a renamed Google mailbox address on watch renewal so webhooks keep matching", async () => {
     vi.mocked(prisma.emailAccount.findMany).mockResolvedValue([
       getWatchedEmailAccount({
         watchEmailsExpirationDate: new Date(Date.now() + 3_600_000),
@@ -294,10 +329,7 @@ describe("ensureEmailAccountsWatched", () => {
     });
     prisma.$transaction.mockResolvedValue([]);
 
-    for (let hour = 0; hour < 24; hour++) {
-      vi.useFakeTimers({ now: Date.UTC(2026, 0, 1, hour), toFake: ["Date"] });
-      await ensureEmailAccountsWatched({ userIds: null, logger });
-    }
+    await ensureEmailAccountsWatched({ userIds: null, logger });
 
     expect(fetchGoogleOpenIdProfile).toHaveBeenCalledTimes(1);
     expect(prisma.emailAccount.update).toHaveBeenCalledWith(
@@ -322,17 +354,11 @@ describe("ensureEmailAccountsWatched", () => {
       new Error("Failed to fetch Google profile (500)"),
     );
 
-    const results = [];
-    for (let hour = 0; hour < 24; hour++) {
-      vi.useFakeTimers({ now: Date.UTC(2026, 0, 1, hour), toFake: ["Date"] });
-      results.push(
-        ...(await ensureEmailAccountsWatched({ userIds: null, logger })),
-      );
-    }
+    const results = await ensureEmailAccountsWatched({ userIds: null, logger });
 
     expect(fetchGoogleOpenIdProfile).toHaveBeenCalledTimes(1);
-    expect(results).toHaveLength(24);
-    expect(results.every((result) => result.status === "success")).toBe(true);
+    expect(results).toHaveLength(1);
+    expect(results[0]?.status).toBe("success");
   });
 });
 

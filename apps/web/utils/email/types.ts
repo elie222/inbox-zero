@@ -321,7 +321,10 @@ export interface EmailProvider {
   }): Promise<MailboxSyncPage>;
   getMessage(
     messageId: string,
-    options?: { includeCalendarContent?: boolean },
+    options?: {
+      includeCalendarContent?: boolean;
+      format?: "full" | "metadata";
+    },
   ): Promise<ParsedMessage>;
   getMessageByRfc822MessageId(
     rfc822MessageId: string,
