@@ -174,6 +174,44 @@ describe("buildSnoozeCommandPalette", () => {
     expect(onSnooze).toHaveBeenCalledWith(new Date(2026, 7, until, 9));
   });
 
+  it.each([
+    "2 h",
+    "2 ho",
+    "2 hou",
+    "2 hour",
+    "2 hours",
+    "2h",
+    "in 2 hrs",
+    "2 hours from now",
+  ])("keeps a relative suggestion while typing %j", (query) => {
+    const onSnooze = vi.fn();
+    const commands = buildSnoozeCommandPalette({
+      i18n,
+      now: new Date(2026, 7, 18, 23, 45),
+      onSnooze,
+      query,
+    });
+
+    expect(commands).toHaveLength(1);
+    expect(commands[0]?.label).toBe("In 2 hours");
+    commands[0]?.action();
+    expect(onSnooze).toHaveBeenCalledWith(new Date(2026, 7, 19, 1, 45));
+  });
+
+  it("completes partial minutes without rounding the wake time", () => {
+    const onSnooze = vi.fn();
+    const [command] = buildSnoozeCommandPalette({
+      i18n,
+      now: new Date(2026, 7, 18, 10, 58, 30),
+      onSnooze,
+      query: "5 minu",
+    });
+
+    expect(command.label).toBe("In 5 minutes");
+    command.action();
+    expect(onSnooze).toHaveBeenCalledWith(new Date(2026, 7, 18, 11, 3, 30));
+  });
+
   it("turns natural language into one actionable result", () => {
     const onSnooze = vi.fn();
     const commands = buildSnoozeCommandPalette({
