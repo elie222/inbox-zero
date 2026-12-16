@@ -1,3 +1,4 @@
+import { env } from "@/env";
 import { z } from "zod";
 import { ActionType, DraftReplyConfidence } from "@/generated/prisma/enums";
 import {
@@ -21,7 +22,10 @@ import {
   updateBookingLink,
   updateDefaultAvailability,
 } from "@/utils/booking/manage";
-import { createCalendarEventProviders } from "@/utils/calendar/event-provider";
+import {
+  calendarConnectionProviderSelect,
+  createCalendarEventProvidersFromConnections,
+} from "@/utils/calendar/event-provider";
 import { respondToCalendarInvitation } from "@/utils/calendar/invitations/service";
 import {
   saveDigestSchedule,
@@ -121,6 +125,9 @@ const updateAssistantSettingsShape = {
     ),
 };
 
+// Each entry is a rule lookup and maybe a write, all started together.
+const MAX_DIGEST_RULES = 100;
+
 const updateDigestSettingsShape = {
   ...mcpAccountSelectorShape,
   enabled: z
@@ -162,6 +169,7 @@ const updateDigestSettingsShape = {
     .describe("Schedule: digests per interval, usually 1."),
   rules: z
     .array(z.object({ ruleId: z.string().min(1), digest: z.boolean() }))
+    .max(MAX_DIGEST_RULES)
     .optional()
     .describe(
       "Rules whose matching mail goes into the digest (digest: true) or not.",
@@ -455,7 +463,7 @@ export function registerAssistantTools({
     {
       title: "List upcoming events",
       description:
-        "List events from the mailbox's enabled calendars, soonest first, from now or from timeMin.",
+        "List upcoming events, soonest first, from now or from timeMin. Reads the primary calendar of each connected calendar account whose primary calendar is switched on in Inbox Zero; secondary calendars are not read.",
       inputSchema: {
         ...mcpAccountSelectorShape,
         timeMin: z
@@ -478,10 +486,21 @@ export function registerAssistantTools({
     },
     runTool("list_upcoming_events", "mcp:read", async (args) => {
       const emailAccount = await resolve(args);
-      const providers = await createCalendarEventProviders(
-        emailAccount.id,
+      // Event providers read each connection's primary calendar, so a
+      // connection counts only while that calendar is switched on.
+      const connections = await prisma.calendarConnection.findMany({
+        where: {
+          emailAccountId: emailAccount.id,
+          isConnected: true,
+          calendars: { some: { primary: true, isEnabled: true } },
+        },
+        select: calendarConnectionProviderSelect,
+      });
+      const providers = createCalendarEventProvidersFromConnections({
+        connections,
+        emailAccountId: emailAccount.id,
         logger,
-      );
+      });
       const timeMin = optionalString(args.timeMin);
       const timeMax = optionalString(args.timeMax);
       const events = await Promise.all(
@@ -508,46 +527,49 @@ export function registerAssistantTools({
     }),
   );
 
-  server.registerTool(
-    "respond_to_calendar_invitation",
-    {
-      title: "Respond to calendar invitation",
-      description:
-        "Accept, decline or mark tentative a calendar invitation received by email. Updates the connected calendar when the event is there, otherwise emails a calendar reply to the organiser. The organiser sees the answer, so use it only when the user asked to answer this invitation.",
-      inputSchema: {
-        ...mcpAccountSelectorShape,
-        messageId: z
-          .string()
-          .min(1)
-          .describe("Message ID of the invitation email, from search_inbox."),
-        response: z.enum(["accepted", "declined", "tentative"]),
-      },
-      annotations: {
-        ...mailboxDestructiveAnnotations,
+  // It reads the invitation from the mailbox and may email the organiser.
+  if (env.MCP_MAILBOX_TOOLS_ENABLED) {
+    server.registerTool(
+      "respond_to_calendar_invitation",
+      {
         title: "Respond to calendar invitation",
+        description:
+          "Accept, decline or mark tentative a calendar invitation received by email. Updates the connected calendar when the event is there, otherwise emails a calendar reply to the organiser at once, so it needs the mcp:send permission. The organiser sees the answer, so use it only when the user asked to answer this invitation.",
+        inputSchema: {
+          ...mcpAccountSelectorShape,
+          messageId: z
+            .string()
+            .min(1)
+            .describe("Message ID of the invitation email, from search_inbox."),
+          response: z.enum(["accepted", "declined", "tentative"]),
+        },
+        annotations: {
+          ...mailboxDestructiveAnnotations,
+          title: "Respond to calendar invitation",
+        },
       },
-    },
-    runTool("respond_to_calendar_invitation", "mcp:write", async (args) => {
-      const emailAccount = await resolve(args);
-      const response = z
-        .enum(["accepted", "declined", "tentative"])
-        .parse(args.response);
-      const emailProvider = await createEmailProvider({
-        emailAccountId: emailAccount.id,
-        provider: emailAccount.provider,
-        logger,
-      });
-      const result = await respondToCalendarInvitation({
-        emailAccountId: emailAccount.id,
-        email: emailAccount.email,
-        emailProvider,
-        messageId: String(args.messageId),
-        response,
-        logger,
-      });
-      return { emailAccount, ...result };
-    }),
-  );
+      runTool("respond_to_calendar_invitation", "mcp:send", async (args) => {
+        const emailAccount = await resolve(args);
+        const response = z
+          .enum(["accepted", "declined", "tentative"])
+          .parse(args.response);
+        const emailProvider = await createEmailProvider({
+          emailAccountId: emailAccount.id,
+          provider: emailAccount.provider,
+          logger,
+        });
+        const result = await respondToCalendarInvitation({
+          emailAccountId: emailAccount.id,
+          email: emailAccount.email,
+          emailProvider,
+          messageId: String(args.messageId),
+          response,
+          logger,
+        });
+        return { emailAccount, ...result };
+      }),
+    );
+  }
 
   server.registerTool(
     "list_booking_links",

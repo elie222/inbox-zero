@@ -155,7 +155,11 @@ async function getGmailCounts({
       items: targets,
       concurrency: LABEL_LOOKUP_CONCURRENCY,
       run: async (target) => {
-        const label = await emailProvider.getLabelById(target.id);
+        // Only a confirmed 404 comes back as null; throttling and other
+        // failures reject, so their cause is logged below.
+        const label = await emailProvider.getLabelById(target.id, {
+          throwOnError: true,
+        });
         if (!label) return null;
         return {
           ...target,

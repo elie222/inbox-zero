@@ -18,6 +18,7 @@ import { mcpAccountSelectorShape } from "@/utils/mcp/email-tools";
 import { resolveMcpEmailAccount } from "@/utils/mcp/account-selection";
 import {
   accountSelector,
+  assertMcpAiAccess,
   type McpToolContext,
   mailboxReadAnnotations,
   mailboxWriteAnnotations,
@@ -33,6 +34,7 @@ import {
   deleteSnippet,
   updateSnippet,
 } from "@/utils/snippets/snippet-store";
+import { SNIPPET_SHORTCUT_MAX_LENGTH } from "@/utils/snippets/snippet-shortcut";
 import { getEmailAccountWithAi } from "@/utils/user/get";
 
 // Compose helpers for MCP clients: snippets, signatures, an AI-written reply
@@ -46,8 +48,10 @@ const snippetFields = {
     .string()
     .trim()
     .min(1)
+    .max(SNIPPET_SHORTCUT_MAX_LENGTH)
+    .regex(/^\/?[A-Za-z][A-Za-z0-9-]*$/)
     .describe(
-      "Name typed after / in the composer. Starts with a letter; lowercase letters, numbers and hyphens.",
+      `Name typed after / in the composer, at most ${SNIPPET_SHORTCUT_MAX_LENGTH} characters: a letter, then letters, numbers and hyphens. Stored in lowercase.`,
     ),
   content: z
     .string()
@@ -360,6 +364,7 @@ export async function createAiDraftForMcp({
   emailAddress?: string;
   logger: Logger;
 }) {
+  await assertMcpAiAccess(userId);
   const { emailAccount, provider } = await resolveMcpMailbox({
     userId,
     logger,

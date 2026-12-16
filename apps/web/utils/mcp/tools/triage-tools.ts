@@ -8,6 +8,7 @@ import type { Logger } from "@/utils/logger";
 import { mcpAccountSelectorShape } from "@/utils/mcp/email-tools";
 import {
   accountSelector,
+  assertMcpAiAccess,
   type McpToolContext,
   mailboxReadAnnotations,
   mailboxWriteAnnotations,
@@ -322,6 +323,7 @@ export async function translateThreadForMcp({
   threadId: string;
   targetLanguage: string;
 }) {
+  await assertMcpAiAccess(userId);
   const { emailAccount, provider } = await resolveMcpMailbox({
     userId,
     logger,

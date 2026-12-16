@@ -107,6 +107,10 @@ export async function runRulesForMessage({
   logger.info("Fetched message for rule execution", {
     fetchedThreadId: message.threadId,
   });
+  // The saved-result guard below is keyed on the pair, so a message from
+  // another thread would skip it and run the rule's actions again each call.
+  if (message.threadId !== threadId)
+    throw new SafeError("That message is not in the given thread.");
 
   const fetchExecutedRule = !isTest && !rerun;
 

@@ -35,6 +35,7 @@ vi.mock("@/utils/category.server", () => ({
     { id: "cat-1", name: "Newsletter", description: null },
   ]),
 }));
+vi.mock("@/utils/premium/limits", () => ({ assertHasAiAccess: vi.fn() }));
 vi.mock("@/utils/ai/choose-rule/run-rules-for-message", () => ({
   runRulesForMessage: vi.fn(),
   testRulesOnContent: vi.fn(),
@@ -55,7 +56,7 @@ const provider = { getLatestMessageInThread: vi.fn() };
 
 type Handler = (args: Record<string, unknown>) => Promise<unknown>;
 
-function register() {
+function register(scopes: string[] = ["mcp:read", "mcp:write"]) {
   const tools = new Map<string, { scope: string; handler: Handler }>();
   const ctx = {
     server: {
@@ -64,6 +65,7 @@ function register() {
       }),
     },
     userId: "user-1",
+    scopes,
     logger,
     runTool: (name: string, scope: string, handler: Handler) => {
       tools.set(name, { scope, handler });
@@ -79,8 +81,8 @@ function setMailboxTools(enabled: boolean) {
     enabled;
 }
 
-function call(name: string, args: Record<string, unknown>) {
-  const tool = register().get(name);
+function call(name: string, args: Record<string, unknown>, scopes?: string[]) {
+  const tool = register(scopes).get(name);
   if (!tool) throw new Error(`Tool not registered: ${name}`);
   return tool.handler(args);
 }
@@ -93,14 +95,35 @@ describe("registerOrganizeTools", () => {
     vi.mocked(createEmailProvider).mockResolvedValue(provider as never);
   });
 
-  it("gives every changing tool the write scope and every listing tool read", () => {
-    const tools = register();
-    for (const [name, { scope }] of tools) {
-      const reads = /^(list|get|check)_/.test(name);
-      expect(`${name}:${scope}`).toBe(
-        `${name}:${reads ? "mcp:read" : "mcp:write"}`,
-      );
-    }
+  it("registers every organize tool with its scope", () => {
+    const scopes = Object.fromEntries(
+      [...register()].map(([name, { scope }]) => [name, scope]),
+    );
+    expect(scopes).toEqual({
+      list_splits: "mcp:read",
+      create_split: "mcp:write",
+      update_split: "mcp:write",
+      delete_split: "mcp:write",
+      add_senders_to_split: "mcp:write",
+      list_categories: "mcp:read",
+      set_sender_category: "mcp:write",
+      list_cold_emails: "mcp:read",
+      list_follow_ups: "mcp:read",
+      get_follow_up_settings: "mcp:read",
+      update_follow_up_settings: "mcp:write",
+      list_knowledge: "mcp:read",
+      create_knowledge: "mcp:write",
+      update_knowledge: "mcp:write",
+      delete_knowledge: "mcp:write",
+      list_rule_history: "mcp:read",
+      check_rules_on_content: "mcp:read",
+      list_learned_patterns: "mcp:read",
+      add_learned_pattern: "mcp:write",
+      remove_learned_pattern: "mcp:write",
+      mark_not_cold_email: "mcp:write",
+      // A real run also needs mcp:send, checked in the handler.
+      run_rules_on_thread: "mcp:write",
+    });
   });
 
   it("leaves out tools that touch mail when the mailbox tools are off", () => {
@@ -133,6 +156,10 @@ describe("registerOrganizeTools", () => {
         id: "split-1",
         name: "Finance",
         matchAll: false,
+        filters: [
+          expect.objectContaining({ kind: "FROM", value: "@bank.com" }),
+          expect.objectContaining({ kind: "FROM", value: "@stripe.com" }),
+        ],
       }),
     );
   });
@@ -142,6 +169,14 @@ describe("registerOrganizeTools", () => {
     await expect(
       call("update_split", { id: "foreign", name: "Mine" }),
     ).rejects.toThrow("Split not found");
+    expect(prisma.mailSplit.findFirst).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: expect.objectContaining({
+          id: "foreign",
+          emailAccountId: "acc-1",
+        }),
+      }),
+    );
     expect(updateMailSplit).not.toHaveBeenCalled();
   });
 
@@ -198,6 +233,49 @@ describe("registerOrganizeTools", () => {
         },
       ],
     });
+  });
+
+  it("runs the rules for real only with the send permission", async () => {
+    provider.getLatestMessageInThread.mockResolvedValue({ id: "msg-9" });
+    vi.mocked(runRulesForMessage).mockResolvedValue([]);
+
+    await expect(
+      call("run_rules_on_thread", { threadId: "thread-1" }),
+    ).rejects.toThrow("mcp:send");
+    expect(runRulesForMessage).not.toHaveBeenCalled();
+
+    await call("run_rules_on_thread", { threadId: "thread-1" }, [
+      "mcp:read",
+      "mcp:write",
+      "mcp:send",
+    ]);
+    expect(runRulesForMessage).toHaveBeenCalledWith(
+      expect.objectContaining({ isTest: false }),
+    );
+  });
+
+  it("pages rule history with a cursor that breaks timestamp ties by id", async () => {
+    const createdAt = new Date("2026-12-01T10:00:00.000Z");
+    prisma.executedRule.findMany.mockResolvedValue([
+      { id: "er-2", createdAt },
+    ] as never);
+
+    const page = (await call("list_rule_history", { limit: 1 })) as {
+      nextCursor: string;
+    };
+    expect(page.nextCursor).toBe("2026-12-01T10:00:00.000Z_er-2");
+
+    await call("list_rule_history", { limit: 1, cursor: page.nextCursor });
+    expect(prisma.executedRule.findMany).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        where: expect.objectContaining({
+          OR: [
+            { createdAt: { lt: createdAt } },
+            { createdAt, id: { lt: "er-2" } },
+          ],
+        }),
+      }),
+    );
   });
 
   it("keeps follow-up settings that are left out", async () => {

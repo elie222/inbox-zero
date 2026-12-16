@@ -4,6 +4,8 @@ import { createEmailProvider } from "@/utils/email/provider";
 import type { Logger } from "@/utils/logger";
 import { resolveMcpEmailAccount } from "@/utils/mcp/account-selection";
 import type { MCP_SCOPES } from "@/utils/mcp/config";
+import { assertHasAiAccess } from "@/utils/premium/limits";
+import prisma from "@/utils/prisma";
 
 // What every tool group module receives from handleMcpServerRequest. runTool
 // checks the scope and logs the call, so a module only registers tools and
@@ -14,6 +16,8 @@ export type McpToolResultData = Record<string, unknown>;
 export type McpToolContext = {
   server: McpServer;
   userId: string;
+  /** Permissions the client was granted, for tools whose scope depends on input. */
+  scopes: readonly string[];
   logger: Logger;
   runTool: (
     name: string,
@@ -92,4 +96,15 @@ export async function resolveMcpMailbox({
     logger,
   });
   return { emailAccount, provider };
+}
+
+// Tools that run the model check AI access as the app's own AI routes do,
+// before they touch the mailbox, so a plan without AI cannot spend credits
+// through MCP.
+export async function assertMcpAiAccess(userId: string) {
+  const user = await prisma.user.findUnique({
+    where: { id: userId },
+    select: { aiApiKey: true },
+  });
+  await assertHasAiAccess({ userId, hasUserApiKey: !!user?.aiApiKey });
 }

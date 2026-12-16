@@ -30,6 +30,7 @@ import { resolveMcpEmailAccount } from "@/utils/mcp/account-selection";
 import { mcpAccountSelectorShape } from "@/utils/mcp/email-tools";
 import {
   accountSelector,
+  assertMcpAiAccess,
   mailboxDestructiveAnnotations,
   mailboxWriteAnnotations,
   type McpToolContext,
@@ -84,6 +85,7 @@ export const organizeToolsInstructions =
 export function registerOrganizeTools({
   server,
   userId,
+  scopes,
   logger,
   runTool,
 }: McpToolContext) {
@@ -599,10 +601,10 @@ export function registerOrganizeTools({
           .optional()
           .describe("Leave out for every status."),
         limit: z.number().int().min(1).max(RULE_HISTORY_MAX).optional(),
-        before: z
+        cursor: z
           .string()
           .optional()
-          .describe("ISO time: only entries created before it, for paging."),
+          .describe("nextCursor from the previous page, for the next one."),
       },
       annotations: { ...readOnlyAnnotations, title: "List rule history" },
     },
@@ -616,7 +618,8 @@ export function registerOrganizeTools({
             pending: ExecutedRuleStatus.PENDING,
           }[String(args.status) as "applied" | "skipped" | "error" | "pending"]
         : undefined;
-      const before = optionalString(args.before);
+      const cursor = parseHistoryCursor(optionalString(args.cursor));
+      const limit = typeof args.limit === "number" ? args.limit : 20;
       const entries = await prisma.executedRule.findMany({
         where: {
           emailAccountId: emailAccount.id,
@@ -625,10 +628,16 @@ export function registerOrganizeTools({
             threadId: String(args.threadId),
           }),
           ...(status && { status }),
-          ...(before && { createdAt: { lt: new Date(before) } }),
+          // Entries of one batch share createdAt, so the id breaks the tie.
+          ...(cursor && {
+            OR: [
+              { createdAt: { lt: cursor.createdAt } },
+              { createdAt: cursor.createdAt, id: { lt: cursor.id } },
+            ],
+          }),
         },
-        orderBy: [{ createdAt: "desc" }, { id: "asc" }],
-        take: typeof args.limit === "number" ? args.limit : 20,
+        orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+        take: limit,
         select: {
           id: true,
           threadId: true,
@@ -649,7 +658,15 @@ export function registerOrganizeTools({
           },
         },
       });
-      return { emailAccount, entries };
+      const last = entries.at(-1);
+      return {
+        emailAccount,
+        entries,
+        nextCursor:
+          last && entries.length === limit
+            ? `${last.createdAt.toISOString()}_${last.id}`
+            : null,
+      };
     }),
   );
 
@@ -666,6 +683,7 @@ export function registerOrganizeTools({
       annotations: { ...readOnlyAnnotations, title: "Test rules on content" },
     },
     runTool("check_rules_on_content", "mcp:read", async (args) => {
+      await assertMcpAiAccess(userId);
       const emailAccount = await account(args);
       const results = await testRulesOnContent({
         emailAccountId: emailAccount.id,
@@ -826,7 +844,7 @@ export function registerOrganizeTools({
     {
       title: "Run rules on thread",
       description:
-        "Run the automation rules on a thread's latest message (or a given message), as the Process button does, and apply the matching rule's actions: labels, archive, drafts, and any reply, forward or send action the rule holds. dryRun only reports what would match. A message rules already ran on returns the earlier result unless rerun is set (paid plan).",
+        "Run the automation rules on a thread's latest message (or a given message), as the Process button does, and apply the matching rule's actions: labels, archive, drafts, and any reply, forward or send action the rule holds, which sends mail at once. So a real run needs the mcp:send permission; dryRun only reports what would match and needs mcp:write. A message rules already ran on returns the earlier result unless rerun is set (paid plan).",
       inputSchema: {
         ...mcpAccountSelectorShape,
         threadId: z.string().describe("Thread ID from search_inbox."),
@@ -843,6 +861,12 @@ export function registerOrganizeTools({
       },
     },
     runTool("run_rules_on_thread", "mcp:write", async (args) => {
+      const dryRun = args.dryRun === true;
+      if (!dryRun && !scopes.includes("mcp:send"))
+        throw new Error(
+          "Missing required permission: mcp:send (a real run can send mail through the rule's reply, forward or send actions; use dryRun to preview).",
+        );
+      await assertMcpAiAccess(userId);
       const { emailAccount, provider } = await resolveMcpMailbox({
         userId,
         logger,
@@ -872,6 +896,18 @@ export function registerOrganizeTools({
       };
     }),
   );
+}
+
+function parseHistoryCursor(cursor: string | undefined) {
+  if (!cursor) return null;
+  const split = cursor.indexOf("_");
+  const createdAt = new Date(cursor.slice(0, split));
+  const id = cursor.slice(split + 1);
+  if (split < 1 || !id || Number.isNaN(createdAt.getTime()))
+    throw new SafeError(
+      "Unknown cursor: pass nextCursor from list_rule_history.",
+    );
+  return { createdAt, id };
 }
 
 async function followUpSettings(emailAccountId: string) {

@@ -1081,6 +1081,7 @@ export async function handleMcpServerRequest(
   const toolContext: McpToolContext = {
     server,
     userId,
+    scopes: session.scopes,
     logger: toolLogger,
     runTool,
   };

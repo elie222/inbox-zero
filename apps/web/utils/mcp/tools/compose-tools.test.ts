@@ -10,6 +10,7 @@ import { createAiDraftForMcp, registerComposeTools } from "./compose-tools";
 
 vi.mock("server-only", () => ({}));
 vi.mock("@/utils/prisma");
+vi.mock("@/utils/premium/limits", () => ({ assertHasAiAccess: vi.fn() }));
 vi.mock("@/utils/email/provider", () => ({ createEmailProvider: vi.fn() }));
 vi.mock("@/utils/mcp/account-selection", () => ({
   resolveMcpEmailAccount: vi.fn(),

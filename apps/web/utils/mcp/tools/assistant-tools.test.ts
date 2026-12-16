@@ -2,10 +2,12 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import prisma from "@/utils/__mocks__/prisma";
 import { createTestLogger } from "@/__tests__/helpers";
+import { env } from "@/env";
 import {
   updateBookingAvailability,
   updateDefaultAvailability,
 } from "@/utils/booking/manage";
+import { createCalendarEventProvidersFromConnections } from "@/utils/calendar/event-provider";
 import { respondToCalendarInvitation } from "@/utils/calendar/invitations/service";
 import {
   saveDigestSchedule,
@@ -36,8 +38,13 @@ vi.mock("@/utils/digest/settings", () => ({
   updateDigestItems: vi.fn(),
 }));
 vi.mock("@/utils/calendar/event-provider", () => ({
-  createCalendarEventProviders: vi.fn(),
+  calendarConnectionProviderSelect: { id: true },
+  createCalendarEventProvidersFromConnections: vi.fn(),
 }));
+vi.mock("@/env", async (importActual) => {
+  const actual = await importActual<typeof import("@/env")>();
+  return { env: { ...actual.env, MCP_MAILBOX_TOOLS_ENABLED: true } };
+});
 vi.mock("@/utils/calendar/invitations/service", () => ({
   respondToCalendarInvitation: vi.fn(),
 }));
@@ -61,6 +68,7 @@ function setup() {
   const ctx: McpToolContext = {
     server,
     userId: "user-1",
+    scopes: ["mcp:read", "mcp:write", "mcp:send"],
     logger: createTestLogger(),
     runTool: ((name: string, required: string, handler: Handler) => {
       tools.set(name, { scope: required, handler });
@@ -81,10 +89,37 @@ function setup() {
 describe("assistant tools", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    setMailboxTools(true);
     vi.mocked(resolveMcpEmailAccount).mockResolvedValue(emailAccount);
   });
 
-  it("registers reads under mcp:read and changes under mcp:write", () => {
+  it("leaves out the invitation answer when the mailbox tools are off", () => {
+    setMailboxTools(false);
+    const names = [...setup().tools.keys()];
+    expect(names).not.toContain("respond_to_calendar_invitation");
+    expect(names).toContain("list_calendars");
+  });
+
+  it("reads events only from connections whose primary calendar is on", async () => {
+    prisma.calendarConnection.findMany.mockResolvedValue([]);
+    vi.mocked(createCalendarEventProvidersFromConnections).mockReturnValue([]);
+    const { call } = setup();
+
+    const result = await call("list_upcoming_events");
+
+    expect(prisma.calendarConnection.findMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: {
+          emailAccountId: "acc-1",
+          isConnected: true,
+          calendars: { some: { primary: true, isEnabled: true } },
+        },
+      }),
+    );
+    expect(result).toMatchObject({ events: [] });
+  });
+
+  it("registers reads under mcp:read, changes under mcp:write and the invitation answer under mcp:send", () => {
     const { tools } = setup();
     const scopes = Object.fromEntries(
       [...tools].map(([name, tool]) => [name, tool.scope]),
@@ -97,7 +132,7 @@ describe("assistant tools", () => {
       list_calendars: "mcp:read",
       toggle_calendar: "mcp:write",
       list_upcoming_events: "mcp:read",
-      respond_to_calendar_invitation: "mcp:write",
+      respond_to_calendar_invitation: "mcp:send",
       list_booking_links: "mcp:read",
       create_booking_link: "mcp:write",
       update_booking_link: "mcp:write",
@@ -319,3 +354,8 @@ describe("assistant tools", () => {
     ]);
   });
 });
+
+function setMailboxTools(enabled: boolean) {
+  (env as { MCP_MAILBOX_TOOLS_ENABLED: boolean }).MCP_MAILBOX_TOOLS_ENABLED =
+    enabled;
+}

@@ -7,6 +7,7 @@ import type {
   UpdateDigestItemsBody,
 } from "@/utils/actions/settings.validation";
 import type { Logger } from "@/utils/logger";
+import { SafeError } from "@/utils/error";
 import { assertCanUseDigests } from "@/utils/premium/server";
 import { addActionOwnershipToInput } from "@/utils/rule/rule";
 import {
@@ -28,6 +29,10 @@ export async function saveDigestSchedule({
   await assertCanUseDigests(userId);
 
   const { intervalDays, daysOfWeek, timeOfDay, occurrences } = input;
+  // With neither pattern no next date can be computed, so the digest would
+  // look switched on and never be sent.
+  if (!intervalDays && !daysOfWeek)
+    throw new SafeError("Choose days of the week or an interval in days.");
 
   const create: Prisma.ScheduleUpsertArgs["create"] = {
     emailAccountId,

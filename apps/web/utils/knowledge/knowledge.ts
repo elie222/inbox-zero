@@ -1,5 +1,6 @@
 import prisma from "@/utils/prisma";
 import { SafeError } from "@/utils/error";
+import { isDuplicateError } from "@/utils/prisma-helpers";
 import {
   KNOWLEDGE_BASIC_MAX_ITEMS,
   KNOWLEDGE_BASIC_MAX_CHARS,
@@ -38,9 +39,13 @@ export async function createKnowledge({
     }
   }
 
-  return prisma.knowledge.create({
-    data: { title, content, emailAccountId },
-  });
+  return prisma.knowledge
+    .create({
+      data: { title, content, emailAccountId },
+    })
+    .catch((error) => {
+      throw duplicateTitleError(error, title);
+    });
 }
 
 export async function updateKnowledge({
@@ -69,8 +74,18 @@ export async function updateKnowledge({
     }
   }
 
-  return prisma.knowledge.update({
-    where: { id, emailAccountId },
-    data: { title, content },
-  });
+  return prisma.knowledge
+    .update({
+      where: { id, emailAccountId },
+      data: { title, content },
+    })
+    .catch((error) => {
+      throw duplicateTitleError(error, title);
+    });
+}
+
+function duplicateTitleError(error: unknown, title: string) {
+  return isDuplicateError(error, "title")
+    ? new SafeError(`You already have a knowledge entry called "${title}".`)
+    : error;
 }
