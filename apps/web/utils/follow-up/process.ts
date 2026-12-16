@@ -15,6 +15,10 @@ import {
 import { parseFollowUpNotificationDeliveries } from "@/utils/follow-up/notification-deliveries";
 import { ThreadTrackerType, SystemType } from "@/generated/prisma/enums";
 import { isDraftRepliesEnabled } from "@/utils/rule/draft-replies";
+import {
+  cacheProcessedFollowUpHistoryIds,
+  getCachedProcessedFollowUpHistoryIds,
+} from "@/utils/redis/follow-up-processed";
 import type { EmailProvider, EmailLabel } from "@/utils/email/types";
 import type { ParsedMessage } from "@/utils/types";
 import type { Logger } from "@/utils/logger";
@@ -377,6 +381,36 @@ async function processFollowUpsForType({
       // are only fetched when a notification needs one.
       messageFormat: "metadata",
       skipParticipantMessages: true,
+      filterThreadsBeforeHydration: async (candidates) => {
+        const candidatesWithHistory = candidates.filter(
+          (candidate): candidate is { id: string; historyId: string } =>
+            Boolean(candidate.historyId) && !scannedThreadIds.has(candidate.id),
+        );
+        const cachedHistoryIds = await getCachedProcessedFollowUpHistoryIds({
+          emailAccountId: emailAccount.id,
+          systemType,
+          threadIds: candidatesWithHistory.map((candidate) => candidate.id),
+          logger,
+        });
+
+        const idsToHydrate = new Set<string>();
+        for (const candidate of candidates) {
+          if (scannedThreadIds.has(candidate.id)) continue;
+          const cachedHistoryId = cachedHistoryIds.get(candidate.id);
+          if (
+            candidate.historyId &&
+            cachedHistoryId &&
+            cachedHistoryId === candidate.historyId
+          ) {
+            scannedThreadIds.add(candidate.id);
+            skippedAlreadyProcessedCount++;
+            skippedAlreadyProcessedThreadIds.add(candidate.id);
+            continue;
+          }
+          idsToHydrate.add(candidate.id);
+        }
+        return idsToHydrate;
+      },
     });
     const threads = page.threads.filter((thread) => {
       if (scannedThreadIds.has(thread.id)) return false;
@@ -384,6 +418,10 @@ async function processFollowUpsForType({
       return true;
     });
     pageToken = page.nextPageToken;
+    const processedHistoryEntriesToCache: Array<{
+      threadId: string;
+      historyId: string;
+    }> = [];
 
     logger.info("Found threads with label", {
       systemType,
@@ -444,6 +482,12 @@ async function processFollowUpsForType({
         if (processedReason) {
           skippedAlreadyProcessedCount++;
           skippedAlreadyProcessedThreadIds.add(thread.id);
+          if (thread.historyId) {
+            processedHistoryEntriesToCache.push({
+              threadId: thread.id,
+              historyId: thread.historyId,
+            });
+          }
           threadLogger.info("Skipping already-processed follow-up candidate", {
             systemType,
             messageId: lastMessage.id,
@@ -683,6 +727,15 @@ async function processFollowUpsForType({
         threadLogger.error("Failed to process thread", { error });
         captureException(error);
       }
+    }
+
+    if (processedHistoryEntriesToCache.length > 0) {
+      await cacheProcessedFollowUpHistoryIds({
+        emailAccountId: emailAccount.id,
+        systemType,
+        entries: processedHistoryEntriesToCache,
+        logger,
+      });
     }
 
     if (pageToken) {

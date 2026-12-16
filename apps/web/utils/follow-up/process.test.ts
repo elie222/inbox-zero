@@ -514,13 +514,15 @@ describe("processAccountFollowUps - dedup logic", () => {
 
     expect(generateFollowUpDraft).toHaveBeenCalledTimes(50);
     expect(provider.getThreadsWithQuery).toHaveBeenCalledTimes(3);
-    expect(provider.getThreadsWithQuery).toHaveBeenLastCalledWith({
-      query: { labelId: "awaiting-label" },
-      maxResults: 1,
-      pageToken: "third",
-      messageFormat: "metadata",
-      skipParticipantMessages: true,
-    });
+    expect(provider.getThreadsWithQuery).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        query: { labelId: "awaiting-label" },
+        maxResults: 1,
+        pageToken: "third",
+        messageFormat: "metadata",
+        skipParticipantMessages: true,
+      }),
+    );
     expect(provider.getLatestMessageInThread).toHaveBeenCalledTimes(75);
   });
 
