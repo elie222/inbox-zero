@@ -226,7 +226,7 @@ describe("RemindersList", () => {
       const fetcher = vi.fn(async () => response);
       renderWithFetcher(fetcher);
       await waitFor(() => expect(fetcher).toHaveBeenCalled());
-      // Past the refresh the first load schedules, which finds the list empty.
+      // After an empty first load, 20 s pass with no timed refresh.
       await act(() => vi.advanceTimersByTimeAsync(20_000));
       const emptyRefreshes = fetcher.mock.calls.length;
 
