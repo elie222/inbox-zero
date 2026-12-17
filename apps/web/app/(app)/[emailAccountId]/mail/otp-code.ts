@@ -10,7 +10,7 @@ import { getRuleLabel } from "@/utils/rule/consts";
 const OTP_LABEL = getRuleLabel(SystemType.OTP).toLowerCase();
 
 type OtpThread = {
-  hasDraft?: boolean;
+  previewMayBeDraft?: boolean;
   snippet: string;
   messages: {
     subject: string;
@@ -37,8 +37,7 @@ export function isOtpThread(thread: OtpThread, userLabels: EmailLabels) {
 }
 
 function getLatestOtpMessage(thread: OtpThread, userLabels: EmailLabels) {
-  // A summary shares one preview across messages, so it may contain draft text.
-  if (thread.hasDraft) return null;
+  if (thread.previewMayBeDraft) return null;
   const message = getLatestNonDraftMessage({
     messages: thread.messages,
     isDraft: (message) => message.labelIds?.includes(GmailLabel.DRAFT) ?? false,

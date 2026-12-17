@@ -228,6 +228,23 @@ describe("conversationSummaryToListThread", () => {
     expect(isOtpThread(thread, {})).toBe(false);
   });
 
+  it("keeps a received code visible and copyable after an older draft", () => {
+    const thread = conversationSummaryToListThread(
+      summary({
+        subject: "Your login code",
+        preview: "Code: 123456",
+        roles: ["inbox", "draft"],
+        messageParticipants: [
+          { from: "me@example.com", to: "ada@example.com", isDraft: true },
+          { from: "ada@example.com", to: "me@example.com", isDraft: false },
+        ],
+      }),
+    );
+    expect(getThreadOtpCode(thread, {})).toBe("123456");
+    expect(isOtpThread(thread, {})).toBe(true);
+    expect(thread.hasDraft).toBe(true);
+  });
+
   it("attaches combined-account identity when provided", () => {
     const account = {
       id: "acc-2",
