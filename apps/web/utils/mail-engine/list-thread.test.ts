@@ -167,6 +167,25 @@ describe("conversationSummaryToListThread", () => {
     ).toEqual([name]);
   });
 
+  it("keeps the fallback sender when an older draft has only whitespace for a recipient", () => {
+    const thread = conversationSummaryToListThread(
+      summary({
+        messageParticipants: undefined,
+        senders: ["Reminder <reminder@superhuman.com>"],
+        from: "",
+        to: "  \t ",
+        roles: ["inbox", "draft"],
+      }),
+    );
+    expect(
+      getThreadParticipantNames(
+        getListParticipantMessages(thread),
+        "me@example.com",
+        "me",
+      ),
+    ).toEqual(["Reminder"]);
+  });
+
   it("reads a snapshot from an engine without per-message participants", () => {
     const thread = conversationSummaryToListThread(
       summary({

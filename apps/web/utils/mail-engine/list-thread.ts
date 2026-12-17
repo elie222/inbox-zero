@@ -69,7 +69,8 @@ export function getListParticipantMessages(
   const participants = messages.filter(({ headers, labelIds }) => {
     if (labelIds?.includes(ROLE_LABEL.draft)) return true;
     // A blank sender can carry the only known recipient in an older snapshot.
-    if (!headers.from.trim()) return Boolean(thread.hasDraft && headers.to);
+    if (!headers.from.trim())
+      return Boolean(thread.hasDraft && headers.to.trim());
     return !isIgnoredSender(headers.from);
   });
   return participants.length ? participants : messages;
