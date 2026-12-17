@@ -1,0 +1,61 @@
+import { describe, expect, it } from "vitest";
+import {
+  MAX_TIMER_DELAY_MS,
+  nextDueRefreshMs,
+  uniqueReminders,
+} from "./reminders-refresh";
+
+const NOW = Date.parse("2026-12-17T12:00:00Z");
+
+function page(...scheduledFor: (string | null)[]) {
+  return {
+    threads: scheduledFor.map((date, index) => ({
+      id: `s-${date}-${index}`,
+      threadId: `t${index}`,
+      scheduledFor: date,
+      status: "PENDING" as const,
+      mode: date ? ("regardless" as const) : ("someday" as const),
+    })),
+    nextOffset: null,
+  };
+}
+
+describe("nextDueRefreshMs", () => {
+  it("schedules a refresh before the first response arrives", () => {
+    expect(nextDueRefreshMs(undefined, NOW)).toBeGreaterThan(0);
+  });
+
+  it("refreshes shortly after the next reminder is due", () => {
+    expect(nextDueRefreshMs([page("2026-12-17T12:10:00Z")], NOW)).toBe(
+      10 * 60_000 + 5000,
+    );
+  });
+
+  it("stays within the browser timer limit for a distant reminder", () => {
+    expect(nextDueRefreshMs([page("2027-03-01T12:00:00Z")], NOW)).toBe(
+      MAX_TIMER_DELAY_MS,
+    );
+  });
+
+  it("does not poll for Someday reminders, which have no date", () => {
+    expect(nextDueRefreshMs([page(null, null)], NOW)).toBe(0);
+  });
+
+  it("times the refresh by the dated reminder next to Someday ones", () => {
+    expect(
+      nextDueRefreshMs([page(null, "2026-12-17T12:10:00Z")], NOW),
+    ).toBe(10 * 60_000 + 5000);
+  });
+
+  it("stops polling once the list is empty", () => {
+    expect(nextDueRefreshMs([page()], NOW)).toBe(0);
+  });
+});
+
+describe("uniqueReminders", () => {
+  it("drops a reminder that two pages both returned", () => {
+    const first = page("2026-12-18T08:00:00Z");
+    const second = { ...first, threads: [...first.threads] };
+    expect(uniqueReminders([first, second])).toHaveLength(1);
+  });
+});

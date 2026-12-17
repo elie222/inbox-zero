@@ -61,3 +61,49 @@ export function isValidComposeRecipientList(value: string) {
     )
   );
 }
+
+/**
+ * Applies a change of a reply's default recipients (Reply, then Reply all) to
+ * the open form: people the new default adds or drops are added or dropped,
+ * and anyone the user added or removed by hand stays as they left it.
+ */
+export function rebaseRecipients({
+  current,
+  previousDefault,
+  nextDefault,
+}: {
+  current: string | undefined;
+  previousDefault: string | undefined;
+  nextDefault: string | undefined;
+}) {
+  const addressOf = (recipient: string) =>
+    extractEmailAddress(recipient).toLowerCase();
+  const previous = new Set(
+    splitRecipientList(previousDefault ?? "").map(addressOf),
+  );
+  const next = splitRecipientList(nextDefault ?? "");
+  const nextAddresses = new Set(next.map(addressOf));
+  const kept = splitRecipientList(current ?? "").filter((recipient) => {
+    const address = addressOf(recipient);
+    return !previous.has(address) || nextAddresses.has(address);
+  });
+  const keptAddresses = new Set(kept.map(addressOf));
+  const added = next.filter((recipient) => {
+    const address = addressOf(recipient);
+    return !previous.has(address) && !keptAddresses.has(address);
+  });
+  return [...kept, ...added].join(",");
+}
+
+/**
+ * A recipient field whose typed text is not yet a valid address list. Moving
+ * recipients around would otherwise drop that text, and every address in it.
+ */
+export function findUnfinishedRecipientField(
+  pendingRecipients: Record<ComposeRecipientField, string>,
+): ComposeRecipientField | undefined {
+  return (["to", "cc", "bcc"] as const).find((field) => {
+    const pending = pendingRecipients[field].trim();
+    return pending !== "" && !isValidComposeRecipientList(pending);
+  });
+}

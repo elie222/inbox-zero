@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
+  findUnfinishedRecipientField,
+  rebaseRecipients,
   resolveComposeRecipientFields,
   resolveComposeRecipients,
   resolveRecipientSelection,
@@ -100,5 +102,59 @@ describe("resolveComposeRecipients", () => {
       cc: "first-cc@example.com,second-cc@example.com",
       bcc: "bcc@example.com",
     });
+  });
+});
+
+describe("rebaseRecipients", () => {
+  it("adds the people Reply all brings in to an open reply", () => {
+    expect(
+      rebaseRecipients({
+        current: "",
+        previousDefault: "",
+        nextDefault: "Ben <ben@example.com>,cara@example.com",
+      }),
+    ).toBe("Ben <ben@example.com>,cara@example.com");
+  });
+
+  it("keeps people the user added and drops only those Reply all brought", () => {
+    expect(
+      rebaseRecipients({
+        current: "ben@example.com,dan@example.com",
+        previousDefault: "ben@example.com,cara@example.com",
+        nextDefault: "",
+      }),
+    ).toBe("dan@example.com");
+  });
+
+  it("does not bring back someone the user removed by hand", () => {
+    expect(
+      rebaseRecipients({
+        current: "dan@example.com",
+        previousDefault: "ben@example.com",
+        nextDefault: "Ben <BEN@example.com>,cara@example.com",
+      }),
+    ).toBe("dan@example.com,cara@example.com");
+  });
+});
+
+describe("findUnfinishedRecipientField", () => {
+  it("names a field whose typed text holds a valid and an unfinished address", () => {
+    expect(
+      findUnfinishedRecipientField({
+        to: "",
+        cc: "second@example.com, unfinished",
+        bcc: "",
+      }),
+    ).toBe("cc");
+  });
+
+  it("lets complete or empty typed text through", () => {
+    expect(
+      findUnfinishedRecipientField({
+        to: "first@example.com",
+        cc: "  ",
+        bcc: "",
+      }),
+    ).toBeUndefined();
   });
 });

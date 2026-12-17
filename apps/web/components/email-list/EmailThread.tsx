@@ -55,6 +55,7 @@ export function EmailThread({
   showReplyButton,
   autoOpenReplyForMessageId,
   autoOpenReplyAll = false,
+  autoOpenReplyRequestId,
   autoOpenForwardForMessageId,
   topRightComponent,
   onSendSuccess,
@@ -77,6 +78,7 @@ export function EmailThread({
   showReplyButton: boolean;
   autoOpenReplyForMessageId?: string;
   autoOpenReplyAll?: boolean;
+  autoOpenReplyRequestId?: number;
   autoOpenForwardForMessageId?: string;
   topRightComponent?: React.ReactNode;
   onSendSuccess?: (
@@ -557,6 +559,11 @@ export function EmailThread({
                 defaultComposeMode={defaultComposeMode}
                 defaultReplyAll={
                   autoOpenReplyAll && autoOpenMode === "reply" && !recoveredMode
+                }
+                replyRequestId={
+                  autoOpenMode === "reply" && !recoveredMode
+                    ? autoOpenReplyRequestId
+                    : undefined
                 }
                 draftMessages={draftMessages}
                 expanded={expanded(

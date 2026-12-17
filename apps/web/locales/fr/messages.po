@@ -6971,6 +6971,10 @@ msgstr "Recherche des pièces jointes récentes..."
 msgid "first {firstOpened}"
 msgstr "première fois {firstOpened}"
 
+#: app/(app)/[emailAccountId]/compose/ComposeEmailForm.tsx
+msgid "Finish or remove the address you're typing first."
+msgstr "Termine ou supprime d’abord l’adresse que tu es en train de saisir."
+
 #: app/(app)/[emailAccountId]/onboarding/illustrations/SplitInboxIllustration.tsx
 msgid "Five ideas worth stealing this week"
 msgstr "Cinq idées à piquer cette semaine"
@@ -7425,7 +7429,7 @@ msgstr "Aller à la boîte de réception"
 
 #: lib/shortcuts/registry.ts
 msgid "Go to Inbox"
-msgstr "Aller à Boîte de réception"
+msgstr "Aller à la boîte de réception"
 
 #: hooks/useCommandPaletteCommands.ts
 msgid "Go to Integrations"
@@ -9127,6 +9131,7 @@ msgstr "Charger depuis {providerName}"
 msgid "Load images"
 msgstr "Charger les images"
 
+#: app/(app)/[emailAccountId]/mail/RemindersList.tsx
 #: app/(app)/[emailAccountId]/mail/ThreadList.tsx
 #: app/(app)/[emailAccountId]/stats/LoadStatsButton.tsx
 msgid "Load more"
@@ -10578,7 +10583,7 @@ msgstr "Aucun destinataire"
 
 #: app/(app)/[emailAccountId]/mail/RemindersList.tsx
 msgid "No reminders. Press H on a conversation to bring it back to your inbox later."
-msgstr "Aucun rappel. Appuyez sur H sur une conversation pour la faire revenir plus tard dans votre boîte de réception."
+msgstr "Aucun rappel. Appuie sur H sur une conversation pour la faire revenir plus tard dans ta boîte de réception."
 
 #: app/(app)/[emailAccountId]/mail/list-filters.ts
 msgid "No Reply"

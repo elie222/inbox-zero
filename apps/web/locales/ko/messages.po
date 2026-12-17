@@ -6971,6 +6971,10 @@ msgstr "최근 첨부 파일을 찾는 중..."
 msgid "first {firstOpened}"
 msgstr "처음 {firstOpened}"
 
+#: app/(app)/[emailAccountId]/compose/ComposeEmailForm.tsx
+msgid "Finish or remove the address you're typing first."
+msgstr "입력 중인 주소를 먼저 완성하거나 삭제하세요."
+
 #: app/(app)/[emailAccountId]/onboarding/illustrations/SplitInboxIllustration.tsx
 msgid "Five ideas worth stealing this week"
 msgstr "이번 주에 참고할 만한 아이디어 5가지"
@@ -9127,6 +9131,7 @@ msgstr "{providerName}에서 불러오기"
 msgid "Load images"
 msgstr "이미지 불러오기"
 
+#: app/(app)/[emailAccountId]/mail/RemindersList.tsx
 #: app/(app)/[emailAccountId]/mail/ThreadList.tsx
 #: app/(app)/[emailAccountId]/stats/LoadStatsButton.tsx
 msgid "Load more"
@@ -12118,7 +12123,7 @@ msgstr "나중에 알림"
 #. placeholder {0}: formatDayAtTime(naturalLanguageDate, i18n)
 #: app/(app)/[emailAccountId]/mail/snooze-command-palette.ts
 msgid "Remind me {0}"
-msgstr "알림 {0}"
+msgstr "{0}에 알림"
 
 #: app/(app)/[emailAccountId]/mail/ReaderRemindOffer.tsx
 msgid "Remind me {when} <0>(\"{text}\")</0>"

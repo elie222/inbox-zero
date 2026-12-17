@@ -301,6 +301,8 @@ msgstr "{0, plural, =1 {返信がなければ{snoozedUntilLabel}にリマイン�
 msgid "{0, plural, one {Reminder set for {snoozedUntilLabel}} other {Reminders set for # conversations}}"
 msgstr "{0, plural, =1 {{snoozedUntilLabel}にリマインダーを設定しました} other {#件の会話にリマインダーを設定しました}}"
 
+msgstr "{0, plural, =1 {{snoozedUntilLabel}にリマインダーを設定しました} other {# 件の会話にリマインダーを設定しました}}"
+
 #. placeholder {0}: data.updated
 #: app/(app)/[emailAccountId]/settings/ResetLabelColorsSection.tsx
 msgid "{0, plural, one {Reset # label to the default colors.} other {Reset # labels to the default colors.}}"
@@ -6971,6 +6973,10 @@ msgstr "最近の添付ファイルを探しています..."
 msgid "first {firstOpened}"
 msgstr "初回 {firstOpened}"
 
+#: app/(app)/[emailAccountId]/compose/ComposeEmailForm.tsx
+msgid "Finish or remove the address you're typing first."
+msgstr "入力中のアドレスを完成させるか、削除してください。"
+
 #: app/(app)/[emailAccountId]/onboarding/illustrations/SplitInboxIllustration.tsx
 msgid "Five ideas worth stealing this week"
 msgstr "今週、真似したい5つのアイデア"
@@ -9127,6 +9133,7 @@ msgstr "{providerName}から読み込む"
 msgid "Load images"
 msgstr "画像を読み込む"
 
+#: app/(app)/[emailAccountId]/mail/RemindersList.tsx
 #: app/(app)/[emailAccountId]/mail/ThreadList.tsx
 #: app/(app)/[emailAccountId]/stats/LoadStatsButton.tsx
 msgid "Load more"

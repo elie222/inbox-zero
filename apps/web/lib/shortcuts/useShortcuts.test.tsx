@@ -846,6 +846,94 @@ describe("useShortcuts", () => {
     expect(replyAll).toHaveBeenCalledOnce();
   });
 
+  it("does not finish a sequence with the key that started it", () => {
+    const goToAllMail = vi.fn();
+    const openExternal = vi.fn();
+    render(
+      <ShortcutsProvider scopes={MAIL_SCOPES}>
+        <Bindings handlers={{ goToAllMail }} isDesktopApp={false} />
+        <Bindings handlers={{ openExternal }} isDesktopApp={false} />
+      </ShortcutsProvider>,
+    );
+
+    press({ key: "g", code: "KeyG" });
+    expect(openExternal).not.toHaveBeenCalled();
+
+    press({ key: "g", code: "KeyG" });
+    expect(openExternal).toHaveBeenCalledOnce();
+
+    press({ key: "g", code: "KeyG" });
+    press({ key: "a", code: "KeyA" });
+    expect(goToAllMail).toHaveBeenCalledOnce();
+    expect(openExternal).toHaveBeenCalledOnce();
+  });
+
+  it("drops a pending G when Shift+G comes next", () => {
+    const goToAllMail = vi.fn();
+    const openExternal = vi.fn();
+    const replyAll = vi.fn();
+    renderShortcuts({ goToAllMail, openExternal, replyAll });
+
+    press({ key: "g", code: "KeyG" });
+    press({ key: "G", code: "KeyG", shiftKey: true });
+    press({ key: "a", code: "KeyA" });
+
+    expect(goToAllMail).not.toHaveBeenCalled();
+    expect(openExternal).not.toHaveBeenCalled();
+    expect(replyAll).toHaveBeenCalledOnce();
+  });
+
+  it("drops a pending G when the screen that started it unmounts", async () => {
+    const oldGoToAllMail = vi.fn();
+    const newGoToAllMail = vi.fn();
+    const replyAll = vi.fn();
+    const view = (screenName: "old" | "new") => (
+      <ShortcutsProvider scopes={MAIL_SCOPES}>
+        {screenName === "old" ? (
+          <Bindings
+            key="old"
+            handlers={{ goToAllMail: oldGoToAllMail }}
+            isDesktopApp={false}
+          />
+        ) : (
+          <Bindings
+            key="new"
+            handlers={{ goToAllMail: newGoToAllMail, replyAll }}
+            isDesktopApp={false}
+          />
+        )}
+      </ShortcutsProvider>
+    );
+    const { rerender } = render(view("old"));
+
+    press({ key: "g", code: "KeyG" });
+    await act(async () => rerender(view("new")));
+    press({ key: "a", code: "KeyA" });
+
+    expect(oldGoToAllMail).not.toHaveBeenCalled();
+    expect(newGoToAllMail).not.toHaveBeenCalled();
+    expect(replyAll).toHaveBeenCalledOnce();
+  });
+
+  it("keeps a pending G while the hook that started it re-registers", async () => {
+    const goToAllMail = vi.fn();
+    const view = (withStar: boolean) => (
+      <ShortcutsProvider scopes={MAIL_SCOPES}>
+        <Bindings
+          handlers={withStar ? { goToAllMail, star: vi.fn() } : { goToAllMail }}
+          isDesktopApp={false}
+        />
+      </ShortcutsProvider>
+    );
+    const { rerender } = render(view(false));
+
+    press({ key: "g", code: "KeyG" });
+    await act(async () => rerender(view(true)));
+    press({ key: "a", code: "KeyA" });
+
+    expect(goToAllMail).toHaveBeenCalledOnce();
+  });
+
   it("goes to Spam and Trash with G then a shifted symbol", () => {
     const goToSpam = vi.fn();
     const goToTrash = vi.fn();

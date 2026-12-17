@@ -401,16 +401,20 @@ export function getSnoozedThreadByClientMutationId({
 export async function cancelSnoozedThreads({
   emailAccountId,
   threadIds,
+  ids,
 }: {
   emailAccountId: string;
   threadIds: string[];
+  /** Only these reminders: a newer one set for the thread meanwhile stays. */
+  ids?: string[];
 }) {
-  if (threadIds.length === 0) return [];
+  if (threadIds.length === 0 || ids?.length === 0) return [];
 
   const rows = await prisma.snoozedThread.findMany({
     where: {
       emailAccountId,
       threadId: { in: threadIds },
+      ...(ids && { id: { in: ids } }),
       status: {
         in: [
           SnoozedThreadStatus.PREPARING,

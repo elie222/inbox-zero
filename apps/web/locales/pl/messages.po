@@ -6971,6 +6971,10 @@ msgstr "Wyszukiwanie ostatnich załączników..."
 msgid "first {firstOpened}"
 msgstr "pierwszy raz {firstOpened}"
 
+#: app/(app)/[emailAccountId]/compose/ComposeEmailForm.tsx
+msgid "Finish or remove the address you're typing first."
+msgstr "Najpierw dokończ lub usuń wpisywany adres."
+
 #: app/(app)/[emailAccountId]/onboarding/illustrations/SplitInboxIllustration.tsx
 msgid "Five ideas worth stealing this week"
 msgstr "Pięć pomysłów, które warto ukraść w tym tygodniu"
@@ -7372,7 +7376,7 @@ msgstr "Przejdź do: {mailbox}"
 
 #: lib/shortcuts/registry.ts
 msgid "Go to All Mail"
-msgstr "Przejdź do Wszystkich wiadomości"
+msgstr "Przejdź do Całej poczty"
 
 #: hooks/useCommandPaletteCommands.ts
 msgid "Go to Analytics"
@@ -7408,7 +7412,7 @@ msgstr "Przejdź do Głębokiego czyszczenia"
 
 #: lib/shortcuts/registry.ts
 msgid "Go to Done"
-msgstr "Przejdź do Zrobionych"
+msgstr "Przejdź do Gotowych"
 
 #: app/(app)/[emailAccountId]/meetings/MeetingDetail.tsx
 msgid "Go to drafts"
@@ -9127,6 +9131,7 @@ msgstr "Załaduj z {providerName}"
 msgid "Load images"
 msgstr "Wczytaj obrazy"
 
+#: app/(app)/[emailAccountId]/mail/RemindersList.tsx
 #: app/(app)/[emailAccountId]/mail/ThreadList.tsx
 #: app/(app)/[emailAccountId]/stats/LoadStatsButton.tsx
 msgid "Load more"

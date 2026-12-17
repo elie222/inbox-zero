@@ -81,6 +81,41 @@ const DIALOG_GUARDED_IDS = [
 // shared, so the hook that does not own the sequence stays out of the way.
 const sharedSequence = createSequencePrefixTracker();
 const mountedSequenceTails = new Map<object, SequenceTails>();
+// The keydown that started the pending prefix. Every hook sees that same
+// event, and a later hook must not read the prefix it just set as pending:
+// the first `g` would otherwise finish `g` then `g` in another hook.
+let prefixStartEvent: KeyboardEvent | null = null;
+// The hooks that could finish the pending prefix when it started.
+let prefixOwners: object[] = [];
+
+function pendingPrefixFor(event: KeyboardEvent) {
+  if (event === prefixStartEvent) return null;
+  return sharedSequence.pendingPrefix();
+}
+
+function startPrefix(prefix: string, event: KeyboardEvent) {
+  sharedSequence.start(prefix);
+  prefixStartEvent = event;
+  prefixOwners = [...mountedSequenceTails]
+    .filter(([, tails]) =>
+      [...tails.values()].some((prefixes) => prefixes.has(prefix)),
+    )
+    .map(([hookKey]) => hookKey);
+}
+
+function clearPrefix() {
+  sharedSequence.clear();
+  prefixStartEvent = null;
+  prefixOwners = [];
+}
+
+// Runs after the commit, so a hook that re-registers (same key) still owns
+// the prefix, while a screen that replaced the owners does not inherit it.
+function dropOrphanedPrefix() {
+  if (!sharedSequence.pendingPrefix()) return;
+  if (prefixOwners.some((hookKey) => mountedSequenceTails.has(hookKey))) return;
+  clearPrefix();
+}
 
 /**
  * What one registered key can do: run its own entry, start a sequence (`g`),
@@ -152,6 +187,9 @@ export function useShortcuts(
     document.addEventListener("keydown", cancelAbandonedPrefix, true);
     return () => {
       mountedSequenceTails.delete(hookKey);
+      // A prefix whose hooks are gone would make the next screen read `g`
+      // then a key as a sequence it never started.
+      queueMicrotask(dropOrphanedPrefix);
       if (mountedSequenceTails.size === 0)
         document.removeEventListener("keydown", cancelAbandonedPrefix, true);
     };
@@ -178,7 +216,7 @@ function useShortcutBucket(
       const target = resolveTarget(bucket, event, hotkeysEvent);
       if (!target) return;
 
-      const pendingPrefix = sharedSequence.pendingPrefix();
+      const pendingPrefix = pendingPrefixFor(event);
       const sequenceEntry = pendingPrefix
         ? target.sequenceEntries?.get(pendingPrefix)
         : undefined;
@@ -188,20 +226,20 @@ function useShortcutBucket(
         // A sequence this screen leaves unbound (G then # in All accounts)
         // still never runs the key's single-key action (Trash).
         if (finishesRegistrySequence(hotkeysEvent.hotkey, pendingPrefix)) {
-          sharedSequence.clear();
+          clearPrefix();
           event.preventDefault();
           return;
         }
       }
       // An abandoned prefix must not eat the next key: after `g`, a `k` still
       // moves.
-      if (pendingPrefix) sharedSequence.clear();
+      if (pendingPrefix) clearPrefix();
       if (sequenceEntry) {
         runEntry(sequenceEntry, event, hotkeysEvent, handlersRef);
         return;
       }
       if (target.isPrefix && !target.entry) {
-        sharedSequence.start(hotkeysEvent.hotkey);
+        startPrefix(hotkeysEvent.hotkey, event);
         return;
       }
       if (target.entry)
@@ -307,19 +345,23 @@ const MODIFIER_KEYS = new Set(["Shift", "Control", "Alt", "Meta", "CapsLock"]);
 // and let a later `a` still run `g` then `a`. Any key that does not finish a
 // sequence drops the prefix before the hooks see it.
 function cancelAbandonedPrefix(event: KeyboardEvent) {
-  const prefix = sharedSequence.pendingPrefix();
+  const prefix = pendingPrefixFor(event);
   if (!prefix || MODIFIER_KEYS.has(event.key)) return;
-  const key = event.key.toLowerCase();
   const modified = event.metaKey || event.ctrlKey || event.altKey;
-  const finishes = (finishesSequence: typeof finishesMountedSequence) =>
-    !modified &&
-    (finishesSequence(key, prefix) ||
-      (event.shiftKey && finishesSequence(`shift+${key}`, prefix)));
-  if (finishes(finishesMountedSequence)) return;
-  sharedSequence.clear();
+  const tail = sequenceTailFor(event);
+  if (!modified && finishesMountedSequence(tail, prefix)) return;
+  clearPrefix();
   // The tail of a sequence this screen leaves unbound (G then # in All
   // accounts) must not fall through to its single-key action (Trash).
-  if (finishes(finishesRegistrySequence)) event.preventDefault();
+  if (!modified && finishesRegistrySequence(tail, prefix))
+    event.preventDefault();
+}
+
+// Hotkeys match Shift exactly, so Shift+G is not `g`: only a tail registered
+// with shift (`shift+!`) keeps the prefix for a shifted key.
+function sequenceTailFor(event: KeyboardEvent) {
+  const key = event.key.toLowerCase();
+  return event.shiftKey ? `shift+${key}` : key;
 }
 
 function finishesMountedSequence(key: string, prefix: string) {

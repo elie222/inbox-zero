@@ -6971,6 +6971,10 @@ msgstr "Aktuelle Anhänge werden gesucht..."
 msgid "first {firstOpened}"
 msgstr "zuerst {firstOpened}"
 
+#: app/(app)/[emailAccountId]/compose/ComposeEmailForm.tsx
+msgid "Finish or remove the address you're typing first."
+msgstr "Schließe die Adresse ab, die du gerade eingibst, oder entferne sie."
+
 #: app/(app)/[emailAccountId]/onboarding/illustrations/SplitInboxIllustration.tsx
 msgid "Five ideas worth stealing this week"
 msgstr "Fünf Ideen, die du diese Woche klauen solltest"
@@ -7372,7 +7376,7 @@ msgstr "Zu {mailbox}"
 
 #: lib/shortcuts/registry.ts
 msgid "Go to All Mail"
-msgstr "Zu Alle E-Mails"
+msgstr "Zu allen Nachrichten"
 
 #: hooks/useCommandPaletteCommands.ts
 msgid "Go to Analytics"
@@ -7416,7 +7420,7 @@ msgstr "Zu den Entwürfen"
 
 #: lib/shortcuts/registry.ts
 msgid "Go to Drafts"
-msgstr "Zu Entwürfe"
+msgstr "Zu den Entwürfen"
 
 #: app/(app)/[emailAccountId]/mail/MailShell.tsx
 #: app/(app)/shared/SharedEmptyState.tsx
@@ -7434,11 +7438,11 @@ msgstr "Zu den Integrationen"
 #: app/(app)/[emailAccountId]/mail/LabelPickerDialog.tsx
 #: lib/shortcuts/registry.ts
 msgid "Go to label"
-msgstr "Zu Label"
+msgstr "Zum Label"
 
 #: app/(app)/[emailAccountId]/mail/LabelPickerDialog.tsx
 msgid "Go to label…"
-msgstr "Zu Label…"
+msgstr "Zum Label…"
 
 #: hooks/useCommandPaletteCommands.ts
 msgid "Go to Mail"
@@ -7458,7 +7462,7 @@ msgstr "Zu Sonstiges"
 
 #: lib/shortcuts/registry.ts
 msgid "Go to Reminders"
-msgstr "Zu Erinnerungen"
+msgstr "Zu den Erinnerungen"
 
 #: lib/shortcuts/registry.ts
 msgid "Go to Scheduled"
@@ -7470,7 +7474,7 @@ msgstr "Zu Gesendet"
 
 #: lib/shortcuts/registry.ts
 msgid "Go to Snippets"
-msgstr "Zu Textbausteine"
+msgstr "Zu den Textbausteinen"
 
 #: lib/shortcuts/registry.ts
 msgid "Go to Spam"
@@ -9127,6 +9131,7 @@ msgstr "Aus {providerName} laden"
 msgid "Load images"
 msgstr "Bilder laden"
 
+#: app/(app)/[emailAccountId]/mail/RemindersList.tsx
 #: app/(app)/[emailAccountId]/mail/ThreadList.tsx
 #: app/(app)/[emailAccountId]/stats/LoadStatsButton.tsx
 msgid "Load more"

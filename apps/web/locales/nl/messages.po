@@ -6971,6 +6971,10 @@ msgstr "Recente bijlagen zoeken..."
 msgid "first {firstOpened}"
 msgstr "eerst {firstOpened}"
 
+#: app/(app)/[emailAccountId]/compose/ComposeEmailForm.tsx
+msgid "Finish or remove the address you're typing first."
+msgstr "Maak eerst het adres af dat je aan het typen bent, of verwijder het."
+
 #: app/(app)/[emailAccountId]/onboarding/illustrations/SplitInboxIllustration.tsx
 msgid "Five ideas worth stealing this week"
 msgstr "Vijf ideeën om deze week te stelen"
@@ -9127,6 +9131,7 @@ msgstr "Laden vanuit {providerName}"
 msgid "Load images"
 msgstr "Afbeeldingen laden"
 
+#: app/(app)/[emailAccountId]/mail/RemindersList.tsx
 #: app/(app)/[emailAccountId]/mail/ThreadList.tsx
 #: app/(app)/[emailAccountId]/stats/LoadStatsButton.tsx
 msgid "Load more"

@@ -1,14 +1,19 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { snoozeThreadsBody } from "@/utils/actions/snooze.validation";
-import { withEmailProvider } from "@/utils/middleware";
+import { withEmailAccount, withEmailProvider } from "@/utils/middleware";
 import { listSnoozedThreadsWithDetails } from "@/utils/snooze/list";
 import { toSnoozeMode } from "@/utils/snooze/mode";
 import { snoozeThreads } from "@/utils/snooze/snooze";
 import { unsnoozeThreads } from "@/utils/snooze/unsnooze";
 
+const listSnoozedThreadsQuery = z.object({
+  offset: z.coerce.number().int().min(0).default(0),
+});
+
 const unsnoozeThreadsBody = z.object({
   threadIds: z.array(z.string().min(1).max(512)).min(1).max(100),
+  ids: z.array(z.string().min(1).max(512)).min(1).max(100).optional(),
 });
 
 export type SnoozedThreadsResponse = Awaited<
@@ -19,14 +24,20 @@ export type UnsnoozeThreadsResponse = Awaited<
   ReturnType<typeof unsnoozeThreads>
 >;
 
-export const GET = withEmailProvider("user/snoozed-threads", async (request) =>
-  NextResponse.json(
-    (await listSnoozedThreadsWithDetails(
-      request.auth.emailAccountId,
-      request.emailProvider,
-    )) satisfies SnoozedThreadsResponse,
-  ),
-);
+// The reminders live in our database, so listing them must not depend on the
+// mailbox: a provider that is rate limited or failing only drops the details.
+export const GET = withEmailAccount("user/snoozed-threads", async (request) => {
+  const { offset } = listSnoozedThreadsQuery.parse({
+    offset: new URL(request.url).searchParams.get("offset") ?? undefined,
+  });
+  return NextResponse.json(
+    (await listSnoozedThreadsWithDetails({
+      emailAccountId: request.auth.emailAccountId,
+      logger: request.logger,
+      offset,
+    })) satisfies SnoozedThreadsResponse,
+  );
+});
 
 export const POST = withEmailProvider(
   "user/snoozed-threads/create",
@@ -54,6 +65,7 @@ export const DELETE = withEmailProvider(
       logger: request.logger,
       provider: request.emailProvider,
       threadIds: body.threadIds,
+      snoozedThreadIds: body.ids,
     });
     return NextResponse.json(result satisfies UnsnoozeThreadsResponse);
   },

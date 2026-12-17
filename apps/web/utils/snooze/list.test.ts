@@ -51,6 +51,7 @@ describe("listSnoozedThreads", () => {
         orderBy: [
           { scheduledFor: { sort: "asc", nulls: "last" } },
           { createdAt: "desc" },
+          { id: "asc" },
         ],
       }),
     );

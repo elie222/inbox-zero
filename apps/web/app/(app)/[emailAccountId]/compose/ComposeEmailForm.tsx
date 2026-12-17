@@ -70,8 +70,10 @@ import type { SendEmailBody } from "@/utils/types/mail";
 import { cn } from "@/utils";
 import {
   type ComposeRecipientField,
+  findUnfinishedRecipientField,
   resolveComposeRecipientFields,
 } from "./compose-recipients";
+import { useReplyRecipientDefaults } from "./use-reply-recipient-defaults";
 import { DeliveryOptions, type DeliveryOptionsHandle } from "./DeliveryOptions";
 import { resolveRemoteImages } from "./resolve-remote-images";
 import {
@@ -487,6 +489,13 @@ function ComposeEmailFormContent({
       setValue("subject", defaults.subject);
     captureDraftRef.current();
   };
+
+  useReplyRecipientDefaults({
+    to: replyingToEmail?.to,
+    cc: replyingToEmail?.cc,
+    getValues,
+    setValue,
+  });
   const {
     onSlashKeyDown,
     onSlashTrigger,
@@ -834,6 +843,18 @@ function ComposeEmailFormContent({
     // Instant Intro: the introducer leaves for Bcc, the people introduced
     // move up to To, and a thank-you line goes above the message.
     moveToBcc: forThisForm(() => {
+      // Moving would clear text still being typed; if any of it is not an
+      // address yet, nothing moves, so none of it is lost.
+      const unfinishedField = findUnfinishedRecipientField(
+        pendingRecipientsRef.current,
+      );
+      if (unfinishedField) {
+        toastError({
+          description: t`Finish or remove the address you're typing first.`,
+        });
+        headerFieldsRef.current?.focus(unfinishedField);
+        return;
+      }
       // Text still being typed counts as a recipient, as it does on send.
       const recipients = resolveComposeRecipientFields({
         selectedRecipients: {

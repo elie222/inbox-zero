@@ -149,6 +149,32 @@ export function getNextThreadAfterRemoval({
   };
 }
 
+/**
+ * The nearest conversation above the current one that survives a removal,
+ * with its index in the list once the removed ones are gone. Null when none
+ * is above, so the caller keeps whatever the removal already opened.
+ */
+export function getPreviousThreadAfterRemoval({
+  threadIds,
+  currentThreadIndex,
+  removedThreadIds,
+}: {
+  threadIds: string[];
+  currentThreadIndex: number;
+  removedThreadIds: string[];
+}): { id: string; index: number } | null {
+  const removed = new Set(removedThreadIds);
+  for (let index = currentThreadIndex - 1; index >= 0; index--) {
+    const threadId = threadIds[index];
+    if (threadId === undefined || removed.has(threadId)) continue;
+    return {
+      id: threadId,
+      index: threadIds.slice(0, index).filter((id) => !removed.has(id)).length,
+    };
+  }
+  return null;
+}
+
 export function shouldPrefetchMoreThreads({
   hasMore,
   isLoadingMore,

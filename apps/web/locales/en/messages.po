@@ -6971,6 +6971,10 @@ msgstr "Finding recent attachments..."
 msgid "first {firstOpened}"
 msgstr "first {firstOpened}"
 
+#: app/(app)/[emailAccountId]/compose/ComposeEmailForm.tsx
+msgid "Finish or remove the address you're typing first."
+msgstr "Finish or remove the address you're typing first."
+
 #: app/(app)/[emailAccountId]/onboarding/illustrations/SplitInboxIllustration.tsx
 msgid "Five ideas worth stealing this week"
 msgstr "Five ideas worth stealing this week"
@@ -9127,6 +9131,7 @@ msgstr "Load from {providerName}"
 msgid "Load images"
 msgstr "Load images"
 
+#: app/(app)/[emailAccountId]/mail/RemindersList.tsx
 #: app/(app)/[emailAccountId]/mail/ThreadList.tsx
 #: app/(app)/[emailAccountId]/stats/LoadStatsButton.tsx
 msgid "Load more"

@@ -7,6 +7,7 @@ import {
   cancelSnoozedThreadByClientMutationId,
   cancelSnoozeDeliveries,
   claimSnoozePreparation,
+  cancelSnoozedThreads,
   markSnoozedThreadAsExecuting,
   prepareSnoozedThread,
   releaseSnoozedThreadForRetry,
@@ -84,6 +85,32 @@ describe("snoozed thread scheduler", () => {
       },
       data: { status: SnoozedThreadStatus.CANCELLED },
     });
+  });
+
+  it("cancels only the named reminders of a thread", async () => {
+    prisma.snoozedThread.findMany.mockResolvedValue([
+      { id: "s1", threadId: "t1" },
+    ] as never);
+
+    const cancelled = await cancelSnoozedThreads({
+      emailAccountId: "account-1",
+      threadIds: ["t1"],
+      ids: ["s1"],
+    });
+
+    expect(prisma.snoozedThread.findMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: expect.objectContaining({
+          threadId: { in: ["t1"] },
+          id: { in: ["s1"] },
+        }),
+      }),
+    );
+    expect(prisma.snoozedThread.updateMany).toHaveBeenCalledWith({
+      where: { id: { in: ["s1"] } },
+      data: { status: SnoozedThreadStatus.CANCELLED },
+    });
+    expect(cancelled).toEqual(["t1"]);
   });
 
   it("claims pending work only once", async () => {
