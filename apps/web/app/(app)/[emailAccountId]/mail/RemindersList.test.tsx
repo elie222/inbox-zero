@@ -41,13 +41,16 @@ const reminder = {
   from: "Anna <anna@example.com>",
 };
 
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  vi.restoreAllMocks();
+});
 beforeEach(() => vi.clearAllMocks());
 
 describe("RemindersList", () => {
   it("opens an Outlook reminder the reader can't show in Outlook", async () => {
     const open = vi.spyOn(window, "open").mockReturnValue(null);
-    renderList([{ threads: [reminder], nextOffset: null }]);
+    renderList([{ threads: [reminder], nextCursor: null }]);
 
     fireEvent.click(
       await screen.findByRole("button", { name: "Open in email provider" }),
@@ -62,9 +65,9 @@ describe("RemindersList", () => {
 
   it("removes the reminder the row shows, by its own id", async () => {
     vi.mocked(fetchWithAccount).mockResolvedValue(
-      Response.json({ unsnoozedThreadIds: ["thread-1"] }),
+      Response.json({ unsnoozedThreadIds: ["thread-1"], failedThreadIds: [] }),
     );
-    renderList([{ threads: [reminder], nextOffset: null }]);
+    renderList([{ threads: [reminder], nextCursor: null }]);
 
     fireEvent.click(
       await screen.findByRole("button", { name: "Remove reminder" }),
@@ -79,11 +82,42 @@ describe("RemindersList", () => {
     expect(toastError).not.toHaveBeenCalled();
   });
 
+  it("disables a row's Remove button while its removal runs", async () => {
+    let finish: (response: Response) => void = () => {};
+    vi.mocked(fetchWithAccount).mockReturnValue(
+      new Promise<Response>((resolve) => {
+        finish = resolve;
+      }),
+    );
+    // The list reloads after the removal, and the row comes back enabled.
+    renderWithFetcher(
+      vi.fn().mockResolvedValue({ threads: [reminder], nextCursor: null }),
+    );
+    const remove = await screen.findByRole("button", {
+      name: "Remove reminder",
+    });
+
+    fireEvent.click(remove);
+    await waitFor(() => expect(remove).toHaveProperty("disabled", true));
+    fireEvent.click(remove);
+    expect(fetchWithAccount).toHaveBeenCalledTimes(1);
+
+    await act(async () => {
+      finish(
+        Response.json({
+          unsnoozedThreadIds: ["thread-1"],
+          failedThreadIds: [],
+        }),
+      );
+    });
+    await waitFor(() => expect(remove).toHaveProperty("disabled", false));
+  });
+
   it("reports a removal the server could not carry out", async () => {
     vi.mocked(fetchWithAccount).mockResolvedValue(
-      Response.json({ unsnoozedThreadIds: [] }),
+      Response.json({ unsnoozedThreadIds: [], failedThreadIds: ["thread-1"] }),
     );
-    renderList([{ threads: [reminder], nextOffset: null }]);
+    renderList([{ threads: [reminder], nextCursor: null }]);
 
     fireEvent.click(
       await screen.findByRole("button", { name: "Remove reminder" }),
@@ -97,9 +131,10 @@ describe("RemindersList", () => {
   });
 
   it("loads the next page of reminders on request", async () => {
+    const cursor = "2026-12-18T08:00:00.000Z_2026-12-10T08:00:00.000Z_reminder-1";
     const fetcher = vi.fn(async ([url]: [string, string]) =>
-      url.endsWith("offset=0")
-        ? { threads: [reminder], nextOffset: 50 }
+      url === "/api/user/snoozed-threads"
+        ? { threads: [reminder], nextCursor: cursor }
         : {
             threads: [
               {
@@ -109,7 +144,7 @@ describe("RemindersList", () => {
                 subject: "Second page",
               },
             ],
-            nextOffset: null,
+            nextCursor: null,
           },
     );
     render(
@@ -123,17 +158,24 @@ describe("RemindersList", () => {
     expect(await screen.findByText("Second page")).toBeTruthy();
     expect(screen.getByText("Quarterly numbers")).toBeTruthy();
     const urls = fetcher.mock.calls.map(([key]) => key[0]);
-    expect(urls[0]).toBe("/api/user/snoozed-threads?offset=0");
+    expect(urls[0]).toBe("/api/user/snoozed-threads");
     expect(
-      urls.filter((url) => url === "/api/user/snoozed-threads?offset=50"),
+      urls.filter(
+        (url) =>
+          url ===
+          `/api/user/snoozed-threads?after=${encodeURIComponent(cursor)}`,
+      ),
     ).toHaveLength(1);
     expect(screen.queryByRole("button", { name: "Load more" })).toBeNull();
   });
 
   it("lists a Someday reminder from a later page under its own heading", async () => {
     const fetcher = vi.fn(async ([url]: [string, string]) =>
-      url.endsWith("offset=0")
-        ? { threads: [reminder], nextOffset: 50 }
+      url === "/api/user/snoozed-threads"
+        ? {
+            threads: [reminder],
+            nextCursor: "2026-12-18T08:00:00.000Z_2026-12-10T08:00:00.000Z_reminder-1",
+          }
         : {
             threads: [
               {
@@ -145,7 +187,7 @@ describe("RemindersList", () => {
                 subject: "Read some day",
               },
             ],
-            nextOffset: null,
+            nextCursor: null,
           },
     );
     render(
@@ -171,8 +213,8 @@ describe("RemindersList", () => {
       const due = { ...reminder, scheduledFor: inSeconds(1) };
       const fetcher = vi
         .fn()
-        .mockResolvedValueOnce({ threads: [due], nextOffset: null })
-        .mockResolvedValue({ threads: [], nextOffset: null });
+        .mockResolvedValueOnce({ threads: [due], nextCursor: null })
+        .mockResolvedValue({ threads: [], nextCursor: null });
       renderWithFetcher(fetcher);
       await screen.findByText("Quarterly numbers");
 
@@ -184,12 +226,39 @@ describe("RemindersList", () => {
       );
     });
 
+    it("refreshes a loaded later page too, so a reminder removed elsewhere leaves it", async () => {
+      vi.useFakeTimers({ shouldAdvanceTime: true });
+      const cursor = "2026-12-18T08:00:00.000Z_2026-12-10T08:00:00.000Z_reminder-1";
+      const first = { ...reminder, scheduledFor: inSeconds(1) };
+      const second = {
+        ...reminder,
+        id: "reminder-2",
+        threadId: "thread-2",
+        scheduledFor: inSeconds(86_400),
+        subject: "Second page",
+      };
+      let secondRemoved = false;
+      const fetcher = vi.fn(async ([url]: [string, string]) => {
+        if (url === "/api/user/snoozed-threads")
+          return { threads: [first], nextCursor: cursor };
+        return { threads: secondRemoved ? [] : [second], nextCursor: null };
+      });
+      renderWithFetcher(fetcher);
+      fireEvent.click(await screen.findByRole("button", { name: "Load more" }));
+      await screen.findByText("Second page");
+
+      secondRemoved = true;
+      await act(() => vi.advanceTimersByTimeAsync(20_000));
+
+      await waitFor(() => expect(screen.queryByText("Second page")).toBeNull());
+    });
+
     it("refreshes when the window regains focus", async () => {
       vi.useFakeTimers({ shouldAdvanceTime: true });
       const later = { ...reminder, scheduledFor: inSeconds(86_400) };
       const fetcher = vi
         .fn()
-        .mockResolvedValue({ threads: [later], nextOffset: null });
+        .mockResolvedValue({ threads: [later], nextCursor: null });
       renderWithFetcher(fetcher);
       await screen.findByText("Quarterly numbers");
       // SWR ignores focus events within a few seconds of the last refresh.

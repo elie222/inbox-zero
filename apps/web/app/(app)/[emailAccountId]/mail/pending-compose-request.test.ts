@@ -30,6 +30,25 @@ describe("resolvePendingComposeRequest", () => {
     ).toEqual({ kind: "reply", messageId: "m2", replyAll: false });
   });
 
+  it("forwards the latest message once the conversation has loaded", () => {
+    const request = { mode: "forward" as const, threadKey: "t1" };
+
+    expect(
+      resolvePendingComposeRequest(request, {
+        openThreadKey: "t1",
+        settled: true,
+        messageId: undefined,
+      }),
+    ).toEqual({ kind: "wait" });
+    expect(
+      resolvePendingComposeRequest(request, {
+        openThreadKey: "t1",
+        settled: true,
+        messageId: "m3",
+      }),
+    ).toEqual({ kind: "forward", messageId: "m3" });
+  });
+
   it("drops the request once the reader shows another conversation", () => {
     expect(
       resolvePendingComposeRequest(

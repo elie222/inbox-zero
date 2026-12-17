@@ -1,3 +1,5 @@
+import { z } from "zod";
+import type { Prisma } from "@/generated/prisma/client";
 import { SnoozedThreadStatus } from "@/generated/prisma/enums";
 import { mapWithConcurrency } from "@/utils/async";
 import { createEmailProvider } from "@/utils/email/provider";
@@ -11,16 +13,80 @@ const DETAIL_LOOKUP_CONCURRENCY = 4;
 // Each reminder on a page costs one mailbox lookup, so the list is paged.
 export const SNOOZED_THREADS_PAGE_SIZE = 50;
 
+// A page starts after the last reminder of the one before, by its place in the
+// list order (due time, then creation time, then id), so a reminder that
+// leaves the list meanwhile shifts nothing. Someday reminders have no due time.
+const ISO_DATE = String.raw`\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z`;
+const REMINDER_CURSOR = new RegExp(
+  `^(${ISO_DATE}|someday)_(${ISO_DATE})_(.{1,512})$`,
+);
+
+export const reminderCursorSchema = z
+  .string()
+  .regex(REMINDER_CURSOR)
+  .transform((cursor) => {
+    const [, scheduledFor = "", createdAt = "", id = ""] =
+      REMINDER_CURSOR.exec(cursor) ?? [];
+    return {
+      scheduledFor: scheduledFor === "someday" ? null : new Date(scheduledFor),
+      createdAt: new Date(createdAt),
+      id,
+    };
+  })
+  .refine(
+    (cursor) =>
+      Number.isFinite(cursor.createdAt.getTime()) &&
+      (cursor.scheduledFor === null ||
+        Number.isFinite(cursor.scheduledFor.getTime())),
+  );
+
+type ReminderCursor = z.infer<typeof reminderCursorSchema>;
+
+function reminderCursor(row: {
+  scheduledFor: Date | null;
+  createdAt: Date;
+  id: string;
+}) {
+  return `${row.scheduledFor?.toISOString() ?? "someday"}_${row.createdAt.toISOString()}_${row.id}`;
+}
+
+// The rows that follow the cursor in the list order below: later due times,
+// then Someday reminders, and within one due time, older ones or a higher id.
+function startingAfter(after: ReminderCursor): Prisma.SnoozedThreadWhereInput {
+  const sameDueTime = [
+    { scheduledFor: after.scheduledFor, createdAt: { lt: after.createdAt } },
+    {
+      scheduledFor: after.scheduledFor,
+      createdAt: after.createdAt,
+      id: { gt: after.id },
+    },
+  ];
+  if (after.scheduledFor === null) return { OR: sameDueTime };
+  return {
+    OR: [
+      { scheduledFor: { gt: after.scheduledFor } },
+      { scheduledFor: null },
+      ...sameDueTime,
+    ],
+  };
+}
+
 // The threads the Reminders view shows: snoozes waiting to wake, plus ones
 // whose archive has already happened. Without a page, every one is returned.
-export async function listSnoozedThreads(
+export async function listSnoozedThreads(emailAccountId: string) {
+  const rows = await findReminderRows(emailAccountId);
+  return { threads: rows.map(toReminder) };
+}
+
+function findReminderRows(
   emailAccountId: string,
-  page?: { skip: number; take: number },
+  page?: { after?: ReminderCursor; take: number },
 ) {
-  const rows = await prisma.snoozedThread.findMany({
-    ...page,
+  return prisma.snoozedThread.findMany({
+    ...(page && { take: page.take }),
     where: {
       emailAccountId,
+      ...(page?.after && { AND: [startingAfter(page.after)] }),
       OR: [
         {
           status: {
@@ -45,20 +111,21 @@ export async function listSnoozedThreads(
       id: true,
       threadId: true,
       scheduledFor: true,
+      createdAt: true,
       status: true,
       mode: true,
     },
   });
+}
 
+function toReminder(row: Awaited<ReturnType<typeof findReminderRows>>[number]) {
   return {
-    threads: rows.map((row) => ({
-      id: row.id,
-      threadId: row.threadId,
-      /** Null for Someday reminders, which have no date. */
-      scheduledFor: row.scheduledFor?.toISOString() ?? null,
-      status: row.status,
-      mode: toSnoozeModeName(row.mode),
-    })),
+    id: row.id,
+    threadId: row.threadId,
+    /** Null for Someday reminders, which have no date. */
+    scheduledFor: row.scheduledFor?.toISOString() ?? null,
+    status: row.status,
+    mode: toSnoozeModeName(row.mode),
   };
 }
 
@@ -69,21 +136,23 @@ export async function listSnoozedThreads(
 export async function listSnoozedThreadsWithDetails({
   emailAccountId,
   logger,
-  offset,
+  after,
 }: {
   emailAccountId: string;
   logger: Logger;
-  offset: number;
+  after?: ReminderCursor;
 }) {
-  const { threads: rows } = await listSnoozedThreads(emailAccountId, {
-    skip: offset,
+  const rows = await findReminderRows(emailAccountId, {
+    after,
     take: SNOOZED_THREADS_PAGE_SIZE + 1,
   });
-  const threads = rows.slice(0, SNOOZED_THREADS_PAGE_SIZE);
-  const nextOffset =
-    rows.length > SNOOZED_THREADS_PAGE_SIZE
-      ? offset + SNOOZED_THREADS_PAGE_SIZE
+  const pageRows = rows.slice(0, SNOOZED_THREADS_PAGE_SIZE);
+  const lastRow = pageRows.at(-1);
+  const nextCursor: string | null =
+    rows.length > SNOOZED_THREADS_PAGE_SIZE && lastRow
+      ? reminderCursor(lastRow)
       : null;
+  const threads = pageRows.map(toReminder);
   const provider = threads.length
     ? await createDetailsProvider(emailAccountId, logger)
     : null;
@@ -97,7 +166,7 @@ export async function listSnoozedThreadsWithDetails({
       ...thread,
       ...(details[index] ?? {}),
     })),
-    nextOffset,
+    nextCursor,
   };
 }
 

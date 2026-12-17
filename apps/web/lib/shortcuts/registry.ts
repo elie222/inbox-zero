@@ -1604,26 +1604,43 @@ export function isTypingTarget(target: EventTarget | null): boolean {
 }
 
 /**
- * Tracks a pending sequence prefix (`g`). Sequences are resolved here rather
- * than by react-hotkeys-hook, whose sequence buffer is shared by every hotkey
- * in a hook: with `g>a` and `g>i` registered together neither would ever fire.
+ * Tracks a pending sequence prefix (`g` of `g` then `i`). Sequences are
+ * resolved here rather than by react-hotkeys-hook, whose sequence buffer is
+ * shared by every hotkey in a hook: with `g>a` and `g>i` registered together
+ * neither would ever fire. The caller can keep context with the prefix, such
+ * as the keydown that started it; that is let go with the prefix, so an
+ * expired one does not keep the event's DOM target alive.
  */
-export function createSequencePrefixTracker(now: () => number = Date.now) {
+export function createSequencePrefixTracker<Context = never>(
+  now: () => number = Date.now,
+) {
   let prefix: string | null = null;
   let startedAt = 0;
+  let context: Context | null = null;
+
+  const clear = () => {
+    prefix = null;
+    context = null;
+  };
+  const expire = () => {
+    if (prefix && now() - startedAt >= SEQUENCE_TIMEOUT_MS) clear();
+  };
 
   return {
-    start(key: string) {
+    start(key: string, startContext?: Context) {
       prefix = key;
       startedAt = now();
+      context = startContext ?? null;
     },
     pendingPrefix(): string | null {
-      if (prefix && now() - startedAt >= SEQUENCE_TIMEOUT_MS) prefix = null;
+      expire();
       return prefix;
     },
-    clear() {
-      prefix = null;
+    pendingContext(): Context | null {
+      expire();
+      return context;
     },
+    clear,
   };
 }
 

@@ -1,5 +1,6 @@
 "use client";
 
+import { useState } from "react";
 import useSWRInfinite from "swr/infinite";
 import { AlarmClockIcon } from "lucide-react";
 import { Trans, useLingui } from "@lingui/react/macro";
@@ -36,20 +37,25 @@ export function RemindersList({
   const { t } = useLingui();
   const { emailAccountId, provider, userEmail } = useAccount();
   // Each row costs the server a mailbox lookup, so reminders come in pages.
-  // Timed, focus and reconnect refreshes refetch only the first page. That is
-  // enough: reminders come soonest first, so the ones falling due are there.
+  // A refresh reloads every page already shown, each from the end of the one
+  // before, so a reminder removed or added elsewhere never leaves a later page
+  // stale. Most lists fit on the first page, which is then all it loads.
   const { data, isLoading, error, mutate, size, setSize, isValidating } =
     useSWRInfinite<SnoozedThreadsResponse>(
       (pageIndex, previousPage: SnoozedThreadsResponse | null) => {
-        if (previousPage && previousPage.nextOffset === null) return null;
-        const offset = pageIndex === 0 ? 0 : previousPage?.nextOffset;
-        return [`/api/user/snoozed-threads?offset=${offset}`, emailAccountId];
+        if (pageIndex === 0)
+          return ["/api/user/snoozed-threads", emailAccountId];
+        if (!previousPage?.nextCursor) return null;
+        return [
+          `/api/user/snoozed-threads?after=${encodeURIComponent(previousPage.nextCursor)}`,
+          emailAccountId,
+        ];
       },
-      { refreshInterval: nextDueRefreshMs },
+      { refreshInterval: nextDueRefreshMs, revalidateAll: true },
     );
   const rows = uniqueReminders(data);
   const { dated, someday } = groupReminders(rows);
-  const hasMore = data?.at(-1)?.nextOffset != null;
+  const hasMore = data?.at(-1)?.nextCursor != null;
 
   const removeReminder = async (row: SnoozedThread) => {
     try {
@@ -154,9 +160,10 @@ function ReminderRow({
   provider: string | undefined;
   userEmail: string | undefined;
   onOpen: (threadId: string) => void;
-  onRemove: (row: SnoozedThread) => void;
+  onRemove: (row: SnoozedThread) => Promise<void>;
 }) {
   const { t, i18n } = useLingui();
+  const [removing, setRemoving] = useState(false);
   // The server reads subject and sender from the mailbox; the local store is
   // only a fallback. The reader opens either way: it reads a conversation the
   // store has dropped from the mailbox. A conversation the store lacks also
@@ -218,7 +225,17 @@ function ReminderRow({
           <Trans>Open in email provider</Trans>
         </InlineActionButton>
       )}
-      <InlineActionButton onClick={() => onRemove(row)}>
+      <InlineActionButton
+        disabled={removing}
+        onClick={async () => {
+          setRemoving(true);
+          try {
+            await onRemove(row);
+          } finally {
+            setRemoving(false);
+          }
+        }}
+      >
         <Trans>Remove reminder</Trans>
       </InlineActionButton>
     </li>

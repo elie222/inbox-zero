@@ -2,13 +2,16 @@ import { NextResponse } from "next/server";
 import { z } from "zod";
 import { snoozeThreadsBody } from "@/utils/actions/snooze.validation";
 import { withEmailAccount, withEmailProvider } from "@/utils/middleware";
-import { listSnoozedThreadsWithDetails } from "@/utils/snooze/list";
+import {
+  listSnoozedThreadsWithDetails,
+  reminderCursorSchema,
+} from "@/utils/snooze/list";
 import { toSnoozeMode } from "@/utils/snooze/mode";
 import { snoozeThreads } from "@/utils/snooze/snooze";
 import { unsnoozeThreads } from "@/utils/snooze/unsnooze";
 
 const listSnoozedThreadsQuery = z.object({
-  offset: z.coerce.number().int().min(0).default(0),
+  after: reminderCursorSchema.optional(),
 });
 
 const unsnoozeThreadsBody = z.object({
@@ -27,14 +30,14 @@ export type UnsnoozeThreadsResponse = Awaited<
 // The reminders live in our database, so listing them must not depend on the
 // mailbox: a provider that is rate limited or failing only drops the details.
 export const GET = withEmailAccount("user/snoozed-threads", async (request) => {
-  const { offset } = listSnoozedThreadsQuery.parse({
-    offset: new URL(request.url).searchParams.get("offset") ?? undefined,
+  const { after } = listSnoozedThreadsQuery.parse({
+    after: new URL(request.url).searchParams.get("after") ?? undefined,
   });
   return NextResponse.json(
     (await listSnoozedThreadsWithDetails({
       emailAccountId: request.auth.emailAccountId,
       logger: request.logger,
-      offset,
+      after,
     })) satisfies SnoozedThreadsResponse,
   );
 });

@@ -153,18 +153,28 @@ export function getNextThreadAfterRemoval({
  * The nearest conversation above the current one that survives a removal,
  * with its index in the list once the removed ones are gone. Null when none
  * is above, so the caller keeps whatever the removal already opened.
+ *
+ * The current conversation is found by its id; one no longer in the list
+ * falls back to the last focused index, as in getNextThreadAfterRemoval.
  */
 export function getPreviousThreadAfterRemoval({
   threadIds,
+  currentThreadId,
   currentThreadIndex,
   removedThreadIds,
 }: {
   threadIds: string[];
+  currentThreadId?: string | null;
   currentThreadIndex: number;
   removedThreadIds: string[];
 }): { id: string; index: number } | null {
   const removed = new Set(removedThreadIds);
-  for (let index = currentThreadIndex - 1; index >= 0; index--) {
+  const listedIndex = currentThreadId ? threadIds.indexOf(currentThreadId) : -1;
+  const startIndex =
+    listedIndex >= 0
+      ? listedIndex
+      : Math.min(Math.max(0, currentThreadIndex), threadIds.length);
+  for (let index = startIndex - 1; index >= 0; index--) {
     const threadId = threadIds[index];
     if (threadId === undefined || removed.has(threadId)) continue;
     return {
@@ -173,6 +183,19 @@ export function getPreviousThreadAfterRemoval({
     };
   }
   return null;
+}
+
+/** The open conversation's key when the action removes it, otherwise null. */
+export function getRemovedOpenThreadKey({
+  openThreadKey,
+  removedThreadIds,
+}: {
+  openThreadKey: string | null | undefined;
+  removedThreadIds: string[];
+}): string | null {
+  return openThreadKey && removedThreadIds.includes(openThreadKey)
+    ? openThreadKey
+    : null;
 }
 
 export function shouldPrefetchMoreThreads({

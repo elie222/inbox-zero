@@ -47,6 +47,7 @@ function reminderRows(count: number) {
     id: `s${index}`,
     threadId: `t${index}`,
     scheduledFor: new Date("2026-12-18T08:00:00Z"),
+    createdAt: new Date("2026-12-10T08:00:00Z"),
     status: SnoozedThreadStatus.PENDING,
     mode: SnoozeMode.REGARDLESS,
   }));
@@ -155,16 +156,87 @@ it("pages reminders so every row on a page gets its mailbox details", async () =
     }),
   );
 
-  const body = await (await listRequest("?offset=50")).json();
+  const body = await (await listRequest()).json();
 
   expect(prisma.snoozedThread.findMany).toHaveBeenCalledWith(
-    expect.objectContaining({ skip: 50, take: SNOOZED_THREADS_PAGE_SIZE + 1 }),
+    expect.objectContaining({ take: SNOOZED_THREADS_PAGE_SIZE + 1 }),
   );
   expect(body.threads).toHaveLength(SNOOZED_THREADS_PAGE_SIZE);
-  expect(body.nextOffset).toBe(100);
+  expect(body.nextCursor).toBe(
+    `2026-12-18T08:00:00.000Z_2026-12-10T08:00:00.000Z_s${SNOOZED_THREADS_PAGE_SIZE - 1}`,
+  );
   expect(
     body.threads.every((thread: { subject?: string }) => thread.subject),
   ).toBe(true);
+});
+
+it("starts a page after the previous page's last reminder, by due time, creation time and id", async () => {
+  prisma.snoozedThread.findMany.mockResolvedValue([]);
+  const dueAt = new Date("2026-12-18T08:00:00.000Z");
+  const createdAt = new Date("2026-12-10T08:00:00.000Z");
+  const cursor = "2026-12-18T08:00:00.000Z_2026-12-10T08:00:00.000Z_s49";
+
+  const response = await listRequest(`?after=${encodeURIComponent(cursor)}`);
+
+  expect(response.status).toBe(200);
+  const query = prisma.snoozedThread.findMany.mock.calls[0]?.[0];
+  expect(query).not.toHaveProperty("skip");
+  // Later due times, then every Someday reminder, then the rest of this due
+  // time in the list's order: newer first, then by id.
+  expect(query?.where?.AND).toEqual([
+    {
+      OR: [
+        { scheduledFor: { gt: dueAt } },
+        { scheduledFor: null },
+        { scheduledFor: dueAt, createdAt: { lt: createdAt } },
+        { scheduledFor: dueAt, createdAt, id: { gt: "s49" } },
+      ],
+    },
+  ]);
+});
+
+it("continues among Someday reminders after a Someday cursor", async () => {
+  prisma.snoozedThread.findMany.mockResolvedValue([]);
+  const createdAt = new Date("2026-12-10T08:00:00.000Z");
+  const cursor = "someday_2026-12-10T08:00:00.000Z_s49";
+
+  const response = await listRequest(`?after=${encodeURIComponent(cursor)}`);
+
+  expect(response.status).toBe(200);
+  const query = prisma.snoozedThread.findMany.mock.calls[0]?.[0];
+  expect(query?.where?.AND).toEqual([
+    {
+      OR: [
+        { scheduledFor: null, createdAt: { lt: createdAt } },
+        { scheduledFor: null, createdAt, id: { gt: "s49" } },
+      ],
+    },
+  ]);
+});
+
+it("ends a page of Someday reminders with a Someday cursor", async () => {
+  prisma.snoozedThread.findMany.mockResolvedValue(
+    reminderRows(SNOOZED_THREADS_PAGE_SIZE + 1).map((row) => ({
+      ...row,
+      scheduledFor: null,
+      mode: SnoozeMode.SOMEDAY,
+    })) as never,
+  );
+  emailProvider.getLatestMessageInThread.mockResolvedValue(null);
+
+  const body = await (await listRequest()).json();
+
+  expect(body.nextCursor).toBe(
+    `someday_2026-12-10T08:00:00.000Z_s${SNOOZED_THREADS_PAGE_SIZE - 1}`,
+  );
+});
+
+it("rejects a malformed page cursor before querying", async () => {
+  // The real middleware answers a validation error with a 400.
+  await expect(listRequest("?after=99999999")).rejects.toThrow(
+    "Invalid string",
+  );
+  expect(prisma.snoozedThread.findMany).not.toHaveBeenCalled();
 });
 
 it("ends the pages when no reminder is left", async () => {
@@ -173,11 +245,14 @@ it("ends the pages when no reminder is left", async () => {
 
   const body = await (await listRequest()).json();
 
-  expect(body.nextOffset).toBeNull();
+  expect(body.nextCursor).toBeNull();
 });
 
 it("removes only the reminder the row showed", async () => {
-  vi.mocked(unsnoozeThreads).mockResolvedValue({ unsnoozedThreadIds: ["t1"] });
+  vi.mocked(unsnoozeThreads).mockResolvedValue({
+    unsnoozedThreadIds: ["t1"],
+    failedThreadIds: [],
+  });
 
   const response = await DELETE(
     new NextRequest("http://localhost/api/user/snoozed-threads", {

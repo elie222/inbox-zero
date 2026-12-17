@@ -8,6 +8,7 @@ import {
   getNextThreadAfterRemoval,
   planThreadCommand,
   getPreviousThreadAfterRemoval,
+  getRemovedOpenThreadKey,
   resolveThreadActionTargets,
   scrollElementIntoContainer,
   shouldPrefetchMoreThreads,
@@ -569,5 +570,58 @@ describe("getPreviousThreadAfterRemoval", () => {
         removedThreadIds: ["a", "d"],
       }),
     ).toEqual({ id: "c", index: 1 });
+  });
+
+  it("starts from the open conversation's row when it is listed", () => {
+    expect(
+      getPreviousThreadAfterRemoval({
+        threadIds: ["a", "b", "c", "d"],
+        currentThreadId: "c",
+        currentThreadIndex: 0,
+        removedThreadIds: ["c"],
+      }),
+    ).toEqual({ id: "b", index: 1 });
+  });
+
+  it("falls back to the last focused row when the open conversation has left the list", () => {
+    expect(
+      getPreviousThreadAfterRemoval({
+        threadIds: ["a", "b", "d"],
+        currentThreadId: "c",
+        currentThreadIndex: 2,
+        removedThreadIds: ["c"],
+      }),
+    ).toEqual({ id: "b", index: 1 });
+    expect(
+      getPreviousThreadAfterRemoval({
+        threadIds: ["a", "b"],
+        currentThreadId: "c",
+        currentThreadIndex: 2,
+        removedThreadIds: ["c"],
+      }),
+    ).toEqual({ id: "b", index: 1 });
+  });
+});
+
+describe("getRemovedOpenThreadKey", () => {
+  it("names the open conversation when the action removes it", () => {
+    expect(
+      getRemovedOpenThreadKey({
+        openThreadKey: "b",
+        removedThreadIds: ["a", "b"],
+      }),
+    ).toBe("b");
+  });
+
+  it("ignores an open conversation the selection leaves alone", () => {
+    expect(
+      getRemovedOpenThreadKey({
+        openThreadKey: "c",
+        removedThreadIds: ["a", "b"],
+      }),
+    ).toBeNull();
+    expect(
+      getRemovedOpenThreadKey({ openThreadKey: null, removedThreadIds: ["a"] }),
+    ).toBeNull();
   });
 });

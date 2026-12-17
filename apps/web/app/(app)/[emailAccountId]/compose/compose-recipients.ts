@@ -62,22 +62,29 @@ export function isValidComposeRecipientList(value: string) {
   );
 }
 
+export function recipientAddress(recipient: string) {
+  return extractEmailAddress(recipient).toLowerCase();
+}
+
 /**
  * Applies a change of a reply's default recipients (Reply, then Reply all) to
  * the open form: people the new default adds or drops are added or dropped,
  * and anyone the user added or removed by hand stays as they left it.
+ * removedByUser holds the addresses the user took out under an earlier
+ * default, so switching back and forth does not bring them back.
  */
 export function rebaseRecipients({
   current,
   previousDefault,
   nextDefault,
+  removedByUser,
 }: {
   current: string | undefined;
   previousDefault: string | undefined;
   nextDefault: string | undefined;
+  removedByUser?: ReadonlySet<string>;
 }) {
-  const addressOf = (recipient: string) =>
-    extractEmailAddress(recipient).toLowerCase();
+  const addressOf = recipientAddress;
   const previous = new Set(
     splitRecipientList(previousDefault ?? "").map(addressOf),
   );
@@ -90,7 +97,11 @@ export function rebaseRecipients({
   const keptAddresses = new Set(kept.map(addressOf));
   const added = next.filter((recipient) => {
     const address = addressOf(recipient);
-    return !previous.has(address) && !keptAddresses.has(address);
+    return (
+      !previous.has(address) &&
+      !keptAddresses.has(address) &&
+      !removedByUser?.has(address)
+    );
   });
   return [...kept, ...added].join(",");
 }

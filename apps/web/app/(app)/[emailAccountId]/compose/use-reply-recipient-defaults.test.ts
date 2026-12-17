@@ -31,6 +31,59 @@ describe("useReplyRecipientDefaults", () => {
     });
   });
 
+  it("keeps a person the user removed out when Reply all is toggled off and on", () => {
+    const values: Record<"to" | "cc", string> = {
+      to: "anna@example.com",
+      cc: "",
+    };
+    const form = {
+      getValues: (field: "to" | "cc") => values[field],
+      setValue: (field: "to" | "cc", value: string) => {
+        values[field] = value;
+      },
+    };
+    const { rerender } = renderHook(
+      ({ cc }: { cc: string }) =>
+        useReplyRecipientDefaults({ to: "anna@example.com", cc, ...form }),
+      { initialProps: { cc: "" } },
+    );
+    rerender({ cc: "ben@example.com,carl@example.com" });
+    expect(values.cc).toBe("ben@example.com,carl@example.com");
+
+    values.cc = "carl@example.com";
+    rerender({ cc: "" });
+    expect(values.cc).toBe("");
+    rerender({ cc: "ben@example.com,carl@example.com" });
+
+    expect(values.cc).toBe("carl@example.com");
+  });
+
+  it("brings a removed person back once the user adds them again", () => {
+    const values: Record<"to" | "cc", string> = {
+      to: "anna@example.com",
+      cc: "ben@example.com",
+    };
+    const form = {
+      getValues: (field: "to" | "cc") => values[field],
+      setValue: (field: "to" | "cc", value: string) => {
+        values[field] = value;
+      },
+    };
+    const { rerender } = renderHook(
+      ({ cc }: { cc: string }) =>
+        useReplyRecipientDefaults({ to: "anna@example.com", cc, ...form }),
+      { initialProps: { cc: "ben@example.com" } },
+    );
+    values.cc = "";
+    rerender({ cc: "" });
+    values.cc = "Ben <ben@example.com>";
+    rerender({ cc: "ben@example.com" });
+    rerender({ cc: "" });
+    rerender({ cc: "ben@example.com" });
+
+    expect(values.cc).toBe("ben@example.com");
+  });
+
   it("leaves the form alone while the defaults stay the same", () => {
     let writes = 0;
     const { rerender } = renderHook(() =>

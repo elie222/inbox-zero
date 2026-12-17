@@ -79,41 +79,43 @@ const DIALOG_GUARDED_IDS = [
 // them registers (`g` then `h`) can end on a key another binds alone (`h`).
 // The pending prefix and every mounted hook's sequence tails are therefore
 // shared, so the hook that does not own the sequence stays out of the way.
-const sharedSequence = createSequencePrefixTracker();
+const sharedSequence = createSequencePrefixTracker<{
+  // The keydown that started the pending prefix. Every hook sees that same
+  // event, and a later hook must not read the prefix it just set as pending:
+  // the first `g` would otherwise finish `g` then `g` in another hook.
+  event: KeyboardEvent;
+  // The hooks that could finish the pending prefix when it started.
+  owners: object[];
+}>();
 const mountedSequenceTails = new Map<object, SequenceTails>();
-// The keydown that started the pending prefix. Every hook sees that same
-// event, and a later hook must not read the prefix it just set as pending:
-// the first `g` would otherwise finish `g` then `g` in another hook.
-let prefixStartEvent: KeyboardEvent | null = null;
-// The hooks that could finish the pending prefix when it started.
-let prefixOwners: object[] = [];
 
 function pendingPrefixFor(event: KeyboardEvent) {
-  if (event === prefixStartEvent) return null;
-  return sharedSequence.pendingPrefix();
+  const prefix = sharedSequence.pendingPrefix();
+  if (sharedSequence.pendingContext()?.event === event) return null;
+  return prefix;
 }
 
 function startPrefix(prefix: string, event: KeyboardEvent) {
-  sharedSequence.start(prefix);
-  prefixStartEvent = event;
-  prefixOwners = [...mountedSequenceTails]
-    .filter(([, tails]) =>
-      [...tails.values()].some((prefixes) => prefixes.has(prefix)),
-    )
-    .map(([hookKey]) => hookKey);
+  sharedSequence.start(prefix, {
+    event,
+    owners: [...mountedSequenceTails]
+      .filter(([, tails]) =>
+        [...tails.values()].some((prefixes) => prefixes.has(prefix)),
+      )
+      .map(([hookKey]) => hookKey),
+  });
 }
 
 function clearPrefix() {
   sharedSequence.clear();
-  prefixStartEvent = null;
-  prefixOwners = [];
 }
 
 // Runs after the commit, so a hook that re-registers (same key) still owns
 // the prefix, while a screen that replaced the owners does not inherit it.
 function dropOrphanedPrefix() {
   if (!sharedSequence.pendingPrefix()) return;
-  if (prefixOwners.some((hookKey) => mountedSequenceTails.has(hookKey))) return;
+  const owners = sharedSequence.pendingContext()?.owners ?? [];
+  if (owners.some((hookKey) => mountedSequenceTails.has(hookKey))) return;
   clearPrefix();
 }
 
