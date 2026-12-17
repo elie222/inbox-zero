@@ -209,7 +209,7 @@ describe("conversationSummaryToListThread", () => {
   it.each([
     true,
     false,
-  ])("does not offer a code from a draft preview (per-message data: %s)", (hasParticipants) => {
+  ])("keeps sign-in threads visible without offering a code from a draft preview (per-message data: %s)", (hasParticipants) => {
     const thread = conversationSummaryToListThread(
       summary({
         subject: "Your login code",
@@ -225,7 +225,7 @@ describe("conversationSummaryToListThread", () => {
       }),
     );
     expect(getThreadOtpCode(thread, {})).toBeNull();
-    expect(isOtpThread(thread, {})).toBe(false);
+    expect(isOtpThread(thread, {})).toBe(true);
   });
 
   it("keeps a received code visible and copyable after an older draft", () => {

@@ -25,6 +25,7 @@ export function getThreadOtpCode(
   thread: OtpThread,
   userLabels: EmailLabels,
 ): string | null {
+  if (thread.previewMayBeDraft) return null;
   const message = getLatestOtpMessage(thread, userLabels);
   return message
     ? extractOtpCode([message.subject, decodeSnippet(message.snippet)])
@@ -37,7 +38,6 @@ export function isOtpThread(thread: OtpThread, userLabels: EmailLabels) {
 }
 
 function getLatestOtpMessage(thread: OtpThread, userLabels: EmailLabels) {
-  if (thread.previewMayBeDraft) return null;
   const message = getLatestNonDraftMessage({
     messages: thread.messages,
     isDraft: (message) => message.labelIds?.includes(GmailLabel.DRAFT) ?? false,
