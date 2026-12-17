@@ -709,7 +709,7 @@ async function processMessagingAssistantMessage({
       context.provider === "teams"
         ? `teams:${context.chatId}:${emailAccountUser.id}`
         : emailAccountUser.id;
-    await prisma.chatMessage.upsert({
+    const savedMessage = await prisma.chatMessage.upsert({
       where: { id: userMessageId },
       create: {
         id: userMessageId,
@@ -722,7 +722,13 @@ async function processMessagingAssistantMessage({
         }),
       },
       update: {},
+      select: { chatId: true },
     });
+
+    // Teams can redeliver an unfinished turn after a mailbox switch or disconnect.
+    if (context.provider === "teams" && savedMessage.chatId !== chat.id) {
+      return true;
+    }
 
     const assistantMessageId = `${userMessageId}-assistant`;
     const existingAssistantMessage = await prisma.chatMessage.findUnique({

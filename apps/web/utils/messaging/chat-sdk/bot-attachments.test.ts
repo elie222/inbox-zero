@@ -84,7 +84,9 @@ describe("messaging attachment handling", () => {
       compactions: [],
     } as never);
     prisma.chatMessage.findUnique.mockResolvedValue(null);
-    prisma.chatMessage.upsert.mockResolvedValue({} as never);
+    prisma.chatMessage.upsert.mockResolvedValue({
+      chatId: "chat-test",
+    } as never);
     prisma.chatMessage.create.mockResolvedValue({} as never);
     vi.mocked(getEmailAccountWithAi).mockResolvedValue({
       id: "email-account-test",
@@ -154,6 +156,31 @@ describe("messaging attachment handling", () => {
     );
   });
 
+  it("ignores a Teams retry saved in the previous chat before a mailbox switch", async () => {
+    const { thread, message, post } = createMessagingInput({
+      provider: "teams",
+      isDM: true,
+      text: "Summarize my inbox",
+    });
+    message.raw = { channelData: { tenant: { id: "tenant-a" } } };
+    prisma.chat.upsert.mockResolvedValueOnce({
+      id: "new-chat",
+      emailAccountId: "email-account-test",
+      messages: [],
+      compactions: [],
+    } as never);
+    prisma.chatMessage.upsert.mockResolvedValueOnce({
+      chatId: "old-chat",
+    } as never);
+
+    await onSubscribedMessage(thread, message);
+
+    expect(prisma.chatMessage.upsert).toHaveBeenCalledOnce();
+    expect(aiProcessAssistantChat).not.toHaveBeenCalled();
+    expect(prisma.chatMessage.create).not.toHaveBeenCalled();
+    expect(post).not.toHaveBeenCalled();
+  });
+
   it("finishes a partial batch when the Teams chat detached before the callback ran", async () => {
     const text = "I prefer concise summaries.";
     const { thread, message } = createMessagingInput({
@@ -167,6 +194,9 @@ describe("messaging attachment handling", () => {
       emailAccountId: "email-account-test",
       messages: [],
       compactions: [],
+    } as never);
+    prisma.chatMessage.upsert.mockResolvedValueOnce({
+      chatId: "source-chat",
     } as never);
     await onSubscribedMessage(thread, message);
     prisma.$queryRaw.mockResolvedValueOnce([{ chatId: "source-chat" }]);
