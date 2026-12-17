@@ -89,6 +89,9 @@ for (const ruleName of [
       route.fulfill({ json: { messages: [message] } }),
     );
     await page.goto(`/${emailAccountId}/automation?tab=history`);
+    await expect(
+      page.getByText("All rules are disabled", { exact: true }),
+    ).toBeVisible();
     const row = page.getByRole("row").filter({ hasText: subject });
     await expect(row).toBeVisible();
     await row.scrollIntoViewIfNeeded();

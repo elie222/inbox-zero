@@ -33,7 +33,7 @@
   "dependencies": {
     "@inboxzero/mail-core": "workspace:*",
     "@inboxzero/mail-react": "workspace:*",
-    "dompurify": "3.4.17",
+    "dompurify": "3.5.1",
     "linkify-it": "6.1.0",
     "tlds": "1.261.0",
     "utif2": "4.1.0"
