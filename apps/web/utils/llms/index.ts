@@ -5,9 +5,6 @@ import {
   type ToolSet,
   ToolLoopAgent,
   type JSONValue,
-  type FlexibleSchema,
-  type InferSchema,
-  type GenerateObjectResult,
   generateObject,
   generateText,
   RetryError,
@@ -478,19 +475,7 @@ export function createGenerateObject({
     modelName: string;
   }) => void | Promise<void>;
 }): typeof generateObject {
-  return async function generateWithFallback<
-    SCHEMA extends FlexibleSchema<unknown> = FlexibleSchema<JSONValue>,
-    OUTPUT extends
-      | "object"
-      | "array"
-      | "enum"
-      | "no-schema" = InferSchema<SCHEMA> extends string ? "enum" : "object",
-    RESULT = OUTPUT extends "array"
-      ? Array<InferSchema<SCHEMA>>
-      : InferSchema<SCHEMA>,
-  >(
-    options: Parameters<typeof generateObject<SCHEMA, OUTPUT, RESULT>>[0],
-  ): Promise<GenerateObjectResult<RESULT>> {
+  return async (options) => {
     const { modelOptions: effectiveModelOptions, modelCandidates } =
       await resolveModelCandidates({
         modelOptions,
@@ -597,43 +582,42 @@ export function createGenerateObject({
         ...(cacheOverrides ?? {}),
         // withLLMRetry owns retries; the SDK default would stack on top.
         maxRetries: 0,
-      } as unknown as Parameters<
-        typeof generateObject<SCHEMA, OUTPUT, RESULT>
-      >[0];
+      };
 
-      let result: GenerateObjectResult<RESULT>;
-
-      try {
-        result = await generateObject<SCHEMA, OUTPUT, RESULT>(request);
-      } catch (error) {
-        if (
-          NoObjectGeneratedError.isInstance(error) &&
-          error.usage !== undefined
-        ) {
-          try {
-            await saveUsageWithMetadata({
-              result: error,
-              usage: error.usage,
-              userId: emailAccount.userId,
-              email: emailAccount.email,
-              emailAccountId: emailAccount.id,
-              provider: candidate.provider,
-              model: candidate.modelName,
-              label,
-              hasUserApiKey: effectiveModelOptions.hasUserApiKey,
-            });
-          } catch (usageError) {
-            logger.error("Failed to save usage for failed object generation", {
-              error: usageError,
-              label,
-              provider: candidate.provider,
-              model: candidate.modelName,
-            });
+      const result = await generateObject(request).catch(
+        async (error: unknown) => {
+          if (
+            NoObjectGeneratedError.isInstance(error) &&
+            error.usage !== undefined
+          ) {
+            try {
+              await saveUsageWithMetadata({
+                result: error,
+                usage: error.usage,
+                userId: emailAccount.userId,
+                email: emailAccount.email,
+                emailAccountId: emailAccount.id,
+                provider: candidate.provider,
+                model: candidate.modelName,
+                label,
+                hasUserApiKey: effectiveModelOptions.hasUserApiKey,
+              });
+            } catch (usageError) {
+              logger.error(
+                "Failed to save usage for failed object generation",
+                {
+                  error: usageError,
+                  label,
+                  provider: candidate.provider,
+                  model: candidate.modelName,
+                },
+              );
+            }
           }
-        }
 
-        throw error;
-      }
+          throw error;
+        },
+      );
 
       if (result.usage) {
         try {
