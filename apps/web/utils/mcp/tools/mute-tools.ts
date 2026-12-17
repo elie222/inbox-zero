@@ -20,7 +20,7 @@ import {
 } from "@/utils/mute/mute";
 
 // Mute, as Shift+M on the mail screen: the conversation is marked done and
-// later replies skip the inbox, filed away read with the "Muted" label. Each
+// later replies skip the inbox, filed away read with the "Inbox Zero/Muted" label. Each
 // tool calls the helper the mail screen and incoming-mail processing use.
 // Gmail's own mute is not reachable through the Gmail API, so a conversation
 // muted here is not muted in Gmail's own apps.

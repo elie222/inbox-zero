@@ -24,7 +24,7 @@ vi.mock("@/utils/prisma");
 
 const logger = createTestLogger();
 const NOW = new Date("2026-01-10T12:00:00Z");
-const MUTED_LABEL = { id: "Label_m", name: "Muted", type: "user" };
+const MUTED_LABEL = { id: "Label_m", name: "Inbox Zero/Muted", type: "user" };
 
 function reply(overrides: Parameters<typeof getMockParsedMessage>[0] = {}) {
   return getMockParsedMessage({
@@ -44,8 +44,12 @@ describe("mute helpers", () => {
 
   it("finds the Muted label in a list or a record of labels", () => {
     expect(findMutedLabelId([{ id: "1", name: "Work" }])).toBeNull();
-    expect(findMutedLabelId([{ id: "2", name: "muted" }])).toBe("2");
-    expect(findMutedLabelId({ a: { id: "a", name: "Muted" } })).toBe("a");
+    expect(findMutedLabelId([{ id: "2", name: "inbox zero/muted" }])).toBe("2");
+    // A user's own label "Muted" is not the app's (Gmail refuses that name for a new label anyway).
+    expect(findMutedLabelId([{ id: "3", name: "Muted" }])).toBeNull();
+    expect(findMutedLabelId({ a: { id: "a", name: "Inbox Zero/Muted" } })).toBe(
+      "a",
+    );
     expect(findMutedLabelId(null)).toBeNull();
     expect(isThreadMuted([{ labelIds: ["x", "a"] }], "a")).toBe(true);
     expect(isThreadMuted([{ labelIds: ["x"] }], "a")).toBe(false);
@@ -64,7 +68,7 @@ describe("mute helpers", () => {
       createLabel: vi.fn().mockResolvedValue(MUTED_LABEL),
     });
     expect(await getOrCreateMutedLabel(missing)).toEqual(MUTED_LABEL);
-    expect(missing.createLabel).toHaveBeenCalledWith("Muted");
+    expect(missing.createLabel).toHaveBeenCalledWith("Inbox Zero/Muted");
   });
 
   it("reads the label back when another mute created it first", async () => {
@@ -399,14 +403,16 @@ describe("mute helpers", () => {
         mutedRow as never,
       );
       const provider = createMockEmailProvider({
-        getLabelByName: vi
-          .fn()
-          .mockResolvedValue({ id: "cat-guid", name: "Muted", type: "user" }),
+        getLabelByName: vi.fn().mockResolvedValue({
+          id: "cat-guid",
+          name: "Inbox Zero/Muted",
+          type: "user",
+        }),
       });
       const muted = await muteIncomingMessages({
         emailAccountId: "acc",
         provider,
-        messages: [reply({ labelIds: ["UNREAD", "Muted"] })],
+        messages: [reply({ labelIds: ["UNREAD", "Inbox Zero/Muted"] })],
         logger,
         now: NOW,
       });

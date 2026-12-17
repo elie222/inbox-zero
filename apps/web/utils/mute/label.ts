@@ -1,13 +1,16 @@
 // Shared by the mail screen and the server, so it imports nothing server-only.
 //
-// A muted conversation carries the provider label "Muted" (Gmail: a user
-// label, Outlook: a category), created the first time something is muted.
+// A muted conversation carries the provider label "Inbox Zero/Muted" (Gmail: a
+// user label, Outlook: a category), created the first time something is muted.
+// Gmail refuses a user label named plain "Muted" ("Invalid label name": the
+// name belongs to its own mute), so the label sits under the app's parent
+// label like "Inbox Zero/Reminder".
 // Gmail's own mute (the MUTED system label) cannot be set or read through the
 // Gmail API, so a muted conversation here is not muted in Gmail's own apps,
 // and Gmail's phone app can still notify for a reply before the server files
 // it away.
 
-export const MUTED_LABEL_NAME = "Muted";
+export const MUTED_LABEL_NAME = "Inbox Zero/Muted";
 
 type LabelLike = { id: string; name: string };
 

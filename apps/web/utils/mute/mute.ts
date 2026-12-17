@@ -9,7 +9,7 @@ import { MUTED_LABEL_NAME, isMutedLabel } from "@/utils/mute/label";
 // Mute, as in Superhuman: the conversation is marked done now, and every
 // later reply to it is filed away read instead of landing in the inbox. The
 // MutedThread row is what incoming-mail processing looks up (one indexed read
-// per incoming message); the provider label "Muted" mirrors it so the
+// per incoming message); the provider label "Inbox Zero/Muted" mirrors it so the
 // conversation shows as muted, and the Muted view lists it.
 //
 // Gmail's native mute (the MUTED system label) is not reachable through the

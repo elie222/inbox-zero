@@ -325,7 +325,7 @@ describe("Provider Edge Cases", () => {
       const provider = createMockEmailProvider({
         getLabelByName: vi
           .fn()
-          .mockResolvedValue({ id: "Label_muted", name: "Muted" }),
+          .mockResolvedValue({ id: "Label_muted", name: "Inbox Zero/Muted" }),
       });
       await processHistoryItem(
         { messageId: message.id, message },
@@ -340,7 +340,7 @@ describe("Provider Edge Cases", () => {
       expect(provider.labelMessage).toHaveBeenCalledWith({
         messageId: message.id,
         labelId: "Label_muted",
-        labelName: "Muted",
+        labelName: "Inbox Zero/Muted",
       });
       expect(provider.archiveMessages).toHaveBeenCalledWith([message.id]);
       expect(provider.markMessagesReadState).toHaveBeenCalledWith(
@@ -358,14 +358,15 @@ describe("Provider Edge Cases", () => {
       // Outlook reports categories by name when it has no id for them.
       const message = getMockParsedMessage({
         threadId: "thread-muted",
-        labelIds: ["INBOX", "UNREAD", "Muted"],
+        labelIds: ["INBOX", "UNREAD", "Inbox Zero/Muted"],
         internalDate: String(Date.now() - 1000),
       });
       const provider = createMockEmailProvider({
         name: "microsoft",
-        getLabelByName: vi
-          .fn()
-          .mockResolvedValue({ id: "category-muted", name: "Muted" }),
+        getLabelByName: vi.fn().mockResolvedValue({
+          id: "category-muted",
+          name: "Inbox Zero/Muted",
+        }),
       });
       await processHistoryItem(
         { messageId: message.id, message },

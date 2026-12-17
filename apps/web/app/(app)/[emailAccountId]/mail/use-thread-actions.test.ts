@@ -466,7 +466,7 @@ describe("mute", () => {
     mail.client.submitConversations.mockResolvedValue({ status: "queued" });
     mail.client.cancelOperation.mockResolvedValue({ status: "cancelled" });
     muteActions.getMutedLabelAction.mockResolvedValue({
-      data: { id: "Label_m", name: "Muted" },
+      data: { id: "Label_m", name: "Inbox Zero/Muted" },
     });
     muteActions.setThreadsMutedAction.mockResolvedValue({});
   });

@@ -302,7 +302,7 @@ describe("MCP email tools", () => {
   it("records a mute when the Muted label is added or removed", async () => {
     vi.mocked(createEmailProvider).mockResolvedValue({
       getLabels: vi.fn().mockResolvedValue([
-        { id: "lbl_muted", name: "Muted", type: "user" },
+        { id: "lbl_muted", name: "Inbox Zero/Muted", type: "user" },
         { id: "lbl_vip", name: "VIP", type: "user" },
       ]),
       getThreadMessages: vi.fn().mockResolvedValue([message({ id: "msg-1" })]),
@@ -321,7 +321,7 @@ describe("MCP email tools", () => {
     expect(followMutedLabelChange).toHaveBeenCalledWith({
       emailAccountId: "account_1",
       threadIds: ["thread-1"],
-      added: [{ name: "Muted" }],
+      added: [{ name: "Inbox Zero/Muted" }],
       removed: [{ name: "VIP" }],
     });
     expect(clearRemindersLeavingInbox).not.toHaveBeenCalled();

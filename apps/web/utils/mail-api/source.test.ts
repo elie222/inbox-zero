@@ -67,7 +67,10 @@ describe("muted conversations in the mail sync", () => {
             hasMore: false,
           };
         },
-        getLabelByName: vi.fn(async () => ({ id: "Label_m", name: "Muted" })),
+        getLabelByName: vi.fn(async () => ({
+          id: "Label_m",
+          name: "Inbox Zero/Muted",
+        })),
         getThreadMessages: vi.fn(async () => [
           { ...reply, id: "first", labelIds: ["Label_m"] },
         ]),
@@ -92,7 +95,7 @@ describe("muted conversations in the mail sync", () => {
     expect(labelMessage).toHaveBeenCalledWith({
       messageId: "reply-1",
       labelId: "Label_m",
-      labelName: "Muted",
+      labelName: "Inbox Zero/Muted",
     });
     if (result.status !== "page") throw new Error("expected a page");
     const fields = new Map(
@@ -140,7 +143,10 @@ describe("muted conversations in the mail sync", () => {
           hasMore: false,
         };
       },
-      getLabelByName: vi.fn(async () => ({ id: "Label_m", name: "Muted" })),
+      getLabelByName: vi.fn(async () => ({
+        id: "Label_m",
+        name: "Inbox Zero/Muted",
+      })),
       getThreadMessages: vi.fn(),
       labelMessage: vi.fn(),
       archiveMessages: vi.fn(),

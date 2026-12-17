@@ -48,7 +48,7 @@ describe("ThreadRow", () => {
   });
 
   it("marks a muted conversation with an indicator instead of a label chip", () => {
-    const muted = { id: "Label_m", name: "Muted" };
+    const muted = { id: "Label_m", name: "Inbox Zero/Muted" };
     render(
       row(thread([undefined], "Weekly sync", [muted.id]), {
         userLabels: { [muted.id]: muted },
@@ -62,7 +62,7 @@ describe("ThreadRow", () => {
   });
 
   it("shows no muted indicator on other conversations", () => {
-    const muted = { id: "Label_m", name: "Muted" };
+    const muted = { id: "Label_m", name: "Inbox Zero/Muted" };
     render(row(thread([undefined]), { userLabels: { [muted.id]: muted } }));
 
     expect(screen.queryByText("Muted")).toBeNull();

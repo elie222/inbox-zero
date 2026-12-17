@@ -21,7 +21,7 @@ const emailAccount = {
   name: null,
   provider: "google",
 };
-const MUTED = { id: "Label_m", name: "Muted", type: "user" };
+const MUTED = { id: "Label_m", name: "Inbox Zero/Muted", type: "user" };
 
 function thread(id: string) {
   return {
@@ -110,12 +110,12 @@ describe("registerMuteTools", () => {
     expect(result).toMatchObject({
       applied: 2,
       failed: 0,
-      label: { id: "Label_m", name: "Muted" },
+      label: { id: "Label_m", name: "Inbox Zero/Muted" },
     });
     expect(provider.labelMessage).toHaveBeenCalledWith({
       messageId: "t1-m1",
       labelId: "Label_m",
-      labelName: "Muted",
+      labelName: "Inbox Zero/Muted",
     });
     expect(provider.archiveThread).toHaveBeenCalledWith(
       "t2",
@@ -128,7 +128,7 @@ describe("registerMuteTools", () => {
   it("creates the Muted label on first use", async () => {
     provider.getLabelByName.mockResolvedValueOnce(null as never);
     await call("mute_threads", { threadIds: ["t1"] });
-    expect(provider.createLabel).toHaveBeenCalledWith("Muted");
+    expect(provider.createLabel).toHaveBeenCalledWith("Inbox Zero/Muted");
   });
 
   it("reports a thread that failed and still mutes the rest", async () => {
