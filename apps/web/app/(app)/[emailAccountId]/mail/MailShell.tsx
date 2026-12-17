@@ -76,6 +76,7 @@ import {
   getSearchFocus,
   getNextThreadAfterRemoval,
   getPreviousThreadAfterRemoval,
+  getRemovedOpenThreadKey,
   resolveThreadActionTargets,
 } from "@/app/(app)/[emailAccountId]/mail/thread-list-behavior";
 import {
@@ -1891,16 +1892,24 @@ export function MailShell() {
         ? (step: 0 | 1 | -1) => async () => {
             // Chosen before the rows leave: a relative move on the old list
             // afterwards could land on a conversation that was just removed.
+            const removedThreadIds = actionTargets.map((target) => target.key);
             const previous =
               step === -1
                 ? getPreviousThreadAfterRemoval({
                     threadIds: orderedIds,
-                    currentThreadIndex: clampedIndex,
-                    removedThreadIds: actionTargets.map((target) => target.key),
+                    currentThreadId: openThreadKey,
+                    // -1 when the open reader has left the list.
+                    currentThreadIndex:
+                      clampedIndex >= 0 ? clampedIndex : focusedIndex,
+                    removedThreadIds,
                   })
                 : null;
             const readerWasOpen = Boolean(openThreadId);
-            const removedOpenKey = openThreadKey;
+            // A reader the action leaves alone is not one a failure reopened.
+            const removedOpenKey = getRemovedOpenThreadKey({
+              openThreadKey,
+              removedThreadIds,
+            });
             await removeLabelsFromTargets([viewedLabelId], true);
             if (!previous) return;
             // A removal that failed reopens the conversation; stay with it.
