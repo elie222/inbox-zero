@@ -12,8 +12,9 @@ import { snoozeThreads } from "@/utils/snooze/snooze";
 import { unsnoozeThreads } from "@/utils/snooze/unsnooze";
 
 // Microsoft Graph allows four concurrent requests per mailbox. Listing stays
-// below that, as the other Outlook fan-outs do, so a slot is left for sync and
-// mail actions; Graph's retry absorbs an overlap with another open page.
+// below that, as the Outlook folder lookups and thread writes do, so a slot is
+// left for sync and mail actions; Graph's retry absorbs an overlap with another
+// open page.
 export const DETAIL_LOOKUP_CONCURRENCY = 3;
 // Each reminder on a page costs one mailbox lookup, so the list is paged.
 export const SNOOZED_THREADS_PAGE_SIZE = 50;
