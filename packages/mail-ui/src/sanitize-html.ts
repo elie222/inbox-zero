@@ -6,7 +6,8 @@ export function sanitizeMailHtml(html: string) {
     USE_PROFILES: { html: true },
     WHOLE_DOCUMENT: true,
     RETURN_DOM: true,
-  }) as HTMLElement;
+  });
+  if (!root) return "";
 
   // Tracking pixels only report opens. Dropping them keeps that signal from
   // the sender, and a pixel that fails to load can't paint a broken frame.
