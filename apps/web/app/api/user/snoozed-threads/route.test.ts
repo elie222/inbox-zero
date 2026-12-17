@@ -4,7 +4,12 @@ import { SnoozedThreadStatus } from "@/generated/prisma/enums";
 import prisma from "@/utils/__mocks__/prisma";
 import { createEmailProvider } from "@/utils/email/provider";
 import { unsnoozeThreads } from "@/utils/snooze/unsnooze";
-import { DELETE, GET, SNOOZED_THREADS_PAGE_SIZE } from "./route";
+import {
+  DELETE,
+  DETAIL_LOOKUP_CONCURRENCY,
+  GET,
+  SNOOZED_THREADS_PAGE_SIZE,
+} from "./route";
 
 vi.mock("@/utils/prisma");
 vi.mock("@/utils/email/provider");
@@ -166,6 +171,25 @@ it("pages reminders so every row on a page gets its mailbox details", async () =
   expect(
     body.threads.every((thread: { subject?: string }) => thread.subject),
   ).toBe(true);
+});
+
+it("leaves part of the mailbox's request limit free while adding details", async () => {
+  prisma.snoozedThread.findMany.mockResolvedValue(reminderRows(10) as never);
+  let inFlight = 0;
+  let mostInFlight = 0;
+  emailProvider.getLatestMessageInThread.mockImplementation(async () => {
+    inFlight++;
+    mostInFlight = Math.max(mostInFlight, inFlight);
+    await new Promise((resolve) => setTimeout(resolve, 1));
+    inFlight--;
+    return null;
+  });
+
+  await listRequest();
+
+  expect(emailProvider.getLatestMessageInThread).toHaveBeenCalledTimes(10);
+  expect(mostInFlight).toBe(DETAIL_LOOKUP_CONCURRENCY);
+  expect(DETAIL_LOOKUP_CONCURRENCY).toBeLessThan(4);
 });
 
 it("starts a page after the previous page's last reminder, by due time and id", async () => {
