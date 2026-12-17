@@ -3,6 +3,7 @@ import type {
   MailboxRole,
   MessageMetadata,
 } from "@inboxzero/mail-core/messages";
+import type { ParticipantMessage } from "@/app/(app)/[emailAccountId]/mail/thread-participants";
 import type { ListThread } from "@/app/(app)/[emailAccountId]/mail/types";
 import { isIgnoredSender } from "@/utils/filter-ignored-senders";
 import type { CombinedListThread } from "@/utils/threads/load-combined";
@@ -22,29 +23,25 @@ export function conversationSummaryToListThread(
   const date = new Date(conversation.latestMessageAtMs).toISOString();
   const labelIds = conversationLabelIds(conversation);
   const nonDraftLabels = labelIds.filter((label) => label !== ROLE_LABEL.draft);
-  const participants = conversation.messageParticipants.filter(
-    ({ from }) => !isIgnoredSender(from),
-  );
-  // Keep the row usable if the only synced message is a reminder.
-  const messages = (
-    participants.length ? participants : conversation.messageParticipants
-  ).map(({ from, to, isDraft }, index) => ({
-    id: `${conversation.key.conversationId}:p:${index}`,
-    threadId: conversation.key.conversationId,
-    snippet: conversation.preview,
-    subject: conversation.subject,
-    date,
-    internalDate: String(conversation.latestMessageAtMs),
-    labelIds: isDraft ? labelIds : nonDraftLabels,
-    parentFolderId: undefined,
-    hasAttachment: conversation.hasAttachments,
-    headers: {
-      from,
-      to,
-      date,
+  const messages = conversation.messageParticipants.map(
+    ({ from, to, isDraft }, index) => ({
+      id: `${conversation.key.conversationId}:p:${index}`,
+      threadId: conversation.key.conversationId,
+      snippet: conversation.preview,
       subject: conversation.subject,
-    },
-  }));
+      date,
+      internalDate: String(conversation.latestMessageAtMs),
+      labelIds: isDraft ? labelIds : nonDraftLabels,
+      parentFolderId: undefined,
+      hasAttachment: conversation.hasAttachments,
+      headers: {
+        from,
+        to,
+        date,
+        subject: conversation.subject,
+      },
+    }),
+  );
   const thread = {
     id: conversation.key.conversationId,
     messageIds: messages.map((message) => message.id),
@@ -55,6 +52,22 @@ export function conversationSummaryToListThread(
     messages,
   };
   return account ? { ...thread, account } : thread;
+}
+
+// Sender headers can influence display names, never message counts or actions.
+export function getListParticipantMessages(
+  thread: Pick<ListThread, "messages" | "participantMessages">,
+) {
+  const messages: ParticipantMessage[] = [
+    ...(thread.participantMessages ?? []),
+    ...thread.messages,
+  ];
+  const participants = messages.filter(
+    (message) =>
+      message.labelIds?.includes(ROLE_LABEL.draft) ||
+      (message.headers.from.trim() && !isIgnoredSender(message.headers.from)),
+  );
+  return participants.length ? participants : messages;
 }
 
 export function conversationLabelIds(conversation: ConversationSummary) {

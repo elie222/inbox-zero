@@ -1,6 +1,7 @@
 import { getThreadParticipantNames } from "@/app/(app)/[emailAccountId]/mail/thread-participants";
 import { describe, expect, it } from "vitest";
 import {
+  getListParticipantMessages,
   conversationLabelIds,
   conversationSummaryToListThread,
 } from "./list-thread";
@@ -77,9 +78,11 @@ describe("conversationSummaryToListThread", () => {
         ],
       }),
     );
-    expect(getThreadParticipantNames(thread.messages, me, "me")).toEqual([
-      "Jordan",
-    ]);
+    expect(thread.messages).toHaveLength(3);
+    expect(thread.messages.at(-1)?.headers.from).toBe(reminder);
+    expect(
+      getThreadParticipantNames(getListParticipantMessages(thread), me, "me"),
+    ).toEqual(["Jordan"]);
     expect(
       thread.messages.filter((m) => m.labelIds?.includes("DRAFT")),
     ).toHaveLength(1);
@@ -93,7 +96,25 @@ describe("conversationSummaryToListThread", () => {
         messageParticipants: [{ from, to: "me@example.com", isDraft: false }],
       }),
     );
-    expect(thread.messages[0]?.headers.from).toBe(from);
+    expect(getListParticipantMessages(thread)[0]?.headers.from).toBe(from);
+  });
+
+  it("skips blank senders for names without dropping messages", () => {
+    const me = "me@example.com";
+    const thread = conversationSummaryToListThread(
+      summary({
+        roles: ["sent", "draft"],
+        messageParticipants: [
+          { from: me, to: "Jordan <jordan@example.com>", isDraft: false },
+          { from: " ", to: "other@example.com", isDraft: false },
+          { from: "", to: "draft@example.com", isDraft: true },
+        ],
+      }),
+    );
+    expect(thread.messages).toHaveLength(3);
+    expect(
+      getThreadParticipantNames(getListParticipantMessages(thread), me, "me"),
+    ).toEqual(["Jordan"]);
   });
 
   it("attaches combined-account identity when provided", () => {

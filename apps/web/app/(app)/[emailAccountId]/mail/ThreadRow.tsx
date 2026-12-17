@@ -7,6 +7,7 @@ import { MailThreadRow } from "@inboxzero/mail-ui/MailThreadRow";
 import { isThreadStarred } from "@/app/(app)/[emailAccountId]/mail/star-state";
 import { MailLabelChip } from "@/app/(app)/[emailAccountId]/mail/MailLabelChip";
 import { isThreadUnread } from "@/app/(app)/[emailAccountId]/mail/read-state";
+import { getListParticipantMessages } from "@/utils/mail-engine/list-thread";
 import { getThreadParticipantNames } from "@/app/(app)/[emailAccountId]/mail/thread-participants";
 import type {
   ListThread,
@@ -92,11 +93,11 @@ export const ThreadRow = memo(function ThreadRow({
   const participantSummary = useMemo(
     () =>
       getThreadParticipantNames(
-        [...(thread.participantMessages ?? []), ...thread.messages],
+        getListParticipantMessages(thread),
         accountEmail,
         t`me`,
       ).join(", "),
-    [thread.messages, thread.participantMessages, accountEmail, t],
+    [thread, accountEmail, t],
   );
 
   if (!message) return null;

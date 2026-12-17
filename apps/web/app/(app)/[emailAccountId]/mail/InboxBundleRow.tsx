@@ -9,6 +9,7 @@ import type { InboxBundle } from "@/app/(app)/[emailAccountId]/mail/inbox-bundle
 import { MailLabelChip } from "@/app/(app)/[emailAccountId]/mail/MailLabelChip";
 import { isThreadUnread } from "@/app/(app)/[emailAccountId]/mail/read-state";
 import { getMailRowCheckboxClassName } from "@/app/(app)/[emailAccountId]/mail/SelectAllCheckbox";
+import { getListParticipantMessages } from "@/utils/mail-engine/list-thread";
 import { getThreadParticipantNames } from "@/app/(app)/[emailAccountId]/mail/thread-participants";
 import type { MailLayoutMode } from "@/app/(app)/[emailAccountId]/mail/types";
 import { getEmailThreadLabels } from "@/components/EmailMessageCellLabels";
@@ -71,7 +72,7 @@ export const InboxBundleRow = memo(function InboxBundleRow({
     const senders = new Set(
       bundle.threads.flatMap((thread) =>
         getThreadParticipantNames(
-          [...(thread.participantMessages ?? []), ...thread.messages],
+          getListParticipantMessages(thread),
           ("account" in thread ? thread.account?.email : null) ?? userEmail,
           t`me`,
         ),
