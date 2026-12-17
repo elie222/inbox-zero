@@ -214,11 +214,18 @@ async function createDetailsProvider({
       select: { account: { select: { provider: true } } },
     });
     if (!emailAccount) return null;
-    return await createEmailProvider({
+    const provider = await createEmailProvider({
       emailAccountId,
       provider: emailAccount.account.provider,
       logger,
     });
+    // Cold, each parallel lookup below would load Outlook's folder IDs and
+    // categories itself, well past Graph's limit per mailbox. If this fails,
+    // the lookups still load them on their own.
+    await provider.prepareMessageReads?.().catch((error) => {
+      logger.warn("Could not prepare reminder detail lookups", { error });
+    });
+    return provider;
   } catch (error) {
     logger.warn("Listing reminders without mailbox details", { error });
     return null;
