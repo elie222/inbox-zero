@@ -6,7 +6,7 @@ import { runRulesForMessage } from "@/utils/ai/choose-rule/run-rules-for-message
 import { updateCategoryForSender } from "@/utils/categorize/senders/categorize";
 import { createEmailProvider } from "@/utils/email/provider";
 import { getColdEmails } from "@/utils/cold-email/cold-email-senders";
-import { addGroupItem } from "@/utils/group/group-item";
+import { addGroupItem, deleteGroupItem } from "@/utils/group/group-item";
 import { updateKnowledge } from "@/utils/knowledge/knowledge";
 import { resolveMcpEmailAccount } from "@/utils/mcp/account-selection";
 import type { McpToolContext } from "@/utils/mcp/tools/context";
@@ -529,6 +529,46 @@ describe("registerOrganizeTools", () => {
       type: "FROM",
       value: "@shop.com",
       exclude: false,
+    });
+  });
+
+  it("refuses to change the learned patterns of an organization's rule", async () => {
+    prisma.rule.findFirst.mockResolvedValue({
+      id: "r1",
+      name: "Receipts",
+      groupId: "g1",
+      organizationRuleId: "org-rule",
+    } as never);
+    await expect(
+      call("add_learned_pattern", {
+        ruleId: "r1",
+        type: "FROM",
+        value: "@shop.com",
+      }),
+    ).rejects.toThrow("managed by your organization");
+    expect(addGroupItem).not.toHaveBeenCalled();
+    expect(prisma.group.create).not.toHaveBeenCalled();
+
+    prisma.groupItem.findFirst.mockResolvedValue({
+      group: { rule: { organizationRuleId: "org-rule" } },
+    } as never);
+    await expect(
+      call("remove_learned_pattern", { id: "item-1" }),
+    ).rejects.toThrow("managed by your organization");
+    expect(prisma.groupItem.findFirst).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: { id: "item-1", group: { emailAccountId: "acc-1" } },
+      }),
+    );
+    expect(deleteGroupItem).not.toHaveBeenCalled();
+
+    prisma.groupItem.findFirst.mockResolvedValue({
+      group: { rule: { organizationRuleId: null } },
+    } as never);
+    await call("remove_learned_pattern", { id: "item-1" });
+    expect(deleteGroupItem).toHaveBeenCalledWith({
+      id: "item-1",
+      emailAccountId: "acc-1",
     });
   });
 });

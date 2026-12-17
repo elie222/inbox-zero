@@ -27,6 +27,7 @@ import { SafeError } from "@/utils/error";
 import { addGroupItem, deleteGroupItem } from "@/utils/group/group-item";
 import { createKnowledge, updateKnowledge } from "@/utils/knowledge/knowledge";
 import type { Logger } from "@/utils/logger";
+import { RULE_MANAGED_BY_ORGANIZATION_ERROR } from "@/utils/organizations/rules";
 import { resolveMcpEmailAccount } from "@/utils/mcp/account-selection";
 import { mcpAccountSelectorShape } from "@/utils/mcp/email-tools";
 import {
@@ -733,7 +734,7 @@ export function registerOrganizeTools({
     {
       title: "Add learned pattern",
       description:
-        "Teach a rule that mail from a sender (FROM: address or @domain) or with a subject phrase (SUBJECT) always matches it, or with exclude never matches it.",
+        "Teach a rule that mail from a sender (FROM: address or @domain) or with a subject phrase (SUBJECT) always matches it, or with exclude never matches it. Rules managed by an organization are refused.",
       inputSchema: {
         ...mcpAccountSelectorShape,
         ruleId: z.string().describe("Rule ID from list_rules."),
@@ -749,6 +750,9 @@ export function registerOrganizeTools({
     runTool("add_learned_pattern", "mcp:write", async (args) => {
       const emailAccount = await account(args);
       const rule = await findRule(emailAccount.id, String(args.ruleId));
+      // The organization decides what its rules match, as in the assistant.
+      if (rule.organizationRuleId)
+        throw new SafeError(RULE_MANAGED_BY_ORGANIZATION_ERROR);
       const groupId =
         rule.groupId ??
         (
@@ -788,7 +792,7 @@ export function registerOrganizeTools({
     {
       title: "Remove learned pattern",
       description:
-        "Remove one learned pattern by its ID from list_learned_patterns.",
+        "Remove one learned pattern by its ID from list_learned_patterns. Patterns of rules managed by an organization are refused.",
       inputSchema: {
         ...mcpAccountSelectorShape,
         id: z.string(),
@@ -800,6 +804,17 @@ export function registerOrganizeTools({
     },
     runTool("remove_learned_pattern", "mcp:write", async (args) => {
       const emailAccount = await account(args);
+      const pattern = await prisma.groupItem.findFirst({
+        where: {
+          id: String(args.id),
+          group: { emailAccountId: emailAccount.id },
+        },
+        select: {
+          group: { select: { rule: { select: { organizationRuleId: true } } } },
+        },
+      });
+      if (pattern?.group.rule?.organizationRuleId)
+        throw new SafeError(RULE_MANAGED_BY_ORGANIZATION_ERROR);
       await deleteGroupItem({
         id: String(args.id),
         emailAccountId: emailAccount.id,
@@ -951,7 +966,7 @@ async function followUpSettings(emailAccountId: string) {
 async function findRule(emailAccountId: string, ruleId: string) {
   const rule = await prisma.rule.findFirst({
     where: { id: ruleId, emailAccountId },
-    select: { id: true, name: true, groupId: true },
+    select: { id: true, name: true, groupId: true, organizationRuleId: true },
   });
   if (!rule) throw new SafeError("Rule not found for the selected mailbox.");
   return rule;
