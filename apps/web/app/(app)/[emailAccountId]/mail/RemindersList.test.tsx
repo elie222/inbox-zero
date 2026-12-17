@@ -131,7 +131,8 @@ describe("RemindersList", () => {
   });
 
   it("loads the next page of reminders on request", async () => {
-    const cursor = "2026-12-18T08:00:00.000Z_2026-12-10T08:00:00.000Z_reminder-1";
+    const cursor =
+      "2026-12-18T08:00:00.000Z_2026-12-10T08:00:00.000Z_reminder-1";
     const fetcher = vi.fn(async ([url]: [string, string]) =>
       url === "/api/user/snoozed-threads"
         ? { threads: [reminder], nextCursor: cursor }
@@ -174,7 +175,8 @@ describe("RemindersList", () => {
       url === "/api/user/snoozed-threads"
         ? {
             threads: [reminder],
-            nextCursor: "2026-12-18T08:00:00.000Z_2026-12-10T08:00:00.000Z_reminder-1",
+            nextCursor:
+              "2026-12-18T08:00:00.000Z_2026-12-10T08:00:00.000Z_reminder-1",
           }
         : {
             threads: [
@@ -228,7 +230,8 @@ describe("RemindersList", () => {
 
     it("refreshes a loaded later page too, so a reminder removed elsewhere leaves it", async () => {
       vi.useFakeTimers({ shouldAdvanceTime: true });
-      const cursor = "2026-12-18T08:00:00.000Z_2026-12-10T08:00:00.000Z_reminder-1";
+      const cursor =
+        "2026-12-18T08:00:00.000Z_2026-12-10T08:00:00.000Z_reminder-1";
       const first = { ...reminder, scheduledFor: inSeconds(1) };
       const second = {
         ...reminder,
