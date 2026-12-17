@@ -983,14 +983,12 @@ export function isTypingTarget(target: EventTarget | null): boolean {
 }
 
 /**
- * Tracks a pending sequence prefix (`g`). Sequences are resolved here rather
- * than by react-hotkeys-hook, whose sequence buffer is shared by every hotkey
- * in a hook: with `g>a` and `g>i` registered together neither would ever fire.
- */
-/**
- * Tracks a pending sequence prefix (`g` of `g` then `i`). The caller can keep
- * context with it, such as the keydown that started it; that is let go with
- * the prefix, so an expired one does not keep the event's DOM target alive.
+ * Tracks a pending sequence prefix (`g` of `g` then `i`). Sequences are
+ * resolved here rather than by react-hotkeys-hook, whose sequence buffer is
+ * shared by every hotkey in a hook: with `g>a` and `g>i` registered together
+ * neither would ever fire. The caller can keep context with the prefix, such
+ * as the keydown that started it; that is let go with the prefix, so an
+ * expired one does not keep the event's DOM target alive.
  */
 export function createSequencePrefixTracker<Context = never>(
   now: () => number = Date.now,
