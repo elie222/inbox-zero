@@ -130,15 +130,25 @@ describe("sendFollowUpNotification", () => {
     expect(sendFollowUpReminderToSlack).toHaveBeenCalledTimes(1);
   });
 
-  it("drops a Teams reminder if the destination was removed during processing", async () => {
+  it("drops a Teams reminder if the mailbox was relinked during processing", async () => {
     prisma.messagingChannel.findFirst.mockResolvedValueOnce(null);
     expect(
       await sendFollowUpNotification({ channels: [teamsChannel], ...baseArgs }),
     ).toEqual([]);
+    expect(prisma.messagingChannel.findFirst).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: expect.objectContaining({
+          id: teamsChannel.id,
+          providerUserId: teamsChannel.providerUserId,
+          isConnected: true,
+          routes: { some: teamsChannel.routes[0] },
+        }),
+      }),
+    );
     expect(sendAutomationMessage).not.toHaveBeenCalled();
   });
 
-  it("does not send to the previous Teams user when the mailbox has been relinked", async () => {
+  it("rejects a stale Teams route that disagrees with the linked user", async () => {
     const relinked = { ...teamsChannel, providerUserId: "new-teams-user" };
     expect(
       await sendFollowUpNotification({ channels: [relinked], ...baseArgs }),
