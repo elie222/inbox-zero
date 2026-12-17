@@ -102,6 +102,7 @@ import {
   type OutlookFolder,
 } from "@/utils/outlook/folders";
 import {
+  didUserMoveOnDuringAction,
   getComposeTargetMessageId,
   getActiveThreadIndex,
   getSearchFocus,
@@ -344,6 +345,9 @@ export function MailShell() {
   const [listFilterParam, setListFilter] = useQueryState("filter");
 
   const [focusedIndex, setFocusedIndex] = useState(0);
+  // Counts row cursor moves the user made (J/K, clicks, Enter), so an action
+  // can tell them apart from the list re-anchoring its cursor as rows leave.
+  const userFocusMoves = useRef(0);
   const [splitDraft, setSplitDraft] = useState<SplitDraft | null>(null);
   const [hiddenSplitIds, setHiddenSplitIds] = useState<ReadonlySet<string>>(
     () => new Set(),
@@ -1408,6 +1412,7 @@ export function MailShell() {
         only,
       });
       if (!ids.length) return nothingQueued;
+      const focusMovesAtStart = userFocusMoves.current;
       const removedOpenThreadKey =
         removeFromList && openThreadKey && ids.includes(openThreadKey)
           ? openThreadKey
@@ -1434,14 +1439,21 @@ export function MailShell() {
           ? getOpenThreadKey() === advancedTo.openedKey
           : getOpenThreadKey() === null &&
             getFocusedIndex() === advancedTo.bundleIndex);
-      // Whether the user opened another conversation while the action ran.
-      // The focused row is left out: the list re-anchors it as rows leave.
+      // Whether the user went somewhere else while the action ran. The list
+      // re-anchors the focused row as rows leave, so only the user's own
+      // cursor moves count, and only while no reader was open.
       let userMovedOn: boolean;
       if (removedOpenThreadKey && autoAdvanceReader)
         userMovedOn = advancedTo
           ? !stayedWhereAdvanced
           : getOpenThreadKey() !== null;
-      else userMovedOn = getOpenThreadKey() !== openThreadKey;
+      else
+        userMovedOn = didUserMoveOnDuringAction({
+          openThreadKeyBefore: openThreadKey,
+          openThreadKeyAfter: getOpenThreadKey(),
+          focusMovesBefore: focusMovesAtStart,
+          focusMovesAfter: userFocusMoves.current,
+        });
       const result: RunOnResult = { queuedThreadKeys, userMovedOn };
       if (removedOpenThreadKey && !queuedOpenThread && stayedWhereAdvanced) {
         setFocusedIndex(focusedIndex);
@@ -1490,10 +1502,12 @@ export function MailShell() {
       // The selection held the bundle; once expanded it would mean one member.
       selection.clear();
       setOpenThread(null);
+      userFocusMoves.current += 1;
       setFocusedIndex(index);
       toggleBundle(bundleRow.bundle.id);
       return;
     }
+    userFocusMoves.current += 1;
     setFocusedIndex(index);
     setReplyToMessageId(undefined);
     setForwardToMessageId(undefined);
@@ -1515,13 +1529,17 @@ export function MailShell() {
     )
       setOpenThread(null);
     selection.clear();
-    if (leadIndex >= 0) setFocusedIndex(leadIndex);
+    if (leadIndex >= 0) {
+      userFocusMoves.current += 1;
+      setFocusedIndex(leadIndex);
+    }
     toggleBundle(bundleId);
   });
 
   const move = useCallback(
     (delta: number) => {
       const next = clampIndex(clampedIndex + delta);
+      userFocusMoves.current += 1;
       setFocusedIndex(next);
       // Once a reader is open, navigation keeps its content and position in
       // step. A closed list view still lets J/K move the row cursor alone —
@@ -1556,6 +1574,7 @@ export function MailShell() {
     (delta: number) => {
       const next = clampIndex(clampedIndex + delta);
       selection.extendTo(next, clampedIndex);
+      userFocusMoves.current += 1;
       setFocusedIndex(next);
     },
     [clampIndex, clampedIndex, selection],
@@ -2024,7 +2043,10 @@ export function MailShell() {
       mode: "forward",
       threadKey: targetThreadKey,
     };
-    if (targetIndex >= 0) setFocusedIndex(targetIndex);
+    if (targetIndex >= 0) {
+      userFocusMoves.current += 1;
+      setFocusedIndex(targetIndex);
+    }
     setReplyToMessageId(undefined);
     setForwardToMessageId(undefined);
     setOpenThread(singleActionTarget.selection);
@@ -2269,6 +2291,7 @@ export function MailShell() {
     }) => {
       setSearchDraft(undefined);
       selection.clear();
+      userFocusMoves.current += 1;
       setFocusedIndex(0);
       setOpenThread(null);
       setScopeType(view.type);

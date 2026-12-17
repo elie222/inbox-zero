@@ -4,7 +4,10 @@ import { SnoozeMode, SnoozedThreadStatus } from "@/generated/prisma/enums";
 import prisma from "@/utils/__mocks__/prisma";
 import { createEmailProvider } from "@/utils/email/provider";
 import { unsnoozeThreads } from "@/utils/snooze/unsnooze";
-import { SNOOZED_THREADS_PAGE_SIZE } from "@/utils/snooze/list";
+import {
+  DETAIL_LOOKUP_CONCURRENCY,
+  SNOOZED_THREADS_PAGE_SIZE,
+} from "@/utils/snooze/list";
 import { DELETE, GET } from "./route";
 
 vi.mock("@/utils/prisma");
@@ -42,9 +45,15 @@ function listRequest(search = "") {
   );
 }
 
+// Zero-padded ids sort as text in the order they are listed here, the same
+// order the database returns rows that share a due time and creation time.
+function reminderId(index: number) {
+  return `s${String(index).padStart(3, "0")}`;
+}
+
 function reminderRows(count: number) {
   return Array.from({ length: count }, (_, index) => ({
-    id: `s${index}`,
+    id: reminderId(index),
     threadId: `t${index}`,
     scheduledFor: new Date("2026-12-18T08:00:00Z"),
     createdAt: new Date("2026-12-10T08:00:00Z"),
@@ -139,15 +148,16 @@ it("lists reminders from the database when the mailbox cannot be reached", async
 
   expect(response.status).toBe(200);
   expect(body.threads).toEqual([
-    expect.objectContaining({ id: "s0", threadId: "t0" }),
+    expect.objectContaining({ id: reminderId(0), threadId: "t0" }),
   ]);
   expect(body.threads[0].subject).toBeUndefined();
 });
 
 it("pages reminders so every row on a page gets its mailbox details", async () => {
-  prisma.snoozedThread.findMany.mockResolvedValue(
-    reminderRows(SNOOZED_THREADS_PAGE_SIZE + 1) as never,
-  );
+  const rows = reminderRows(SNOOZED_THREADS_PAGE_SIZE + 1);
+  const ids = rows.map((row) => row.id);
+  expect(ids).toEqual([...ids].sort());
+  prisma.snoozedThread.findMany.mockResolvedValue(rows as never);
   emailProvider.getLatestMessageInThread.mockImplementation(
     async (threadId: string) => ({
       id: `m-${threadId}`,
@@ -163,11 +173,30 @@ it("pages reminders so every row on a page gets its mailbox details", async () =
   );
   expect(body.threads).toHaveLength(SNOOZED_THREADS_PAGE_SIZE);
   expect(body.nextCursor).toBe(
-    `2026-12-18T08:00:00.000Z_2026-12-10T08:00:00.000Z_s${SNOOZED_THREADS_PAGE_SIZE - 1}`,
+    `2026-12-18T08:00:00.000Z_2026-12-10T08:00:00.000Z_${reminderId(SNOOZED_THREADS_PAGE_SIZE - 1)}`,
   );
   expect(
     body.threads.every((thread: { subject?: string }) => thread.subject),
   ).toBe(true);
+});
+
+it("leaves part of the mailbox's request limit free while adding details", async () => {
+  prisma.snoozedThread.findMany.mockResolvedValue(reminderRows(10) as never);
+  let inFlight = 0;
+  let mostInFlight = 0;
+  emailProvider.getLatestMessageInThread.mockImplementation(async () => {
+    inFlight++;
+    mostInFlight = Math.max(mostInFlight, inFlight);
+    await new Promise((resolve) => setTimeout(resolve, 1));
+    inFlight--;
+    return null;
+  });
+
+  await listRequest();
+
+  expect(emailProvider.getLatestMessageInThread).toHaveBeenCalledTimes(10);
+  expect(mostInFlight).toBe(DETAIL_LOOKUP_CONCURRENCY);
+  expect(DETAIL_LOOKUP_CONCURRENCY).toBeLessThan(4);
 });
 
 it("starts a page after the previous page's last reminder, by due time, creation time and id", async () => {
@@ -227,7 +256,7 @@ it("ends a page of Someday reminders with a Someday cursor", async () => {
   const body = await (await listRequest()).json();
 
   expect(body.nextCursor).toBe(
-    `someday_2026-12-10T08:00:00.000Z_s${SNOOZED_THREADS_PAGE_SIZE - 1}`,
+    `someday_2026-12-10T08:00:00.000Z_${reminderId(SNOOZED_THREADS_PAGE_SIZE - 1)}`,
   );
 });
 

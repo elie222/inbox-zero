@@ -199,6 +199,29 @@ export function getRemovedOpenThreadKey({
 }
 
 /**
+ * Whether the user went somewhere else while an action on the list was
+ * pending, for an action that did not advance the reader itself. Opening,
+ * closing or switching the reader counts. With no reader open the open key
+ * stays empty whatever the user does, so a move of the row cursor (J/K, a
+ * click, extending the selection) counts as well. Only moves the user made
+ * are counted: the list re-anchoring its cursor as rows leave is not one.
+ */
+export function didUserMoveOnDuringAction({
+  openThreadKeyBefore,
+  openThreadKeyAfter,
+  focusMovesBefore,
+  focusMovesAfter,
+}: {
+  openThreadKeyBefore: string | null;
+  openThreadKeyAfter: string | null;
+  focusMovesBefore: number;
+  focusMovesAfter: number;
+}): boolean {
+  if (openThreadKeyAfter !== openThreadKeyBefore) return true;
+  return openThreadKeyBefore === null && focusMovesAfter !== focusMovesBefore;
+}
+
+/**
  * Whether "Remove label, previous" goes on to the previous conversation once
  * the removal has settled. It stays put when nothing was removed, when the
  * open conversation's removal failed, or when the user went somewhere else

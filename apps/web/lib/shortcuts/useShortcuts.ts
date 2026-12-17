@@ -90,9 +90,9 @@ const sharedSequence = createSequencePrefixTracker<{
 const mountedSequenceTails = new Map<object, SequenceTails>();
 
 function pendingPrefixFor(event: KeyboardEvent) {
-  const prefix = sharedSequence.pendingPrefix();
-  if (sharedSequence.pendingContext()?.event === event) return null;
-  return prefix;
+  const pending = sharedSequence.pending();
+  if (!pending || pending.context?.event === event) return null;
+  return pending.prefix;
 }
 
 function startPrefix(prefix: string, event: KeyboardEvent) {
@@ -113,8 +113,9 @@ function clearPrefix() {
 // Runs after the commit, so a hook that re-registers (same key) still owns
 // the prefix, while a screen that replaced the owners does not inherit it.
 function dropOrphanedPrefix() {
-  if (!sharedSequence.pendingPrefix()) return;
-  const owners = sharedSequence.pendingContext()?.owners ?? [];
+  const pending = sharedSequence.pending();
+  if (!pending) return;
+  const owners = pending.context?.owners ?? [];
   if (owners.some((hookKey) => mountedSequenceTails.has(hookKey))) return;
   clearPrefix();
 }
