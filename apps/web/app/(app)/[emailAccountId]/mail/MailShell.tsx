@@ -880,82 +880,74 @@ export function MailShell() {
     openThreadSelection,
     readerSelectionSettled,
   ]);
-  const getActionTargets = useCallback(
-    (source: "context" | "selection") => {
-      // Navigation can outpace the visible reader; do not act on an unseen email.
-      if (
-        openReaderThreadKey &&
-        openReaderThreadKey !== visibleReaderThreadKey &&
-        !selection.hasSelection
-      )
-        return [];
-      const listTargets = listedThreads.map((thread) => ({
-        key: getListThreadKey(thread),
-        messages: thread.messages,
-        selection: getListThreadSelection(thread, emailAccountId),
-      }));
-      const openTarget =
-        openThreadKey && openThreadSelection && (openThread || readerTarget)
-          ? {
-              key: openThreadKey,
-              messages: openThread?.messages ?? openMessages,
-              selection: openThreadSelection,
-            }
-          : undefined;
+  const actionTargets = useMemo(() => {
+    // Navigation can outpace the visible reader; do not act on an unseen email.
+    if (
+      openReaderThreadKey &&
+      openReaderThreadKey !== visibleReaderThreadKey &&
+      !selection.hasSelection
+    )
+      return [];
+    const listTargets = listedThreads.map((thread) => ({
+      key: getListThreadKey(thread),
+      messages: thread.messages,
+      selection: getListThreadSelection(thread, emailAccountId),
+    }));
+    const openTarget =
+      openThreadKey && openThreadSelection && (openThread || readerTarget)
+        ? {
+            key: openThreadKey,
+            messages: openThread?.messages ?? openMessages,
+            selection: openThreadSelection,
+          }
+        : undefined;
 
-      const targets = resolveThreadActionTargets({
-        source,
-        focusedKey: focusedThread ? getListThreadKey(focusedThread) : undefined,
-        listTargets,
-        openTarget,
-        selectedKeys: [...selection.selectedIds],
-      });
-      if (!rowBundles) return targets;
-      // A collapsed bundle row acts on every thread it stands for.
-      const targetsByKey = new Map(
-        listTargets.map((target) => [target.key, target]),
-      );
-      return [
-        ...new Map(
-          targets
-            .flatMap((target) => {
-              const bundleRow = rowBundles.get(target.key);
-              // An open email acts alone only when it's the implicit target;
-              // a selected bundle row always means the whole bundle.
-              if (
-                bundleRow?.kind !== "collapsed" ||
-                (target.key === openThreadKey && !selection.hasSelection)
-              )
-                return [target];
-              return bundleRow.bundle.threads.flatMap((thread) => {
-                const memberTarget = targetsByKey.get(getListThreadKey(thread));
-                return memberTarget ? [memberTarget] : [];
-              });
-            })
-            .map((target) => [target.key, target]),
-        ).values(),
-      ];
-    },
-    [
-      listedThreads,
-      rowBundles,
-      emailAccountId,
-      focusedThread,
-      openReaderThreadKey,
-      visibleReaderThreadKey,
-      selection.hasSelection,
-      openMessages,
-      openThread,
-      openThreadKey,
-      openThreadSelection,
-      readerTarget,
-      selection.selectedIds,
-    ],
-  );
-  const actionTargets = useMemo(
-    () => getActionTargets("context"),
-    [getActionTargets],
-  );
+    const targets = resolveThreadActionTargets({
+      focusedKey: focusedThread ? getListThreadKey(focusedThread) : undefined,
+      listTargets,
+      openTarget,
+      selectedKeys: [...selection.selectedIds],
+    });
+    if (!rowBundles) return targets;
+    // A collapsed bundle row acts on every thread it stands for.
+    const targetsByKey = new Map(
+      listTargets.map((target) => [target.key, target]),
+    );
+    return [
+      ...new Map(
+        targets
+          .flatMap((target) => {
+            const bundleRow = rowBundles.get(target.key);
+            // An open email acts alone only when it's the implicit target;
+            // a selected bundle row always means the whole bundle.
+            if (
+              bundleRow?.kind !== "collapsed" ||
+              (target.key === openThreadKey && !selection.hasSelection)
+            )
+              return [target];
+            return bundleRow.bundle.threads.flatMap((thread) => {
+              const memberTarget = targetsByKey.get(getListThreadKey(thread));
+              return memberTarget ? [memberTarget] : [];
+            });
+          })
+          .map((target) => [target.key, target]),
+      ).values(),
+    ];
+  }, [
+    listedThreads,
+    rowBundles,
+    emailAccountId,
+    focusedThread,
+    openReaderThreadKey,
+    visibleReaderThreadKey,
+    selection.hasSelection,
+    openMessages,
+    openThread,
+    openThreadKey,
+    openThreadSelection,
+    readerTarget,
+    selection.selectedIds,
+  ]);
   // Undo brings the thread back into the list, so return focus to it, and to
   // the reader if one is showing, rather than leaving it where archive advanced.
   const [restoredFocusKey, setRestoredFocusKey] = useState<string>();
@@ -1129,8 +1121,14 @@ export function MailShell() {
       action: (ids: string[]) => Promise<string[]>,
       removeFromList: boolean,
       autoAdvanceReader = false,
-      ids: string[] = actionTargets.map((target) => target.key),
+      target?:
+        | { source: "reader"; key: string }
+        | { source: "selection"; keys: string[] },
     ) => {
+      const ids =
+        target?.source === "reader"
+          ? [target.key]
+          : (target?.keys ?? actionTargets.map((thread) => thread.key));
       if (!ids.length) return;
       const hadSelection = selection.hasSelection;
       const removedOpenThreadKey =
@@ -1171,6 +1169,8 @@ export function MailShell() {
       ) {
         setOpenThread(null, { history: "replace" });
       }
+      // The list drops removed rows itself. Reader actions leave other checks intact.
+      if (target?.source === "reader") return;
       selection.clear();
       if (hadSelection && queuedThreadKeys.length < ids.length) {
         const queued = new Set(queuedThreadKeys);
@@ -1332,24 +1332,27 @@ export function MailShell() {
     [runOn, setStarredState, allStarred],
   );
   const snoozeTargets = useCallback(
-    (until: Date, keys?: string[]) =>
-      runOn((ids) => snooze(ids, until), true, true, keys),
-    [runOn, snooze],
+    (until: Date) =>
+      runOn((ids) => snooze(ids, until), true, true, {
+        source: "selection",
+        keys: actionTargets.map((target) => target.key),
+      }),
+    [runOn, snooze, actionTargets],
   );
   const openReaderSnooze = useCallback(() => {
     if (!openThreadKey) return;
     setPalettePage({
       page: "snooze",
-      onSnooze: (until) => snoozeTargets(until, [openThreadKey]),
+      onSnooze: (until) =>
+        runOn((ids) => snooze(ids, until), true, true, {
+          source: "reader",
+          key: openThreadKey,
+        }),
     });
-  }, [openThreadKey, setPalettePage, snoozeTargets]);
+  }, [openThreadKey, setPalettePage, runOn, snooze]);
   const openSelectionSnooze = useStableCallback(() => {
-    const keys = getActionTargets("selection").map((target) => target.key);
-    if (!keys.length) return;
-    setPalettePage({
-      page: "snooze",
-      onSnooze: (until) => snoozeTargets(until, keys),
-    });
+    if (!selection.hasSelection || !actionTargets.length) return;
+    setPalettePage({ page: "snooze", onSnooze: snoozeTargets });
   });
   const currentLabelTargets = useMemo(
     () => actionTargets.map((target) => target.selection),

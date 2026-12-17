@@ -16,7 +16,7 @@ export function SnoozeButton({
   const label = t`Snooze`;
 
   return (
-    <Tooltip shortcuts={["snooze"]}>
+    <Tooltip hide={!compactClassName} shortcuts={["snooze"]}>
       <button
         type="button"
         aria-label={label}

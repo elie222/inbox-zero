@@ -268,7 +268,14 @@ test("Command K acts on highlighted and selected conversations", async ({
 test("reader Snooze acts on the open thread when a different row is checked", async ({
   page,
 }, testInfo) => {
-  const { conversations, emailAccountId } = await openMail(page);
+  const [settings, { conversations, emailAccountId }] = await Promise.all([
+    page.waitForResponse(
+      (response) =>
+        new URL(response.url()).pathname === "/api/mail/settings" &&
+        response.ok(),
+    ),
+    openMail(page),
+  ]);
   emailAccountIdForCleanup = emailAccountId;
   const readerRow = conversationWithSubject(
     page,
@@ -282,7 +289,7 @@ test("reader Snooze acts on the open thread when a different row is checked", as
   );
   await expect(readerRow).toBeVisible({ timeout: 60_000 });
   const emptyReader = page.getByText("Nothing selected", { exact: true });
-  const changeLayout = !(await emptyReader.isVisible());
+  const changeLayout = (await settings.json()).layout !== "SPLIT";
   if (changeLayout) await toggleMailLayout(page);
   try {
     await expect(emptyReader).toBeVisible();
@@ -299,8 +306,8 @@ test("reader Snooze acts on the open thread when a different row is checked", as
     await actions.getByRole("button", { name: "Snooze" }).click();
     await page.getByRole("option", { name: /^Tomorrow/ }).click();
     await expect(readerRow).toHaveCount(0);
-    await expect(otherRow).toBeVisible();
     await waitForSnooze(page, emailAccountId, "thr_playwright_3");
+    await expect(otherRow.getByRole("checkbox")).toBeChecked();
   } finally {
     if (changeLayout) {
       await page.goto(`/${emailAccountId}/mail`);
@@ -648,19 +655,13 @@ async function restoreActiveSnoozes(
   const client = new Client({ connectionString: process.env.DATABASE_URL });
   await client.connect();
   try {
-    await client.query(
-      `UPDATE "SnoozedThread"
-       SET status = 'PENDING'
-       WHERE "emailAccountId" = $1
-         AND "threadId" = ANY($2)
-         AND status = 'EXECUTING'`,
-      [emailAccountId, SEEDED_THREAD_IDS],
-    );
     const result = await client.query<{ id: string }>(
-      `SELECT id FROM "SnoozedThread"
+      `UPDATE "SnoozedThread"
+       SET status = 'PENDING', "scheduledFor" = NOW()
        WHERE "emailAccountId" = $1
          AND "threadId" = ANY($2)
-         AND status = 'PENDING'`,
+         AND status IN ('PENDING', 'EXECUTING')
+       RETURNING id`,
       [emailAccountId, SEEDED_THREAD_IDS],
     );
 

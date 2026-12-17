@@ -62,21 +62,17 @@ export function resolveThreadActionTargets<T extends { key: string }>({
   listTargets,
   openTarget,
   selectedKeys,
-  source = "context",
 }: {
   focusedKey: string | undefined;
   listTargets: T[];
   openTarget: T | undefined;
   selectedKeys: string[];
-  source?: "context" | "selection";
 }): T[] {
   const targetsByKey = new Map(
     listTargets.map((target) => [target.key, target]),
   );
 
-  if (source === "context" && openTarget && !targetsByKey.has(openTarget.key))
-    return [openTarget];
-  if (source === "selection" || selectedKeys.length) {
+  if (selectedKeys.length) {
     return selectedKeys.flatMap((key) => {
       const target = targetsByKey.get(key);
       return target ? [target] : [];
