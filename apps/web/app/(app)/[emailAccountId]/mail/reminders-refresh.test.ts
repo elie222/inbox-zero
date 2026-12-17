@@ -1,9 +1,8 @@
 import { describe, expect, it } from "vitest";
-import {
-  MAX_TIMER_DELAY_MS,
-  nextDueRefreshMs,
-  uniqueReminders,
-} from "./reminders-refresh";
+import { nextDueRefreshMs, uniqueReminders } from "./reminders-refresh";
+
+// setTimeout stores its delay as a signed 32-bit integer.
+const BROWSER_TIMER_LIMIT_MS = 2_147_483_647;
 
 const NOW = Date.parse("2026-12-17T12:00:00Z");
 
@@ -15,7 +14,7 @@ function page(...scheduledFor: string[]) {
       scheduledFor: date,
       status: "PENDING" as const,
     })),
-    nextOffset: null,
+    nextCursor: null,
   };
 }
 
@@ -32,7 +31,7 @@ describe("nextDueRefreshMs", () => {
 
   it("stays within the browser timer limit for a distant reminder", () => {
     expect(nextDueRefreshMs([page("2027-03-01T12:00:00Z")], NOW)).toBe(
-      MAX_TIMER_DELAY_MS,
+      BROWSER_TIMER_LIMIT_MS,
     );
   });
 

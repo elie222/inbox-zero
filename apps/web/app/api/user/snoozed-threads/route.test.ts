@@ -147,16 +147,48 @@ it("pages reminders so every row on a page gets its mailbox details", async () =
     }),
   );
 
-  const body = await (await listRequest("?offset=50")).json();
+  const body = await (await listRequest()).json();
 
   expect(prisma.snoozedThread.findMany).toHaveBeenCalledWith(
-    expect.objectContaining({ skip: 50, take: SNOOZED_THREADS_PAGE_SIZE + 1 }),
+    expect.objectContaining({ take: SNOOZED_THREADS_PAGE_SIZE + 1 }),
   );
   expect(body.threads).toHaveLength(SNOOZED_THREADS_PAGE_SIZE);
-  expect(body.nextOffset).toBe(100);
+  expect(body.nextCursor).toBe(
+    `2026-12-18T08:00:00.000Z_s${SNOOZED_THREADS_PAGE_SIZE - 1}`,
+  );
   expect(
     body.threads.every((thread: { subject?: string }) => thread.subject),
   ).toBe(true);
+});
+
+it("starts a page after the previous page's last reminder, by due time and id", async () => {
+  prisma.snoozedThread.findMany.mockResolvedValue([]);
+  const cursor = "2026-12-18T08:00:00.000Z_s49";
+
+  const response = await listRequest(`?after=${encodeURIComponent(cursor)}`);
+
+  expect(response.status).toBe(200);
+  const query = prisma.snoozedThread.findMany.mock.calls[0]?.[0];
+  expect(query).not.toHaveProperty("skip");
+  expect(query?.where?.AND).toEqual([
+    {
+      OR: [
+        { scheduledFor: { gt: new Date("2026-12-18T08:00:00.000Z") } },
+        {
+          scheduledFor: new Date("2026-12-18T08:00:00.000Z"),
+          id: { gt: "s49" },
+        },
+      ],
+    },
+  ]);
+});
+
+it("rejects a malformed page cursor before querying", async () => {
+  // The real middleware answers a validation error with a 400.
+  await expect(listRequest("?after=99999999")).rejects.toThrow(
+    "Invalid string",
+  );
+  expect(prisma.snoozedThread.findMany).not.toHaveBeenCalled();
 });
 
 it("ends the pages when no reminder is left", async () => {
@@ -165,7 +197,7 @@ it("ends the pages when no reminder is left", async () => {
 
   const body = await (await listRequest()).json();
 
-  expect(body.nextOffset).toBeNull();
+  expect(body.nextCursor).toBeNull();
 });
 
 it("removes only the reminder the row showed", async () => {

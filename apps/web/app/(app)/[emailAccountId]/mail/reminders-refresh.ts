@@ -4,7 +4,7 @@ import type { SnoozedThreadsResponse } from "@/app/api/user/snoozed-threads/rout
 const DUE_REFRESH_DELAY_MS = 5000;
 const MIN_REFRESH_MS = 15_000;
 // Browsers run a longer timer at once, which would refresh in a loop.
-export const MAX_TIMER_DELAY_MS = 2_147_483_647;
+const MAX_TIMER_DELAY_MS = 2_147_483_647;
 
 /**
  * SWR reads the interval again only after a refresh, so the first load has to

@@ -16,9 +16,30 @@ const DETAIL_LOOKUP_CONCURRENCY = 4;
 // Each reminder on a page costs one mailbox lookup, so the list is paged.
 export const SNOOZED_THREADS_PAGE_SIZE = 50;
 
+// A page starts after the last reminder of the one before, by its due time
+// and id, so a reminder that leaves the list meanwhile shifts nothing.
+const REMINDER_CURSOR =
+  /^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z)_(.{1,512})$/;
+
 const listSnoozedThreadsQuery = z.object({
-  offset: z.coerce.number().int().min(0).default(0),
+  after: z
+    .string()
+    .regex(REMINDER_CURSOR)
+    .transform((cursor) => {
+      const [, scheduledFor, id] = REMINDER_CURSOR.exec(cursor) ?? [];
+      return { scheduledFor: new Date(scheduledFor ?? ""), id: id ?? "" };
+    })
+    .refine((cursor) => Number.isFinite(cursor.scheduledFor.getTime()))
+    .optional(),
 });
+
+type ReminderCursor = NonNullable<
+  z.infer<typeof listSnoozedThreadsQuery>["after"]
+>;
+
+function reminderCursor(row: { scheduledFor: string; id: string }) {
+  return `${row.scheduledFor}_${row.id}`;
+}
 
 const unsnoozeThreadsBody = z.object({
   threadIds: z.array(z.string().min(1).max(512)).min(1).max(100),
@@ -36,14 +57,14 @@ export type UnsnoozeThreadsResponse = Awaited<
 // The reminders live in our database, so listing them must not depend on the
 // mailbox: a provider that is rate limited or failing only drops the details.
 export const GET = withEmailAccount("user/snoozed-threads", async (request) => {
-  const { offset } = listSnoozedThreadsQuery.parse({
-    offset: new URL(request.url).searchParams.get("offset") ?? undefined,
+  const { after } = listSnoozedThreadsQuery.parse({
+    after: new URL(request.url).searchParams.get("after") ?? undefined,
   });
   return NextResponse.json(
     (await listSnoozedThreadsWithDetails({
       emailAccountId: request.auth.emailAccountId,
       logger: request.logger,
-      offset,
+      after,
     })) satisfies SnoozedThreadsResponse,
   );
 });
@@ -81,12 +102,25 @@ export const DELETE = withEmailProvider(
 
 async function listSnoozedThreads(
   emailAccountId: string,
-  page: { skip: number; take: number },
+  page: { after?: ReminderCursor; take: number },
 ) {
   const rows = await prisma.snoozedThread.findMany({
-    ...page,
+    take: page.take,
     where: {
       emailAccountId,
+      ...(page.after && {
+        AND: [
+          {
+            OR: [
+              { scheduledFor: { gt: page.after.scheduledFor } },
+              {
+                scheduledFor: page.after.scheduledFor,
+                id: { gt: page.after.id },
+              },
+            ],
+          },
+        ],
+      }),
       OR: [
         {
           status: {
@@ -124,20 +158,21 @@ async function listSnoozedThreads(
 async function listSnoozedThreadsWithDetails({
   emailAccountId,
   logger,
-  offset,
+  after,
 }: {
   emailAccountId: string;
   logger: Logger;
-  offset: number;
+  after?: ReminderCursor;
 }) {
   const { threads: rows } = await listSnoozedThreads(emailAccountId, {
-    skip: offset,
+    after,
     take: SNOOZED_THREADS_PAGE_SIZE + 1,
   });
   const threads = rows.slice(0, SNOOZED_THREADS_PAGE_SIZE);
-  const nextOffset =
-    rows.length > SNOOZED_THREADS_PAGE_SIZE
-      ? offset + SNOOZED_THREADS_PAGE_SIZE
+  const lastThread = threads.at(-1);
+  const nextCursor: string | null =
+    rows.length > SNOOZED_THREADS_PAGE_SIZE && lastThread
+      ? reminderCursor(lastThread)
       : null;
   const provider = threads.length
     ? await createDetailsProvider(emailAccountId, logger)
@@ -152,7 +187,7 @@ async function listSnoozedThreadsWithDetails({
       ...thread,
       ...(details[index] ?? {}),
     })),
-    nextOffset,
+    nextCursor,
   };
 }
 
