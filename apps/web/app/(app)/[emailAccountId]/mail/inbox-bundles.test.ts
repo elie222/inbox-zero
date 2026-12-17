@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { bundleInboxThreads } from "./inbox-bundles";
+import { bundleInboxThreads, getSplitBundleHeadline } from "./inbox-bundles";
 import type { ListThread } from "./types";
 
 const notifications = split("notifications", "Label_notification", true);
@@ -276,6 +276,24 @@ describe("bundleInboxThreads", () => {
   });
 });
 
+describe("getSplitBundleHeadline", () => {
+  it("names draft recipients and skips reminders while deduplicating in recency order", () => {
+    const draft = thread("draft", ["DRAFT"], "", "Jordan <jordan@example.com>");
+    const reply = thread("reply", [], "Ada <ada@example.com>");
+    const reminder = thread(
+      "reminder",
+      [],
+      "Reminder <reminder@superhuman.com>",
+    );
+    reply.messages.push(...reminder.messages);
+    const older = thread("older", [], "Jordan <jordan@example.com>");
+
+    expect(
+      getSplitBundleHeadline([draft, reply, older], "me@example.com", "me"),
+    ).toBe("Jordan, Ada");
+  });
+});
+
 function split(id: string, labelId: string, bundleInInbox: boolean) {
   return {
     id,
@@ -289,7 +307,12 @@ function split(id: string, labelId: string, bundleInInbox: boolean) {
 let nextTimestamp = 1_767_225_600_000;
 
 /** Each call is older than the last, matching the inbox's newest-first order. */
-function thread(id: string, labelIds: string[], from = "sender@example.com") {
+function thread(
+  id: string,
+  labelIds: string[],
+  from = "sender@example.com",
+  to = "me@example.com",
+) {
   nextTimestamp -= 60_000;
   return {
     id,
@@ -300,7 +323,7 @@ function thread(id: string, labelIds: string[], from = "sender@example.com") {
         threadId: id,
         labelIds: ["INBOX", ...labelIds],
         internalDate: String(nextTimestamp),
-        headers: { from, to: "me@example.com" },
+        headers: { from, to },
       },
     ],
   } as unknown as ListThread;
