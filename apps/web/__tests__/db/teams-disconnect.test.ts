@@ -31,7 +31,10 @@ describe.skipIf(!process.env.RUN_DB_TESTS)("Teams disconnect", () => {
   });
   afterAll(cleanup);
 
-  it("stops delivery for every linked mailbox while preserving other identities and providers", async () => {
+  it.each([
+    "first",
+    "other",
+  ])("detaches the DM owned by %s without changing other identities or providers", async (owner) => {
     const links = [
       { key: "first", ...sender, provider: "TEAMS" },
       { key: "second", ...sender, provider: "TEAMS" },
@@ -63,20 +66,36 @@ describe.skipIf(!process.env.RUN_DB_TESTS)("Teams disconnect", () => {
     await prisma.chat.create({
       data: {
         id: chatId,
-        emailAccountId: `${userId}-first`,
-        messages: { create: { role: "user", parts: [] } },
+        emailAccountId: `${userId}-${owner}`,
+        messages: {
+          create: {
+            role: "user",
+            parts: [{ type: "text", text: "Original message" }],
+          },
+        },
       },
     });
     expect(await disconnectTeamsAccounts({ ...sender, chatId })).toBe(2);
+    const original = await prisma.chat.findFirstOrThrow({
+      where: { emailAccountId: `${userId}-${owner}`, deletedAt: null },
+      include: { messages: true },
+    });
+    expect(original.id).not.toBe(chatId);
+    expect(original.messages).toMatchObject([
+      { parts: [{ type: "text", text: "Original message" }] },
+    ]);
     const freshChat = await prisma.chat.upsert({
       where: { id: chatId },
-      create: { id: chatId, emailAccountId: `${userId}-other` },
+      create: { id: chatId, emailAccountId: `${userId}-second` },
       update: {},
       include: { messages: true },
     });
-    expect(freshChat.emailAccountId).toBe(`${userId}-other`);
+    expect(freshChat.emailAccountId).toBe(`${userId}-second`);
     expect(freshChat.messages).toEqual([]);
     expect(await disconnectTeamsAccounts({ ...sender, chatId })).toBe(0);
+    expect(
+      await prisma.chat.findUnique({ where: { id: chatId } }),
+    ).not.toBeNull();
     const channels = await prisma.messagingChannel.findMany({
       where: { emailAccount: { userId } },
       include: { routes: true },

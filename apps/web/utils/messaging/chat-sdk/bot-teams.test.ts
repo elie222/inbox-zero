@@ -80,15 +80,18 @@ describe("Teams personal commands", () => {
   });
 
   it("revokes all and only this sender's tenant links and routes atomically", async () => {
-    prisma.chat.updateMany.mockResolvedValueOnce({ count: 1 });
+    prisma.$executeRaw.mockResolvedValueOnce(1);
     prisma.messagingChannel.updateMany.mockResolvedValueOnce({ count: 2 });
     prisma.messagingRoute.deleteMany.mockResolvedValueOnce({ count: 3 });
-    prisma.$transaction.mockResolvedValueOnce([
-      { count: 1 },
-      { count: 2 },
-      { count: 3 },
-    ]);
+    prisma.$transaction.mockResolvedValueOnce([1, { count: 2 }, { count: 3 }]);
     expect(await send("disconnect confirm")).toContain("Disconnected");
+    expect(prisma.$executeRaw).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.stringMatching(/^teams-archived-/),
+      "teams-teams-dm",
+      scope.teamId,
+      scope.providerUserId,
+    );
     expect(prisma.messagingChannel.updateMany).toHaveBeenCalledWith({
       where: scope,
       data: { isConnected: false },
@@ -97,18 +100,14 @@ describe("Teams personal commands", () => {
       where: { messagingChannel: { ...scope, isConnected: false } },
     });
     expect(prisma.$transaction).toHaveBeenCalledExactlyOnceWith([
-      prisma.chat.updateMany.mock.results[0].value,
+      prisma.$executeRaw.mock.results[0].value,
       prisma.messagingChannel.updateMany.mock.results[0].value,
       prisma.messagingRoute.deleteMany.mock.results[0].value,
     ]);
   });
 
   it("offers setup on repeated disconnect without revealing accounts", async () => {
-    prisma.$transaction.mockResolvedValueOnce([
-      { count: 0 },
-      { count: 0 },
-      { count: 0 },
-    ]);
+    prisma.$transaction.mockResolvedValueOnce([0, { count: 0 }, { count: 0 }]);
     expect(await send("disconnect confirm")).toContain("connect <code>");
     expect(prisma.messagingChannel.findMany).not.toHaveBeenCalled();
   });
@@ -128,6 +127,7 @@ describe("Teams personal commands", () => {
     { provider: "telegram" },
   ])("does not disconnect outside an identified Teams DM %j", async (options) => {
     await send("disconnect confirm", options);
+    expect(prisma.$executeRaw).not.toHaveBeenCalled();
     expect(prisma.messagingChannel.updateMany).not.toHaveBeenCalled();
     expect(prisma.messagingRoute.deleteMany).not.toHaveBeenCalled();
   });
