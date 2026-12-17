@@ -247,7 +247,7 @@ describe("createSequencePrefixTracker", () => {
     tracker.start("g");
     now = SEQUENCE_TIMEOUT_MS - 1;
 
-    expect(tracker.pendingPrefix()).toBe("g");
+    expect(tracker.pending()?.prefix).toBe("g");
   });
 
   it("drops the prefix once the window closes", () => {
@@ -257,7 +257,7 @@ describe("createSequencePrefixTracker", () => {
     tracker.start("g");
     now = SEQUENCE_TIMEOUT_MS;
 
-    expect(tracker.pendingPrefix()).toBeNull();
+    expect(tracker.pending()).toBeNull();
   });
 
   it("lets go of the stored context once the prefix expires", () => {
@@ -265,12 +265,12 @@ describe("createSequencePrefixTracker", () => {
     const tracker = createSequencePrefixTracker<{ target: object }>(() => now);
 
     tracker.start("g", { target: {} });
-    expect(tracker.pendingContext()).not.toBeNull();
+    expect(tracker.pending()?.context).not.toBeNull();
     now = SEQUENCE_TIMEOUT_MS;
 
-    expect(tracker.pendingContext()).toBeNull();
+    expect(tracker.pending()).toBeNull();
     now = 0;
-    expect(tracker.pendingContext()).toBeNull();
+    expect(tracker.pending()).toBeNull();
   });
 
   it("drops the stored context with an abandoned or restarted prefix", () => {
@@ -278,11 +278,11 @@ describe("createSequencePrefixTracker", () => {
 
     tracker.start("g", "first");
     tracker.clear();
-    expect(tracker.pendingContext()).toBeNull();
+    expect(tracker.pending()).toBeNull();
 
     tracker.start("g", "second");
     tracker.start("g");
-    expect(tracker.pendingContext()).toBeNull();
+    expect(tracker.pending()).toEqual({ prefix: "g", context: null });
   });
 
   it("drops the prefix when the sequence is abandoned", () => {
@@ -291,7 +291,20 @@ describe("createSequencePrefixTracker", () => {
     tracker.start("g");
     tracker.clear();
 
-    expect(tracker.pendingPrefix()).toBeNull();
+    expect(tracker.pending()).toBeNull();
+  });
+
+  it("reads the prefix and its context at one moment", () => {
+    // Each clock read moves past the window's last millisecond.
+    const reads = [0, SEQUENCE_TIMEOUT_MS - 1, SEQUENCE_TIMEOUT_MS];
+    const tracker = createSequencePrefixTracker<string>(
+      () => reads.shift() ?? SEQUENCE_TIMEOUT_MS,
+    );
+
+    tracker.start("g", "keydown");
+
+    expect(tracker.pending()).toEqual({ prefix: "g", context: "keydown" });
+    expect(tracker.pending()).toBeNull();
   });
 });
 

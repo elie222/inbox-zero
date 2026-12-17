@@ -1011,13 +1011,13 @@ export function createSequencePrefixTracker<Context = never>(
       startedAt = now();
       context = startContext ?? null;
     },
-    pendingPrefix(): string | null {
+    /**
+     * The pending prefix and its context, read at one moment so the window
+     * cannot close between the two.
+     */
+    pending(): { prefix: string; context: Context | null } | null {
       expire();
-      return prefix;
-    },
-    pendingContext(): Context | null {
-      expire();
-      return context;
+      return prefix === null ? null : { prefix, context };
     },
     clear,
   };
