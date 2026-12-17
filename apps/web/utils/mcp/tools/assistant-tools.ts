@@ -631,7 +631,7 @@ export function registerAssistantTools({
       {
         title: "Respond to calendar invitation",
         description:
-          "Accept, decline or mark tentative a calendar invitation received by email. Updates the connected calendar when the event is there, otherwise emails a calendar reply to the organiser at once, so it needs the mcp:send permission. The organiser sees the answer, so use it only when the user asked to answer this invitation.",
+          "Accept, decline or mark tentative a calendar invitation received by email. Updates the connected calendar when the event is there, otherwise emails a calendar reply to the organiser at once, so it needs the mcp:send permission. The organiser sees the answer, so use it only when the user asked to answer this invitation. When the invitation names an organiser other than the email's sender, the call is refused with that address until the user confirms it and it is passed as organizer.",
         inputSchema: {
           ...mcpAccountSelectorShape,
           messageId: z
@@ -639,6 +639,14 @@ export function registerAssistantTools({
             .min(1)
             .describe("Message ID of the invitation email, from search_inbox."),
           response: z.enum(["accepted", "declined", "tentative"]),
+          organizer: z
+            .string()
+            .trim()
+            .email()
+            .optional()
+            .describe(
+              "The organiser's address, confirmed by the user. Needed only when an earlier call was refused because the organiser differs from the sender.",
+            ),
         },
         annotations: {
           ...mailboxDestructiveAnnotations,
@@ -662,6 +670,7 @@ export function registerAssistantTools({
           messageId: String(args.messageId),
           response,
           logger,
+          confirmOrganizer: { organizer: optionalString(args.organizer) },
         });
         return { emailAccount, ...result };
       }),

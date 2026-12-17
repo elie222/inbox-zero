@@ -531,6 +531,8 @@ describe("assistant tools", () => {
         emailProvider,
         messageId: "m-1",
         response: "declined",
+        // An organiser other than the sender must be confirmed first.
+        confirmOrganizer: { organizer: undefined },
       }),
     );
     expect(result).toMatchObject({

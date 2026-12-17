@@ -28,10 +28,27 @@ vi.mock("@/env", async (importOriginal) => {
 vi.mock("@/utils/redis", () => ({
   redis: {
     get: vi.fn(async (key: string) => mocks.redisStore.get(key) ?? null),
-    set: vi.fn(async (key: string, value: string) => {
-      mocks.redisStore.set(key, value);
-      return "OK";
-    }),
+    // SET with GET: stores the value and returns the one before, atomically.
+    set: vi.fn(
+      async (key: string, value: string, options?: { get?: boolean }) => {
+        const previous = mocks.redisStore.get(key) ?? null;
+        mocks.redisStore.set(key, value);
+        return options?.get ? previous : "OK";
+      },
+    ),
+    // The release script: put the earlier answer back while the claim holds.
+    eval: vi.fn(
+      async (
+        _script: string,
+        [key]: string[],
+        [claimed, previous]: string[],
+      ) => {
+        if (mocks.redisStore.get(key) !== claimed) return 0;
+        if (previous) mocks.redisStore.set(key, previous);
+        else mocks.redisStore.delete(key);
+        return 1;
+      },
+    ),
   },
 }));
 vi.mock("@/utils/prisma", () => ({
@@ -139,6 +156,78 @@ describe("responding to calendar invitations", () => {
       "Invitation response: declined.",
       "Invitation response: accepted.",
     ]);
+  });
+
+  it("sends one reply when two calls with the same answer run at once", async () => {
+    const results = await Promise.all([
+      respondToCalendarInvitation(params),
+      respondToCalendarInvitation(params),
+    ]);
+    expect(sendEmail).toHaveBeenCalledOnce();
+    expect(results).toContainEqual({
+      response: "accepted",
+      calendarSynced: false,
+      alreadySent: true,
+    });
+  });
+
+  it("lets a retry send after the emailed reply failed", async () => {
+    sendEmail.mockRejectedValueOnce(new Error("Send failed"));
+    await expect(respondToCalendarInvitation(params)).rejects.toThrow(
+      "Send failed",
+    );
+    await expect(respondToCalendarInvitation(params)).resolves.toEqual({
+      response: "accepted",
+      calendarSynced: false,
+    });
+    expect(sendEmail).toHaveBeenCalledTimes(2);
+  });
+
+  it("keeps the earlier answer when a changed answer fails to send", async () => {
+    await respondToCalendarInvitation(params);
+    sendEmail.mockRejectedValueOnce(new Error("Send failed"));
+    await expect(
+      respondToCalendarInvitation({ ...params, response: "declined" }),
+    ).rejects.toThrow("Send failed");
+    await expect(respondToCalendarInvitation(params)).resolves.toMatchObject({
+      alreadySent: true,
+    });
+    expect(sendEmail).toHaveBeenCalledTimes(2);
+  });
+
+  it("asks to confirm an organiser who did not send the invitation before emailing them", async () => {
+    getMessage.mockResolvedValue({
+      ...getEmail(),
+      headers: { from: "Mallory <mallory@example.net>" },
+      calendarContent: content,
+    });
+    await expect(
+      respondToCalendarInvitation({ ...params, confirmOrganizer: {} }),
+    ).rejects.toThrow(
+      "The invitation names organizer@example.com as organiser, but the email came from mallory@example.net.",
+    );
+    expect(sendEmail).not.toHaveBeenCalled();
+
+    await expect(
+      respondToCalendarInvitation({
+        ...params,
+        confirmOrganizer: { organizer: "Organizer@Example.com" },
+      }),
+    ).resolves.toEqual({ response: "accepted", calendarSynced: false });
+    expect(sendEmail).toHaveBeenCalledOnce();
+    expect(sendEmail.mock.calls[0][0].to).toBe("organizer@example.com");
+  });
+
+  it("emails an organiser who sent the invitation without asking", async () => {
+    getMessage.mockResolvedValue({
+      ...getEmail(),
+      headers: { from: "Organizer <organizer@example.com>" },
+      calendarContent: content,
+    });
+    await expect(
+      respondToCalendarInvitation({ ...params, confirmOrganizer: {} }),
+    ).resolves.toEqual({ response: "accepted", calendarSynced: false });
+    expect(sendEmail).toHaveBeenCalledOnce();
   });
 
   it("updates a matched event without sending a duplicate reply email", async () => {
