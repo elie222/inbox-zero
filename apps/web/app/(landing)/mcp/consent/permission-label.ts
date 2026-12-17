@@ -5,14 +5,14 @@ export function permissionLabel(scope: string, mailboxTools: boolean) {
   switch (scope) {
     case "mcp:read":
       return mailboxTools
-        ? "Read and search mail, calendar events, assistant chats, and assistant settings such as knowledge, splits, categories, cold email senders, follow-ups and booking links (required)"
-        : "View rules, statistics, and assistant settings such as knowledge, splits, categories, cold email senders, follow-ups and booking links (required)";
+        ? "Read and search mail, calendar events, assistant chats, who opened your sent mail, and assistant settings such as knowledge, splits, categories, cold email senders, blocked senders, notifications, follow-ups and booking links (required)"
+        : "View rules, statistics, the latest message of a conversation to suggest replies, who opened your sent mail, and assistant settings such as knowledge, splits, categories, cold email senders, blocked senders, notifications, follow-ups and booking links (required)";
     case "mcp:write":
       return mailboxTools
-        ? "Create drafts, organize mail, manage rules and assistant settings (knowledge, splits, categories, digest, follow-ups, calendars, availability), and publish booking pages where others can book time on your calendar"
-        : "Manage rules, including rules that act on your mail, and assistant settings (knowledge, splits, categories, digest, follow-ups, calendars, availability), and publish booking pages where others can book time on your calendar";
+        ? "Create drafts, organize mail, archive old inbox mail in bulk, block senders, manage rules and assistant settings (knowledge, splits, categories, digest, follow-ups, calendars, availability, notifications), and publish booking pages where others can book time on your calendar"
+        : "Manage rules, including rules that act on your mail, archive old inbox mail in bulk, move mail between Important and Other, block senders, manage assistant settings (knowledge, splits, categories, digest, follow-ups, calendars, availability, notifications), and publish booking pages where others can book time on your calendar";
     case "mcp:send":
-      return "Send email";
+      return "Send email, including RSVPs and invitations to the guests of events you create";
     case "offline_access":
       return "Stay connected when you are away";
     default:
