@@ -133,11 +133,13 @@ function assertDeliverableSchedule({
   // The scheduler places each digest of an interval on its own day at the
   // same time, and a weekday pattern sends once per chosen day, so more would
   // fall on the same moment and arrive as one. It also rounds the spacing down
-  // to whole days, so 2 per 7 days would arrive every 3 days.
+  // to whole days, so 2 per 7 days would arrive every 3 days. An interval with
+  // weekdays starts on one of them, which would bunch its digests together.
   if (
     occurrences &&
     occurrences > 1 &&
     (!intervalDays ||
+      daysOfWeek ||
       occurrences > intervalDays ||
       intervalDays % occurrences !== 0)
   )

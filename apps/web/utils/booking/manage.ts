@@ -8,7 +8,10 @@ import type {
 } from "@/utils/actions/booking.validation";
 import { getSlotIntervalMinutes } from "@/utils/booking/policy";
 import prisma from "@/utils/prisma";
-import { BookingLinkLocationType } from "@/generated/prisma/enums";
+import {
+  BookingLinkLocationType,
+  BookingStatus,
+} from "@/generated/prisma/enums";
 import {
   getProviderVideoLocationType,
   isProviderVideoLocationType,
@@ -161,13 +164,44 @@ export async function updateBookingLink({
 export async function deleteBookingLink({
   emailAccountId,
   id,
+  keepUpcomingBookings,
 }: {
   emailAccountId: string;
   id: string;
+  /** Refuse while the link has bookings still to come. Deleting the link
+   * deletes its bookings, and their guests' cancel and reschedule links need
+   * them. */
+  keepUpcomingBookings?: boolean;
 }) {
   await ensureBookingLinkOwner({ emailAccountId, bookingLinkId: id });
 
-  await prisma.bookingLink.delete({ where: { id } });
+  if (!keepUpcomingBookings) {
+    await prisma.bookingLink.delete({ where: { id } });
+    return { success: true };
+  }
+
+  // One statement, so a booking made after a separate check could not be
+  // deleted with the link.
+  const { count } = await prisma.bookingLink.deleteMany({
+    where: {
+      id,
+      emailAccountId,
+      bookings: {
+        none: {
+          status: {
+            in: [BookingStatus.CONFIRMED, BookingStatus.PENDING_PROVIDER_EVENT],
+          },
+          endTime: { gt: new Date() },
+        },
+      },
+    },
+  });
+  if (!count) {
+    await ensureBookingLinkOwner({ emailAccountId, bookingLinkId: id });
+    throw new SafeError(
+      "This booking link has upcoming bookings. Deleting it would delete them, and their guests could no longer cancel or reschedule. Turn the link off instead.",
+    );
+  }
 
   return { success: true };
 }

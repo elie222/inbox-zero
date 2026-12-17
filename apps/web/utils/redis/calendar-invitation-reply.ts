@@ -11,8 +11,16 @@ const REPLY_SENT_TTL_SECONDS = 24 * 60 * 60;
 const REPLY_PENDING_TTL_SECONDS = 5 * 60;
 
 // The key holds "sent:<attempt>:<response>" or, while an attempt is emailing,
-// "pending:<attempt>:<response>:<response last sent, or empty>". Each attempt
-// has its own ID, so it only ever settles or releases its own claim.
+// "pending:<attempt>:<response>:<deadline>:<response last sent, or empty>",
+// where the deadline (milliseconds since 1970) is when the record of the
+// answer last sent would have expired. Each attempt has its own ID, so it only
+// ever settles or releases its own claim. An answer given through the
+// calendar is kept as "calendar::<response>": it stops an earlier emailed
+// answer from counting as the latest, but never stands in for an email.
+//
+// A claim whose process stops mid-send expires with the answer last sent:
+// that send may or may not have reached the organiser, so after it any answer
+// is emailed again rather than reported as sent.
 
 // Returns 1 when this answer was sent, 2 while another attempt is sending it,
 // and 0 when this attempt claimed it.
@@ -23,12 +31,20 @@ if response == ARGV[2] then
   if state == "sent" then return 1 end
   if state == "pending" then return 2 end
 end
-local lastSent = ""
-if state == "sent" then lastSent = response end
-if state == "pending" then
-  lastSent = string.match(current, "^pending:[^:]*:[^:]*:(.*)$") or ""
+local lastSent, deadline = "", ""
+if state == "sent" then
+  local ttl = redis.call("PTTL", KEYS[1])
+  if ttl > 0 then
+    lastSent = response
+    deadline = string.format("%.0f", tonumber(ARGV[4]) + ttl)
+  end
 end
-redis.call("SET", KEYS[1], "pending:" .. ARGV[1] .. ":" .. ARGV[2] .. ":" .. lastSent, "EX", ARGV[3])
+if state == "pending" then
+  deadline, lastSent = string.match(current, "^pending:[^:]*:[^:]*:([^:]*):(.*)$")
+  deadline = deadline or ""
+  lastSent = lastSent or ""
+end
+redis.call("SET", KEYS[1], "pending:" .. ARGV[1] .. ":" .. ARGV[2] .. ":" .. deadline .. ":" .. lastSent, "EX", ARGV[3])
 return 0
 `;
 
@@ -40,20 +56,23 @@ const MARK_SENT_SCRIPT = `-- mark sent
 local current = redis.call("GET", KEYS[1]) or ""
 local state, attempt, response = string.match(current, "^(%a+):([^:]*):([^:]*)")
 if state == "pending" and attempt ~= ARGV[1] then
-  redis.call("SET", KEYS[1], "pending:" .. attempt .. ":" .. response .. ":" .. ARGV[2], "KEEPTTL")
+  local deadline = string.format("%.0f", tonumber(ARGV[4]) + tonumber(ARGV[3]) * 1000)
+  redis.call("SET", KEYS[1], "pending:" .. attempt .. ":" .. response .. ":" .. deadline .. ":" .. ARGV[2], "KEEPTTL")
   return 0
 end
 redis.call("SET", KEYS[1], "sent:" .. ARGV[1] .. ":" .. ARGV[2], "EX", ARGV[3])
 return 1
 `;
 
-// Puts back the answer last sent, but only while this attempt's claim holds.
+// Puts back the answer last sent until its original deadline, but only while
+// this attempt's claim holds.
 const RELEASE_SCRIPT = `-- release
 local current = redis.call("GET", KEYS[1]) or ""
-local attempt, lastSent = string.match(current, "^pending:([^:]*):[^:]*:(.*)$")
+local attempt, deadline, lastSent = string.match(current, "^pending:([^:]*):[^:]*:([^:]*):(.*)$")
 if attempt ~= ARGV[1] then return 0 end
-if lastSent == "" then return redis.call("DEL", KEYS[1]) end
-redis.call("SET", KEYS[1], "sent::" .. lastSent, "EX", ARGV[2])
+local remaining = (tonumber(deadline) or 0) - tonumber(ARGV[2])
+if lastSent == "" or remaining <= 0 then return redis.call("DEL", KEYS[1]) end
+redis.call("SET", KEYS[1], "sent::" .. lastSent, "PX", string.format("%.0f", remaining))
 return 1
 `;
 
@@ -95,7 +114,12 @@ export async function claimInvitationReply(
     result = await redis.eval(
       CLAIM_SCRIPT,
       [key],
-      [attempt, reply.response, String(REPLY_PENDING_TTL_SECONDS)],
+      [
+        attempt,
+        reply.response,
+        String(REPLY_PENDING_TTL_SECONDS),
+        String(Date.now()),
+      ],
     );
   } catch (error) {
     logger.warn("Failed to claim calendar invitation reply", { error });
@@ -112,21 +136,23 @@ export async function claimInvitationReply(
       runScript(
         MARK_SENT_SCRIPT,
         key,
-        [attempt, reply.response, String(REPLY_SENT_TTL_SECONDS)],
+        [
+          attempt,
+          reply.response,
+          String(REPLY_SENT_TTL_SECONDS),
+          String(Date.now()),
+        ],
         logger,
       ),
     release: () =>
-      runScript(
-        RELEASE_SCRIPT,
-        key,
-        [attempt, String(REPLY_SENT_TTL_SECONDS)],
-        logger,
-      ),
+      runScript(RELEASE_SCRIPT, key, [attempt, String(Date.now())], logger),
   };
 }
 
 /** Records a response sent some other way, through the connected calendar,
- * so an earlier emailed answer cannot later suppress a change back to it. */
+ * so an earlier emailed answer cannot later suppress a change back to it. It
+ * never counts as an emailed answer: the same answer asked for by email later
+ * is emailed. */
 export async function recordInvitationReply(
   reply: InvitationReply,
   logger: Logger,
@@ -134,7 +160,7 @@ export async function recordInvitationReply(
   if (!isRedisConfigured()) return;
   const key = getKey(reply);
   try {
-    await redis.set(key, `sent::${reply.response}`, {
+    await redis.set(key, `calendar::${reply.response}`, {
       ex: REPLY_SENT_TTL_SECONDS,
     });
   } catch (error) {

@@ -153,6 +153,12 @@ describe("fetchEnabledCalendarEventsInWindow", () => {
     expect(provider.fetchEvents).toHaveBeenCalledWith(
       expect.objectContaining({ calendarId: "team-ext", maxResults: 50 }),
     );
+    // One provider per connection, so both calendars share its client and an
+    // expired Google token is refreshed once.
+    expect(createCalendarEventProvidersFromConnections).toHaveBeenCalledTimes(
+      1,
+    );
+    expect(provider.fetchEvents).toHaveBeenCalledTimes(2);
     expect(
       result.events.map((event) => [event.id, event.calendarName]),
     ).toEqual([

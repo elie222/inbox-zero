@@ -146,6 +146,7 @@ const signatureFields = {
 export function registerComposeTools({
   server,
   userId,
+  scopes,
   logger,
   runTool,
 }: McpToolContext) {
@@ -427,7 +428,7 @@ export function registerComposeTools({
       {
         title: "Create AI draft",
         description:
-          "Have Inbox Zero's AI write a reply to the latest message in a thread, using the user's writing style, knowledge base and past mail, and save it as a mailbox draft in that thread. Never sends. When the latest message needs no answer from the user (for example they sent it), no draft is made and drafted is false. Returns draftId, messageId, threadId, the recipients and the text, so it can be checked, changed with update_draft or sent with send_email (draftId) once the user confirms.",
+          "Have Inbox Zero's AI write a reply to the latest message in a thread, using the user's writing style, knowledge base and past mail, and save it as a mailbox draft in that thread. Never sends. Needs the mcp:read permission as well as mcp:write, because it reads the thread and returns text written from it. When the latest message needs no answer from the user (for example they sent it), no draft is made and drafted is false. Returns draftId, messageId, threadId, the recipients and the text, so it can be checked, changed with update_draft or sent with send_email (draftId) once the user confirms.",
         inputSchema: {
           ...mcpAccountSelectorShape,
           threadId: z
@@ -438,14 +439,20 @@ export function registerComposeTools({
         },
         annotations: { ...mailboxWriteAnnotations, title: "Create AI draft" },
       },
-      runTool("create_ai_draft", "mcp:write", async (args) =>
-        createAiDraftForMcp({
+      runTool("create_ai_draft", "mcp:write", async (args) => {
+        // The reply is written from the thread and returned with its
+        // recipients, so a write-only grant must not read mail through it.
+        if (!scopes.includes("mcp:read"))
+          throw new Error(
+            "Missing required permission: mcp:read (create_ai_draft reads the thread to write the reply).",
+          );
+        return createAiDraftForMcp({
           userId,
           threadId: String(args.threadId),
           ...accountSelector(args),
           logger,
-        }),
-      ),
+        });
+      }),
     );
 
   server.registerTool(
@@ -547,8 +554,9 @@ export async function createAiDraftForMcp({
     body: result.draft,
     sent: false,
     // Without the saved draft, a missing cc would read as a draft with none.
+    // getDraft also returns nothing for a draft deleted or sent since.
     ...(!saved && {
-      note: "The draft was saved, but reading it back failed: to is taken from the message replied to, and cc and bcc are unknown. Check its recipients with list_drafts before sending.",
+      note: "The mailbox did not return the new draft: reading it failed, or it was deleted or sent since. to is taken from the message replied to, and cc and bcc are unknown. Check with list_drafts that the draft still exists, and its recipients, before sending.",
     }),
   };
 }

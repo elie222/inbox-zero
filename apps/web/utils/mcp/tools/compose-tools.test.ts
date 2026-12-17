@@ -70,6 +70,37 @@ describe("registerComposeTools", () => {
     });
   });
 
+  it("refuses create_ai_draft without read access, before it reads the mailbox", async () => {
+    const { handlers } = registerWithFakeServer(["mcp:write"]);
+
+    await expect(
+      handlers.create_ai_draft({ threadId: "thread-1" }),
+    ).rejects.toThrow("Missing required permission: mcp:read");
+    expect(resolveMcpEmailAccount).not.toHaveBeenCalled();
+    expect(provider.getLatestMessageInThread).not.toHaveBeenCalled();
+    expect(
+      fetchMessagesAndGenerateDraftWithConfidenceThreshold,
+    ).not.toHaveBeenCalled();
+  });
+
+  it("runs create_ai_draft with read and write access", async () => {
+    vi.mocked(getEmailAccountWithAi).mockResolvedValue({
+      id: "acc-1",
+      email: "owner@example.com",
+    } as never);
+    provider.getLatestMessageInThread.mockResolvedValue(
+      message("latest", "thread-1", { from: "ann@example.com" }),
+    );
+    vi.mocked(
+      fetchMessagesAndGenerateDraftWithConfidenceThreshold,
+    ).mockResolvedValue({ draft: null, confidence: null, attribution: null });
+    const { handlers } = registerWithFakeServer(["mcp:read", "mcp:write"]);
+
+    await expect(
+      handlers.create_ai_draft({ threadId: "thread-1" }),
+    ).resolves.toMatchObject({ drafted: false });
+  });
+
   describe("when the deployment switches AI drafting off", () => {
     afterEach(() => {
       mutableEnv.NEXT_PUBLIC_AUTO_DRAFT_DISABLED = false;
@@ -411,6 +442,32 @@ describe("createAiDraftForMcp", () => {
     expect(result).not.toHaveProperty("cc");
   });
 
+  it("warns that the draft may be gone when the mailbox returns no draft", async () => {
+    vi.mocked(
+      fetchMessagesAndGenerateDraftWithConfidenceThreshold,
+    ).mockResolvedValue({
+      draft: "Thanks, Thursday works.",
+      confidence: null,
+      attribution: null,
+    });
+    provider.draftEmail.mockResolvedValue({ draftId: "d12" });
+    provider.getDraft.mockResolvedValue(null);
+
+    const result = await createAiDraftForMcp({
+      userId: "u1",
+      threadId: "thread-1",
+      logger,
+    });
+
+    expect(result).toMatchObject({
+      drafted: true,
+      draftId: "d12",
+      note: expect.stringContaining("deleted or sent since"),
+    });
+    expect(result.note).toContain("still exists");
+    expect(result.note).not.toContain("The draft was saved");
+  });
+
   it("replies to the message the text was written for, not an earlier read", async () => {
     vi.mocked(
       fetchMessagesAndGenerateDraftWithConfidenceThreshold,
@@ -441,7 +498,9 @@ describe("createAiDraftForMcp", () => {
   });
 });
 
-function registerWithFakeServer() {
+function registerWithFakeServer(
+  grantedScopes: string[] = ["mcp:read", "mcp:write"],
+) {
   const scopes: Record<string, string> = {};
   const configs: Record<string, { inputSchema: z.ZodRawShape }> = {};
   const handlers: Record<
@@ -460,6 +519,7 @@ function registerWithFakeServer() {
       },
     },
     userId: "u1",
+    scopes: grantedScopes,
     logger,
     runTool: (
       name: string,
