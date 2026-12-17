@@ -31,7 +31,7 @@ export function conversationSummaryToListThread(
     ).map((from) => ({
       from,
       to: conversation.to,
-      isDraft: labelIds.includes(ROLE_LABEL.draft),
+      isDraft: false,
     }));
   const messages = participants.map(({ from, to, isDraft }, index) => ({
     id: `${conversation.key.conversationId}:p:${index}`,
@@ -51,6 +51,8 @@ export function conversationSummaryToListThread(
     },
   }));
   const thread = {
+    hasDraft:
+      !conversation.messageParticipants && labelIds.includes(ROLE_LABEL.draft),
     id: conversation.key.conversationId,
     messageIds: messages.map((message) => message.id),
     snippet: conversation.preview,

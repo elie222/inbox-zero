@@ -117,6 +117,28 @@ describe("conversationSummaryToListThread", () => {
     ).toEqual(["Jordan"]);
   });
 
+  it("keeps senders beside the draft badge when the engine only provides thread labels", () => {
+    const me = "me@example.com";
+    const reminder = "Reminder <reminder@superhuman.com>";
+    const thread = conversationSummaryToListThread(
+      summary({
+        messageParticipants: undefined,
+        senders: ["Ada <ada@example.com>", reminder],
+        from: reminder,
+        to: me,
+        roles: ["inbox", "draft"],
+        labelIds: ["DRAFT"],
+      }),
+    );
+    expect(
+      getThreadParticipantNames(getListParticipantMessages(thread), me, "me"),
+    ).toEqual(["Ada"]);
+    expect(thread.hasDraft).toBe(true);
+    expect(
+      thread.messages.some((message) => message.labelIds?.includes("DRAFT")),
+    ).toBe(false);
+  });
+
   it("reads a snapshot from an engine without per-message participants", () => {
     const thread = conversationSummaryToListThread(
       summary({
@@ -127,7 +149,7 @@ describe("conversationSummaryToListThread", () => {
         roles: ["draft"],
       }),
     );
-    expect(thread.messages[0]?.labelIds).toContain("DRAFT");
+    expect(thread.hasDraft).toBe(true);
     expect(
       getThreadParticipantNames(thread.messages, "me@example.com", "me"),
     ).toEqual(["Jordan"]);

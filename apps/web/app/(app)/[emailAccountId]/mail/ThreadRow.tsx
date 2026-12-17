@@ -105,6 +105,7 @@ export const ThreadRow = memo(function ThreadRow({
   const chips = labels.slice(0, layout === "list" && !compact ? 3 : 2);
   const isDraft =
     hasLocalDraft ||
+    thread.hasDraft ||
     thread.messages.some((message) =>
       message.labelIds?.includes(GmailLabel.DRAFT),
     );

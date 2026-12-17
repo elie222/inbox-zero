@@ -1,7 +1,10 @@
 import type { CombinedListThread } from "@/utils/threads/load-combined";
 import type { ThreadListItem } from "@/utils/threads/load";
 
-export type ListThread = ThreadListItem | CombinedListThread;
+export type ListThread = (ThreadListItem | CombinedListThread) & {
+  /** Older engines report a draft without identifying which message it is. */
+  hasDraft?: boolean;
+};
 export type ListMessage = ListThread["messages"][number];
 
 /** One rule execution for a message in a thread, with its matched reason. */
