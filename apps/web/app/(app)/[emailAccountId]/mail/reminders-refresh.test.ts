@@ -35,8 +35,8 @@ describe("nextDueRefreshMs", () => {
     );
   });
 
-  it("stops polling once the list is empty", () => {
-    expect(nextDueRefreshMs([page()], NOW)).toBe(0);
+  it("keeps polling an empty list, so a reminder set elsewhere shows up", () => {
+    expect(nextDueRefreshMs([page()], NOW)).toBe(60_000);
   });
 });
 
