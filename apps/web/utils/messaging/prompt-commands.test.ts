@@ -14,6 +14,17 @@ const HELP_OPTIONS = {
 };
 
 describe("expandPromptCommand", () => {
+  it("expands only exact plain Teams shortcuts", () => {
+    expect(expandPromptCommand(" Summary ", "teams")).toBe(
+      PROMPT_COMMANDS.summary,
+    );
+    expect(expandPromptCommand("summary of expenses", "teams")).toBe(
+      "summary of expenses",
+    );
+    expect(expandPromptCommand("summary", "telegram")).toBe("summary");
+    expect(expandPromptCommand("summary", "slack")).toBe("summary");
+  });
+
   it("maps cleanup command to a concrete inbox prompt", () => {
     expect(expandPromptCommand("/cleanup")).toBe(
       "Help me clean up my inbox today.",
@@ -69,11 +80,20 @@ describe("getHelpText", () => {
     expect(helpText).toContain("support@example.com");
 
     for (const key of Object.keys(PROMPT_COMMANDS)) {
-      expect(helpText).toContain(`/${key}`);
+      expect(helpText).toContain(`\n${key} -`);
     }
 
-    expect(helpText).toContain("/connect <code>");
-    expect(helpText).toContain("/switch");
+    expect(helpText).toContain("connect <code>");
+    expect(helpText).toContain("\nswitch");
+    expect(helpText).toContain("\ndisconnect");
+    expect(helpText).not.toContain("/help");
+  });
+
+  it("keeps Telegram slash commands", () => {
+    const help = getHelpText("telegram", HELP_OPTIONS);
+    expect(help).toContain("/switch");
+    expect(help).toContain("/connect <code>");
+    expect(help).not.toContain("disconnect");
   });
 
   it("omits account-linking commands that Slack does not support", () => {

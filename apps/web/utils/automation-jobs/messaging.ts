@@ -39,11 +39,17 @@ export async function sendAutomationMessage({
       });
     }
     case MessagingProvider.TEAMS: {
+      if (
+        route &&
+        (route.targetType !== MessagingRouteTargetType.DIRECT_MESSAGE ||
+          route.targetId !== channel.providerUserId)
+      ) {
+        throw new AutomationJobConfigurationError(
+          "Teams destination does not match the connected user",
+        );
+      }
       return sendAutomationMessageToTeams({
-        providerUserId:
-          route?.targetType === MessagingRouteTargetType.DIRECT_MESSAGE
-            ? route.targetId
-            : (channel.providerUserId ?? null),
+        providerUserId: channel.providerUserId ?? null,
         text,
         logger,
       });

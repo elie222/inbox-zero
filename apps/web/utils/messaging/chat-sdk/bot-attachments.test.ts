@@ -84,7 +84,9 @@ describe("messaging attachment handling", () => {
       compactions: [],
     } as never);
     prisma.chatMessage.findUnique.mockResolvedValue(null);
-    prisma.chatMessage.upsert.mockResolvedValue({} as never);
+    prisma.chatMessage.upsert.mockResolvedValue({
+      chatId: "chat-test",
+    } as never);
     prisma.chatMessage.create.mockResolvedValue({} as never);
     vi.mocked(getEmailAccountWithAi).mockResolvedValue({
       id: "email-account-test",
@@ -112,6 +114,105 @@ describe("messaging attachment handling", () => {
     vi.unstubAllGlobals();
     afterTasks.length = 0;
     global.inboxZeroMessagingChatSdk = undefined;
+  });
+
+  it("does not replay a mailbox disconnected on the web into a new Teams account", async () => {
+    const { thread, message } = createMessagingInput({
+      provider: "teams",
+      isDM: true,
+      text: "Summarize my inbox",
+    });
+    message.raw = { channelData: { tenant: { id: "tenant-a" } } };
+    prisma.chat.upsert.mockResolvedValueOnce({
+      id: "chat-test",
+      emailAccountId: "old-account",
+      lastSeenRulesRevision: 19,
+      messages: [
+        {
+          id: "old-message",
+          role: "user",
+          parts: [{ type: "text", text: "Private history" }],
+        },
+      ],
+      compactions: [{ id: "old-compaction" }],
+    } as never);
+    prisma.$transaction.mockResolvedValueOnce([
+      {},
+      {
+        id: "chat-test",
+        emailAccountId: "email-account-test",
+        lastSeenRulesRevision: null,
+        messages: [],
+        compactions: [],
+      },
+    ]);
+    await onSubscribedMessage(thread, message);
+    expect(aiProcessAssistantChat).toHaveBeenCalledWith(
+      expect.objectContaining({
+        emailAccountId: "email-account-test",
+        chatLastSeenRulesRevision: null,
+        messages: [expect.objectContaining({ role: "user" })],
+      }),
+    );
+  });
+
+  it("ignores a Teams retry saved in the previous chat before a mailbox switch", async () => {
+    const { thread, message, post } = createMessagingInput({
+      provider: "teams",
+      isDM: true,
+      text: "Summarize my inbox",
+    });
+    message.raw = { channelData: { tenant: { id: "tenant-a" } } };
+    prisma.chat.upsert.mockResolvedValueOnce({
+      id: "new-chat",
+      emailAccountId: "email-account-test",
+      messages: [],
+      compactions: [],
+    } as never);
+    prisma.chatMessage.upsert.mockResolvedValueOnce({
+      chatId: "old-chat",
+    } as never);
+
+    await onSubscribedMessage(thread, message);
+
+    expect(prisma.chatMessage.upsert).toHaveBeenCalledOnce();
+    expect(aiProcessAssistantChat).not.toHaveBeenCalled();
+    expect(prisma.chatMessage.create).not.toHaveBeenCalled();
+    expect(post).not.toHaveBeenCalled();
+  });
+
+  it("finishes a partial batch when the Teams chat detached before the callback ran", async () => {
+    const text = "I prefer concise summaries.";
+    const { thread, message } = createMessagingInput({
+      provider: "teams",
+      isDM: true,
+      text,
+    });
+    message.raw = { channelData: { tenant: { id: "tenant-a" } } };
+    prisma.chat.upsert.mockResolvedValueOnce({
+      id: "source-chat",
+      emailAccountId: "email-account-test",
+      messages: [],
+      compactions: [],
+    } as never);
+    prisma.chatMessage.upsert.mockResolvedValueOnce({
+      chatId: "source-chat",
+    } as never);
+    await onSubscribedMessage(thread, message);
+    prisma.$queryRaw.mockResolvedValueOnce([{ chatId: "source-chat" }]);
+    prisma.chatMessage.findMany.mockResolvedValueOnce([
+      { id: "pending", parts: [{ type: "text", text }] },
+    ] as never);
+    vi.mocked(extractMemories).mockResolvedValueOnce([]);
+    await afterTasks[0]();
+    expect(extractMemories).toHaveBeenCalledWith(
+      expect.objectContaining({ messages: [{ role: "user", content: text }] }),
+    );
+    expect(prisma.chatMessage.updateMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: { chatId: "source-chat", id: { in: ["pending"] } },
+      }),
+    );
   });
 
   it("keeps pending DM preferences separate when the same chat switches accounts", async () => {
@@ -220,7 +321,12 @@ describe("messaging attachment handling", () => {
       }),
     );
     expect(prisma.chat.findUniqueOrThrow).toHaveBeenCalledWith(
-      expect.objectContaining({ where: { id: "chat-test", deletedAt: null } }),
+      expect.objectContaining({
+        where: {
+          id: "chat-test",
+          deletedAt: null,
+        },
+      }),
     );
     expect(prisma.$transaction).toHaveBeenCalledWith([lock, check, insert]);
     expect(prisma.chatMemory.createMany).toHaveBeenCalledWith({

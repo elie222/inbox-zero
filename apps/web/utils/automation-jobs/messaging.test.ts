@@ -1,11 +1,34 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import {
   MessagingProvider,
   MessagingRoutePurpose,
 } from "@/generated/prisma/enums";
+import { createTestLogger } from "@/__tests__/helpers";
+import { sendAutomationMessage } from "@/utils/automation-jobs/messaging";
 import { isAutomationMessagingChannelReady } from "@/utils/automation-jobs/messaging-channel";
 
+const openDM = vi.hoisted(() => vi.fn());
+vi.mock("@/utils/messaging/chat-sdk/adapters", () => ({
+  getMessagingAdapterRegistry: () => ({ typedAdapters: { teams: { openDM } } }),
+}));
+
 describe("automation job messaging channel helpers", () => {
+  it("rejects an obsolete Teams recipient before opening a DM", async () => {
+    await expect(
+      sendAutomationMessage({
+        channel: {
+          provider: "TEAMS",
+          accessToken: null,
+          providerUserId: "replacement",
+        },
+        route: { targetType: "DIRECT_MESSAGE", targetId: "previous" },
+        text: "Test notification",
+        logger: createTestLogger(),
+      }),
+    ).rejects.toThrow("Teams destination does not match the connected user");
+    expect(openDM).not.toHaveBeenCalled();
+  });
+
   it("requires a scheduled check-in route before a channel is ready", () => {
     expect(
       isAutomationMessagingChannelReady(

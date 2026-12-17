@@ -73,6 +73,7 @@ describe("softDeleteChat", () => {
         data: expect.objectContaining({
           name: null,
           deletedAt: expect.any(Date),
+          teamsThreadId: null,
         }),
       }),
     );
