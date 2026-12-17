@@ -120,6 +120,7 @@ import { useAtom, useAtomValue, useSetAtom } from "jotai";
 import { mailPreviewAtom, mailScreenMountedAtom } from "@/store/mail-preview";
 import {
   commandPaletteOpenAtom,
+  commandPalettePageAtom,
   mailCommandContextAtom,
   senderCommandContextAtom,
   shortcutsDialogOpenAtom,
@@ -201,6 +202,7 @@ export function MailShell() {
   const { folders } = useFolders(provider);
   const { data: settings, mutate: mutateSettings } = useMailSettings();
   const { toggleSidebar, state: sidebarState } = useSidebar();
+  const setPalettePage = useSetAtom(commandPalettePageAtom);
   const isPaletteOpen = useAtomValue(commandPaletteOpenAtom);
   const isHelpOpen = useAtomValue(shortcutsDialogOpenAtom);
   const setIsHelpOpen = useSetAtom(shortcutsDialogOpenAtom);
@@ -241,6 +243,7 @@ export function MailShell() {
   const [isListScrolled, setIsListScrolled] = useState(false);
   const [labelPicker, setLabelPicker] = useState<{
     mode: "label" | "move" | "go";
+    source: "reader" | "context";
     threadKeys: string[];
     targets: ThreadSelection[];
   } | null>(null);
@@ -1141,8 +1144,14 @@ export function MailShell() {
       action: (ids: string[]) => Promise<string[]>,
       removeFromList: boolean,
       autoAdvanceReader = false,
+      target?:
+        | { source: "reader"; key: string }
+        | { source: "selection"; keys: string[] },
     ) => {
-      const ids = actionTargets.map((target) => target.key);
+      const ids =
+        target?.source === "reader"
+          ? [target.key]
+          : (target?.keys ?? actionTargets.map((thread) => thread.key));
       if (!ids.length) return;
       const hadSelection = selection.hasSelection;
       const removedOpenThreadKey =
@@ -1183,6 +1192,8 @@ export function MailShell() {
       ) {
         setOpenThread(null, { history: "replace" });
       }
+      // The list drops removed rows itself. Reader actions leave other checks intact.
+      if (target?.source === "reader") return;
       selection.clear();
       if (hadSelection && queuedThreadKeys.length < ids.length) {
         const queued = new Set(queuedThreadKeys);
@@ -1344,9 +1355,84 @@ export function MailShell() {
     [runOn, setStarredState, allStarred],
   );
   const snoozeTargets = useCallback(
-    (until: Date) => runOn((ids) => snooze(ids, until), true, true),
-    [runOn, snooze],
+    (until: Date) =>
+      runOn((ids) => snooze(ids, until), true, true, {
+        source: "selection",
+        keys: actionTargets.map((target) => target.key),
+      }),
+    [runOn, snooze, actionTargets],
   );
+  const readerMessages = openThread?.messages.length
+    ? openThread.messages
+    : openMessages;
+  const readerStarred = isThreadStarred(readerMessages);
+  const readerArchived = isThreadArchived(readerMessages);
+  const readerActions = useMemo(() => {
+    const run = (
+      action: (ids: string[]) => Promise<string[]>,
+      advance = true,
+    ) => {
+      if (!openThreadKey) return;
+      return runOn(action, true, advance, {
+        source: "reader",
+        key: openThreadKey,
+      });
+    };
+    const provider = readerEmailAccount?.account.provider;
+    const supportsLabels =
+      isGoogleProvider(provider) || isMicrosoftProvider(provider);
+    const openPicker = (mode: "label" | "move") => {
+      if (!openThreadKey || !openThreadSelection) return;
+      setLabelPicker({
+        mode,
+        source: "reader",
+        threadKeys: [openThreadKey],
+        targets: [openThreadSelection],
+      });
+    };
+    return {
+      archive: () => run((ids) => optimisticArchive(ids, archive)),
+      moveToInbox: readerArchived ? () => run(moveToInbox) : undefined,
+      trash: () => run(trash),
+      markSpam: () => run(markSpam),
+      toggleStar: () => {
+        if (openThreadKey)
+          return setStarredState([openThreadKey], !readerStarred);
+      },
+      markUnread: () =>
+        run((ids) => {
+          readAttemptedForOpenThread.current = ids[0];
+          return setReadState(ids, false);
+        }, false),
+      label: supportsLabels ? () => openPicker("label") : undefined,
+      move: supportsLabels ? () => openPicker("move") : undefined,
+      snooze: (until: Date) => run((ids) => snooze(ids, until)),
+      openSnooze: () => {
+        if (openThreadSelection)
+          setPalettePage({
+            page: "snooze",
+            source: "readerSnooze",
+            targets: [openThreadSelection],
+          });
+      },
+    };
+  }, [
+    openThreadKey,
+    openThreadSelection,
+    readerEmailAccount?.account.provider,
+    readerArchived,
+    readerStarred,
+    runOn,
+    optimisticArchive,
+    archive,
+    moveToInbox,
+    trash,
+    markSpam,
+    setStarredState,
+    setReadState,
+    setPalettePage,
+    snooze,
+  ]);
   const removeLabelsFromTargets = useStableCallback(
     (labelIds: string[], removesFromView: boolean) =>
       runOn(
@@ -1355,11 +1441,19 @@ export function MailShell() {
         removesFromView,
       ),
   );
-  const currentLabelTargets = useMemo(
+  const currentThreadTargets = useMemo(
     () => actionTargets.map((target) => target.selection),
     [actionTargets],
   );
-  const labelAccountId = currentLabelTargets[0]?.emailAccountId;
+  const openSelectionSnooze = useStableCallback(() => {
+    if (!selection.hasSelection || !actionTargets.length) return;
+    setPalettePage({
+      page: "snooze",
+      source: "snooze",
+      targets: currentThreadTargets,
+    });
+  });
+  const labelAccountId = currentThreadTargets[0]?.emailAccountId;
   const labelAccount =
     labelAccountId === emailAccountId
       ? emailAccount
@@ -1368,26 +1462,28 @@ export function MailShell() {
         );
   // Outlook categories use the same engine membership command as Gmail labels.
   const canLabel =
-    currentLabelTargets.length > 0 &&
+    currentThreadTargets.length > 0 &&
     (isGoogleProvider(labelAccount?.account.provider) ||
       isMicrosoftProvider(labelAccount?.account.provider)) &&
-    currentLabelTargets.every(
+    currentThreadTargets.every(
       (target) => target.emailAccountId === labelAccountId,
     );
   const openLabelPicker = useStableCallback(() => {
     if (canLabel)
       setLabelPicker({
+        source: "context",
         mode: "label",
         threadKeys: actionTargets.map((target) => target.key),
-        targets: currentLabelTargets,
+        targets: currentThreadTargets,
       });
   });
   const openMovePicker = useStableCallback(() => {
     if (canLabel)
       setLabelPicker({
+        source: "context",
         mode: "move",
         threadKeys: actionTargets.map((target) => target.key),
-        targets: currentLabelTargets,
+        targets: currentThreadTargets,
       });
   });
   const senderSplits = useMemo(
@@ -1463,7 +1559,10 @@ export function MailShell() {
             ? () =>
                 window.open(openExternalUrl, "_blank", "noopener,noreferrer")
             : undefined,
-        snooze: snoozeTargets,
+        snooze: { targets: currentThreadTargets, run: snoozeTargets },
+        readerSnooze: openThreadSelection
+          ? { targets: [openThreadSelection], run: readerActions.snooze }
+          : undefined,
         translate: isReaderTarget ? translateOpenThread : undefined,
         copyEmail: isReaderTarget ? copyOpenThread : undefined,
         comment: isReaderTarget ? openTeamComments : undefined,
@@ -1508,6 +1607,10 @@ export function MailShell() {
       requestForwardTarget,
       singleActionTarget,
       snoozeTargets,
+      currentThreadTargets,
+      openThreadSelection,
+      readerActions.snooze,
+      copyOpenThread,
       translateOpenThread,
       openTeamComments,
       trashTargets,
@@ -1806,7 +1909,13 @@ export function MailShell() {
           ? () => goToSplit(OTHER_SPLIT_ID)
           : undefined,
       goToLabel: canGo
-        ? () => setLabelPicker({ mode: "go", threadKeys: [], targets: [] })
+        ? () =>
+            setLabelPicker({
+              mode: "go",
+              source: "context",
+              threadKeys: [],
+              targets: [],
+            })
         : undefined,
       goToSnippets: isMailOverlayOpen
         ? undefined
@@ -2391,7 +2500,7 @@ export function MailShell() {
               if (openThreadKey && applied.includes(openThreadKey)) {
                 advanceReaderPast(openThreadKey, applied);
               }
-              selection.clear();
+              if (labelPicker.source === "context") selection.clear();
             }
             return applied;
           }}
@@ -2527,6 +2636,7 @@ export function MailShell() {
                 isSetupSuggested={settings?.setup !== MailSetupState.DONE}
                 selectAll={showSplitTabs ? null : selectAllCheckbox}
                 selectedCount={selection.selectedCount}
+                onSnoozeSelected={openSelectionSnooze}
                 onArchiveSelected={archiveTargets}
                 onMoveToInboxSelected={
                   targetsArchived ? moveToInboxTargets : undefined
@@ -2730,6 +2840,7 @@ export function MailShell() {
               inert={Boolean(previewThreadId)}
             >
               <MailReaderPane
+                showActionShortcuts={isReaderTarget}
                 readerEmailAccount={readerEmailAccount}
                 readerKey={openReaderThreadKey}
                 planSelection={deferredReaderSelection}
@@ -2746,12 +2857,12 @@ export function MailShell() {
                 }
                 lastMessage={openMessages.at(-1) ?? null}
                 lastReceivedMessage={lastReceivedMessage}
-                isStarred={allStarred}
-                onToggleStar={starTargets}
-                onMarkSpam={markSpamTargets}
-                onDelete={trashTargets}
-                onLabel={canLabel ? openLabelPicker : undefined}
-                onMove={canLabel ? openMovePicker : undefined}
+                isStarred={readerStarred}
+                onToggleStar={readerActions.toggleStar}
+                onMarkSpam={readerActions.markSpam}
+                onDelete={readerActions.trash}
+                onLabel={readerActions.label}
+                onMove={readerActions.move}
                 onTranslate={translateOpenThread}
                 onComment={openTeamComments}
                 onPrint={printOpenThread}
@@ -2777,11 +2888,12 @@ export function MailShell() {
                 layout={layout}
                 labelHref={labelHref}
                 onRemoveLabel={onRemoveLabel}
-                onArchive={archiveTargets}
-                onMoveToInbox={targetsArchived ? moveToInboxTargets : undefined}
+                onSnooze={readerActions.openSnooze}
+                onArchive={readerActions.archive}
+                onMoveToInbox={readerActions.moveToInbox}
                 isUnread={isOpenThreadUnread}
                 onMarkRead={markOpenThreadRead}
-                onMarkUnread={markUnreadTargets}
+                onMarkUnread={readerActions.markUnread}
                 refetch={refetchReader}
                 onSendSuccess={onSendSuccess}
                 autoOpenReplyForMessageId={replyToMessageId}

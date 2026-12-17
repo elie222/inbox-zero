@@ -63,6 +63,27 @@ describe("createTokensUpdatedRedirect", () => {
     expect(response.cookies.get("linking_state")?.value).toBe("");
   });
 
+  it.each([
+    "/example.org",
+    "\\example.org",
+    "account?next=#fragment",
+  ])("keeps the reconnect ID %s within one onboarding path segment", async (reconnectEmailAccountId) => {
+    prisma.user.findUnique.mockResolvedValue({
+      completedOnboardingAt: null,
+    } as Awaited<ReturnType<typeof prisma.user.findUnique>>);
+
+    const response = await createTokensUpdatedRedirect({
+      userId: "user-1",
+      reconnectEmailAccountId,
+      stateCookieName: "linking_state",
+      logger,
+    });
+
+    expect(response.headers.get("location")).toBe(
+      `http://localhost:3000/${encodeURIComponent(reconnectEmailAccountId)}/onboarding`,
+    );
+  });
+
   it("falls back to the welcome redirect without a reconnect target", async () => {
     prisma.user.findUnique.mockResolvedValue({
       completedOnboardingAt: null,

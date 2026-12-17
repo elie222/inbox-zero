@@ -15,6 +15,7 @@ import {
   conversationWithSubject,
   openMail,
   readLatestMailMutation,
+  toggleMailLayout,
 } from "./mail-test-helpers";
 
 import {
@@ -176,6 +177,16 @@ test("Command K acts on highlighted and selected conversations", async ({
   const snoozeInput = palette.getByPlaceholder(
     "When should it return? Try Friday at 3pm",
   );
+  await snoozeInput.fill("2 hou");
+  await expect(
+    palette.getByRole("option", { name: "In 2 hours", exact: true }),
+  ).toHaveAttribute("aria-selected", "true");
+  await capturePlaywrightCheckpoint(
+    palette,
+    testInfo,
+    "Relative snooze suggestion",
+  );
+
   await snoozeInput.fill("tomorrow at 3pm");
   const naturalLanguageOption = palette.getByRole("option", {
     name: /^Remind me /,
@@ -257,9 +268,100 @@ test("Command K acts on highlighted and selected conversations", async ({
   await expect(
     palette.getByRole("option", { name: "Snooze 2 conversations" }),
   ).toBeVisible();
-  await palette.getByRole("option", { name: "Snooze 2 conversations" }).click();
+  await page.keyboard.press("Escape");
+  await capturePlaywrightCheckpoint(page, testInfo, "Selection snooze button");
+  await page.getByRole("button", { name: "Snooze", exact: true }).click();
   await palette.getByRole("option", { name: /^Tomorrow/ }).click();
   await expect(options).toHaveCount(initialConversationCount - 2);
+  await waitForSnooze(page, emailAccountId, "thr_playwright_1");
+  await waitForSnooze(page, emailAccountId, "thr_playwright_2");
+});
+
+test("reader Snooze acts on the open thread when a different row is checked", async ({
+  page,
+}, testInfo) => {
+  const [settings, { conversations, emailAccountId }] = await Promise.all([
+    page.waitForResponse(
+      (response) =>
+        new URL(response.url()).pathname === "/api/mail/settings" &&
+        response.ok(),
+    ),
+    openMail(page),
+  ]);
+  emailAccountIdForCleanup = emailAccountId;
+  const readerRow = conversationWithSubject(
+    page,
+    conversations,
+    "Second Unread Command Message",
+  );
+  const otherRow = conversationWithSubject(
+    page,
+    conversations,
+    "Reader Navigation Message",
+  );
+  await expect(readerRow).toBeVisible({ timeout: 60_000 });
+  const emptyReader = page.getByText("Nothing selected", { exact: true });
+  const changeLayout = (await settings.json()).layout !== "SPLIT";
+  if (changeLayout) await toggleMailLayout(page);
+  try {
+    await expect(emptyReader).toBeVisible();
+    await readerRow.click();
+    const actions = page.getByRole("group", { name: "Thread actions" });
+    await expect(actions).toBeVisible();
+    await otherRow.getByRole("checkbox").click();
+    await expect(otherRow.getByRole("checkbox")).toBeChecked();
+    await capturePlaywrightCheckpoint(
+      page,
+      testInfo,
+      "Reader with another thread selected",
+    );
+    const more = actions.getByRole("button", { name: /^More actions/ });
+    const readerStar = page
+      .getByTestId("thread-reader")
+      .getByRole("img", { name: "Starred conversation" });
+    // A retry can inherit a completed star from an interrupted run.
+    const changes = (await readerStar.isVisible()) ? [false] : [true, false];
+    for (const starred of changes) {
+      await more.click();
+      if (starred) {
+        await capturePlaywrightCheckpoint(
+          page.getByRole("menu"),
+          testInfo,
+          "Reader menu with other rows checked",
+        );
+      }
+      await page
+        .getByRole("menuitem", {
+          name: starred ? "Star" : "Unstar",
+          exact: true,
+        })
+        .click();
+      await expect(readerStar).toHaveCount(starred ? 1 : 0);
+      await expect(otherRow.getByRole("checkbox")).toBeChecked();
+      await expect
+        .poll(
+          () =>
+            readLatestMailMutation(page, {
+              emailAccountId,
+              kind: "set_starred_state",
+              threadId: "thr_playwright_3",
+              payload: { starred },
+            }),
+          { timeout: 60_000 },
+        )
+        .toMatchObject({ status: "succeeded" });
+    }
+    await actions.getByRole("button", { name: "Snooze" }).click();
+    await page.getByRole("option", { name: /^Tomorrow/ }).click();
+    await expect(readerRow).toHaveCount(0);
+    await waitForSnooze(page, emailAccountId, "thr_playwright_3");
+    await expect(otherRow.getByRole("checkbox")).toBeChecked();
+  } finally {
+    if (changeLayout) {
+      await page.goto(`/${emailAccountId}/mail`);
+      await toggleMailLayout(page);
+    }
+  }
 });
 
 test("Command K opens a searchable account list and switches the mailbox", async ({
@@ -399,7 +501,7 @@ test("sender actions are available for a selected list row and match the reader"
 
 test("the open reader exposes its actions in Command K and forwards with F", async ({
   page,
-}) => {
+}, testInfo) => {
   const { conversations } = await openMail(page);
   await conversationWithSubject(
     page,
@@ -409,6 +511,15 @@ test("the open reader exposes its actions in Command K and forwards with F", asy
   await expect(
     page.getByRole("heading", { name: "Reader Visual Message" }),
   ).toBeVisible();
+
+  const actions = page.getByRole("group", { name: "Thread actions" });
+  await capturePlaywrightCheckpoint(actions, testInfo, "Reader snooze button");
+  await actions.getByRole("button", { name: "Snooze" }).click();
+  await expect(
+    page.getByPlaceholder("When should it return? Try Friday at 3pm"),
+  ).toBeFocused();
+  await page.keyboard.press("Escape");
+  await page.keyboard.press("Escape");
 
   await page.keyboard.press(`${commandModifier}+KeyK`);
   const palette = page.getByRole("dialog");
@@ -562,6 +673,25 @@ function stubMailboxSync(page: Page, emailAccountId: string) {
   });
 }
 
+// Cleanup can only restore a snooze after the server has recorded it.
+async function waitForSnooze(
+  page: Page,
+  emailAccountId: string,
+  threadId: string,
+) {
+  await expect
+    .poll(
+      () =>
+        readLatestMailMutation(page, {
+          emailAccountId,
+          kind: "snooze",
+          threadId,
+        }),
+      { timeout: 60_000 },
+    )
+    .toMatchObject({ status: "succeeded" });
+}
+
 async function restoreActiveSnoozes(
   request: APIRequestContext,
   emailAccountId: string,
@@ -573,19 +703,13 @@ async function restoreActiveSnoozes(
   const client = new Client({ connectionString: process.env.DATABASE_URL });
   await client.connect();
   try {
-    await client.query(
-      `UPDATE "SnoozedThread"
-       SET status = 'PENDING'
-       WHERE "emailAccountId" = $1
-         AND "threadId" = ANY($2)
-         AND status = 'EXECUTING'`,
-      [emailAccountId, SEEDED_THREAD_IDS],
-    );
     const result = await client.query<{ id: string }>(
-      `SELECT id FROM "SnoozedThread"
+      `UPDATE "SnoozedThread"
+       SET status = 'PENDING', "scheduledFor" = (NOW() AT TIME ZONE 'UTC') - INTERVAL '1 minute'
        WHERE "emailAccountId" = $1
          AND "threadId" = ANY($2)
-         AND status = 'PENDING'`,
+         AND status IN ('PENDING', 'EXECUTING')
+       RETURNING id`,
       [emailAccountId, SEEDED_THREAD_IDS],
     );
 
@@ -597,6 +721,11 @@ async function restoreActiveSnoozes(
         },
       });
       expect(response.ok()).toBeTruthy();
+      const restored = await client.query(
+        `SELECT status FROM "SnoozedThread" WHERE id = $1`,
+        [id],
+      );
+      expect(restored.rows[0].status).toBe("COMPLETED");
     }
   } finally {
     await client.end();

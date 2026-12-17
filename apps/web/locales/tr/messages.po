@@ -12679,6 +12679,10 @@ msgstr "Parça güncellendi"
 msgid "Snippets"
 msgstr "Parçalar"
 
+#: app/(app)/[emailAccountId]/mail/SnoozeButton.tsx
+msgid "Snooze"
+msgstr "Ertele"
+
 #: components/SnoozeCommandList.tsx
 msgid "Snooze until"
 msgstr "Şu zamana kadar ertele"

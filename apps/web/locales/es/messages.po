@@ -12679,6 +12679,10 @@ msgstr "Fragmento actualizado"
 msgid "Snippets"
 msgstr "Fragmentos"
 
+#: app/(app)/[emailAccountId]/mail/SnoozeButton.tsx
+msgid "Snooze"
+msgstr "Posponer"
+
 #: components/SnoozeCommandList.tsx
 msgid "Snooze until"
 msgstr "Posponer hasta"

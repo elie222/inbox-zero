@@ -3,9 +3,10 @@ import { useMailboxWindow } from "@inboxzero/mail-react/use-mailbox-window";
 import { useConversation } from "@inboxzero/mail-react/use-conversation";
 import { useMailClient } from "@inboxzero/mail-react/MailEngineProvider";
 import type { ConversationKey } from "@inboxzero/mail-core/identities";
-import type {
-  ConversationQuery,
-  ConversationSummary,
+import {
+  getConversationParticipants,
+  type ConversationQuery,
+  type ConversationSummary,
 } from "@inboxzero/mail-core/queries";
 import type { MailUiHost } from "./host";
 import { MailMessageBody } from "./MailBody";
@@ -346,7 +347,7 @@ function ConversationListRow({
         </span>
       ))}
       layout="split"
-      messageCount={Math.max(1, item.senders.length)}
+      messageCount={getConversationParticipants(item).length}
       onOpen={onOpen}
       onSelectRangeTo={() => undefined}
       onToggleSelect={() => undefined}

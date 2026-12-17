@@ -12679,6 +12679,10 @@ msgstr "Textbaustein aktualisiert"
 msgid "Snippets"
 msgstr "Textbausteine"
 
+#: app/(app)/[emailAccountId]/mail/SnoozeButton.tsx
+msgid "Snooze"
+msgstr "Zurückstellen"
+
 #: components/SnoozeCommandList.tsx
 msgid "Snooze until"
 msgstr "Zurückstellen bis"

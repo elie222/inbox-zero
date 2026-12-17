@@ -12679,6 +12679,10 @@ msgstr "片段已更新"
 msgid "Snippets"
 msgstr "片段"
 
+#: app/(app)/[emailAccountId]/mail/SnoozeButton.tsx
+msgid "Snooze"
+msgstr "稍后提醒"
+
 #: components/SnoozeCommandList.tsx
 msgid "Snooze until"
 msgstr "稍后提醒时间"

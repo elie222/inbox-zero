@@ -12679,6 +12679,10 @@ msgstr "スニペットを更新しました"
 msgid "Snippets"
 msgstr "スニペット"
 
+#: app/(app)/[emailAccountId]/mail/SnoozeButton.tsx
+msgid "Snooze"
+msgstr "スヌーズ"
+
 #: components/SnoozeCommandList.tsx
 msgid "Snooze until"
 msgstr "スヌーズ期限"

@@ -16,6 +16,7 @@ import {
 } from "@/utils/outlook/oauth";
 import { SCOPES } from "@/utils/outlook/scopes";
 import { isInvalidGrantError, SafeError } from "@/utils/error";
+import { invalidateCachedOutlookCategoryMap } from "@/utils/redis/outlook-metadata-cache";
 
 // Add buffer time to prevent token expiry during long-running operations
 const TOKEN_REFRESH_BUFFER_MS = 10 * 60 * 1000; // 10 minutes
@@ -25,12 +26,14 @@ export class OutlookClient {
   private readonly client: Client;
   private readonly accessToken: string;
   private readonly logger: Logger;
+  private readonly emailAccountId?: string;
   private folderIdCache: Record<string, string> | null = null;
   private categoryMapCache: Map<string, string> | null = null;
 
-  constructor(accessToken: string, logger: Logger) {
+  constructor(accessToken: string, logger: Logger, emailAccountId?: string) {
     this.accessToken = accessToken;
     this.logger = logger;
+    this.emailAccountId = emailAccountId;
     const graphClientOptions = getMicrosoftGraphClientOptions(accessToken);
     const fetchOptions = {
       headers: {
@@ -75,6 +78,10 @@ export class OutlookClient {
     return this.accessToken;
   }
 
+  getEmailAccountId(): string | undefined {
+    return this.emailAccountId;
+  }
+
   getFolderIdCache(): Record<string, string> | null {
     return this.folderIdCache;
   }
@@ -95,6 +102,12 @@ export class OutlookClient {
 
   invalidateCategoryMapCache(): void {
     this.categoryMapCache = null;
+    if (this.emailAccountId) {
+      invalidateCachedOutlookCategoryMap(
+        this.emailAccountId,
+        this.logger,
+      ).catch(() => {});
+    }
   }
 
   // Helper methods for common operations
@@ -155,9 +168,13 @@ class OutlookEmulatorUrlMiddleware implements Middleware {
 }
 
 // Helper to create OutlookClient instance
-export const createOutlookClient = (accessToken: string, logger: Logger) => {
+export const createOutlookClient = (
+  accessToken: string,
+  logger: Logger,
+  emailAccountId?: string,
+) => {
   if (!accessToken) throw new SafeError("No access token provided");
-  return new OutlookClient(accessToken, logger);
+  return new OutlookClient(accessToken, logger, emailAccountId);
 };
 
 // Similar to Gmail's getGmailClientWithRefresh
@@ -196,7 +213,7 @@ export const getOutlookClientWithRefresh = async ({
     expiryDate &&
     expiryDate > Date.now() + TOKEN_REFRESH_BUFFER_MS
   ) {
-    return createOutlookClient(accessToken, logger);
+    return createOutlookClient(accessToken, logger, emailAccountId);
   }
 
   // Refresh token
@@ -303,7 +320,7 @@ export const getOutlookClientWithRefresh = async ({
       expectedExpiresAt: expiresAt,
     });
 
-    return createOutlookClient(tokens.access_token, logger);
+    return createOutlookClient(tokens.access_token, logger, emailAccountId);
   } catch (error) {
     if (isInvalidGrantError(error)) {
       logger.warn("Error refreshing Outlook access token", { error });

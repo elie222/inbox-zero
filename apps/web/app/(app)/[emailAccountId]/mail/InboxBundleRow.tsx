@@ -5,11 +5,13 @@ import uniqBy from "lodash/uniqBy";
 import { ChevronDownIcon, LayersIcon } from "lucide-react";
 import { Trans, useLingui } from "@lingui/react/macro";
 import { MailThreadRow } from "@inboxzero/mail-ui/MailThreadRow";
-import type { InboxBundle } from "@/app/(app)/[emailAccountId]/mail/inbox-bundles";
+import {
+  getSplitBundleHeadline,
+  type InboxBundle,
+} from "@/app/(app)/[emailAccountId]/mail/inbox-bundles";
 import { MailLabelChip } from "@/app/(app)/[emailAccountId]/mail/MailLabelChip";
 import { isThreadUnread } from "@/app/(app)/[emailAccountId]/mail/read-state";
 import { getMailRowCheckboxClassName } from "@/app/(app)/[emailAccountId]/mail/SelectAllCheckbox";
-import { getThreadParticipantNames } from "@/app/(app)/[emailAccountId]/mail/thread-participants";
 import type { MailLayoutMode } from "@/app/(app)/[emailAccountId]/mail/types";
 import { getEmailThreadLabels } from "@/components/EmailMessageCellLabels";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -67,18 +69,8 @@ export const InboxBundleRow = memo(function InboxBundleRow({
       );
       return { headline: newestSubject, preview: olderSubjects.join(", ") };
     }
-    // Deduplicated in recency order, so the newest senders are named first.
-    const senders = new Set(
-      bundle.threads.flatMap((thread) =>
-        getThreadParticipantNames(
-          [...(thread.participantMessages ?? []), ...thread.messages],
-          ("account" in thread ? thread.account?.email : null) ?? userEmail,
-          t`me`,
-        ),
-      ),
-    );
     return {
-      headline: [...senders].join(", "),
+      headline: getSplitBundleHeadline(bundle.threads, userEmail, t`me`),
       preview: getConversationSubject(bundle.threads[0]?.messages ?? []),
     };
   }, [bundle.kind, bundle.threads, userEmail, t]);

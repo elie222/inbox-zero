@@ -14,6 +14,7 @@ import {
 test("saves a closed new message with attachments in Drafts and discards it from the mailbox", async ({
   page,
 }, testInfo) => {
+  const subject = `Mailbox draft example ${testInfo.retry}`;
   const { emailAccountId, conversations } = await openMail(page);
   await page.getByRole("button", { name: /^Compose/ }).click();
   const dialog = page.getByRole("dialog", { name: "New Message" });
@@ -21,7 +22,7 @@ test("saves a closed new message with attachments in Drafts and discards it from
     .getByRole("combobox", { name: "To", exact: true })
     .fill("recipient@example.com");
   await page.keyboard.press("Enter");
-  await dialog.getByPlaceholder("Subject").fill("Mailbox draft example");
+  await dialog.getByPlaceholder("Subject").fill(subject);
   await dialog
     .getByRole("textbox", { name: "Email message" })
     .fill("A saved example message.");
@@ -34,11 +35,7 @@ test("saves a closed new message with attachments in Drafts and discards it from
   await expect(dialog).toBeHidden();
   await expect
     .poll(async () => {
-      const drafts = await readMailboxDrafts(
-        page,
-        emailAccountId,
-        "Mailbox draft example",
-      );
+      const drafts = await readMailboxDrafts(page, emailAccountId, subject);
       return (
         drafts.length === 1 &&
         drafts[0].attachments?.some((file) => file.filename === "example.txt")
@@ -46,11 +43,7 @@ test("saves a closed new message with attachments in Drafts and discards it from
     })
     .toBe(true);
   await openMailboxFromSidebar(page, "Drafts");
-  const draft = conversationWithSubject(
-    page,
-    conversations,
-    "Mailbox draft example",
-  );
+  const draft = conversationWithSubject(page, conversations, subject);
   await expect(draft).toBeVisible({ timeout: 60_000 });
   await capturePlaywrightCheckpoint(
     page,
@@ -65,6 +58,7 @@ test("saves a closed new message with attachments in Drafts and discards it from
     page.url(),
   );
   const mailboxResponse = await page.request.get(detailUrl.toString(), {
+    maxRetries: 1,
     headers: { [EMAIL_ACCOUNT_HEADER]: emailAccountId },
   });
   expect(mailboxResponse.ok()).toBe(true);
@@ -88,20 +82,19 @@ test("saves a closed new message with attachments in Drafts and discards it from
   await dialog.getByRole("button", { name: "Discard draft" }).click();
   await expect(dialog).toBeHidden();
   await expect
-    .poll(() =>
-      readMailboxDrafts(page, emailAccountId, "Mailbox draft example"),
-    )
+    .poll(() => readMailboxDrafts(page, emailAccountId, subject))
     .toHaveLength(0);
   await page.reload();
   await expect(conversations).toBeVisible();
   await expect(
-    conversationWithSubject(page, conversations, "Mailbox draft example"),
+    conversationWithSubject(page, conversations, subject),
   ).toHaveCount(0);
 });
 
 test("removes the mailbox draft after sending a new message", async ({
   page,
-}) => {
+}, testInfo) => {
+  const subject = `Send saved example ${testInfo.retry}`;
   const { emailAccountId } = await openMail(page);
   await page.getByRole("button", { name: /^Compose/ }).click();
   const dialog = page.getByRole("dialog", { name: "New Message" });
@@ -109,19 +102,19 @@ test("removes the mailbox draft after sending a new message", async ({
     .getByRole("combobox", { name: "To", exact: true })
     .fill("recipient@example.com");
   await page.keyboard.press("Enter");
-  await dialog.getByPlaceholder("Subject").fill("Send saved example");
+  await dialog.getByPlaceholder("Subject").fill(subject);
   await dialog
     .getByRole("textbox", { name: "Email message" })
     .fill("An example to send.");
   await expect
-    .poll(() => readMailboxDrafts(page, emailAccountId, "Send saved example"), {
+    .poll(() => readMailboxDrafts(page, emailAccountId, subject), {
       timeout: 15_000,
     })
     .toHaveLength(1);
   await dialog.getByRole("button", { name: "Send", exact: true }).click();
   await waitForComposeOutboxSend(page, emailAccountId);
   await expect
-    .poll(() => readMailboxDrafts(page, emailAccountId, "Send saved example"))
+    .poll(() => readMailboxDrafts(page, emailAccountId, subject))
     .toHaveLength(0);
 });
 
@@ -178,7 +171,7 @@ async function readThreadDrafts(
       `/api/threads/${threadId}?includeDrafts=true`,
       page.url(),
     ).toString(),
-    { headers: { [EMAIL_ACCOUNT_HEADER]: emailAccountId } },
+    { maxRetries: 1, headers: { [EMAIL_ACCOUNT_HEADER]: emailAccountId } },
   );
   expect(response.ok()).toBe(true);
   const { thread }: ThreadResponse = await response.json();
@@ -196,6 +189,7 @@ async function readMailboxDrafts(
   const response = await page.request.get(
     new URL("/api/threads?type=draft", page.url()).toString(),
     {
+      maxRetries: 1,
       headers: { [EMAIL_ACCOUNT_HEADER]: emailAccountId },
     },
   );

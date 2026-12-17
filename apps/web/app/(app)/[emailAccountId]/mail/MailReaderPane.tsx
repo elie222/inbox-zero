@@ -136,6 +136,7 @@ export const MailReaderPane = memo(function MailReaderPane({
             renderMessageMenu={renderMessageMenu}
             menu={
               <ThreadActionsMenu
+                showActionShortcuts={readerProps.showActionShortcuts}
                 message={lastMessage}
                 receivedMessage={lastReceivedMessage}
                 isStarred={isStarred}

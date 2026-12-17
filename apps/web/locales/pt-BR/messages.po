@@ -12679,6 +12679,10 @@ msgstr "Trecho atualizado"
 msgid "Snippets"
 msgstr "Trechos"
 
+#: app/(app)/[emailAccountId]/mail/SnoozeButton.tsx
+msgid "Snooze"
+msgstr "Adiar"
+
 #: components/SnoozeCommandList.tsx
 msgid "Snooze until"
 msgstr "Adiar até"

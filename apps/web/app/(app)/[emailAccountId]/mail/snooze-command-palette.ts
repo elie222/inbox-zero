@@ -16,6 +16,19 @@ export function buildSnoozeCommandPalette({
   query: string;
 }): Command[] {
   const normalizedQuery = query.trim().toLowerCase();
+  const duration = parseSnoozeDuration(normalizedQuery, now, i18n);
+  if (duration) {
+    return [
+      {
+        id: "mail-snooze-duration",
+        label: duration.label,
+        section: "actions",
+        priority: 0,
+        action: () => onSnooze(duration.until),
+      },
+    ];
+  }
+
   const presets = getSnoozePresets(now, i18n, normalizedQuery);
   const naturalLanguageDate = presets.length
     ? null
@@ -146,4 +159,31 @@ function laterThisWeek(now: Date, weekday: number) {
 
 function daysUntilNextMonday(now: Date) {
   return (8 - now.getDay()) % 7 || 7;
+}
+
+function parseSnoozeDuration(query: string, now: Date, i18n: I18n) {
+  const match = /^(?:in\s+)?(\d+)\s*([a-z]+)(?:\s+from now)?$/.exec(query);
+  if (!match) return null;
+
+  const amount = Number(match[1]);
+  const unit = getDurationUnit(match[2]);
+  if (!unit || !amount) return null;
+
+  const until = new Date(
+    now.getTime() + amount * (unit === "hour" ? 60 : 1) * 60_000,
+  );
+  if (Number.isNaN(until.getTime())) return null;
+
+  const label = new Intl.RelativeTimeFormat(i18n.locale).format(amount, unit);
+  return {
+    until,
+    label: label[0].toLocaleUpperCase(i18n.locale) + label.slice(1),
+  };
+}
+
+function getDurationUnit(prefix: string) {
+  if ("hours".startsWith(prefix) || prefix === "hr" || prefix === "hrs")
+    return "hour";
+  if ("minutes".startsWith(prefix) || prefix === "mins") return "minute";
+  return null;
 }

@@ -73,6 +73,7 @@ export type ThreadReaderProps = {
   labelHref: (labelId: string) => string;
   onRemoveLabel?: (labelId: string) => void;
   onBackToInbox: () => void;
+  onSnooze: () => void;
   onArchive: () => void;
   onMoveToInbox?: () => void;
   isUnread: boolean;
@@ -94,6 +95,7 @@ export type ThreadReaderProps = {
   /** The reply opened by `autoOpenReplyForMessageId` goes to everyone. */
   autoOpenReplyAll?: boolean;
   autoOpenForwardForMessageId?: string;
+  showActionShortcuts?: boolean;
   showChat?: boolean;
   /** The ⋯ dropdown, i.e. `ThreadActionsMenu`, composed by the shell. */
   menu?: ReactNode;
@@ -114,6 +116,7 @@ export function ThreadReader({
   labelHref,
   onRemoveLabel,
   onBackToInbox,
+  onSnooze,
   onArchive,
   onMoveToInbox,
   isUnread,
@@ -125,6 +128,7 @@ export function ThreadReader({
   autoOpenReplyAll,
   autoOpenForwardForMessageId,
   menu,
+  showActionShortcuts = true,
   showChat = true,
   renderMessageMenu,
 }: ThreadReaderProps) {
@@ -203,7 +207,9 @@ export function ThreadReader({
       labelHref={labelHref}
       labels={labels}
       menu={menu}
+      showActionShortcuts={showActionShortcuts}
       showChat={showChat}
+      onSnooze={onSnooze}
       onArchive={onArchive}
       onMoveToInbox={onMoveToInbox}
       onMarkRead={onMarkRead}

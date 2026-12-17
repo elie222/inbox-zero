@@ -20,6 +20,7 @@ import {
 } from "@inboxzero/mail-ui/MailReaderSurface";
 import { MailLabelChip } from "@/app/(app)/[emailAccountId]/mail/MailLabelChip";
 import type { EmailMessageCellLabel } from "@/components/EmailMessageCellLabels";
+import { SnoozeButton } from "@/app/(app)/[emailAccountId]/mail/SnoozeButton";
 import { Tooltip } from "@/components/Tooltip";
 import { useSidebar } from "@/components/ui/sidebar";
 import { Button } from "@/components/ui/button";
@@ -37,11 +38,13 @@ type ReaderToolbarProps = {
   labelHref: (labelId: string) => string;
   onRemoveLabel?: (labelId: string) => void;
   onBackToInbox: () => void;
+  onSnooze: () => void;
   onArchive: () => void;
   /** Set when the thread is already archived; swaps out the Archive button. */
   onMoveToInbox?: () => void;
   onMarkRead: () => void;
   onMarkUnread: () => void;
+  showActionShortcuts?: boolean;
   showChat?: boolean;
   /** The ⋯ dropdown, i.e. `ThreadActionsMenu`, composed by the shell. */
   menu?: ReactNode;
@@ -54,7 +57,6 @@ type ReaderToolbarProps = {
 
 /**
  * The reader's header: what the thread is, and what you can do to it.
- * Archive and read state stay visible; everything else lives in `menu`.
  */
 export function ReaderToolbar({
   subject,
@@ -64,11 +66,13 @@ export function ReaderToolbar({
   labelHref,
   onRemoveLabel,
   onBackToInbox,
+  onSnooze,
   onArchive,
   onMoveToInbox,
   onMarkRead,
   onMarkUnread,
   menu,
+  showActionShortcuts = true,
   showChat = true,
   messageExpansion,
 }: ReaderToolbarProps) {
@@ -98,6 +102,7 @@ export function ReaderToolbar({
       ))}
       menu={
         <>
+          <SnoozeButton onClick={onSnooze} />
           {showChat && (
             <Button
               aria-label={t`Chat about this email`}
@@ -119,7 +124,7 @@ export function ReaderToolbar({
       onMarkRead={onMarkRead}
       onMarkUnread={onMarkUnread}
       renderActionTooltip={(button, children) =>
-        renderActionTooltip(button, children)
+        renderActionTooltip(button, children, i18n, showActionShortcuts)
       }
       renderButton={(button) => renderButton(button, i18n)}
       strings={{
@@ -150,7 +155,16 @@ function renderButton(button: MailReaderToolbarButton, i18n: I18n) {
 function renderActionTooltip(
   button: MailReaderToolbarButton,
   children: ReactElement,
+  i18n: I18n,
+  showActionShortcuts: boolean,
 ) {
+  if (!showActionShortcuts) {
+    return (
+      <Tooltip content={i18n._(TOOLBAR_BUTTON_LABELS[button.action])}>
+        {children}
+      </Tooltip>
+    );
+  }
   if (button.action === "archive") {
     return <Tooltip shortcuts={["archive"]}>{children}</Tooltip>;
   }
