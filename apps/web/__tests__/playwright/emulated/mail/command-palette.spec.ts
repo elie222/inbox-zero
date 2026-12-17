@@ -303,6 +303,30 @@ test("reader Snooze acts on the open thread when a different row is checked", as
       testInfo,
       "Reader with another thread selected",
     );
+    const more = actions.getByRole("button", { name: /^More actions/ });
+    const readerStar = page
+      .getByTestId("thread-reader")
+      .getByRole("img", { name: "Starred conversation" });
+    for (const starred of [true, false]) {
+      await more.click();
+      await page
+        .getByRole("menuitem", { name: starred ? /^Star/ : /^Unstar/ })
+        .click();
+      await expect(readerStar).toHaveCount(starred ? 1 : 0);
+      await expect(otherRow.getByRole("checkbox")).toBeChecked();
+      await expect
+        .poll(
+          () =>
+            readLatestMailMutation(page, {
+              emailAccountId,
+              kind: "set_starred_state",
+              threadId: "thr_playwright_3",
+              payload: { starred },
+            }),
+          { timeout: 60_000 },
+        )
+        .toMatchObject({ status: "succeeded" });
+    }
     await actions.getByRole("button", { name: "Snooze" }).click();
     await page.getByRole("option", { name: /^Tomorrow/ }).click();
     await expect(readerRow).toHaveCount(0);

@@ -235,6 +235,7 @@ export function MailShell() {
   const [isListScrolled, setIsListScrolled] = useState(false);
   const [labelPicker, setLabelPicker] = useState<{
     mode: "label" | "move";
+    source: "reader" | "context";
     threadKeys: string[];
     targets: ThreadSelection[];
   } | null>(null);
@@ -1339,17 +1340,73 @@ export function MailShell() {
       }),
     [runOn, snooze, actionTargets],
   );
-  const openReaderSnooze = useCallback(() => {
-    if (!openThreadKey) return;
-    setPalettePage({
-      page: "snooze",
-      onSnooze: (until) =>
-        runOn((ids) => snooze(ids, until), true, true, {
-          source: "reader",
-          key: openThreadKey,
+  const readerMessages = openThread?.messages.length
+    ? openThread.messages
+    : openMessages;
+  const readerStarred = isThreadStarred(readerMessages);
+  const readerArchived = isThreadArchived(readerMessages);
+  const readerActions = useMemo(() => {
+    const run = (
+      action: (ids: string[]) => Promise<string[]>,
+      advance = true,
+    ) => {
+      if (!openThreadKey) return;
+      return runOn(action, true, advance, {
+        source: "reader",
+        key: openThreadKey,
+      });
+    };
+    const provider = readerEmailAccount?.account.provider;
+    const supportsLabels =
+      isGoogleProvider(provider) || isMicrosoftProvider(provider);
+    const openPicker = (mode: "label" | "move") => {
+      if (!openThreadKey || !openThreadSelection) return;
+      setLabelPicker({
+        mode,
+        source: "reader",
+        threadKeys: [openThreadKey],
+        targets: [openThreadSelection],
+      });
+    };
+    return {
+      archive: () => run((ids) => optimisticArchive(ids, archive)),
+      moveToInbox: readerArchived ? () => run(moveToInbox) : undefined,
+      trash: () => run(trash),
+      markSpam: () => run(markSpam),
+      toggleStar: () => {
+        if (openThreadKey)
+          return setStarredState([openThreadKey], !readerStarred);
+      },
+      markUnread: () =>
+        run((ids) => {
+          readAttemptedForOpenThread.current = ids[0];
+          return setReadState(ids, false);
+        }, false),
+      label: supportsLabels ? () => openPicker("label") : undefined,
+      move: supportsLabels ? () => openPicker("move") : undefined,
+      snooze: () =>
+        setPalettePage({
+          page: "snooze",
+          onSnooze: (until) => run((ids) => snooze(ids, until)),
         }),
-    });
-  }, [openThreadKey, setPalettePage, runOn, snooze]);
+    };
+  }, [
+    openThreadKey,
+    openThreadSelection,
+    readerEmailAccount?.account.provider,
+    readerArchived,
+    readerStarred,
+    runOn,
+    optimisticArchive,
+    archive,
+    moveToInbox,
+    trash,
+    markSpam,
+    setStarredState,
+    setReadState,
+    setPalettePage,
+    snooze,
+  ]);
   const openSelectionSnooze = useStableCallback(() => {
     if (!selection.hasSelection || !actionTargets.length) return;
     setPalettePage({ page: "snooze", onSnooze: snoozeTargets });
@@ -1376,6 +1433,7 @@ export function MailShell() {
   const openLabelPicker = useStableCallback(() => {
     if (canLabel)
       setLabelPicker({
+        source: "context",
         mode: "label",
         threadKeys: actionTargets.map((target) => target.key),
         targets: currentLabelTargets,
@@ -1384,6 +1442,7 @@ export function MailShell() {
   const openMovePicker = useStableCallback(() => {
     if (canLabel)
       setLabelPicker({
+        source: "context",
         mode: "move",
         threadKeys: actionTargets.map((target) => target.key),
         targets: currentLabelTargets,
@@ -2225,7 +2284,7 @@ export function MailShell() {
               if (openThreadKey && applied.includes(openThreadKey)) {
                 advanceReaderPast(openThreadKey, applied);
               }
-              selection.clear();
+              if (labelPicker.source === "context") selection.clear();
             }
             return applied;
           }}
@@ -2558,12 +2617,12 @@ export function MailShell() {
                 }
                 lastMessage={openMessages.at(-1) ?? null}
                 lastReceivedMessage={lastReceivedMessage}
-                isStarred={allStarred}
-                onToggleStar={starTargets}
-                onMarkSpam={markSpamTargets}
-                onDelete={trashTargets}
-                onLabel={canLabel ? openLabelPicker : undefined}
-                onMove={canLabel ? openMovePicker : undefined}
+                isStarred={readerStarred}
+                onToggleStar={readerActions.toggleStar}
+                onMarkSpam={readerActions.markSpam}
+                onDelete={readerActions.trash}
+                onLabel={readerActions.label}
+                onMove={readerActions.move}
                 onTranslate={translateOpenThread}
                 onComment={openTeamComments}
                 onPrint={printOpenThread}
@@ -2589,12 +2648,12 @@ export function MailShell() {
                 layout={layout}
                 labelHref={labelHref}
                 onRemoveLabel={onRemoveLabel}
-                onSnooze={openReaderSnooze}
-                onArchive={archiveTargets}
-                onMoveToInbox={targetsArchived ? moveToInboxTargets : undefined}
+                onSnooze={readerActions.snooze}
+                onArchive={readerActions.archive}
+                onMoveToInbox={readerActions.moveToInbox}
                 isUnread={isOpenThreadUnread}
                 onMarkRead={markOpenThreadRead}
-                onMarkUnread={markUnreadTargets}
+                onMarkUnread={readerActions.markUnread}
                 refetch={refetchReader}
                 onSendSuccess={onSendSuccess}
                 autoOpenReplyForMessageId={replyToMessageId}
