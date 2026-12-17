@@ -1632,11 +1632,13 @@ describe("getRawMessagePrefix", () => {
     const logger = createTestLogger();
     const client = new OutlookClient("test-access-token", logger);
     let pulled = 0;
+    const cancel = vi.fn();
     const stream = new ReadableStream<Uint8Array>({
       pull(controller) {
         pulled++;
         controller.enqueue(new Uint8Array(1000).fill(65));
       },
+      cancel,
     });
     vi.spyOn(client.getClient(), "api").mockImplementation(
       () =>
@@ -1651,6 +1653,8 @@ describe("getRawMessagePrefix", () => {
     expect(result.truncated).toBe(true);
     expect(result.sizeBytes).toBeNull();
     expect(pulled).toBeLessThanOrEqual(4);
+    // Stopping early must close the response, not just stop collecting it.
+    expect(cancel).toHaveBeenCalledOnce();
   });
 
   it("returns a small source whole with its size", async () => {

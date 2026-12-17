@@ -87,19 +87,24 @@ describe("updateDigestItems", () => {
   });
 
   it("reports per rule what changed and skips rules it may not change", async () => {
-    prisma.rule.findUnique.mockImplementation(
-      (async ({ where }: { where: { id: string } }) =>
-        ({
-          r1: { id: "r1", actions: [], organizationRuleId: null },
-          r2: {
-            id: "r2",
-            actions: [{ type: "DIGEST" }],
-            organizationRuleId: null,
-          },
-          r3: { id: "r3", actions: [], organizationRuleId: "org-rule" },
-          r4: { id: "r4", actions: [], organizationRuleId: null },
-        })[where.id] ?? null) as never,
-    );
+    // Only acc-1's rules are found, so a lookup without the account fails.
+    prisma.rule.findUnique.mockImplementation((async ({
+      where,
+    }: {
+      where: { id: string; emailAccountId?: string };
+    }) =>
+      where.emailAccountId === "acc-1"
+        ? ({
+            r1: { id: "r1", actions: [], organizationRuleId: null },
+            r2: {
+              id: "r2",
+              actions: [{ type: "DIGEST" }],
+              organizationRuleId: null,
+            },
+            r3: { id: "r3", actions: [], organizationRuleId: "org-rule" },
+            r4: { id: "r4", actions: [], organizationRuleId: null },
+          }[where.id] ?? null)
+        : null) as never);
 
     const result = await updateDigestItems({
       emailAccountId: "acc-1",
@@ -123,5 +128,12 @@ describe("updateDigestItems", () => {
     ]);
     expect(prisma.action.create).toHaveBeenCalledOnce();
     expect(prisma.action.deleteMany).toHaveBeenCalledOnce();
+    for (const ruleId of ["r1", "r2", "r3", "r4", "missing"]) {
+      expect(prisma.rule.findUnique).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: { id: ruleId, emailAccountId: "acc-1" },
+        }),
+      );
+    }
   });
 });
