@@ -104,6 +104,7 @@ function renderReader({
       layout="split"
       loading={false}
       messages={messages}
+      onSnooze={vi.fn()}
       onArchive={vi.fn()}
       isUnread={false}
       onMarkRead={vi.fn()}

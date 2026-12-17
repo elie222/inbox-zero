@@ -12485,6 +12485,7 @@ msgstr "片段已更新"
 msgid "Snippets"
 msgstr "片段"
 
+#: app/(app)/[emailAccountId]/mail/SnoozeButton.tsx
 #: lib/shortcuts/registry.ts
 msgid "Snooze"
 msgstr "稍后提醒"
