@@ -10,6 +10,7 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { updateMcpServerAccessAction } from "@/utils/actions/api-key";
 import { getActionErrorMessage } from "@/utils/error";
 import { redirectToSafeUrl } from "@/utils/redirect";
+import { permissionLabel } from "@/app/(landing)/mcp/consent/permission-label";
 
 const client = createAuthClient({
   plugins: [oauthProviderClient()],
@@ -125,23 +126,4 @@ export function McpConsent({
       </Card>
     </main>
   );
-}
-
-function permissionLabel(scope: string, mailboxTools: boolean) {
-  switch (scope) {
-    case "mcp:read":
-      return mailboxTools
-        ? "Read and search mail, calendar events, assistant chats, and assistant settings such as knowledge, splits, categories, cold email senders and booking links (required)"
-        : "View rules, statistics, and assistant settings such as knowledge, splits, categories, cold email senders and booking links (required)";
-    case "mcp:write":
-      return mailboxTools
-        ? "Create drafts, organize mail, manage rules and assistant settings (knowledge, splits, digest, follow-ups, calendars, availability), and publish booking pages where others can book time on your calendar"
-        : "Manage rules, including rules that act on your mail, and assistant settings (knowledge, splits, digest, follow-ups, calendars, availability), and publish booking pages where others can book time on your calendar";
-    case "mcp:send":
-      return "Send email";
-    case "offline_access":
-      return "Stay connected when you are away";
-    default:
-      return scope;
-  }
 }

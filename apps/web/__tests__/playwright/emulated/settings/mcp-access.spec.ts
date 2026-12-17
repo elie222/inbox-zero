@@ -90,7 +90,7 @@ test("requires client consent, enforces read-only access, and disconnects existi
   ).toBeVisible();
   await expect(
     page.getByRole("checkbox", {
-      name: "Read and search mail, calendar events, assistant chats, and assistant settings such as knowledge, splits, categories, cold email senders and booking links (required)",
+      name: "Read and search mail, calendar events, assistant chats, and assistant settings such as knowledge, splits, categories, cold email senders, follow-ups and booking links (required)",
     }),
   ).toBeDisabled();
   await expect(
@@ -98,7 +98,7 @@ test("requires client consent, enforces read-only access, and disconnects existi
   ).toBeChecked();
   await expect(
     page.getByRole("checkbox", {
-      name: "Create drafts, organize mail, manage rules and assistant settings (knowledge, splits, digest, follow-ups, calendars, availability), and publish booking pages where others can book time on your calendar",
+      name: "Create drafts, organize mail, manage rules and assistant settings (knowledge, splits, categories, digest, follow-ups, calendars, availability), and publish booking pages where others can book time on your calendar",
     }),
   ).toBeHidden();
   await capturePlaywrightCheckpoint(page, testInfo, "mcp-consent");
