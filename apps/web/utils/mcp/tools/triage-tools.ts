@@ -374,6 +374,9 @@ export async function translateThreadForMcp({
       messageIds: batch,
       targetLanguage,
       subject: index === 0 ? subject : "",
+      // A message deleted since the thread was read can leave a batch empty;
+      // it is reported as missing and the other batches still count.
+      allowNoneFound: true,
     });
     if (index === 0) subjectTranslation = translation.subject;
     messages.push(...translation.messages);

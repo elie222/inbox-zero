@@ -69,4 +69,36 @@ describe("translateThreadMessages", () => {
       { id: "m2", text: "de:Hi", sourceLanguage: "en" },
     ]);
   });
+
+  it("refuses when the mailbox returned none of the messages", async () => {
+    getMessagesBatch.mockResolvedValue([]);
+
+    await expect(
+      translateThreadMessages({
+        emailAccountId: "acc-1",
+        getEmailProvider,
+        messageIds: ["m1"],
+        targetLanguage: "de",
+      }),
+    ).rejects.toThrow("Email not found");
+  });
+
+  it("returns every message as missing when allowed to find none", async () => {
+    getMessagesBatch.mockResolvedValue([]);
+
+    const result = await translateThreadMessages({
+      emailAccountId: "acc-1",
+      getEmailProvider,
+      messageIds: ["m20"],
+      targetLanguage: "de",
+      subject: "Original",
+      allowNoneFound: true,
+    });
+
+    expect(result).toEqual({
+      subject: "de:Original",
+      messages: [{ id: "m20", text: "", sourceLanguage: null }],
+      missingIds: ["m20"],
+    });
+  });
 });

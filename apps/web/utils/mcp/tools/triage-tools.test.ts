@@ -283,6 +283,8 @@ describe("translateThreadForMcp", () => {
       ids.slice(19),
     ]);
     expect(calls[0][0].subject).toBe("Original");
+    // A message deleted since the read may leave a batch empty.
+    expect(calls.every(([call]) => call.allowNoneFound === true)).toBe(true);
     expect(result.subject).toBe("de:Original");
     expect(result.messages).toHaveLength(21);
     expect(result.messages.find((message) => message.id === "m3")).toEqual(

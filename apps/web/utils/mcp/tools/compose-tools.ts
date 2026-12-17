@@ -413,8 +413,13 @@ export async function createAiDraftForMcp({
     emailAccount.email,
   );
   if (!draftId) throw new Error("Mailbox draft could not be created.");
-  const saved = await provider.getDraft(draftId);
   logger.info("MCP AI draft created", { emailAccountId: emailAccount.id });
+  // The draft is saved by now, so a failed read of its details must not hide
+  // its ID; the reply's own headers stand in for them.
+  const saved = await provider.getDraft(draftId).catch((error) => {
+    logger.warn("Could not read the new AI draft", { error });
+    return null;
+  });
 
   return {
     emailAccount,
