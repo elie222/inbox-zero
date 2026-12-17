@@ -216,6 +216,9 @@ describe("conversationSummaryToListThread", () => {
         preview: "Code: 123456",
         roles: ["inbox", "draft"],
         senders: ["ada@example.com", "me@example.com"],
+        previewMessage: hasParticipants
+          ? { subject: "Re: Your login code", labelIds: [], isDraft: true }
+          : undefined,
         messageParticipants: hasParticipants
           ? [
               { from: "ada@example.com", to: "me@example.com", isDraft: false },
@@ -228,10 +231,35 @@ describe("conversationSummaryToListThread", () => {
     expect(isOtpThread(thread, {})).toBe(true);
   });
 
-  it("keeps a received code visible and copyable after an older draft", () => {
+  it("does not use an earlier sign-in subject or label to copy a later invoice number", () => {
     const thread = conversationSummaryToListThread(
       summary({
         subject: "Your login code",
+        labelIds: ["Label_otp"],
+        preview: "Invoice 123456",
+        previewMessage: { subject: "Invoice", labelIds: [], isDraft: false },
+        roles: ["inbox", "draft"],
+        messageParticipants: [
+          { from: "ada@example.com", to: "me@example.com", isDraft: false },
+          { from: "me@example.com", to: "ada@example.com", isDraft: true },
+          { from: "ada@example.com", to: "me@example.com", isDraft: false },
+        ],
+      }),
+    );
+    const labels = { Label_otp: { id: "Label_otp", name: "OTP" } };
+    expect(getThreadOtpCode(thread, labels)).toBeNull();
+    expect(isOtpThread(thread, labels)).toBe(false);
+  });
+
+  it("keeps a received code visible and copyable after an older draft", () => {
+    const thread = conversationSummaryToListThread(
+      summary({
+        subject: "Account",
+        previewMessage: {
+          subject: "Your login code",
+          labelIds: [],
+          isDraft: false,
+        },
         preview: "Code: 123456",
         roles: ["inbox", "draft"],
         messageParticipants: [
@@ -243,6 +271,34 @@ describe("conversationSummaryToListThread", () => {
     expect(getThreadOtpCode(thread, {})).toBe("123456");
     expect(isOtpThread(thread, {})).toBe(true);
     expect(thread.hasDraft).toBe(true);
+  });
+
+  it("uses the preview's own OTP label when the subject is ordinary", () => {
+    const thread = conversationSummaryToListThread(
+      summary({
+        subject: "Account",
+        preview: "Code: 123456",
+        previewMessage: {
+          subject: "Account",
+          labelIds: ["Label_otp"],
+          isDraft: false,
+        },
+      }),
+    );
+    const labels = { Label_otp: { id: "Label_otp", name: "OTP" } };
+    expect(getThreadOtpCode(thread, labels)).toBe("123456");
+  });
+
+  it("keeps older sign-in summaries visible without copying an unverified number", () => {
+    const thread = conversationSummaryToListThread(
+      summary({
+        subject: "Your login code",
+        preview: "Invoice 123456",
+        messageParticipants: undefined,
+      }),
+    );
+    expect(getThreadOtpCode(thread, {})).toBeNull();
+    expect(isOtpThread(thread, {})).toBe(true);
   });
 
   it("attaches combined-account identity when provided", () => {

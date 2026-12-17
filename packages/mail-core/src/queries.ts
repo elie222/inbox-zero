@@ -140,6 +140,13 @@ export const conversationSummarySchema = z.object({
   to: z.string(),
   senders: z.array(z.string()),
   // Desktop and other tabs can serve snapshots from a different engine version.
+  previewMessage: z
+    .object({
+      subject: z.string(),
+      labelIds: z.array(z.string().max(256)).max(500),
+      isDraft: z.boolean(),
+    })
+    .optional(),
   messageParticipants: z
     .array(
       z.object({

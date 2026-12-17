@@ -47,9 +47,7 @@ export function conversationSummaryToListThread(
   const hasDraft = labelIds.includes(ROLE_LABEL.draft);
   const thread = {
     hasDraft,
-    // The preview comes from the last message. Older snapshots only identify drafts at thread level.
-    previewMayBeDraft:
-      conversation.messageParticipants?.at(-1)?.isDraft ?? hasDraft,
+    previewMessage: conversation.previewMessage ?? null,
     id: conversation.key.conversationId,
     messageIds: messages.map((message) => message.id),
     snippet: conversation.preview,

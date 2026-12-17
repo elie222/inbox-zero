@@ -1,3 +1,4 @@
+import type { ListThread } from "./types";
 import type { EmailLabels } from "@/providers/email-label-types";
 import { SystemType } from "@/generated/prisma/enums";
 import { getLatestNonDraftMessage } from "@/utils/email/latest-message";
@@ -10,7 +11,7 @@ import { getRuleLabel } from "@/utils/rule/consts";
 const OTP_LABEL = getRuleLabel(SystemType.OTP).toLowerCase();
 
 type OtpThread = {
-  previewMayBeDraft?: boolean;
+  previewMessage?: ListThread["previewMessage"];
   snippet: string;
   messages: {
     subject: string;
@@ -25,7 +26,9 @@ export function getThreadOtpCode(
   thread: OtpThread,
   userLabels: EmailLabels,
 ): string | null {
-  if (thread.previewMayBeDraft) return null;
+  // Older summaries cannot tie the thread title or labels to the preview text.
+  if (thread.previewMessage === null || thread.previewMessage?.isDraft)
+    return null;
   const message = getLatestOtpMessage(thread, userLabels);
   return message
     ? extractOtpCode([message.subject, decodeSnippet(message.snippet)])
@@ -38,11 +41,15 @@ export function isOtpThread(thread: OtpThread, userLabels: EmailLabels) {
 }
 
 function getLatestOtpMessage(thread: OtpThread, userLabels: EmailLabels) {
-  const message = getLatestNonDraftMessage({
-    messages: thread.messages,
-    isDraft: (message) => message.labelIds?.includes(GmailLabel.DRAFT) ?? false,
-    getTimestamp: getMessageTimestamp,
-  });
+  const message =
+    thread.previewMessage && !thread.previewMessage.isDraft
+      ? { ...thread.previewMessage, snippet: thread.snippet }
+      : getLatestNonDraftMessage({
+          messages: thread.messages,
+          isDraft: (message) =>
+            message.labelIds?.includes(GmailLabel.DRAFT) ?? false,
+          getTimestamp: getMessageTimestamp,
+        });
   if (!message) return null;
 
   // Read labels directly: display helpers drop ones hidden from the list,

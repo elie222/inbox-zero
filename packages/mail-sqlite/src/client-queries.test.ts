@@ -195,6 +195,11 @@ describe("mail client queries", () => {
       expect(result.view.conversations[0]).toMatchObject({
         subject: "Original subject",
         preview: "reply",
+        previewMessage: {
+          subject: "Re: Original subject",
+          labelIds: [],
+          isDraft: false,
+        },
         messageParticipants: [
           { from: "ada@example.com", to: "me@example.com", isDraft: false },
           { from: "me@example.com", to: "other@example.com", isDraft: true },

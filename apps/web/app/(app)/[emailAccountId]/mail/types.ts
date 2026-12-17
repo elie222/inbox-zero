@@ -1,11 +1,12 @@
+import type { ConversationSummary } from "@inboxzero/mail-core/queries";
 import type { CombinedListThread } from "@/utils/threads/load-combined";
 import type { ThreadListItem } from "@/utils/threads/load";
 
 export type ListThread = (ThreadListItem | CombinedListThread) & {
   /** Older snapshots report a draft on the thread without identifying its message. */
   hasDraft?: boolean;
-  /** The preview can come from a received message even when the thread has a draft. */
-  previewMayBeDraft?: boolean;
+  /** Null for older summaries without preview metadata. Full threads use their own messages. */
+  previewMessage?: ConversationSummary["previewMessage"] | null;
 };
 export type ListMessage = ListThread["messages"][number];
 

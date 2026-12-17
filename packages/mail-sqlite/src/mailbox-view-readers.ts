@@ -579,6 +579,11 @@ async function readConversationSummaries(
       },
       subject: String(subjectMessage.subject),
       preview: String(message.preview),
+      previewMessage: {
+        subject: String(message.subject),
+        labelIds: jsonStringArray(message.label_ids_json),
+        isDraft: jsonStringArray(message.roles_json).includes("draft"),
+      },
       from: String(message.from_address),
       to: messageParticipants.at(-1)?.to ?? "",
       senders: messageParticipants.map(({ from }) => from).filter(Boolean),
