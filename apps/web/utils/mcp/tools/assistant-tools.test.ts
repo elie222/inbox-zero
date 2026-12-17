@@ -7,7 +7,7 @@ import {
   updateBookingAvailability,
   updateDefaultAvailability,
 } from "@/utils/booking/manage";
-import { createCalendarEventProvidersFromConnections } from "@/utils/calendar/event-provider";
+import { createCalendarEventProvider } from "@/utils/calendar/event-provider";
 import { respondToCalendarInvitation } from "@/utils/calendar/invitations/service";
 import {
   saveDigestSchedule,
@@ -39,7 +39,7 @@ vi.mock("@/utils/digest/settings", () => ({
 }));
 vi.mock("@/utils/calendar/event-provider", () => ({
   calendarConnectionProviderSelect: { id: true },
-  createCalendarEventProvidersFromConnections: vi.fn(),
+  createCalendarEventProvider: vi.fn(),
 }));
 vi.mock("@/env", async (importActual) => {
   const actual = await importActual<typeof import("@/env")>();
@@ -91,32 +91,122 @@ describe("assistant tools", () => {
     vi.clearAllMocks();
     setMailboxTools(true);
     vi.mocked(resolveMcpEmailAccount).mockResolvedValue(emailAccount);
+    prisma.emailAccount.findUnique.mockResolvedValue({
+      timezone: null,
+    } as never);
   });
 
-  it("leaves out the invitation answer when the mailbox tools are off", () => {
+  it("leaves out events, chats and the invitation answer when the mailbox tools are off", () => {
     setMailboxTools(false);
     const names = [...setup().tools.keys()];
     expect(names).not.toContain("respond_to_calendar_invitation");
+    expect(names).not.toContain("list_upcoming_events");
+    expect(names).not.toContain("list_assistant_chats");
+    expect(names).not.toContain("read_assistant_chat");
     expect(names).toContain("list_calendars");
   });
 
-  it("reads events only from connections whose primary calendar is on", async () => {
-    prisma.calendarConnection.findMany.mockResolvedValue([]);
-    vi.mocked(createCalendarEventProvidersFromConnections).mockReturnValue([]);
-    const { call } = setup();
+  describe("list_upcoming_events", () => {
+    const calendar = (calendarId: string, connectionId: string) => ({
+      calendarId,
+      name: calendarId,
+      connection: { id: connectionId },
+    });
+    const event = (id: string, start: string) => ({
+      id,
+      title: id,
+      startTime: new Date(start),
+      endTime: new Date(start),
+    });
 
-    const result = await call("list_upcoming_events");
+    it("reads every enabled calendar, secondary ones included, over one window", async () => {
+      prisma.calendar.findMany.mockResolvedValue([
+        calendar("primary@example.com", "conn-1"),
+        calendar("team@example.com", "conn-1"),
+      ] as never);
+      const fetchEvents = vi.fn(
+        async ({ calendarId }: { calendarId: string }) =>
+          calendarId === "team@example.com"
+            ? [event("standup", "2026-12-18T09:00:00.000Z")]
+            : [event("review", "2026-12-18T08:00:00.000Z")],
+      );
+      vi.mocked(createCalendarEventProvider).mockReturnValue({
+        fetchEvents,
+      } as never);
+      const { call } = setup();
 
-    expect(prisma.calendarConnection.findMany).toHaveBeenCalledWith(
-      expect.objectContaining({
-        where: {
-          emailAccountId: "acc-1",
-          isConnected: true,
-          calendars: { some: { primary: true, isEnabled: true } },
+      const result = await call("list_upcoming_events", {
+        timeMin: "2026-12-17T00:00:00.000Z",
+      });
+
+      expect(prisma.calendar.findMany).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: {
+            isEnabled: true,
+            connection: {
+              emailAccountId: "acc-1",
+              isConnected: true,
+              refreshToken: { not: null },
+            },
+          },
+        }),
+      );
+      // One provider per connection, the same end for every calendar.
+      expect(createCalendarEventProvider).toHaveBeenCalledTimes(1);
+      expect(fetchEvents.mock.calls.map(([options]) => options)).toEqual([
+        expect.objectContaining({
+          calendarId: "primary@example.com",
+          timeMax: new Date("2027-01-16T00:00:00.000Z"),
+        }),
+        expect.objectContaining({
+          calendarId: "team@example.com",
+          timeMax: new Date("2027-01-16T00:00:00.000Z"),
+        }),
+      ]);
+      expect(result.events).toEqual([
+        expect.objectContaining({
+          id: "review",
+          calendar: "primary@example.com",
+        }),
+        expect.objectContaining({
+          id: "standup",
+          calendar: "team@example.com",
+        }),
+      ]);
+    });
+
+    it("returns the calendars it could read and names the one it could not", async () => {
+      prisma.calendar.findMany.mockResolvedValue([
+        calendar("work", "conn-1"),
+        calendar("home", "conn-2"),
+      ] as never);
+      vi.mocked(createCalendarEventProvider).mockImplementation(
+        ({ connection }) =>
+          ({
+            fetchEvents: async () => {
+              if (connection.id === "conn-2") throw new Error("Token revoked");
+              return [event("review", "2026-12-18T08:00:00.000Z")];
+            },
+          }) as never,
+      );
+      const { call } = setup();
+
+      const result = await call("list_upcoming_events");
+
+      expect(result.events).toHaveLength(1);
+      expect(result.failedCalendars).toEqual([
+        { calendarId: "home", name: "home" },
+      ]);
+
+      vi.mocked(createCalendarEventProvider).mockReturnValue({
+        fetchEvents: async () => {
+          throw new Error("Token revoked");
         },
-      }),
-    );
-    expect(result).toMatchObject({ events: [] });
+      } as never);
+      await expect(call("list_upcoming_events")).rejects.toThrow(
+        "None of the mailbox's calendars could be read.",
+      );
+    });
   });
 
   it("registers reads under mcp:read, changes under mcp:write and the invitation answer under mcp:send", () => {
@@ -197,6 +287,114 @@ describe("assistant tools", () => {
       );
     });
 
+    it("refuses a schedule with no pattern before turning anything on", async () => {
+      const { call } = setup();
+      await expect(
+        call("update_digest_settings", {
+          enabled: true,
+          intervalDays: null,
+          daysOfWeek: null,
+          occurrences: 1,
+          timeOfDay: "08:30",
+        }),
+      ).rejects.toThrow("Choose days of the week or an interval in days.");
+      expect(toggleDigest).not.toHaveBeenCalled();
+      expect(saveDigestSchedule).not.toHaveBeenCalled();
+    });
+
+    it("saves the schedule before turning the digest on, so a refused one changes nothing", async () => {
+      prisma.schedule.findUnique.mockResolvedValue(null);
+      vi.mocked(saveDigestSchedule).mockRejectedValue(new Error("Upgrade"));
+      const { call } = setup();
+      await expect(
+        call("update_digest_settings", {
+          enabled: true,
+          intervalDays: 7,
+          daysOfWeek: 32,
+          occurrences: 1,
+          timeOfDay: "08:30",
+        }),
+      ).rejects.toThrow("Upgrade");
+      expect(toggleDigest).not.toHaveBeenCalled();
+    });
+
+    it("keeps a digest's rules when it is already on", async () => {
+      prisma.schedule.findUnique.mockResolvedValue({
+        intervalDays: 1,
+        daysOfWeek: 127,
+        occurrences: 1,
+      } as never);
+      vi.mocked(saveDigestSchedule).mockResolvedValue({
+        success: true,
+        nextOccurrenceAt: null,
+      });
+      const { call } = setup();
+      await call("update_digest_settings", {
+        enabled: true,
+        intervalDays: 7,
+        daysOfWeek: 32,
+        occurrences: 1,
+        timeOfDay: "08:30",
+      });
+      expect(saveDigestSchedule).toHaveBeenCalledOnce();
+      expect(toggleDigest).not.toHaveBeenCalled();
+    });
+
+    it("moves an active digest to a new time and keeps its pattern", async () => {
+      prisma.schedule.findUnique.mockResolvedValue({
+        intervalDays: 7,
+        daysOfWeek: 32,
+        occurrences: 1,
+      } as never);
+      prisma.emailAccount.findUnique.mockResolvedValue({
+        timezone: "Europe/Berlin",
+      } as never);
+      vi.mocked(saveDigestSchedule).mockResolvedValue({
+        success: true,
+        nextOccurrenceAt: null,
+      });
+      const { call } = setup();
+      await call("update_digest_settings", { timeOfDay: "09:00" });
+      const input = vi.mocked(saveDigestSchedule).mock.calls[0][0].input;
+      expect(input).toMatchObject({
+        intervalDays: 7,
+        daysOfWeek: 32,
+        occurrences: 1,
+      });
+      // 09:00 in Berlin on the canonical day, as the settings page stores it.
+      expect(input.timeOfDay?.toISOString()).toBe("1970-01-01T08:00:00.000Z");
+    });
+
+    it("refuses a time it could not use", async () => {
+      prisma.schedule.findUnique.mockResolvedValue(null);
+      const { call } = setup();
+      await expect(
+        call("update_digest_settings", { enabled: false, timeOfDay: "08:30" }),
+      ).rejects.toThrow("Turning the digest off takes no other fields.");
+      await expect(
+        call("update_digest_settings", {
+          timeOfDay: "08:30",
+          rules: [{ ruleId: "r1", digest: true }],
+        }),
+      ).rejects.toThrow("The digest is off.");
+      expect(updateDigestItems).not.toHaveBeenCalled();
+      expect(saveDigestSchedule).not.toHaveBeenCalled();
+    });
+
+    it("refuses more occurrences than a schedule can hold", async () => {
+      const { call } = setup();
+      await expect(
+        call("update_digest_settings", {
+          enabled: true,
+          intervalDays: 1,
+          daysOfWeek: null,
+          occurrences: 1_000_000_000,
+          timeOfDay: "08:30",
+        }),
+      ).rejects.toThrow();
+      expect(saveDigestSchedule).not.toHaveBeenCalled();
+    });
+
     it("refuses a partial schedule", async () => {
       const { call } = setup();
       await expect(
@@ -206,9 +404,21 @@ describe("assistant tools", () => {
     });
 
     it("saves a full schedule and the rules that feed the digest", async () => {
+      prisma.schedule.findUnique.mockResolvedValue({
+        intervalDays: 1,
+        daysOfWeek: 127,
+        occurrences: 1,
+      } as never);
       vi.mocked(saveDigestSchedule).mockResolvedValue({
         success: true,
         nextOccurrenceAt: "2026-12-18T08:30:00.000Z",
+      });
+      vi.mocked(updateDigestItems).mockResolvedValue({
+        success: true,
+        rules: [
+          { ruleId: "r1", outcome: "added" },
+          { ruleId: "r2", outcome: "skipped" },
+        ],
       });
       const { call } = setup();
       const result = await call("update_digest_settings", {
@@ -236,6 +446,10 @@ describe("assistant tools", () => {
         }),
       );
       expect(result.nextOccurrenceAt).toBe("2026-12-18T08:30:00.000Z");
+      expect(result.rules).toEqual([
+        { ruleId: "r1", outcome: "added" },
+        { ruleId: "r2", outcome: "skipped" },
+      ]);
     });
   });
 
@@ -270,6 +484,19 @@ describe("assistant tools", () => {
       emailAccountId: "acc-1",
       input: { bookingLinkId: "bl-1", minimumNoticeMinutes: 60, windows },
     });
+  });
+
+  it("update_availability refuses a notice or an empty link without a link to apply them to", async () => {
+    const { call } = setup();
+    const windows = [{ weekday: 1, startMinutes: 540, endMinutes: 1020 }];
+    await expect(
+      call("update_availability", { windows, minimumNoticeMinutes: 60 }),
+    ).rejects.toThrow("minimumNoticeMinutes applies to a booking link");
+    await expect(
+      call("update_availability", { windows, bookingLinkId: "  " }),
+    ).rejects.toThrow("bookingLinkId is empty.");
+    expect(updateDefaultAvailability).not.toHaveBeenCalled();
+    expect(updateBookingAvailability).not.toHaveBeenCalled();
   });
 
   it("update_availability refuses overlapping windows", async () => {

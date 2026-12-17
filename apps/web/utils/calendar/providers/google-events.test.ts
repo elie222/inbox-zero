@@ -17,6 +17,20 @@ describe("GoogleCalendarEventProvider", () => {
     vi.clearAllMocks();
   });
 
+  it("reads a secondary calendar when given its ID, the primary one otherwise", async () => {
+    calendarMocks.list.mockResolvedValue({ data: { items: [] } });
+    const provider = createProvider();
+
+    await provider.fetchEvents({
+      calendarId: "team@group.calendar.google.com",
+    });
+    await provider.fetchEvents({});
+
+    expect(
+      calendarMocks.list.mock.calls.map(([args]) => args.calendarId),
+    ).toEqual(["team@group.calendar.google.com", "primary"]);
+  });
+
   it("parses the organizer and declined attendees when fetching events", async () => {
     calendarMocks.list.mockResolvedValue({
       data: {

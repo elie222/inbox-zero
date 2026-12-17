@@ -12,6 +12,12 @@ const mocks = vi.hoisted(() => ({
   connections: vi.fn(),
   findEvent: vi.fn(),
   respond: vi.fn(),
+  replySent: vi.fn(),
+  markReplySent: vi.fn(),
+}));
+vi.mock("@/utils/redis/calendar-invitation-reply", () => ({
+  wasInvitationReplySent: mocks.replySent,
+  markInvitationReplySent: mocks.markReplySent,
 }));
 vi.mock("@/utils/prisma", () => ({
   default: { calendarConnection: { findMany: mocks.connections } },
@@ -47,6 +53,7 @@ beforeEach(() => {
   mocks.connections.mockResolvedValue([]);
   mocks.findEvent.mockResolvedValue({ id: "event", response: null });
   mocks.respond.mockResolvedValue(undefined);
+  mocks.replySent.mockResolvedValue(false);
 });
 
 describe("responding to calendar invitations", () => {
@@ -90,6 +97,23 @@ describe("responding to calendar invitations", () => {
     expect(sendEmail.mock.calls[0][0].attachments[0].content).toContain(
       "METHOD:REPLY",
     );
+  });
+
+  it("does not email the organiser the same answer again on a retry", async () => {
+    await respondToCalendarInvitation(params);
+    expect(sendEmail).toHaveBeenCalledOnce();
+    expect(mocks.markReplySent).toHaveBeenCalledWith(
+      { emailAccountId: "account", messageId: "message", response: "accepted" },
+      params.logger,
+    );
+
+    mocks.replySent.mockResolvedValue(true);
+    await expect(respondToCalendarInvitation(params)).resolves.toEqual({
+      response: "accepted",
+      calendarSynced: false,
+      alreadySent: true,
+    });
+    expect(sendEmail).toHaveBeenCalledOnce();
   });
 
   it("updates a matched event without sending a duplicate reply email", async () => {

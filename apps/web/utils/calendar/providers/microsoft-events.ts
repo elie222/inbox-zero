@@ -131,10 +131,12 @@ export class MicrosoftCalendarEventProvider implements CalendarEventProvider {
   }
 
   async fetchEvents({
+    calendarId,
     timeMin = new Date(),
     timeMax,
     maxResults,
   }: {
+    calendarId?: string;
     timeMin?: Date;
     timeMax?: Date;
     maxResults?: number;
@@ -150,7 +152,11 @@ export class MicrosoftCalendarEventProvider implements CalendarEventProvider {
     // Use calendarView endpoint which correctly returns events overlapping the time range
     this.logger.info("Starting Microsoft calendar events request");
     const response = await client
-      .api("/me/calendar/calendarView")
+      .api(
+        calendarId
+          ? `/me/calendars/${encodeURIComponent(calendarId)}/calendarView`
+          : "/me/calendar/calendarView",
+      )
       .query({
         startDateTime: timeMin.toISOString(),
         endDateTime: effectiveTimeMax.toISOString(),

@@ -1,10 +1,11 @@
 import prisma from "@/utils/prisma";
 import type { Prisma } from "@/generated/prisma/client";
 import { ActionType, SystemType } from "@/generated/prisma/enums";
-import type {
-  SaveDigestScheduleBody,
-  ToggleDigestBody,
-  UpdateDigestItemsBody,
+import {
+  MAX_DIGEST_OCCURRENCES,
+  type SaveDigestScheduleBody,
+  type ToggleDigestBody,
+  type UpdateDigestItemsBody,
 } from "@/utils/actions/settings.validation";
 import type { Logger } from "@/utils/logger";
 import { SafeError } from "@/utils/error";
@@ -33,6 +34,10 @@ export async function saveDigestSchedule({
   // look switched on and never be sent.
   if (!intervalDays && !daysOfWeek)
     throw new SafeError("Choose days of the week or an interval in days.");
+  if (occurrences && occurrences > MAX_DIGEST_OCCURRENCES)
+    throw new SafeError(
+      `A digest can be sent at most ${MAX_DIGEST_OCCURRENCES} times per interval.`,
+    );
 
   const create: Prisma.ScheduleUpsertArgs["create"] = {
     emailAccountId,
@@ -76,7 +81,7 @@ export async function updateDigestItems({
   }
 
   const promises = Object.entries(ruleDigestPreferences).map(
-    async ([ruleId, enabled]) => {
+    async ([ruleId, enabled]): Promise<DigestRuleOutcome> => {
       // Verify the rule belongs to this email account
       const rule = await prisma.rule.findUnique({
         where: {
@@ -86,12 +91,14 @@ export async function updateDigestItems({
         select: { id: true, actions: true, organizationRuleId: true },
       });
 
+      // One outcome for both, so a caller learns nothing about rules of
+      // other mailboxes.
       if (!rule) {
         logger.error("Rule not found", { ruleId });
-        return;
+        return { ruleId, outcome: "skipped" };
       }
 
-      if (rule.organizationRuleId) return;
+      if (rule.organizationRuleId) return { ruleId, outcome: "skipped" };
 
       const hasDigestAction = rule.actions.some(
         (action) => action.type === ActionType.DIGEST,
@@ -108,7 +115,9 @@ export async function updateDigestItems({
             emailAccountId,
           ),
         });
-      } else if (!enabled && hasDigestAction) {
+        return { ruleId, outcome: "added" };
+      }
+      if (!enabled && hasDigestAction) {
         // Remove DIGEST action
         await prisma.action.deleteMany({
           where: {
@@ -116,13 +125,20 @@ export async function updateDigestItems({
             type: ActionType.DIGEST,
           },
         });
+        return { ruleId, outcome: "removed" };
       }
+      return { ruleId, outcome: "unchanged" };
     },
   );
 
-  await Promise.all(promises);
-  return { success: true };
+  return { success: true, rules: await Promise.all(promises) };
 }
+
+type DigestRuleOutcome = {
+  ruleId: string;
+  /** skipped: not a rule of this mailbox, or one its organization manages. */
+  outcome: "added" | "removed" | "unchanged" | "skipped";
+};
 
 export async function toggleDigest({
   emailAccountId,

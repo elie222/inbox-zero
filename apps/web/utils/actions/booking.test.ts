@@ -487,6 +487,9 @@ describe("booking actions", () => {
         minimumNoticeMinutes: 240,
       },
     });
+    // Both writes commit together, or neither does.
+    expect(prisma.$transaction).toHaveBeenCalledOnce();
+    expect(prisma.$transaction.mock.calls[0][0]).toHaveLength(2);
   });
 
   it("rejects availability updates when the link is not owned", async () => {

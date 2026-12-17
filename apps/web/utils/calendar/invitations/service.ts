@@ -22,6 +22,10 @@ import {
 import type { EmailProvider } from "@/utils/email/types";
 import type { Logger } from "@/utils/logger";
 import { SafeError } from "@/utils/error";
+import {
+  markInvitationReplySent,
+  wasInvitationReplySent,
+} from "@/utils/redis/calendar-invitation-reply";
 
 type InvitationContext = {
   emailAccountId: string;
@@ -99,6 +103,11 @@ export async function respondToCalendarInvitation({
     );
     return { response, calendarSynced: true };
   }
+  // The emailed reply records nothing in the mailbox, so a retried call would
+  // send the organiser the same answer twice without this marker.
+  const reply = { emailAccountId, messageId, response };
+  if (await wasInvitationReplySent(reply, logger))
+    return { response, calendarSynced: false, alreadySent: true };
   await emailProvider.sendEmail({
     to: invitation.organizer,
     subject: `Re: ${invitation.title}`,
@@ -111,6 +120,7 @@ export async function respondToCalendarInvitation({
       },
     ],
   });
+  await markInvitationReplySent(reply, logger);
   return { response, calendarSynced: false };
 }
 

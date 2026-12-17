@@ -83,10 +83,12 @@ export class GoogleCalendarEventProvider implements CalendarEventProvider {
   }
 
   async fetchEvents({
+    calendarId = "primary",
     timeMin = new Date(),
     timeMax,
     maxResults,
   }: {
+    calendarId?: string;
     timeMin?: Date;
     timeMax?: Date;
     maxResults?: number;
@@ -97,7 +99,7 @@ export class GoogleCalendarEventProvider implements CalendarEventProvider {
 
     this.logger.info("Starting Google calendar events request");
     const response = await client.events.list({
-      calendarId: "primary",
+      calendarId,
       timeMin: timeMin?.toISOString(),
       timeMax: timeMax?.toISOString(),
       maxResults: maxResults || 10,

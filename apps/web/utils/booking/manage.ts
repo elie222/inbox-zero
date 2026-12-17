@@ -184,7 +184,9 @@ export async function updateBookingAvailability({
     bookingLinkId: input.bookingLinkId,
   });
 
-  await Promise.all([
+  // One transaction: if the link is deleted meanwhile, its notice update fails
+  // and the hours change, which may be the default schedule's, is undone too.
+  await prisma.$transaction([
     prisma.availabilitySchedule.update({
       where: { id: bookingLink.availabilityScheduleId },
       data: {
