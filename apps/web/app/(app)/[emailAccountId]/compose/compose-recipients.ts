@@ -74,6 +74,8 @@ export function recipientAddress(recipient: string) {
  * default, so switching back and forth does not bring them back.
  * addedByUser holds the ones the user added while a default left them out,
  * so a later default that drops them does not take them away.
+ * blindCopied holds the addresses in Bcc: the user chose to hide them, so a
+ * new default never adds them where everyone can see them.
  */
 export function rebaseRecipients({
   current,
@@ -81,12 +83,14 @@ export function rebaseRecipients({
   nextDefault,
   removedByUser,
   addedByUser,
+  blindCopied,
 }: {
   current: string | undefined;
   previousDefault: string | undefined;
   nextDefault: string | undefined;
   removedByUser?: ReadonlySet<string>;
   addedByUser?: ReadonlySet<string>;
+  blindCopied?: ReadonlySet<string>;
 }) {
   const addressOf = recipientAddress;
   const previous = new Set(
@@ -108,7 +112,8 @@ export function rebaseRecipients({
     return (
       !previous.has(address) &&
       !keptAddresses.has(address) &&
-      !removedByUser?.has(address)
+      !removedByUser?.has(address) &&
+      !blindCopied?.has(address)
     );
   });
   return [...kept, ...added].join(",");
@@ -125,4 +130,26 @@ export function findUnfinishedRecipientField(
     const pending = pendingRecipients[field].trim();
     return pending !== "" && !isValidComposeRecipientList(pending);
   });
+}
+
+/**
+ * Move to Bcc, for an introduction: the To recipients leave for Bcc and the
+ * Cc recipients move up to To. Anyone also in To or already in Bcc stays
+ * only in Bcc, so the move never leaves a hidden recipient visible.
+ */
+export function moveRecipientsToBcc({
+  to,
+  cc,
+  bcc,
+}: {
+  to: string;
+  cc: string | undefined;
+  bcc: string | undefined;
+}) {
+  const nextBcc = mergeAndDedupeRecipients(splitRecipientList(bcc ?? ""), to);
+  const hidden = new Set(nextBcc.map(recipientAddress));
+  const nextTo = mergeAndDedupeRecipients([], cc).filter(
+    (recipient) => !hidden.has(recipientAddress(recipient)),
+  );
+  return { to: nextTo.join(","), cc: "", bcc: nextBcc.join(",") };
 }

@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   findUnfinishedRecipientField,
+  moveRecipientsToBcc,
   rebaseRecipients,
   resolveComposeRecipientFields,
   resolveComposeRecipients,
@@ -136,6 +137,17 @@ describe("rebaseRecipients", () => {
     ).toBe("dan@example.com,cara@example.com");
   });
 
+  it("does not copy someone the user put in Bcc into a visible field", () => {
+    expect(
+      rebaseRecipients({
+        current: "",
+        previousDefault: "",
+        nextDefault: "ben@example.com,cara@example.com",
+        blindCopied: new Set(["ben@example.com"]),
+      }),
+    ).toBe("cara@example.com");
+  });
+
   it("keeps someone the user added by hand when the default drops them", () => {
     expect(
       rebaseRecipients({
@@ -167,5 +179,49 @@ describe("findUnfinishedRecipientField", () => {
         bcc: "",
       }),
     ).toBeUndefined();
+  });
+});
+
+describe("moveRecipientsToBcc", () => {
+  it("moves To to Bcc and promotes Cc to To", () => {
+    expect(
+      moveRecipientsToBcc({
+        to: "intro@example.com",
+        cc: "ben@example.com,cara@example.com",
+        bcc: "",
+      }),
+    ).toEqual({
+      to: "ben@example.com,cara@example.com",
+      cc: "",
+      bcc: "intro@example.com",
+    });
+  });
+
+  it("leaves someone who was in both To and Cc only in Bcc", () => {
+    expect(
+      moveRecipientsToBcc({
+        to: "Intro <intro@example.com>",
+        cc: "INTRO@example.com,ben@example.com",
+        bcc: "",
+      }),
+    ).toEqual({
+      to: "ben@example.com",
+      cc: "",
+      bcc: "Intro <intro@example.com>",
+    });
+  });
+
+  it("does not move someone already in Bcc up to To", () => {
+    expect(
+      moveRecipientsToBcc({
+        to: "intro@example.com",
+        cc: "ben@example.com,secret@example.com",
+        bcc: "secret@example.com",
+      }),
+    ).toEqual({
+      to: "ben@example.com",
+      cc: "",
+      bcc: "secret@example.com,intro@example.com",
+    });
   });
 });

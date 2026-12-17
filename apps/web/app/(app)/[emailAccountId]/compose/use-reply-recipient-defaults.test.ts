@@ -6,12 +6,12 @@ import { useReplyRecipientDefaults } from "./use-reply-recipient-defaults";
 
 describe("useReplyRecipientDefaults", () => {
   it("adds Reply all's people to an open reply and keeps the user's edits", () => {
-    const values: Record<"to" | "cc", string> = {
+    const values: Partial<Record<"to" | "cc" | "bcc", string>> = {
       to: "anna@example.com",
       cc: "dan@example.com",
     };
     const form = {
-      getValues: (field: "to" | "cc") => values[field],
+      getValues: (field: "to" | "cc" | "bcc") => values[field],
       setValue: (field: "to" | "cc", value: string) => {
         values[field] = value;
       },
@@ -32,12 +32,12 @@ describe("useReplyRecipientDefaults", () => {
   });
 
   it("keeps a person the user removed out when Reply all is toggled off and on", () => {
-    const values: Record<"to" | "cc", string> = {
+    const values: Partial<Record<"to" | "cc" | "bcc", string>> = {
       to: "anna@example.com",
       cc: "",
     };
     const form = {
-      getValues: (field: "to" | "cc") => values[field],
+      getValues: (field: "to" | "cc" | "bcc") => values[field],
       setValue: (field: "to" | "cc", value: string) => {
         values[field] = value;
       },
@@ -59,12 +59,12 @@ describe("useReplyRecipientDefaults", () => {
   });
 
   it("brings a removed person back once the user adds them again", () => {
-    const values: Record<"to" | "cc", string> = {
+    const values: Partial<Record<"to" | "cc" | "bcc", string>> = {
       to: "anna@example.com",
       cc: "ben@example.com",
     };
     const form = {
-      getValues: (field: "to" | "cc") => values[field],
+      getValues: (field: "to" | "cc" | "bcc") => values[field],
       setValue: (field: "to" | "cc", value: string) => {
         values[field] = value;
       },
@@ -86,12 +86,12 @@ describe("useReplyRecipientDefaults", () => {
   });
 
   it("keeps a person the user added by hand when Reply all is toggled on and off", () => {
-    const values: Record<"to" | "cc", string> = {
+    const values: Partial<Record<"to" | "cc" | "bcc", string>> = {
       to: "anna@example.com",
       cc: "",
     };
     const form = {
-      getValues: (field: "to" | "cc") => values[field],
+      getValues: (field: "to" | "cc" | "bcc") => values[field],
       setValue: (field: "to" | "cc", value: string) => {
         values[field] = value;
       },
@@ -114,12 +114,12 @@ describe("useReplyRecipientDefaults", () => {
   });
 
   it("drops a hand-added person once the user removes them again", () => {
-    const values: Record<"to" | "cc", string> = {
+    const values: Partial<Record<"to" | "cc" | "bcc", string>> = {
       to: "anna@example.com",
       cc: "",
     };
     const form = {
-      getValues: (field: "to" | "cc") => values[field],
+      getValues: (field: "to" | "cc" | "bcc") => values[field],
       setValue: (field: "to" | "cc", value: string) => {
         values[field] = value;
       },
@@ -137,6 +137,33 @@ describe("useReplyRecipientDefaults", () => {
     rerender({ cc: "ben@example.com" });
 
     expect(values.cc).toBe("");
+  });
+
+  it("keeps a Bcc recipient out of Cc when Reply all would add them", () => {
+    const values: Partial<Record<"to" | "cc" | "bcc", string>> = {
+      to: "anna@example.com",
+      cc: "",
+      bcc: "ben@example.com",
+    };
+    const form = {
+      getValues: (field: "to" | "cc" | "bcc") => values[field],
+      setValue: (field: "to" | "cc", value: string) => {
+        values[field] = value;
+      },
+    };
+    const { rerender } = renderHook(
+      ({ cc }: { cc: string }) =>
+        useReplyRecipientDefaults({ to: "anna@example.com", cc, ...form }),
+      { initialProps: { cc: "" } },
+    );
+
+    rerender({ cc: "Ben <ben@example.com>,carl@example.com" });
+
+    expect(values).toEqual({
+      to: "anna@example.com",
+      cc: "carl@example.com",
+      bcc: "ben@example.com",
+    });
   });
 
   it("leaves the form alone while the defaults stay the same", () => {

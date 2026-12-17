@@ -62,6 +62,7 @@ import { cn } from "@/utils";
 import {
   type ComposeRecipientField,
   findUnfinishedRecipientField,
+  moveRecipientsToBcc,
   resolveComposeRecipientFields,
 } from "./compose-recipients";
 import { useReplyRecipientDefaults } from "./use-reply-recipient-defaults";
@@ -84,8 +85,6 @@ import {
   ComposeHeaderFields,
   type ComposeHeaderFieldsHandle,
 } from "./ComposeHeaderFields";
-import { mergeAndDedupeRecipients } from "@/utils/email/reply-all";
-import { splitRecipientList } from "@/utils/email";
 import { ComposeSignaturePicker } from "./ComposeSignaturePicker";
 import { findSignatureId, getDraftSignatureHtml } from "./find-signature-id";
 import {
@@ -656,14 +655,11 @@ function ComposeEmailFormContent({
         pendingRecipients: pendingRecipientsRef.current,
       });
       if (!recipients.to.trim()) return;
-      const bcc = mergeAndDedupeRecipients(
-        splitRecipientList(recipients.bcc ?? ""),
-        recipients.to,
-      ).join(",");
+      const moved = moveRecipientsToBcc(recipients);
       headerFieldsRef.current?.clearPendingRecipients();
-      setValue("bcc", bcc);
-      setValue("to", recipients.cc ?? "");
-      setValue("cc", "");
+      setValue("bcc", moved.bcc);
+      setValue("to", moved.to);
+      setValue("cc", moved.cc);
       captureDraft();
       headerFieldsRef.current?.focus("to");
     }),
