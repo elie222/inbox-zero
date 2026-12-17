@@ -1,3 +1,4 @@
+import type { ListThread } from "./types";
 import type { EmailLabels } from "@/providers/email-label-types";
 import { SystemType } from "@/generated/prisma/enums";
 import { getLatestNonDraftMessage } from "@/utils/email/latest-message";
@@ -10,6 +11,7 @@ import { getRuleLabel } from "@/utils/rule/consts";
 const OTP_LABEL = getRuleLabel(SystemType.OTP).toLowerCase();
 
 type OtpThread = {
+  previewMessage?: ListThread["previewMessage"];
   snippet: string;
   messages: {
     subject: string;
@@ -24,31 +26,46 @@ export function getThreadOtpCode(
   thread: OtpThread,
   userLabels: EmailLabels,
 ): string | null {
-  const message = getLatestOtpMessage(thread, userLabels);
-  return message
-    ? extractOtpCode([message.subject, decodeSnippet(message.snippet)])
-    : null;
+  // Older summaries cannot tie the thread title or labels to the preview text.
+  if (thread.previewMessage === null || thread.previewMessage?.isDraft)
+    return null;
+  const message = thread.previewMessage
+    ? { ...thread.previewMessage, snippet: thread.snippet }
+    : getLatestNonDraftMessage({
+        messages: thread.messages,
+        isDraft: (message) =>
+          message.labelIds?.includes(GmailLabel.DRAFT) ?? false,
+        getTimestamp: getMessageTimestamp,
+      });
+  if (!message || !isOtpMessage(message, userLabels)) return null;
+  return extractOtpCode([message.subject, decodeSnippet(message.snippet)]);
 }
 
-/** A sign-in email, whether or not a code could be read out of it. */
+/** Keep sign-in conversations visible even when a later message has no code. */
 export function isOtpThread(thread: OtpThread, userLabels: EmailLabels) {
-  return getLatestOtpMessage(thread, userLabels) !== null;
+  if (
+    thread.previewMessage &&
+    !thread.previewMessage.isDraft &&
+    isOtpMessage(thread.previewMessage, userLabels)
+  )
+    return true;
+  return thread.messages.some(
+    (message) =>
+      !message.labelIds?.includes(GmailLabel.DRAFT) &&
+      isOtpMessage(message, userLabels),
+  );
 }
 
-function getLatestOtpMessage(thread: OtpThread, userLabels: EmailLabels) {
-  const message = getLatestNonDraftMessage({
-    messages: thread.messages,
-    isDraft: (message) => message.labelIds?.includes(GmailLabel.DRAFT) ?? false,
-    getTimestamp: getMessageTimestamp,
-  });
-  if (!message) return null;
-
+function isOtpMessage(
+  message: Pick<OtpThread["messages"][number], "subject" | "labelIds">,
+  userLabels: EmailLabels,
+) {
   // Read labels directly: display helpers drop ones hidden from the list,
   // and the OTP label still marks a sign-in email when hidden.
-  const isOtp =
+  return (
     message.labelIds?.some((idOrName) => {
       const name = userLabels[idOrName]?.name ?? idOrName;
       return name.toLowerCase() === OTP_LABEL;
-    }) || isOtpSubject(message.subject);
-  return isOtp ? message : null;
+    }) || isOtpSubject(message.subject)
+  );
 }

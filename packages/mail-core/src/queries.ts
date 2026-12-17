@@ -145,7 +145,25 @@ export const conversationSummarySchema = z.object({
   preview: z.string(),
   from: z.string(),
   to: z.string(),
-  senders: z.array(z.string()).max(500),
+  senders: z.array(z.string()),
+  // Desktop and other tabs can serve snapshots from a different engine version.
+  previewMessage: z
+    .object({
+      subject: z.string(),
+      labelIds: z.array(z.string().max(256)).max(500),
+      isDraft: z.boolean(),
+    })
+    .optional(),
+  messageParticipants: z
+    .array(
+      z.object({
+        from: z.string(),
+        to: z.string(),
+        isDraft: z.boolean(),
+      }),
+    )
+    .min(1)
+    .optional(),
   latestMessageAtMs: z.number().int(),
   unread: z.boolean(),
   starred: z.boolean(),
@@ -254,3 +272,17 @@ export type ContactSuggestionQuery = {
   ownAddresses: string[];
   excludeEmails: string[];
 };
+
+export function getConversationParticipants(summary: ConversationSummary) {
+  if (summary.messageParticipants) return summary.messageParticipants;
+
+  // Older engines omitted blank senders but kept the latest message's headers.
+  const senders = summary.senders;
+  const fromAddresses =
+    summary.from && senders.length ? senders : [...senders, summary.from];
+  return fromAddresses.map((from, index) => ({
+    from,
+    to: index === fromAddresses.length - 1 ? summary.to : "",
+    isDraft: false,
+  }));
+}

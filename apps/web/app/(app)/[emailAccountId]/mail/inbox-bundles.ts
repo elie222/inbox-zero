@@ -1,3 +1,5 @@
+import { getListParticipantMessages } from "@/utils/mail-engine/list-thread";
+import { getThreadParticipantNames } from "@/app/(app)/[emailAccountId]/mail/thread-participants";
 import maxBy from "lodash/maxBy";
 import { MailSplitFilterKind } from "@/generated/prisma/enums";
 import { canonicalizeEmailAddress, extractNameFromEmail } from "@/utils/email";
@@ -144,6 +146,8 @@ export function bundleInboxThreads({
     if (!groupBySender) return null;
     // A conversation the user has written in is a real exchange, not a feed.
     const hasUserMessage =
+      // The summary flag also covers older snapshots without per-message draft labels.
+      thread.hasDraft ||
       // A draft counts even from a send-as alias, which the address misses.
       thread.messages.some((message) =>
         message.labelIds?.some(
@@ -214,4 +218,19 @@ function isStarred(thread: ListThread) {
   return thread.messages.some((message) =>
     message.labelIds?.includes(GmailLabel.STARRED),
   );
+}
+
+export function getSplitBundleHeadline(
+  threads: ListThread[],
+  userEmail: string,
+  meLabel: string,
+) {
+  const names = threads.flatMap((thread) =>
+    getThreadParticipantNames(
+      getListParticipantMessages(thread),
+      ("account" in thread ? thread.account?.email : null) ?? userEmail,
+      meLabel,
+    ),
+  );
+  return [...new Set(names)].join(", ");
 }
