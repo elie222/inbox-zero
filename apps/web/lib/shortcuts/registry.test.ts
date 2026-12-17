@@ -260,7 +260,7 @@ describe("createSequencePrefixTracker", () => {
     expect(tracker.pending()).toBeNull();
   });
 
-  it("lets go of the stored context once the prefix expires", () => {
+  it("clears an expired prefix instead of hiding it", () => {
     let now = 0;
     const tracker = createSequencePrefixTracker<{ target: object }>(() => now);
 
@@ -269,6 +269,8 @@ describe("createSequencePrefixTracker", () => {
     now = SEQUENCE_TIMEOUT_MS;
 
     expect(tracker.pending()).toBeNull();
+    // Turning the clock back shows the expiry cleared the prefix rather than
+    // filtering it out on each read.
     now = 0;
     expect(tracker.pending()).toBeNull();
   });
