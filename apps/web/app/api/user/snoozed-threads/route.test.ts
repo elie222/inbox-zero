@@ -33,7 +33,7 @@ vi.mock("@/utils/middleware", async () => {
 
 beforeEach(() => {
   vi.clearAllMocks();
-  prisma.emailAccount.findUnique.mockResolvedValue({
+  prisma.emailAccount.findFirst.mockResolvedValue({
     account: { provider: "microsoft" },
   } as never);
   vi.mocked(createEmailProvider).mockResolvedValue(emailProvider as never);
@@ -143,6 +143,22 @@ it("lists reminders from the database when the mailbox cannot be reached", async
   expect(body.threads).toEqual([
     expect.objectContaining({ id: reminderId(0), threadId: "t0" }),
   ]);
+  expect(body.threads[0].subject).toBeUndefined();
+});
+
+it("reads no mailbox details for an account the user no longer owns", async () => {
+  prisma.snoozedThread.findMany.mockResolvedValue(reminderRows(1) as never);
+  prisma.emailAccount.findFirst.mockResolvedValue(null);
+
+  const body = await (await listRequest()).json();
+
+  expect(prisma.emailAccount.findFirst).toHaveBeenCalledWith(
+    expect.objectContaining({
+      where: { id: "email-account-1", userId: "user-1" },
+    }),
+  );
+  expect(createEmailProvider).not.toHaveBeenCalled();
+  expect(emailProvider.getLatestMessageInThread).not.toHaveBeenCalled();
   expect(body.threads[0].subject).toBeUndefined();
 });
 

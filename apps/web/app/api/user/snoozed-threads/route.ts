@@ -66,6 +66,7 @@ export const GET = withEmailAccount("user/snoozed-threads", async (request) => {
   return NextResponse.json(
     (await listSnoozedThreadsWithDetails({
       emailAccountId: request.auth.emailAccountId,
+      userId: request.auth.userId,
       logger: request.logger,
       after,
     })) satisfies SnoozedThreadsResponse,
@@ -160,10 +161,12 @@ async function listSnoozedThreads(
 // snoozed (archived) conversations on its next sync, so the server adds them.
 async function listSnoozedThreadsWithDetails({
   emailAccountId,
+  userId,
   logger,
   after,
 }: {
   emailAccountId: string;
+  userId: string;
   logger: Logger;
   after?: ReminderCursor;
 }) {
@@ -178,7 +181,7 @@ async function listSnoozedThreadsWithDetails({
       ? reminderCursor(lastThread)
       : null;
   const provider = threads.length
-    ? await createDetailsProvider(emailAccountId, logger)
+    ? await createDetailsProvider({ emailAccountId, userId, logger })
     : null;
   const details = provider
     ? await mapWithConcurrency(threads, DETAIL_LOOKUP_CONCURRENCY, (thread) =>
@@ -194,10 +197,20 @@ async function listSnoozedThreadsWithDetails({
   };
 }
 
-async function createDetailsProvider(emailAccountId: string, logger: Logger) {
+async function createDetailsProvider({
+  emailAccountId,
+  userId,
+  logger,
+}: {
+  emailAccountId: string;
+  userId: string;
+  logger: Logger;
+}) {
   try {
-    const emailAccount = await prisma.emailAccount.findUnique({
-      where: { id: emailAccountId },
+    // Checked against the user again here: the middleware's ownership check
+    // can be served from a cache, and these details come from the mailbox.
+    const emailAccount = await prisma.emailAccount.findFirst({
+      where: { id: emailAccountId, userId },
       select: { account: { select: { provider: true } } },
     });
     if (!emailAccount) return null;
