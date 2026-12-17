@@ -118,6 +118,22 @@ describe("saveDigestSchedule digest count", () => {
     expect(prisma.schedule.upsert).toHaveBeenCalledOnce();
   });
 
+  it("refuses more than one digest per interval on a weekday schedule", async () => {
+    // A 14-day interval with weekdays starts on one of them, so 7 digests
+    // would not fall every second day.
+    await expect(
+      save({ intervalDays: 14, daysOfWeek: 32, occurrences: 7 }),
+    ).rejects.toThrow("must be 1 for a weekday schedule");
+    await expect(
+      save({ intervalDays: 7, daysOfWeek: 2, occurrences: 7 }),
+    ).rejects.toThrow("must be 1 for a weekday schedule");
+    expect(prisma.schedule.upsert).not.toHaveBeenCalled();
+
+    await save({ intervalDays: 14, daysOfWeek: 32, occurrences: 1 });
+    await save({ intervalDays: 14, daysOfWeek: null, occurrences: 7 });
+    expect(prisma.schedule.upsert).toHaveBeenCalledTimes(2);
+  });
+
   it("refuses digests that would not be evenly spaced in whole days", async () => {
     // The scheduler would send these every 3 days, not twice a week.
     await expect(
@@ -325,11 +341,57 @@ describe("toggleDigest", () => {
     expect(transactionOperations()).toEqual([upsert]);
   });
 
-  it("fails as a whole when the newsletter rule's action cannot be saved", async () => {
-    const { upsert } = batchWrites();
-    const failed = Promise.reject(new Error("write failed"));
-    failed.catch(() => {});
-    prisma.action.create.mockReturnValue(failed as never);
+  // Like Prisma, a write runs only when it is awaited or handed to a
+  // transaction, and a failed transaction undoes the writes it ran.
+  function fakeDatabase({ failNewsletterWrite = false } = {}) {
+    const db: { schedule: unknown } = { schedule: null };
+    const lazyWrite = (write: () => unknown) => {
+      let running: Promise<unknown> | undefined;
+      const run = () => {
+        running ??= Promise.resolve().then(write);
+        return running;
+      };
+      return {
+        run,
+        // biome-ignore lint/suspicious/noThenProperty: mimics a lazy Prisma write
+        then: (
+          onFulfilled?: (value: unknown) => unknown,
+          onRejected?: (error: unknown) => unknown,
+        ) => run().then(onFulfilled, onRejected),
+      };
+    };
+    prisma.rule.findFirst.mockResolvedValue({
+      id: "newsletter",
+      actions: [],
+    } as never);
+    prisma.schedule.upsert.mockImplementation(((args: { create: unknown }) =>
+      lazyWrite(() => {
+        db.schedule = args.create;
+        return { nextOccurrenceAt: null };
+      })) as never);
+    prisma.action.create.mockImplementation((() =>
+      lazyWrite(() => {
+        if (failNewsletterWrite) throw new Error("write failed");
+        return {};
+      })) as never);
+    prisma.$transaction.mockImplementation((async (
+      operations: { run: () => Promise<unknown> }[],
+    ) => {
+      const before = db.schedule;
+      try {
+        const results: unknown[] = [];
+        for (const operation of operations) results.push(await operation.run());
+        return results;
+      } catch (error) {
+        db.schedule = before;
+        throw error;
+      }
+    }) as never);
+    return db;
+  }
+
+  it("leaves no schedule when the newsletter rule's action cannot be saved", async () => {
+    const db = fakeDatabase({ failNewsletterWrite: true });
 
     await expect(
       toggleDigest({
@@ -338,9 +400,20 @@ describe("toggleDigest", () => {
         enabled: true,
       }),
     ).rejects.toThrow("write failed");
-    // The schedule write was not awaited on its own: it is part of the
-    // transaction that failed, so the database rolls it back.
-    expect(transactionOperations()).toEqual([upsert, failed]);
+    // A schedule written before the transaction would survive its rollback.
+    expect(db.schedule).toBeNull();
+  });
+
+  it("keeps the schedule when both writes succeed", async () => {
+    const db = fakeDatabase();
+
+    await toggleDigest({
+      emailAccountId: "acc-1",
+      userId: "user-1",
+      enabled: true,
+    });
+
+    expect(db.schedule).toMatchObject({ emailAccountId: "acc-1" });
   });
 });
 
