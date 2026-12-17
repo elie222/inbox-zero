@@ -133,7 +133,7 @@ test("Command K acts on highlighted and selected conversations", async ({
   const palette = page.getByRole("dialog");
   await expect(palette).toBeVisible();
   await expect(
-    palette.getByRole("option", { name: "Archive conversation E" }),
+    palette.getByRole("option", { name: "Mark done E" }),
   ).toBeVisible();
   await expect(
     palette.getByRole("option", { name: "Forward F" }),
@@ -141,11 +141,13 @@ test("Command K acts on highlighted and selected conversations", async ({
   await expect(
     palette.getByRole("option", { name: "Mark as read" }),
   ).toBeVisible();
-  await expect(palette.getByRole("option", { name: "Snooze H" })).toBeVisible();
+  await expect(
+    palette.getByRole("option", { name: "Remind me H" }),
+  ).toBeVisible();
   await expect(palette.getByRole("option", { name: "Label L" })).toBeVisible();
   await expect(palette.getByRole("option", { name: "Move V" })).toBeVisible();
   await expect(
-    palette.getByRole("option", { name: "Mark as spam !" }),
+    palette.getByRole("option", { name: "Mark spam !" }),
   ).toBeVisible();
   await expect(palette.getByText("navigate", { exact: true })).toHaveCount(0);
   await expect(palette.getByText("select", { exact: true })).toHaveCount(0);
@@ -217,7 +219,9 @@ test("Command K acts on highlighted and selected conversations", async ({
     palette.getByPlaceholder("When should it return? Try Friday at 3pm"),
   ).toBeFocused();
   await page.keyboard.press("Escape");
-  await expect(palette.getByRole("option", { name: "Snooze H" })).toBeVisible();
+  await expect(
+    palette.getByRole("option", { name: "Remind me H" }),
+  ).toBeVisible();
   await page.keyboard.press("Escape");
   await expect(palette).toBeHidden();
 
@@ -230,7 +234,7 @@ test("Command K acts on highlighted and selected conversations", async ({
 
   await page.keyboard.press(`${commandModifier}+KeyK`);
   await expect(
-    palette.getByRole("option", { name: "Archive 2 conversations E" }),
+    palette.getByRole("option", { name: "Mark 2 conversations done E" }),
   ).toBeVisible();
   await expect(
     palette.getByRole("option", { name: "Mark 2 as read" }),
@@ -239,7 +243,7 @@ test("Command K acts on highlighted and selected conversations", async ({
     palette.getByRole("option", { name: "Mark 2 as unread" }),
   ).toBeVisible();
   await expect(
-    palette.getByRole("option", { name: "Snooze 2 conversations" }),
+    palette.getByRole("option", { name: "Remind me about 2 conversations" }),
   ).toBeVisible();
 
   await palette.getByRole("option", { name: "Mark 2 as read" }).click();
@@ -266,7 +270,7 @@ test("Command K acts on highlighted and selected conversations", async ({
     palette.getByRole("option", { name: "Mark 2 as unread" }),
   ).toBeVisible();
   await expect(
-    palette.getByRole("option", { name: "Snooze 2 conversations" }),
+    palette.getByRole("option", { name: "Remind me about 2 conversations" }),
   ).toBeVisible();
   await page.keyboard.press("Escape");
   await capturePlaywrightCheckpoint(page, testInfo, "Selection snooze button");
@@ -529,7 +533,7 @@ test("the open reader exposes its actions in Command K and forwards with F", asy
   await expect(palette.getByRole("option", { name: "Label L" })).toBeVisible();
   await expect(palette.getByRole("option", { name: "Move V" })).toBeVisible();
   await expect(
-    palette.getByRole("option", { name: "Mark as spam !" }),
+    palette.getByRole("option", { name: "Mark spam !" }),
   ).toBeVisible();
   await expect(
     palette.getByRole("option", {
@@ -564,7 +568,13 @@ test("Command K opens the keyboard shortcuts dialog", async ({ page }) => {
   await expect(dialog).toBeVisible();
   await expect(dialog.getByText("Next message", { exact: true })).toBeVisible();
   await expect(dialog.getByText("Mark done", { exact: true })).toBeVisible();
-  await expect(dialog.getByText("Compose", { exact: true })).toBeVisible();
+  // "Compose" also heads its group, so match the row that pairs it with C.
+  const composeRow = dialog
+    .locator("div")
+    .filter({ has: page.locator("kbd", { hasText: /^C$/ }) })
+    .filter({ has: page.locator("span", { hasText: /^Compose$/ }) })
+    .last();
+  await expect(composeRow).toBeVisible();
   await expect(dialog.getByText("Send", { exact: true })).toBeVisible();
   await page.keyboard.press("Escape");
   await expect(dialog).toBeHidden();
