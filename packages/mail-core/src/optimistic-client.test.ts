@@ -198,9 +198,8 @@ function summary(
     subject: "Hello",
     preview: "",
     from: "a@example.com",
-    messageParticipants: [
-      { from: "a@example.com", to: "b@example.com", isDraft: false },
-    ],
+    to: "b@example.com",
+    senders: [],
     latestMessageAtMs: 0,
     unread: false,
     starred: false,

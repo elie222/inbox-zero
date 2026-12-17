@@ -23,25 +23,33 @@ export function conversationSummaryToListThread(
   const date = new Date(conversation.latestMessageAtMs).toISOString();
   const labelIds = conversationLabelIds(conversation);
   const nonDraftLabels = labelIds.filter((label) => label !== ROLE_LABEL.draft);
-  const messages = conversation.messageParticipants.map(
-    ({ from, to, isDraft }, index) => ({
-      id: `${conversation.key.conversationId}:p:${index}`,
-      threadId: conversation.key.conversationId,
-      snippet: conversation.preview,
-      subject: conversation.subject,
+  const participants =
+    conversation.messageParticipants ??
+    (conversation.senders.length
+      ? conversation.senders
+      : [conversation.from]
+    ).map((from) => ({
+      from,
+      to: conversation.to,
+      isDraft: labelIds.includes(ROLE_LABEL.draft),
+    }));
+  const messages = participants.map(({ from, to, isDraft }, index) => ({
+    id: `${conversation.key.conversationId}:p:${index}`,
+    threadId: conversation.key.conversationId,
+    snippet: conversation.preview,
+    subject: conversation.subject,
+    date,
+    internalDate: String(conversation.latestMessageAtMs),
+    labelIds: isDraft ? labelIds : nonDraftLabels,
+    parentFolderId: undefined,
+    hasAttachment: conversation.hasAttachments,
+    headers: {
+      from,
+      to,
       date,
-      internalDate: String(conversation.latestMessageAtMs),
-      labelIds: isDraft ? labelIds : nonDraftLabels,
-      parentFolderId: undefined,
-      hasAttachment: conversation.hasAttachments,
-      headers: {
-        from,
-        to,
-        date,
-        subject: conversation.subject,
-      },
-    }),
-  );
+      subject: conversation.subject,
+    },
+  }));
   const thread = {
     id: conversation.key.conversationId,
     messageIds: messages.map((message) => message.id),

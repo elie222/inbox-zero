@@ -117,6 +117,22 @@ describe("conversationSummaryToListThread", () => {
     ).toEqual(["Jordan"]);
   });
 
+  it("reads a snapshot from an engine without per-message participants", () => {
+    const thread = conversationSummaryToListThread(
+      summary({
+        messageParticipants: undefined,
+        senders: [],
+        from: "me@example.com",
+        to: "Jordan <jordan@example.com>",
+        roles: ["draft"],
+      }),
+    );
+    expect(thread.messages[0]?.labelIds).toContain("DRAFT");
+    expect(
+      getThreadParticipantNames(thread.messages, "me@example.com", "me"),
+    ).toEqual(["Jordan"]);
+  });
+
   it("attaches combined-account identity when provided", () => {
     const account = {
       id: "acc-2",
@@ -147,6 +163,8 @@ function summary(
     subject: "Hello",
     preview: "Hi",
     from: "Ada <ada@example.com>",
+    to: "me@example.com",
+    senders: ["Ada <ada@example.com>"],
     messageParticipants: [
       { from: "Ada <ada@example.com>", to: "me@example.com", isDraft: false },
     ],

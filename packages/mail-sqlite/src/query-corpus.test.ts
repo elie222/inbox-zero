@@ -324,9 +324,7 @@ describe("query corpora", () => {
     expect(inbox.view.counts.matchingConversations).toBe(1);
     expect(inbox.view.conversations).toHaveLength(1);
     expect(inbox.view.conversations[0]?.key.conversationId).toBe("c-long");
-    expect(inbox.view.conversations[0]?.messageParticipants).toHaveLength(
-      LONG_THREAD_SIZE,
-    );
+    expect(inbox.view.conversations[0]?.senders).toHaveLength(LONG_THREAD_SIZE);
 
     const messageIds: string[] = [];
     let after: string | null = null;

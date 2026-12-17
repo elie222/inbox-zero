@@ -346,7 +346,7 @@ function ConversationListRow({
         </span>
       ))}
       layout="split"
-      messageCount={item.messageParticipants.length}
+      messageCount={Math.max(1, item.senders.length)}
       onOpen={onOpen}
       onSelectRangeTo={() => undefined}
       onToggleSelect={() => undefined}
