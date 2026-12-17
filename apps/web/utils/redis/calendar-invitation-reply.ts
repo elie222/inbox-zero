@@ -32,12 +32,17 @@ redis.call("SET", KEYS[1], "pending:" .. ARGV[1] .. ":" .. ARGV[2] .. ":" .. las
 return 0
 `;
 
-// A later attempt still sending will finish after this one, so its answer is
-// the organiser's last and it records itself. Otherwise this one is the last.
+// When a later attempt is still sending, its answer will be the organiser's
+// last if it succeeds, so it keeps the key. This send becomes that claim's
+// answer last sent, which its release puts back if it fails. Otherwise this
+// one is the last.
 const MARK_SENT_SCRIPT = `-- mark sent
 local current = redis.call("GET", KEYS[1]) or ""
-local state, attempt = string.match(current, "^(%a+):([^:]*):")
-if state == "pending" and attempt ~= ARGV[1] then return 0 end
+local state, attempt, response = string.match(current, "^(%a+):([^:]*):([^:]*)")
+if state == "pending" and attempt ~= ARGV[1] then
+  redis.call("SET", KEYS[1], "pending:" .. attempt .. ":" .. response .. ":" .. ARGV[2], "KEEPTTL")
+  return 0
+end
 redis.call("SET", KEYS[1], "sent:" .. ARGV[1] .. ":" .. ARGV[2], "EX", ARGV[3])
 return 1
 `;
