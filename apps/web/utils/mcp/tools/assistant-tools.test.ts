@@ -381,6 +381,23 @@ describe("assistant tools", () => {
       expect(updateDigestItems).not.toHaveBeenCalled();
     });
 
+    it("turns the digest on at 09:00 in the account's timezone by default", async () => {
+      prisma.schedule.findUnique.mockResolvedValue(null);
+      prisma.emailAccount.findUnique.mockResolvedValue({
+        timezone: "Asia/Kolkata",
+      } as never);
+      vi.mocked(toggleDigest).mockResolvedValue({
+        success: true,
+        nextOccurrenceAt: null,
+      });
+      const { call } = setup();
+      await call("update_digest_settings", { enabled: true });
+      const options = vi.mocked(toggleDigest).mock.calls[0][0];
+      // 09:00 in Kolkata (UTC+5:30), not 09:00 on the server's clock.
+      expect(options.timeOfDay?.toISOString()).toBe("1970-01-01T03:30:00.000Z");
+      expect(options.schedule).toBeUndefined();
+    });
+
     it("keeps a digest's rules when it is already on", async () => {
       prisma.schedule.findUnique.mockResolvedValue({ id: "sched-1" } as never);
       vi.mocked(saveDigestSchedule).mockResolvedValue({

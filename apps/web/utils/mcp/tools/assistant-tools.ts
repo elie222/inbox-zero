@@ -61,6 +61,7 @@ export const assistantToolsInstructions =
 const MAX_UPCOMING_EVENTS = 20;
 // Outlook's calendar view needs an end, so every calendar gets the same one.
 const DEFAULT_EVENT_WINDOW_DAYS = 30;
+const DEFAULT_DIGEST_TIME = "09:00";
 const MAX_CHAT_MESSAGES = 50;
 const TIME_OF_DAY = /^([01]\d|2[0-3]):([0-5]\d)$/;
 
@@ -397,11 +398,14 @@ export function registerAssistantTools({
       if (!current) {
         // Only a digest being switched on gets the default newsletter rule;
         // the schedule and that rule are saved together.
+        // The default time is the account's 09:00, like an explicit time.
         if (input.enabled === true)
           schedule = await toggleDigest({
             ...scope,
             enabled: true,
-            timeOfDay: scheduleInput ? undefined : timeOfDay,
+            timeOfDay: scheduleInput
+              ? undefined
+              : (timeOfDay ?? parseTimeOfDay(DEFAULT_DIGEST_TIME, timezone)),
             schedule: scheduleInput,
           });
       } else if (scheduleInput) {
