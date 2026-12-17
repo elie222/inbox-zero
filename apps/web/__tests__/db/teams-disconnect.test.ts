@@ -99,7 +99,9 @@ describe.skipIf(!process.env.RUN_DB_TESTS)("Teams disconnect", () => {
     ).toHaveLength(2);
   });
 
-  it("prioritizes the active batch over an older detached batch", async () => {
+  it.each([
+    1, 2, 3,
+  ])("prioritizes the active batch over an older detached chat with %i pending messages", async (count) => {
     const emailAccountId = `${userId}-first`;
     const memoryScope = "teams:test:first";
     const pending = {
@@ -107,10 +109,15 @@ describe.skipIf(!process.env.RUN_DB_TESTS)("Teams disconnect", () => {
       parts: [],
       metadata: { pendingMemoryExtractionFor: memoryScope },
     };
-    await prisma.chat.create({
+    const detached = await prisma.chat.create({
       data: {
         emailAccountId,
-        messages: { create: { ...pending, createdAt: new Date(0) } },
+        messages: {
+          create: Array.from({ length: count }, () => ({
+            ...pending,
+            createdAt: new Date(0),
+          })),
+        },
       },
     });
     const active = await prisma.chat.create({
@@ -120,13 +127,13 @@ describe.skipIf(!process.env.RUN_DB_TESTS)("Teams disconnect", () => {
         messages: { create: [pending, pending] },
       },
     });
-    expect(
-      await getPendingTeamsMemoryChatId({
-        emailAccountId,
-        memoryScope,
-        batchSize: 2,
-      }),
-    ).toBe(active.id);
+    const scope = { emailAccountId, memoryScope, batchSize: 2 };
+    expect(await getPendingTeamsMemoryChatId(scope)).toBe(active.id);
+    await prisma.chatMessage.updateMany({
+      where: { chatId: active.id },
+      data: { metadata: {} },
+    });
+    expect(await getPendingTeamsMemoryChatId(scope)).toBe(detached.id);
   });
 
   it.each([
