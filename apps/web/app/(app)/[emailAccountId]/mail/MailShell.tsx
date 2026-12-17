@@ -1129,7 +1129,7 @@ export function MailShell() {
       action: (ids: string[]) => Promise<string[]>,
       removeFromList: boolean,
       autoAdvanceReader = false,
-      ids = actionTargets.map((target) => target.key),
+      ids: string[] = actionTargets.map((target) => target.key),
     ) => {
       if (!ids.length) return;
       const hadSelection = selection.hasSelection;

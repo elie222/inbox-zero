@@ -261,6 +261,8 @@ test("Command K acts on highlighted and selected conversations", async ({
   await page.getByRole("button", { name: "Snooze", exact: true }).click();
   await palette.getByRole("option", { name: /^Tomorrow/ }).click();
   await expect(options).toHaveCount(initialConversationCount - 2);
+  await waitForSnooze(page, emailAccountId, "thr_playwright_1");
+  await waitForSnooze(page, emailAccountId, "thr_playwright_2");
 });
 
 test("reader Snooze acts on the open thread when a different row is checked", async ({
@@ -271,12 +273,12 @@ test("reader Snooze acts on the open thread when a different row is checked", as
   const readerRow = conversationWithSubject(
     page,
     conversations,
-    "Playwright Test Message",
+    "Second Unread Command Message",
   );
   const otherRow = conversationWithSubject(
     page,
     conversations,
-    "Read Command Message",
+    "Reader Navigation Message",
   );
   await expect(readerRow).toBeVisible({ timeout: 60_000 });
   const emptyReader = page.getByText("Nothing selected", { exact: true });
@@ -298,6 +300,7 @@ test("reader Snooze acts on the open thread when a different row is checked", as
     await page.getByRole("option", { name: /^Tomorrow/ }).click();
     await expect(readerRow).toHaveCount(0);
     await expect(otherRow).toBeVisible();
+    await waitForSnooze(page, emailAccountId, "thr_playwright_3");
   } finally {
     if (changeLayout) {
       await page.goto(`/${emailAccountId}/mail`);
@@ -613,6 +616,25 @@ function stubMailboxSync(page: Page, emailAccountId: string) {
       status: 200,
     });
   });
+}
+
+// Cleanup can only restore a snooze after the server has recorded it.
+async function waitForSnooze(
+  page: Page,
+  emailAccountId: string,
+  threadId: string,
+) {
+  await expect
+    .poll(
+      () =>
+        readLatestMailMutation(page, {
+          emailAccountId,
+          kind: "snooze",
+          threadId,
+        }),
+      { timeout: 60_000 },
+    )
+    .toMatchObject({ status: "succeeded" });
 }
 
 async function restoreActiveSnoozes(
