@@ -33,6 +33,7 @@ import { env } from "@/env";
 import {
   commandPalettePageAtom,
   feedbackDialogOpenAtom,
+  getActiveSnooze,
   mailCommandContextAtom,
   senderCommandContextAtom,
   shortcutsDialogOpenAtom,
@@ -149,16 +150,27 @@ function CommandPaletteContent({
 }) {
   const { i18n, t } = useLingui();
   const [activePage, setPage] = useAtom(commandPalettePageAtom);
-  const open = activePage !== null;
   const setShortcutsOpen = useSetAtom(shortcutsDialogOpenAtom);
   const setFeedbackOpen = useSetAtom(feedbackDialogOpenAtom);
   const [search, setSearch] = React.useState("");
   const page = activePage?.page ?? "root";
-  const onSnooze = mailCommandContext?.actions.snooze;
-  const openSnooze = onSnooze
+  const snooze = mailCommandContext?.actions.snooze;
+  const onSnooze =
+    activePage?.page === "snooze"
+      ? getActiveSnooze(activePage, mailCommandContext?.actions)
+      : undefined;
+  const invalidSnooze = page === "snooze" && !onSnooze;
+  const open = activePage !== null && !invalidSnooze;
+  React.useEffect(() => {
+    if (invalidSnooze) {
+      setPage(null);
+      setSearch("");
+    }
+  }, [invalidSnooze, setPage]);
+  const openSnooze = snooze
     ? () => {
         setSearch("");
-        setPage({ page: "snooze", onSnooze });
+        setPage({ page: "snooze", source: "snooze", targets: snooze.targets });
       }
     : undefined;
   const { setTheme } = useTheme();
@@ -416,10 +428,10 @@ function CommandPaletteContent({
               setSearch("");
             }}
           />
-        ) : activePage?.page === "snooze" ? (
+        ) : onSnooze ? (
           <SnoozeCommandList
             search={search}
-            onSnooze={activePage.onSnooze}
+            onSnooze={onSnooze}
             onExecute={executeCommand}
           />
         ) : isLoading ? (

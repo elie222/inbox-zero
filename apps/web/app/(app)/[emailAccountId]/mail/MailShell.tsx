@@ -1384,11 +1384,15 @@ export function MailShell() {
         }, false),
       label: supportsLabels ? () => openPicker("label") : undefined,
       move: supportsLabels ? () => openPicker("move") : undefined,
-      snooze: () =>
-        setPalettePage({
-          page: "snooze",
-          onSnooze: (until) => run((ids) => snooze(ids, until)),
-        }),
+      snooze: (until: Date) => run((ids) => snooze(ids, until)),
+      openSnooze: () => {
+        if (openThreadSelection)
+          setPalettePage({
+            page: "snooze",
+            source: "readerSnooze",
+            targets: [openThreadSelection],
+          });
+      },
     };
   }, [
     openThreadKey,
@@ -1407,15 +1411,19 @@ export function MailShell() {
     setPalettePage,
     snooze,
   ]);
-  const openSelectionSnooze = useStableCallback(() => {
-    if (!selection.hasSelection || !actionTargets.length) return;
-    setPalettePage({ page: "snooze", onSnooze: snoozeTargets });
-  });
-  const currentLabelTargets = useMemo(
+  const currentThreadTargets = useMemo(
     () => actionTargets.map((target) => target.selection),
     [actionTargets],
   );
-  const labelAccountId = currentLabelTargets[0]?.emailAccountId;
+  const openSelectionSnooze = useStableCallback(() => {
+    if (!selection.hasSelection || !actionTargets.length) return;
+    setPalettePage({
+      page: "snooze",
+      source: "snooze",
+      targets: currentThreadTargets,
+    });
+  });
+  const labelAccountId = currentThreadTargets[0]?.emailAccountId;
   const labelAccount =
     labelAccountId === emailAccountId
       ? emailAccount
@@ -1424,10 +1432,10 @@ export function MailShell() {
         );
   // Outlook categories use the same engine membership command as Gmail labels.
   const canLabel =
-    currentLabelTargets.length > 0 &&
+    currentThreadTargets.length > 0 &&
     (isGoogleProvider(labelAccount?.account.provider) ||
       isMicrosoftProvider(labelAccount?.account.provider)) &&
-    currentLabelTargets.every(
+    currentThreadTargets.every(
       (target) => target.emailAccountId === labelAccountId,
     );
   const openLabelPicker = useStableCallback(() => {
@@ -1436,7 +1444,7 @@ export function MailShell() {
         source: "context",
         mode: "label",
         threadKeys: actionTargets.map((target) => target.key),
-        targets: currentLabelTargets,
+        targets: currentThreadTargets,
       });
   });
   const openMovePicker = useStableCallback(() => {
@@ -1445,7 +1453,7 @@ export function MailShell() {
         source: "context",
         mode: "move",
         threadKeys: actionTargets.map((target) => target.key),
-        targets: currentLabelTargets,
+        targets: currentThreadTargets,
       });
   });
   const senderSplits = useMemo(
@@ -1518,7 +1526,10 @@ export function MailShell() {
             ? () =>
                 window.open(openExternalUrl, "_blank", "noopener,noreferrer")
             : undefined,
-        snooze: snoozeTargets,
+        snooze: { targets: currentThreadTargets, run: snoozeTargets },
+        readerSnooze: openThreadSelection
+          ? { targets: [openThreadSelection], run: readerActions.snooze }
+          : undefined,
         translate: isReaderTarget ? translateOpenThread : undefined,
         copyEmail: isReaderTarget ? copyOpenThread : undefined,
         comment: isReaderTarget ? openTeamComments : undefined,
@@ -1563,6 +1574,9 @@ export function MailShell() {
       requestForwardTarget,
       singleActionTarget,
       snoozeTargets,
+      currentThreadTargets,
+      openThreadSelection,
+      readerActions.snooze,
       copyOpenThread,
       translateOpenThread,
       openTeamComments,
@@ -2648,7 +2662,7 @@ export function MailShell() {
                 layout={layout}
                 labelHref={labelHref}
                 onRemoveLabel={onRemoveLabel}
-                onSnooze={readerActions.snooze}
+                onSnooze={readerActions.openSnooze}
                 onArchive={readerActions.archive}
                 onMoveToInbox={readerActions.moveToInbox}
                 isUnread={isOpenThreadUnread}
