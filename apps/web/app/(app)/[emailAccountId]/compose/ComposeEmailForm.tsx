@@ -63,6 +63,7 @@ import {
   type ComposeRecipientField,
   resolveComposeRecipientFields,
 } from "./compose-recipients";
+import { useReplyRecipientDefaults } from "./use-reply-recipient-defaults";
 import { DeliveryOptions, type DeliveryOptionsHandle } from "./DeliveryOptions";
 import { resolveRemoteImages } from "./resolve-remote-images";
 import { useComposeSnippets } from "./useComposeSnippets";
@@ -410,6 +411,12 @@ function ComposeEmailFormContent({
           cc: replyingToEmail?.cc,
           bcc: replyingToEmail?.bcc,
         },
+  });
+  useReplyRecipientDefaults({
+    to: replyingToEmail?.to,
+    cc: replyingToEmail?.cc,
+    getValues,
+    setValue,
   });
   const {
     onSlashKeyDown,

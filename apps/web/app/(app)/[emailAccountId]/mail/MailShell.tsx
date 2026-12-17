@@ -47,6 +47,10 @@ import { MailReaderPane } from "@/app/(app)/[emailAccountId]/mail/MailReaderPane
 import { MailPreviewOverlay } from "@/app/(app)/[emailAccountId]/mail/MailPreviewOverlay";
 import { ScheduledEmailList } from "@/app/(app)/[emailAccountId]/mail/ScheduledEmailList";
 import { RemindersList } from "@/app/(app)/[emailAccountId]/mail/RemindersList";
+import {
+  type PendingComposeRequest,
+  resolvePendingComposeRequest,
+} from "@/app/(app)/[emailAccountId]/mail/pending-compose-request";
 import type { MailboxItem } from "@/app/(app)/[emailAccountId]/mail/MailboxItemContextMenu";
 import { ListSenderCommands } from "@/app/(app)/[emailAccountId]/mail/ListSenderCommands";
 import { extractEmailAddress, isSameEmailAddress } from "@/utils/email";
@@ -254,10 +258,10 @@ export function MailShell() {
   const [forwardToMessageId, setForwardToMessageId] = useState<string>();
   // Enter and A reply to everyone, R to the sender only.
   const [replyAllRequested, setReplyAllRequested] = useState(false);
-  const pendingComposeRequest = useRef<{
-    mode: "reply" | "forward";
-    threadKey: string;
-  } | null>(null);
+  // Counts reply requests, so pressing R or A again on the same message
+  // reopens a dismissed reply or switches an open one between the modes.
+  const [replyRequestId, setReplyRequestId] = useState(0);
+  const pendingComposeRequest = useRef<PendingComposeRequest | null>(null);
   const searchInputRef = useRef<HTMLInputElement>(null);
   const pendingSearchFocusRef = useRef(false);
 
@@ -1031,22 +1035,31 @@ export function MailShell() {
     [setReadState],
   );
   const composeTargetMessageId = getComposeTargetMessageId(openMessages);
-  const requestReaderReply = useCallback(() => {
-    const messageId = composeTargetMessageId;
-    if (messageId) {
-      pendingComposeRequest.current = null;
-      setForwardToMessageId(undefined);
-      setReplyToMessageId(messageId);
-      return;
-    }
+  const openReply = useCallback((messageId: string, replyAll: boolean) => {
+    setForwardToMessageId(undefined);
+    setReplyAllRequested(replyAll);
+    setReplyToMessageId(messageId);
+    setReplyRequestId((id) => id + 1);
+  }, []);
+  const requestReaderReply = useCallback(
+    (replyAll: boolean) => {
+      const messageId = composeTargetMessageId;
+      if (messageId) {
+        pendingComposeRequest.current = null;
+        openReply(messageId, replyAll);
+        return;
+      }
 
-    if (openReaderThreadKey) {
-      pendingComposeRequest.current = {
-        mode: "reply",
-        threadKey: openReaderThreadKey,
-      };
-    }
-  }, [composeTargetMessageId, openReaderThreadKey]);
+      if (openReaderThreadKey) {
+        pendingComposeRequest.current = {
+          mode: "reply",
+          threadKey: openReaderThreadKey,
+          replyAll,
+        };
+      }
+    },
+    [composeTargetMessageId, openReaderThreadKey, openReply],
+  );
 
   const requestReaderForward = useCallback(() => {
     const messageId = composeTargetMessageId;
@@ -1068,23 +1081,25 @@ export function MailShell() {
   useEffect(() => {
     const pendingRequest = pendingComposeRequest.current;
     if (!pendingRequest) return;
-    if (pendingRequest.threadKey !== openReaderThreadKey) {
-      pendingComposeRequest.current = null;
-      return;
-    }
-
-    const messageId = composeTargetMessageId;
-    if (!readerSelectionSettled || !messageId) return;
-
+    const outcome = resolvePendingComposeRequest(pendingRequest, {
+      openThreadKey: openReaderThreadKey,
+      settled: readerSelectionSettled,
+      messageId: composeTargetMessageId,
+    });
+    if (outcome.kind === "wait") return;
     pendingComposeRequest.current = null;
-    if (pendingRequest.mode === "reply") {
-      setForwardToMessageId(undefined);
-      setReplyToMessageId(messageId);
-    } else {
+    if (outcome.kind === "reply") {
+      openReply(outcome.messageId, outcome.replyAll);
+    } else if (outcome.kind === "forward") {
       setReplyToMessageId(undefined);
-      setForwardToMessageId(messageId);
+      setForwardToMessageId(outcome.messageId);
     }
-  }, [composeTargetMessageId, openReaderThreadKey, readerSelectionSettled]);
+  }, [
+    composeTargetMessageId,
+    openReaderThreadKey,
+    openReply,
+    readerSelectionSettled,
+  ]);
 
   // Let the fetched snapshot decide the initial read state. Once marking has
   // been attempted, the optimistically patched row is the copy that stays in
@@ -1886,12 +1901,19 @@ export function MailShell() {
         ? () => setListFilter(listFilter === filter ? null : filter)
         : undefined;
     const startReply = (replyAll: boolean) => {
-      setForwardToMessageId(undefined);
-      setReplyAllRequested(replyAll);
-      if (!openThreadId && focusedThread) {
-        setOpenThread(getListThreadSelection(focusedThread, emailAccountId));
+      if (openThreadId || !focusedThread) {
+        requestReaderReply(replyAll);
+        return;
       }
-      setReplyToMessageId(composeTargetMessageId);
+      // From the closed list the conversation has to load first, so the
+      // request waits for its messages rather than replying to nothing.
+      const selection = getListThreadSelection(focusedThread, emailAccountId);
+      const threadKey = getThreadSelectionKey(selection);
+      setForwardToMessageId(undefined);
+      setReplyToMessageId(undefined);
+      if (threadKey)
+        pendingComposeRequest.current = { mode: "reply", threadKey, replyAll };
+      setOpenThread(selection);
     };
     return {
       goToInbox: go("inbox"),
@@ -2009,8 +2031,7 @@ export function MailShell() {
               event.target.closest("[data-thread-message-id]")
             )
               return;
-            setReplyAllRequested(true);
-            requestReaderReply();
+            requestReaderReply(true);
           }
         : () => openAt(clampedIndex),
       backToList: isMailOverlayOpen
@@ -2898,6 +2919,7 @@ export function MailShell() {
                 onSendSuccess={onSendSuccess}
                 autoOpenReplyForMessageId={replyToMessageId}
                 autoOpenReplyAll={replyAllRequested}
+                autoOpenReplyRequestId={replyRequestId}
                 autoOpenForwardForMessageId={forwardToMessageId}
               />
             </div>

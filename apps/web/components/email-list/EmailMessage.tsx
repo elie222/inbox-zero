@@ -72,6 +72,7 @@ export function EmailMessage({
   showReplyButton,
   defaultComposeMode,
   defaultReplyAll = false,
+  replyRequestId,
   hideComposer,
   onStartCompose,
   draftMessages,
@@ -105,6 +106,11 @@ export function EmailMessage({
   defaultComposeMode?: ReplyDraftMode;
   /** A reply opened by `defaultComposeMode` goes to everyone. */
   defaultReplyAll?: boolean;
+  /**
+   * The reader's latest reply request for this message. A new one opens the
+   * reply again in its mode, even after the user closed or changed it here.
+   */
+  replyRequestId?: number;
   hideComposer?: boolean;
   onStartCompose?: () => void;
   expanded: boolean;
@@ -259,6 +265,18 @@ export function EmailMessage({
     },
     [onReply],
   );
+  // The request this message mounted with is already its default compose mode.
+  const handledReplyRequestId = useRef(replyRequestId);
+  useEffect(() => {
+    if (
+      replyRequestId === undefined ||
+      replyRequestId === handledReplyRequestId.current
+    )
+      return;
+    handledReplyRequestId.current = replyRequestId;
+    if (defaultReplyAll) onReplyAll();
+    else onReply();
+  }, [defaultReplyAll, onReply, onReplyAll, replyRequestId]);
   const onForward = useCallback(() => {
     onStartCompose?.();
     composeSessionRef.current += 1;
@@ -429,7 +447,8 @@ export function EmailMessage({
             (message.textHtml ? (
               <HtmlEmail
                 onForwardMessage={showReplyButton ? onForward : undefined}
-                onReplyMessage={showReplyButton ? onReply : undefined}
+                // Enter in the body replies to everyone, as Enter on the row does.
+                onReplyMessage={showReplyButton ? onReplyAll : undefined}
                 onNavigateMessage={onNavigateMessage}
                 onFocusMessage={onSelect}
                 emailAccountId={emailAccountId}

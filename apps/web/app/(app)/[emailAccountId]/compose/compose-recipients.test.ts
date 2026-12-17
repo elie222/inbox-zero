@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  rebaseRecipients,
   resolveComposeRecipientFields,
   resolveComposeRecipients,
   resolveRecipientSelection,
@@ -100,5 +101,37 @@ describe("resolveComposeRecipients", () => {
       cc: "first-cc@example.com,second-cc@example.com",
       bcc: "bcc@example.com",
     });
+  });
+});
+
+describe("rebaseRecipients", () => {
+  it("adds the people Reply all brings in to an open reply", () => {
+    expect(
+      rebaseRecipients({
+        current: "",
+        previousDefault: "",
+        nextDefault: "Ben <ben@example.com>,cara@example.com",
+      }),
+    ).toBe("Ben <ben@example.com>,cara@example.com");
+  });
+
+  it("keeps people the user added and drops only those Reply all brought", () => {
+    expect(
+      rebaseRecipients({
+        current: "ben@example.com,dan@example.com",
+        previousDefault: "ben@example.com,cara@example.com",
+        nextDefault: "",
+      }),
+    ).toBe("dan@example.com");
+  });
+
+  it("does not bring back someone the user removed by hand", () => {
+    expect(
+      rebaseRecipients({
+        current: "dan@example.com",
+        previousDefault: "ben@example.com",
+        nextDefault: "Ben <BEN@example.com>,cara@example.com",
+      }),
+    ).toBe("dan@example.com,cara@example.com");
   });
 });
