@@ -2615,6 +2615,7 @@ export function MailShell() {
               inert={Boolean(previewThreadId)}
             >
               <MailReaderPane
+                showActionShortcuts={isReaderTarget}
                 readerEmailAccount={readerEmailAccount}
                 readerKey={openReaderThreadKey}
                 planSelection={deferredReaderSelection}

@@ -93,6 +93,7 @@ export type ThreadReaderProps = {
    */
   autoOpenReplyForMessageId?: string;
   autoOpenForwardForMessageId?: string;
+  showActionShortcuts?: boolean;
   showChat?: boolean;
   /** The ⋯ dropdown, i.e. `ThreadActionsMenu`, composed by the shell. */
   menu?: ReactNode;
@@ -124,6 +125,7 @@ export function ThreadReader({
   autoOpenReplyForMessageId,
   autoOpenForwardForMessageId,
   menu,
+  showActionShortcuts = true,
   showChat = true,
   renderMessageMenu,
 }: ThreadReaderProps) {
@@ -202,6 +204,7 @@ export function ThreadReader({
       labelHref={labelHref}
       labels={labels}
       menu={menu}
+      showActionShortcuts={showActionShortcuts}
       showChat={showChat}
       onSnooze={onSnooze}
       onArchive={onArchive}

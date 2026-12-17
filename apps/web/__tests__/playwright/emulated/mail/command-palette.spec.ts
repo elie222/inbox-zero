@@ -307,10 +307,22 @@ test("reader Snooze acts on the open thread when a different row is checked", as
     const readerStar = page
       .getByTestId("thread-reader")
       .getByRole("img", { name: "Starred conversation" });
-    for (const starred of [true, false]) {
+    // A retry can inherit a completed star from an interrupted run.
+    const changes = (await readerStar.isVisible()) ? [false] : [true, false];
+    for (const starred of changes) {
       await more.click();
+      if (starred) {
+        await capturePlaywrightCheckpoint(
+          page.getByRole("menu"),
+          testInfo,
+          "Reader menu with other rows checked",
+        );
+      }
       await page
-        .getByRole("menuitem", { name: starred ? /^Star/ : /^Unstar/ })
+        .getByRole("menuitem", {
+          name: starred ? "Star" : "Unstar",
+          exact: true,
+        })
         .click();
       await expect(readerStar).toHaveCount(starred ? 1 : 0);
       await expect(otherRow.getByRole("checkbox")).toBeChecked();

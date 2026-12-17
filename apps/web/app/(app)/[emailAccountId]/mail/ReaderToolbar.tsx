@@ -44,6 +44,7 @@ type ReaderToolbarProps = {
   onMoveToInbox?: () => void;
   onMarkRead: () => void;
   onMarkUnread: () => void;
+  showActionShortcuts?: boolean;
   showChat?: boolean;
   /** The ⋯ dropdown, i.e. `ThreadActionsMenu`, composed by the shell. */
   menu?: ReactNode;
@@ -71,6 +72,7 @@ export function ReaderToolbar({
   onMarkRead,
   onMarkUnread,
   menu,
+  showActionShortcuts = true,
   showChat = true,
   messageExpansion,
 }: ReaderToolbarProps) {
@@ -122,7 +124,7 @@ export function ReaderToolbar({
       onMarkRead={onMarkRead}
       onMarkUnread={onMarkUnread}
       renderActionTooltip={(button, children) =>
-        renderActionTooltip(button, children, i18n)
+        renderActionTooltip(button, children, i18n, showActionShortcuts)
       }
       renderButton={(button) => renderButton(button, i18n)}
       strings={{
@@ -154,7 +156,15 @@ function renderActionTooltip(
   button: MailReaderToolbarButton,
   children: ReactElement,
   i18n: I18n,
+  showActionShortcuts: boolean,
 ) {
+  if (!showActionShortcuts) {
+    return (
+      <Tooltip content={i18n._(TOOLBAR_BUTTON_LABELS[button.action])}>
+        {children}
+      </Tooltip>
+    );
+  }
   if (button.action === "archive") {
     return <Tooltip shortcuts={["archive"]}>{children}</Tooltip>;
   }
