@@ -131,12 +131,12 @@ function permissionLabel(scope: string, mailboxTools: boolean) {
   switch (scope) {
     case "mcp:read":
       return mailboxTools
-        ? "Read and search mail, calendar events, assistant chats, and assistant settings (required)"
-        : "View rules, statistics, and assistant settings (required)";
+        ? "Read and search mail, calendar events, assistant chats, and assistant settings such as knowledge, splits, categories, cold email senders and booking links (required)"
+        : "View rules, statistics, and assistant settings such as knowledge, splits, categories, cold email senders and booking links (required)";
     case "mcp:write":
       return mailboxTools
-        ? "Create drafts, organize mail, and manage rules and assistant settings"
-        : "Manage rules and assistant settings, including rules that act on your mail";
+        ? "Create drafts, organize mail, manage rules and assistant settings (knowledge, splits, digest, follow-ups, calendars, availability), and publish booking pages where others can book time on your calendar"
+        : "Manage rules, including rules that act on your mail, and assistant settings (knowledge, splits, digest, follow-ups, calendars, availability), and publish booking pages where others can book time on your calendar";
     case "mcp:send":
       return "Send email";
     case "offline_access":

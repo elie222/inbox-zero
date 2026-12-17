@@ -860,7 +860,7 @@ export function registerAssistantTools({
     {
       title: "Create booking link",
       description:
-        "Create the mailbox's public booking page, where others book time on its calendar. One link per mailbox; needs a connected calendar. Uses the default availability.",
+        "Create the mailbox's public booking page, live at once, where anyone with the link books time on its calendar; each booking adds an event that invites the guest from that calendar. Create one only when the user asked for it. One link per mailbox; needs a connected calendar. Uses the default availability.",
       inputSchema: {
         ...mcpAccountSelectorShape,
         title: z.string().describe("Page title, e.g. 30 minute call."),
@@ -906,7 +906,7 @@ export function registerAssistantTools({
     {
       title: "Update booking link",
       description:
-        "Change a booking link from list_booking_links: title, slug, description, active, duration, location, notice, days ahead, destination calendar. Fields left out stay.",
+        "Change a booking link from list_booking_links: title, slug, description, active (true puts its public page live again), duration, location, notice, days ahead, destination calendar. Fields left out stay.",
       inputSchema: {
         ...mcpAccountSelectorShape,
         id: z.string().describe("Booking link id."),
