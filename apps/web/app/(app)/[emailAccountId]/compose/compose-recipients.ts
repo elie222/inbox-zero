@@ -94,3 +94,16 @@ export function rebaseRecipients({
   });
   return [...kept, ...added].join(",");
 }
+
+/**
+ * A recipient field whose typed text is not yet a valid address list. Moving
+ * recipients around would otherwise drop that text, and every address in it.
+ */
+export function findUnfinishedRecipientField(
+  pendingRecipients: Record<ComposeRecipientField, string>,
+): ComposeRecipientField | undefined {
+  return (["to", "cc", "bcc"] as const).find((field) => {
+    const pending = pendingRecipients[field].trim();
+    return pending !== "" && !isValidComposeRecipientList(pending);
+  });
+}

@@ -61,6 +61,7 @@ import type { SendEmailBody } from "@/utils/types/mail";
 import { cn } from "@/utils";
 import {
   type ComposeRecipientField,
+  findUnfinishedRecipientField,
   resolveComposeRecipientFields,
 } from "./compose-recipients";
 import { useReplyRecipientDefaults } from "./use-reply-recipient-defaults";
@@ -633,6 +634,18 @@ function ComposeEmailFormContent({
     // For an introduction: the introducer leaves for Bcc and the people
     // introduced move up to To.
     moveToBcc: forThisForm(() => {
+      // Moving would clear text still being typed; if any of it is not an
+      // address yet, nothing moves, so none of it is lost.
+      const unfinishedField = findUnfinishedRecipientField(
+        pendingRecipientsRef.current,
+      );
+      if (unfinishedField) {
+        toastError({
+          description: t`Finish or remove the address you're typing first.`,
+        });
+        headerFieldsRef.current?.focus(unfinishedField);
+        return;
+      }
       // Text still being typed counts as a recipient, as it does on send.
       const recipients = resolveComposeRecipientFields({
         selectedRecipients: {

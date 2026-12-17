@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  findUnfinishedRecipientField,
   rebaseRecipients,
   resolveComposeRecipientFields,
   resolveComposeRecipients,
@@ -133,5 +134,27 @@ describe("rebaseRecipients", () => {
         nextDefault: "Ben <BEN@example.com>,cara@example.com",
       }),
     ).toBe("dan@example.com,cara@example.com");
+  });
+});
+
+describe("findUnfinishedRecipientField", () => {
+  it("names a field whose typed text holds a valid and an unfinished address", () => {
+    expect(
+      findUnfinishedRecipientField({
+        to: "",
+        cc: "second@example.com, unfinished",
+        bcc: "",
+      }),
+    ).toBe("cc");
+  });
+
+  it("lets complete or empty typed text through", () => {
+    expect(
+      findUnfinishedRecipientField({
+        to: "first@example.com",
+        cc: "  ",
+        bcc: "",
+      }),
+    ).toBeUndefined();
   });
 });
