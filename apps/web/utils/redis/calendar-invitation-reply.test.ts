@@ -1,7 +1,10 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { createTestLogger } from "@/__tests__/helpers";
 import { redis } from "@/utils/redis";
-import { claimInvitationReply } from "./calendar-invitation-reply";
+import {
+  claimInvitationReply,
+  recordInvitationReply,
+} from "./calendar-invitation-reply";
 
 vi.mock("@/env", () => ({
   env: {
@@ -14,6 +17,7 @@ vi.mock("@/utils/redis", () => ({
   redis: {
     set: vi.fn(),
     eval: vi.fn(),
+    del: vi.fn(),
   },
 }));
 
@@ -68,10 +72,32 @@ describe("calendar invitation reply claim", () => {
     );
   });
 
-  it("lets the call send when Redis fails", async () => {
+  it("lets the call send when Redis fails, clearing the earlier answer", async () => {
     vi.mocked(redis.set).mockRejectedValue(new Error("redis down"));
     await expect(claimInvitationReply(reply, logger)).resolves.toMatchObject({
       claimed: true,
     });
+    expect(redis.del).toHaveBeenCalledWith(key);
+  });
+
+  it("still lets the call send when clearing the earlier answer fails too", async () => {
+    vi.mocked(redis.set).mockRejectedValue(new Error("redis down"));
+    vi.mocked(redis.del).mockRejectedValue(new Error("redis down"));
+    await expect(claimInvitationReply(reply, logger)).resolves.toMatchObject({
+      claimed: true,
+    });
+  });
+
+  it("records a response sent through the calendar, clearing it when that fails", async () => {
+    vi.mocked(redis.set).mockResolvedValue("OK");
+    await recordInvitationReply(reply, logger);
+    expect(redis.set).toHaveBeenCalledWith(key, "accepted", {
+      ex: 24 * 60 * 60,
+    });
+    expect(redis.del).not.toHaveBeenCalled();
+
+    vi.mocked(redis.set).mockRejectedValue(new Error("redis down"));
+    await recordInvitationReply(reply, logger);
+    expect(redis.del).toHaveBeenCalledWith(key);
   });
 });

@@ -22,7 +22,10 @@ import {
 import type { EmailProvider } from "@/utils/email/types";
 import type { Logger } from "@/utils/logger";
 import { SafeError } from "@/utils/error";
-import { claimInvitationReply } from "@/utils/redis/calendar-invitation-reply";
+import {
+  claimInvitationReply,
+  recordInvitationReply,
+} from "@/utils/redis/calendar-invitation-reply";
 import { extractEmailAddress } from "@/utils/email";
 
 type InvitationContext = {
@@ -106,6 +109,12 @@ export async function respondToCalendarInvitation({
       match.event.id,
       invitation,
       response,
+    );
+    // The calendar told the organiser, so an answer emailed before must not
+    // count as the latest if the calendar is later disconnected.
+    await recordInvitationReply(
+      { emailAccountId, messageId, response },
+      logger,
     );
     return { response, calendarSynced: true };
   }

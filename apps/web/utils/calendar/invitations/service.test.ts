@@ -36,6 +36,7 @@ vi.mock("@/utils/redis", () => ({
         return options?.get ? previous : "OK";
       },
     ),
+    del: vi.fn(async (key: string) => (mocks.redisStore.delete(key) ? 1 : 0)),
     // The release script: put the earlier answer back while the claim holds.
     eval: vi.fn(
       async (
@@ -191,6 +192,37 @@ describe("responding to calendar invitations", () => {
     ).rejects.toThrow("Send failed");
     await expect(respondToCalendarInvitation(params)).resolves.toMatchObject({
       alreadySent: true,
+    });
+    expect(sendEmail).toHaveBeenCalledTimes(2);
+  });
+
+  it("sends a changed answer after a failed claim left the earlier one stored", async () => {
+    const { redis } = await import("@/utils/redis");
+    await respondToCalendarInvitation(params);
+    vi.mocked(redis.set).mockRejectedValueOnce(new Error("redis down"));
+    await expect(
+      respondToCalendarInvitation({ ...params, response: "declined" }),
+    ).resolves.toEqual({ response: "declined", calendarSynced: false });
+    // The organiser's last answer is declined, so accepting again must send.
+    await expect(respondToCalendarInvitation(params)).resolves.toEqual({
+      response: "accepted",
+      calendarSynced: false,
+    });
+    expect(sendEmail).toHaveBeenCalledTimes(3);
+  });
+
+  it("emails a change back after the calendar sent a different answer", async () => {
+    await respondToCalendarInvitation(params);
+    mocks.connections.mockResolvedValueOnce([
+      { provider: "google", refreshToken: "refresh" },
+    ]);
+    await expect(
+      respondToCalendarInvitation({ ...params, response: "declined" }),
+    ).resolves.toEqual({ response: "declined", calendarSynced: true });
+    // The calendar is gone now; the organiser's last answer was declined.
+    await expect(respondToCalendarInvitation(params)).resolves.toEqual({
+      response: "accepted",
+      calendarSynced: false,
     });
     expect(sendEmail).toHaveBeenCalledTimes(2);
   });

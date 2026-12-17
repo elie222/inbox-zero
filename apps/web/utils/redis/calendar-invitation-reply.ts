@@ -45,6 +45,9 @@ export async function claimInvitationReply(
     });
   } catch (error) {
     logger.warn("Failed to claim calendar invitation reply", { error });
+    // The key may still hold an earlier answer, which would later suppress
+    // that answer as already sent although this one went out after it.
+    await clearInvitationReply(key, logger);
     return { claimed: true, release: async () => {} };
   }
   if (previous === reply.response) return { claimed: false };
@@ -62,6 +65,30 @@ export async function claimInvitationReply(
       }
     },
   };
+}
+
+/** Records a response sent some other way, through the connected calendar,
+ * so an earlier emailed answer cannot later suppress a change back to it. */
+export async function recordInvitationReply(
+  reply: InvitationReply,
+  logger: Logger,
+) {
+  if (!isRedisConfigured()) return;
+  const key = getKey(reply);
+  try {
+    await redis.set(key, reply.response, { ex: REPLY_SENT_TTL_SECONDS });
+  } catch (error) {
+    logger.warn("Failed to record calendar invitation reply", { error });
+    await clearInvitationReply(key, logger);
+  }
+}
+
+async function clearInvitationReply(key: string, logger: Logger) {
+  try {
+    await redis.del(key);
+  } catch (error) {
+    logger.warn("Failed to clear calendar invitation reply", { error });
+  }
 }
 
 function getKey({
