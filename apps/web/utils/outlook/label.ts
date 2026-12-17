@@ -9,6 +9,7 @@ import {
   withMicrosoftGraphWriteRetry,
 } from "@/utils/outlook/retry";
 import { sleep } from "@/utils/sleep";
+import { isNotFoundError } from "@/utils/outlook/errors";
 import {
   listThreadMessages,
   OutlookThreadPaginationError,
@@ -403,7 +404,13 @@ export async function archiveThread({
     try {
       await client.getClient().api(`/me/mailFolders/${folderId}`).get();
     } catch (error) {
-      if (requireMoved) throw new Error("Destination folder not found.");
+      // Only a confirmed 404 means the folder is gone; throttling, permission
+      // and server errors reach the caller as they are.
+      if (requireMoved) {
+        if (isNotFoundError(error))
+          throw new Error("Destination folder not found.");
+        throw error;
+      }
       logger.warn(
         "Custom destination folder not found, skipping archive operation",
         {
