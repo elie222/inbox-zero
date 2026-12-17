@@ -138,6 +138,14 @@ describe("sendFollowUpNotification", () => {
     expect(sendAutomationMessage).not.toHaveBeenCalled();
   });
 
+  it("does not send to the previous Teams user when the mailbox has been relinked", async () => {
+    const relinked = { ...teamsChannel, providerUserId: "new-teams-user" };
+    expect(
+      await sendFollowUpNotification({ channels: [relinked], ...baseArgs }),
+    ).toEqual([]);
+    expect(sendAutomationMessage).not.toHaveBeenCalled();
+  });
+
   it("delivers to Teams via automation adapter", async () => {
     await sendFollowUpNotification({ channels: [teamsChannel], ...baseArgs });
     expect(sendAutomationMessage).toHaveBeenCalledTimes(1);

@@ -216,6 +216,8 @@ async function sendFollowUpViaTeams({
   text: string;
   logger: Logger;
 }): Promise<FollowUpNotificationDelivery | null> {
+  if (route.targetId !== channel.providerUserId) return null;
+
   // Reminder preparation can outlive the connection or its selected destination.
   const connected = await prisma.messagingChannel.findFirst({
     where: {

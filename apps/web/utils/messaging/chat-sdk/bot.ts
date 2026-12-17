@@ -39,8 +39,7 @@ import type { Prisma } from "@/generated/prisma/client";
 import {
   ActionType,
   MessagingProvider,
-  MessagingRoutePurpose,
-  MessagingRouteTargetType,
+  type MessagingRouteTargetType,
 } from "@/generated/prisma/enums";
 import { getActionDisplay } from "@/utils/action-display";
 import { confirmAssistantEmailActionForAccount } from "@/utils/actions/assistant-chat-confirmation";
@@ -55,6 +54,7 @@ import {
   saveLastSeenRulesRevision,
 } from "@/utils/ai/assistant/chat-seen-rules-revision";
 import { createScopedLogger, type Logger } from "@/utils/logger";
+import { linkDirectMessageChannel } from "@/utils/messaging/chat-sdk/link-channel";
 import { consumeMessagingLinkCode } from "@/utils/messaging/chat-sdk/link-code-consume";
 import type { MessagingPlatform } from "@/utils/messaging/platforms";
 import { changeTeamsChatAccount } from "@/utils/messaging/providers/teams/change-account";
@@ -1920,48 +1920,12 @@ async function handleMessagingLinkCommand({
     return true;
   }
 
-  const messagingChannel = await prisma.messagingChannel.upsert({
-    where: {
-      emailAccountId_provider_teamId: {
-        emailAccountId: emailAccount.id,
-        provider: toMessagingProvider(provider),
-        teamId: identity.teamId,
-      },
-    },
-    update: {
-      teamName: identity.teamName,
-      providerUserId: identity.providerUserId,
-      isConnected: true,
-    },
-    create: {
-      provider: toMessagingProvider(provider),
-      teamId: identity.teamId,
-      teamName: identity.teamName,
-      providerUserId: identity.providerUserId,
-      emailAccountId: emailAccount.id,
-      isConnected: true,
-    },
-  });
-
-  await prisma.messagingRoute.upsert({
-    where: {
-      messagingChannelId_purpose: {
-        messagingChannelId: messagingChannel.id,
-        purpose: MessagingRoutePurpose.RULE_NOTIFICATIONS,
-      },
-    },
-    update: {
-      targetType: MessagingRouteTargetType.DIRECT_MESSAGE,
-      targetId:
-        provider === "telegram" ? identity.teamId : identity.providerUserId,
-    },
-    create: {
-      messagingChannelId: messagingChannel.id,
-      purpose: MessagingRoutePurpose.RULE_NOTIFICATIONS,
-      targetType: MessagingRouteTargetType.DIRECT_MESSAGE,
-      targetId:
-        provider === "telegram" ? identity.teamId : identity.providerUserId,
-    },
+  const messagingChannel = await linkDirectMessageChannel({
+    provider: linkProvider,
+    emailAccountId: emailAccount.id,
+    teamId: identity.teamId,
+    teamName: identity.teamName,
+    providerUserId: identity.providerUserId,
   });
 
   await postMessagingThreadMessage({
