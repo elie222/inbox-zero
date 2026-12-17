@@ -42,6 +42,7 @@ overrides:
   prosemirror-model: "1.25.11"
   prosemirror-view: "1.42.2"
   samlify: "2.15.0"
+  set-cookie-parser: "3.2.0"
   svelte: "5.55.5"
   # @actions/* and node-gyp resolve undici 6; other deps resolve undici 7.
   # 6.29.1 and 7.30.2 are the first patched releases for the undici advisories
