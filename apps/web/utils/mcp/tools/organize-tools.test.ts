@@ -8,7 +8,10 @@ import { createEmailProvider } from "@/utils/email/provider";
 import { addGroupItem } from "@/utils/group/group-item";
 import { resolveMcpEmailAccount } from "@/utils/mcp/account-selection";
 import type { McpToolContext } from "@/utils/mcp/tools/context";
-import { updateMailSplit } from "@/utils/split-inbox/splits.server";
+import {
+  deleteMailSplit,
+  updateMailSplit,
+} from "@/utils/split-inbox/splits.server";
 import { registerOrganizeTools } from "./organize-tools";
 
 vi.mock("server-only", () => ({}));
@@ -164,6 +167,60 @@ describe("registerOrganizeTools", () => {
     );
   });
 
+  it("creates a split with subject and Cc conditions that hides when empty", async () => {
+    const { createMailSplitOrThrow } = await import(
+      "@/utils/split-inbox/splits.server"
+    );
+    vi.mocked(createMailSplitOrThrow).mockResolvedValue({
+      id: "split-2",
+      name: "Reports",
+    } as never);
+    await call("create_split", {
+      name: "Reports",
+      filters: [
+        { kind: "SUBJECT", value: "weekly report" },
+        { kind: "CC", value: "@example.org" },
+      ],
+      hideWhenEmpty: true,
+    });
+    expect(createMailSplitOrThrow).toHaveBeenCalledWith({
+      emailAccountId: "acc-1",
+      name: "Reports",
+      matchAll: true,
+      hideWhenEmpty: true,
+      filters: [
+        { kind: "SUBJECT", value: "weekly report" },
+        { kind: "CC", value: "@example.org" },
+      ],
+    });
+  });
+
+  it("rejects subject text with quotes", async () => {
+    await expect(
+      call("create_split", {
+        name: "Quoted",
+        filters: [{ kind: "SUBJECT", value: 'say "hi"' }],
+      }),
+    ).rejects.toThrow();
+  });
+
+  it("changes only Hide when empty when that is all that is given", async () => {
+    prisma.mailSplit.findFirst.mockResolvedValue({
+      name: "Billing",
+      matchAll: false,
+      filters: [{ kind: "FROM", value: "@billing.example.com" }],
+    } as never);
+    await call("update_split", { id: "split-1", hideWhenEmpty: true });
+    expect(updateMailSplit).toHaveBeenCalledWith(
+      expect.objectContaining({
+        id: "split-1",
+        name: "Billing",
+        matchAll: false,
+        hideWhenEmpty: true,
+      }),
+    );
+  });
+
   it("refuses a split of another mailbox", async () => {
     prisma.mailSplit.findFirst.mockResolvedValue(null);
     await expect(
@@ -278,6 +335,24 @@ describe("registerOrganizeTools", () => {
     );
   });
 
+  it("says when deleting a split moved Split notifications to High priority", async () => {
+    vi.mocked(deleteMailSplit).mockResolvedValueOnce({
+      notificationsReset: true,
+    });
+    await expect(call("delete_split", { id: "split-1" })).resolves.toEqual(
+      expect.objectContaining({
+        deleted: true,
+        notificationModeChangedTo: "HIGH_PRIORITY",
+      }),
+    );
+    vi.mocked(deleteMailSplit).mockResolvedValueOnce({
+      notificationsReset: false,
+    });
+    await expect(
+      call("delete_split", { id: "split-2" }),
+    ).resolves.not.toHaveProperty("notificationModeChangedTo");
+  });
+
   it("keeps follow-up settings that are left out", async () => {
     prisma.emailAccount.findUnique.mockResolvedValue({
       followUpAwaitingReplyDays: 3,
@@ -294,6 +369,84 @@ describe("registerOrganizeTools", () => {
         followUpNeedsReplyDays: null,
       }),
     });
+  });
+
+  it("reads and sets the Auto Reminders mode, starting the days at the default", async () => {
+    prisma.emailAccount.findUnique.mockResolvedValue({
+      followUpAwaitingReplyDays: null,
+      followUpNeedsReplyDays: null,
+      followUpAutoDraftEnabled: false,
+      followUpReminderMode: "OFF",
+    } as never);
+
+    const read = await call("get_follow_up_settings", {});
+    expect(read).toMatchObject({ followUpReminderMode: "OFF" });
+
+    await call("update_follow_up_settings", {
+      followUpReminderMode: "EXTERNAL",
+    });
+    expect(prisma.emailAccount.update).toHaveBeenCalledWith({
+      where: { id: "acc-1" },
+      data: expect.objectContaining({
+        followUpReminderMode: "EXTERNAL",
+        followUpAwaitingReplyDays: 3,
+      }),
+    });
+  });
+
+  it("keeps the Auto Reminders mode when it is left out", async () => {
+    prisma.emailAccount.findUnique.mockResolvedValue({
+      followUpAwaitingReplyDays: 2,
+      followUpNeedsReplyDays: null,
+      followUpAutoDraftEnabled: false,
+      followUpReminderMode: "AI",
+    } as never);
+
+    await call("update_follow_up_settings", { followUpAwaitingReplyDays: 5 });
+    expect(prisma.emailAccount.update).toHaveBeenCalledWith({
+      where: { id: "acc-1" },
+      data: expect.objectContaining({
+        followUpReminderMode: "AI",
+        followUpAwaitingReplyDays: 5,
+      }),
+    });
+  });
+
+  it("turns Auto Reminders off when the awaiting days are cleared with no mode", async () => {
+    prisma.emailAccount.findUnique.mockResolvedValue({
+      followUpAwaitingReplyDays: 3,
+      followUpNeedsReplyDays: null,
+      followUpAutoDraftEnabled: false,
+      followUpReminderMode: "AI",
+    } as never);
+
+    await call("update_follow_up_settings", {
+      followUpAwaitingReplyDays: null,
+    });
+    expect(prisma.emailAccount.update).toHaveBeenCalledWith({
+      where: { id: "acc-1" },
+      data: expect.objectContaining({
+        followUpAwaitingReplyDays: null,
+        followUpReminderMode: "OFF",
+      }),
+    });
+  });
+
+  it("refuses to clear the awaiting days while asking for Auto Reminders that are on", async () => {
+    prisma.emailAccount.findUnique.mockResolvedValue({
+      followUpAwaitingReplyDays: 3,
+      followUpNeedsReplyDays: null,
+      followUpAutoDraftEnabled: false,
+      followUpReminderMode: "AI",
+    } as never);
+
+    await expect(
+      call("update_follow_up_settings", {
+        followUpAwaitingReplyDays: null,
+        followUpReminderMode: "EXTERNAL",
+      }),
+    ).rejects.toThrow("Auto Reminders need");
+    expect(prisma.emailAccount.update).not.toHaveBeenCalled();
   });
 
   it("creates a rule's pattern group on its first learned pattern", async () => {

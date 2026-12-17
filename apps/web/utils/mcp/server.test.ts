@@ -155,6 +155,13 @@ describe("mcp-server", () => {
     ).toMatchObject({
       annotations: { readOnlyHint: false, destructiveHint: true },
     });
+    expect(
+      registerTool.mock.calls.find(
+        ([name]) => name === "get_smart_send_time",
+      )?.[1],
+    ).toMatchObject({
+      annotations: { readOnlyHint: true, destructiveHint: false },
+    });
     expect(handleRequest).toHaveBeenCalledWith(request);
     expect(response).toBeInstanceOf(Response);
   });
@@ -211,15 +218,38 @@ describe("mcp-server", () => {
       ]);
       expect(tools).toContain("list_splits");
       expect(tools).toContain("get_assistant_settings");
+      expect(tools).toContain("get_notification_settings");
+      expect(tools).toContain("update_notification_settings");
+      // Calendar tools reach the calendar, never the mailbox.
+      expect(tools).toContain("get_free_slots");
+      expect(tools).toContain("create_calendar_event");
       for (const mailboxTool of [
         "search_inbox",
         "update_threads",
         "move_thread",
         "create_ai_draft",
+        "mute_threads",
+        "unmute_threads",
+        "list_muted_threads",
+        "get_smart_send_time",
+        "get_reply_suggestions",
+        "add_blocked_sender",
+        "remove_blocked_sender",
+        "list_blocked_senders",
         "mark_not_cold_email",
         "run_rules_on_thread",
+        "archive_older_than",
+        "restore_bulk_archive",
+        "move_to_split",
+        "summarize_thread",
+        "list_recent_opens",
       ])
         expect(tools).not.toContain(mailboxTool);
+    });
+
+    it("lists recent opens when the mailbox tools are on", async () => {
+      const tools = await registered();
+      expect(tools).toContain("list_recent_opens");
     });
 
     it("drops the mail client tools when the mail app is off", async () => {
@@ -227,6 +257,8 @@ describe("mcp-server", () => {
       const tools = await registered();
       expect(tools).toContain("search_inbox");
       expect(tools).toContain("create_draft");
+      expect(tools).toContain("archive_older_than");
+      expect(tools).toContain("summarize_thread");
       expect(tools).not.toContain("open_mail");
       expect(tools).not.toContain("save_mail_draft");
       expect(tools).not.toContain("send_mail");
@@ -283,6 +315,22 @@ describe("MCP tool permissions and rule writes", () => {
     expect(registration?.[1]._meta.ui.visibility).toEqual(["app"]);
   });
 
+  it("marks create_calendar_event destructive, as its invitations leave at once", async () => {
+    await getTool("create_calendar_event", ["mcp:read", "mcp:send"]);
+    const registration = registerTool.mock.calls.find(
+      ([name]) => name === "create_calendar_event",
+    );
+    expect(registration?.[1].annotations.destructiveHint).toBe(true);
+  });
+
+  it("tells clients how muting works", async () => {
+    await getTool("mute_threads", ["mcp:read", "mcp:write"]);
+    const call = mcpServerConstructor.mock.calls.at(-1) as unknown as
+      | [unknown, { instructions: string }]
+      | undefined;
+    const options = call?.[1];
+    expect(options?.instructions).toContain("mute_threads");
+  });
   it.each([
     "create_draft",
     "create_rule",

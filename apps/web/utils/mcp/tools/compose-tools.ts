@@ -29,11 +29,14 @@ import {
 } from "@/utils/mcp/tools/context";
 import prisma from "@/utils/prisma";
 import { fetchMessagesAndGenerateDraftWithConfidenceThreshold } from "@/utils/reply-tracker/generate-draft";
+import { deleteSnippet } from "@/utils/snippets/snippet-store";
 import {
-  createSnippet,
-  deleteSnippet,
-  updateSnippet,
-} from "@/utils/snippets/snippet-store";
+  createSnippetWithAttachments,
+  decodeBase64Attachment,
+  prepareSnippetAttachment,
+  updateSnippetWithAttachments,
+} from "@/utils/snippets/snippet-attachments";
+import { SNIPPET_ATTACHMENT_LIMITS } from "@/utils/snippets/snippet-attachment-limits";
 import { SNIPPET_SHORTCUT_MAX_LENGTH } from "@/utils/snippets/snippet-shortcut";
 import { getEmailAccountWithAi } from "@/utils/user/get";
 
@@ -58,8 +61,71 @@ const snippetFields = {
     .trim()
     .min(1)
     .max(10_000)
-    .describe("Text the snippet inserts."),
+    .describe(
+      "Text the snippet inserts. Variables filled on insert: {first_name}, {last_name}, {full_name} and {email} of the first To recipient, {my_first_name} of the sender, {date} for today. Any other {name} asks the user for a value when the snippet is inserted.",
+    ),
+  subject: z
+    .string()
+    .trim()
+    .max(998)
+    .nullish()
+    .describe(
+      "Subject the snippet puts on a draft whose subject is empty. Empty clears it; leave out to keep it.",
+    ),
+  to: z
+    .string()
+    .trim()
+    .max(2000)
+    .nullish()
+    .describe(
+      "Comma-separated addresses the snippet adds to To. Empty clears them; leave out to keep them.",
+    ),
+  cc: z
+    .string()
+    .trim()
+    .max(2000)
+    .nullish()
+    .describe("Comma-separated addresses the snippet adds to Cc."),
+  bcc: z
+    .string()
+    .trim()
+    .max(2000)
+    .nullish()
+    .describe("Comma-separated addresses the snippet adds to Bcc."),
+  attachments: z
+    .array(
+      z.object({
+        filename: z.string().trim().min(1).max(255),
+        mimeType: z.string().trim().max(255).optional(),
+        contentBase64: z.string().min(1).describe("The file, base64-encoded."),
+      }),
+    )
+    .max(SNIPPET_ATTACHMENT_LIMITS.maxFiles)
+    .optional()
+    .describe(
+      `Files to add to the snippet; they are attached to every draft it is inserted into. At most ${SNIPPET_ATTACHMENT_LIMITS.maxFiles} files, each under 3 MB.`,
+    ),
 };
+
+type SnippetAttachmentInput = {
+  filename: string;
+  mimeType?: string;
+  contentBase64: string;
+};
+
+// Decodes every file and checks it on its own before anything is stored.
+// The snippet and its files are then written in one transaction, so a file
+// over the count or total limit fails the call without leaving a half-made
+// or half-changed snippet.
+function decodeSnippetAttachments(attachments?: SnippetAttachmentInput[]) {
+  return (attachments ?? []).map((attachment) =>
+    prepareSnippetAttachment({
+      filename: attachment.filename,
+      mimeType: attachment.mimeType || "application/octet-stream",
+      content: decodeBase64Attachment(attachment.contentBase64),
+    }),
+  );
+}
 
 const signatureFields = {
   name: z.string().trim().min(1).max(100).describe("Signature name."),
@@ -82,7 +148,7 @@ export function registerComposeTools({
     {
       title: "List snippets",
       description:
-        "List the mailbox's snippets: saved text inserted by typing / and the shortcut in the composer. Use their content when writing a draft.",
+        "List the mailbox's snippets: saved text inserted by typing / or ; and the shortcut in the composer (Superhuman's snippets), with the subject, recipients and files each one brings into a draft. Use their content when writing a draft.",
       inputSchema: mcpAccountSelectorShape,
       annotations: { ...readOnlyAnnotations, title: "List snippets" },
     },
@@ -94,7 +160,19 @@ export function registerComposeTools({
       const snippets = await prisma.snippet.findMany({
         where: { emailAccountId: emailAccount.id },
         orderBy: { shortcut: "asc" },
-        select: { id: true, shortcut: true, content: true },
+        select: {
+          id: true,
+          shortcut: true,
+          content: true,
+          subject: true,
+          to: true,
+          cc: true,
+          bcc: true,
+          attachments: {
+            orderBy: { createdAt: "asc" },
+            select: { id: true, filename: true, mimeType: true, size: true },
+          },
+        },
       });
       return { emailAccount, snippets };
     }),
@@ -114,9 +192,13 @@ export function registerComposeTools({
         ...accountSelector(args),
       });
       const input = createSnippetBody.parse(args);
-      const snippet = await createSnippet({
+      const files = decodeSnippetAttachments(
+        args.attachments as SnippetAttachmentInput[] | undefined,
+      );
+      const { snippet, attachments } = await createSnippetWithAttachments({
         emailAccountId: emailAccount.id,
-        ...input,
+        snippet: input,
+        files,
       });
       return {
         emailAccount,
@@ -124,6 +206,11 @@ export function registerComposeTools({
           id: snippet.id,
           shortcut: snippet.shortcut,
           content: snippet.content,
+          subject: snippet.subject,
+          to: snippet.to,
+          cc: snippet.cc,
+          bcc: snippet.bcc,
+          attachments,
         },
       };
     }),
@@ -134,11 +221,18 @@ export function registerComposeTools({
     {
       title: "Update snippet",
       description:
-        "Replace a snippet's shortcut and content by its id from list_snippets. Give both; list_snippets shows the current values.",
+        "Replace a snippet's shortcut and content by its id from list_snippets. Give both; list_snippets shows the current values. Subject and recipients change only when given (empty clears them). attachments adds files; removeAttachmentIds removes files by their id from list_snippets.",
       inputSchema: {
         ...mcpAccountSelectorShape,
         id: z.string().trim().min(1).describe("Snippet ID from list_snippets."),
         ...snippetFields,
+        removeAttachmentIds: z
+          .array(z.string().trim().min(1))
+          .max(20)
+          .optional()
+          .describe(
+            "IDs of the snippet's files to remove, from list_snippets.",
+          ),
       },
       annotations: { ...settingsWriteAnnotations, title: "Update snippet" },
     },
@@ -148,8 +242,25 @@ export function registerComposeTools({
         ...accountSelector(args),
       });
       const input = updateSnippetBody.parse(args);
-      await updateSnippet({ emailAccountId: emailAccount.id, ...input });
-      return { emailAccount, snippet: input, updated: true };
+      const files = decodeSnippetAttachments(
+        args.attachments as SnippetAttachmentInput[] | undefined,
+      );
+      const removeIds = Array.isArray(args.removeAttachmentIds)
+        ? args.removeAttachmentIds.map(String)
+        : [];
+      const { attachmentsAdded } = await updateSnippetWithAttachments({
+        emailAccountId: emailAccount.id,
+        snippet: input,
+        files,
+        removeAttachmentIds: removeIds,
+      });
+      return {
+        emailAccount,
+        snippet: input,
+        attachmentsAdded,
+        attachmentsRemoved: removeIds,
+        updated: true,
+      };
     }),
   );
 

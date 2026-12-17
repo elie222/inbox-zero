@@ -74,13 +74,25 @@ import {
 } from "@/utils/mcp/workflow-tools";
 import type { McpToolContext } from "@/utils/mcp/tools/context";
 import {
+  aiComposeToolsInstructions,
+  registerAiComposeTools,
+} from "@/utils/mcp/tools/ai-compose-tools";
+import {
   assistantToolsInstructions,
   registerAssistantTools,
 } from "@/utils/mcp/tools/assistant-tools";
 import {
+  blockToolsInstructions,
+  registerBlockTools,
+} from "@/utils/mcp/tools/block-tools";
+import {
   composeToolsInstructions,
   registerComposeTools,
 } from "@/utils/mcp/tools/compose-tools";
+import {
+  calendarToolsInstructions,
+  registerCalendarTools,
+} from "@/utils/mcp/tools/calendar-tools";
 import {
   organizeToolsInstructions,
   registerOrganizeTools,
@@ -89,6 +101,20 @@ import {
   registerTriageTools,
   triageToolsInstructions,
 } from "@/utils/mcp/tools/triage-tools";
+import {
+  muteToolsInstructions,
+  registerMuteTools,
+} from "@/utils/mcp/tools/mute-tools";
+import { registerBulkTools } from "@/utils/mcp/tools/bulk-tools";
+import { registerSplitsNotifyTools } from "@/utils/mcp/tools/splits-notify-tools";
+import { registerReaderTools } from "@/utils/mcp/tools/reader-tools";
+import { registerDisplayTools } from "@/utils/mcp/tools/display-tools";
+import {
+  registerSendingTools,
+  sendingToolsInstructions,
+} from "@/utils/mcp/tools/sending-tools";
+
+import type { SnoozeModeName } from "@/utils/snooze/mode";
 
 const logger = createScopedLogger("mcp-server");
 type ToolResultData = Record<string, unknown>;
@@ -144,10 +170,18 @@ export async function handleMcpServerRequest(
           ? "Use list_email_accounts when targeting a specific inbox. Browse and search mail with list_threads, search_inbox, and read_thread; organize with update_threads, labels, snooze, and sender tools; manage drafts without sending unless explicitly confirmed with send_email or schedule_email. These tools accept emailAccountId or emailAddress and default to the first linked account."
           : "Use list_email_accounts when targeting a specific inbox. Rule and stats tools accept emailAccountId or emailAddress and default to the first linked account.",
         ...(env.MCP_MAILBOX_TOOLS_ENABLED
-          ? [triageToolsInstructions, composeToolsInstructions]
+          ? [
+              triageToolsInstructions,
+              muteToolsInstructions,
+              composeToolsInstructions,
+              blockToolsInstructions,
+              aiComposeToolsInstructions,
+              sendingToolsInstructions,
+            ]
           : []),
         organizeToolsInstructions,
         assistantToolsInstructions,
+        calendarToolsInstructions,
       ]
         .filter(Boolean)
         .join(" "),
@@ -487,7 +521,8 @@ export async function handleMcpServerRequest(
       "list_snoozed_threads",
       {
         title: "List snoozed threads",
-        description: "List currently snoozed threads and when they return.",
+        description:
+          "List currently snoozed threads, when they return (null for Someday) and their mode (regardless, if_no_reply or someday).",
         inputSchema: mcpAccountSelectorShape,
         annotations: { ...readOnlyAnnotations, title: "List snoozed threads" },
       },
@@ -504,7 +539,7 @@ export async function handleMcpServerRequest(
       {
         title: "Snooze threads",
         description:
-          "Snooze one or more threads until a future ISO-8601 timestamp (archives them until they return).",
+          "Snooze one or more threads until a future ISO-8601 timestamp (archives them until they return). mode if_no_reply returns them only if nobody else replied first; mode someday parks them with no date.",
         inputSchema: snoozeThreadsInputShape,
         annotations: { ...mailboxWriteAnnotations, title: "Snooze threads" },
       },
@@ -514,7 +549,10 @@ export async function handleMcpServerRequest(
           threadIds: Array.isArray(args.threadIds)
             ? args.threadIds.map(String)
             : [],
-          snoozedUntil: String(args.snoozedUntil),
+          snoozedUntil: args.snoozedUntil
+            ? String(args.snoozedUntil)
+            : undefined,
+          mode: args.mode as SnoozeModeName | undefined,
           ...accountSelector(args),
           logger: toolLogger,
         }),
@@ -732,7 +770,7 @@ export async function handleMcpServerRequest(
       {
         title: "Schedule email",
         description:
-          "Schedule an email to be sent at a future ISO-8601 timestamp (with an optional follow-up reminder). Requires mcp:send permission. Confirm recipients, content, and send time with the user before calling.",
+          "Schedule an email to be sent at a future ISO-8601 timestamp (with an optional follow-up reminder). For a reply, cancelIfReply calls the send off if a recipient writes first. Requires mcp:send permission. Confirm recipients, content, and send time with the user before calling.",
         inputSchema: scheduleEmailInputShape,
         annotations: { ...ruleWriteAnnotations, title: "Schedule email" },
       },
@@ -751,6 +789,7 @@ export async function handleMcpServerRequest(
             typeof args.replyToMessageId === "string"
               ? args.replyToMessageId
               : undefined,
+          cancelIfReply: args.cancelIfReply === true,
           mutationId:
             typeof args.mutationId === "string" ? args.mutationId : undefined,
           ...accountSelector(args),
@@ -1088,9 +1127,18 @@ export async function handleMcpServerRequest(
   if (env.MCP_MAILBOX_TOOLS_ENABLED) {
     registerTriageTools(toolContext);
     registerComposeTools(toolContext);
+    registerMuteTools(toolContext);
+    registerReaderTools(toolContext);
+    registerSendingTools(toolContext);
   }
+  registerAiComposeTools(toolContext);
   registerOrganizeTools(toolContext);
+  registerBlockTools(toolContext);
   registerAssistantTools(toolContext);
+  registerBulkTools(toolContext);
+  registerSplitsNotifyTools(toolContext);
+  registerDisplayTools(toolContext);
+  registerCalendarTools(toolContext);
 
   registerMailClient(server, session, toolLogger);
 

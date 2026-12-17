@@ -11,7 +11,11 @@ import {
   createMailSplitBody,
   updateMailSplitBody,
 } from "@/utils/actions/mail-split.validation";
-import { saveFollowUpSettingsBody } from "@/utils/actions/follow-up-reminders.validation";
+import {
+  followUpReminderModeSchema,
+  resolveAutoReminderSettings,
+  saveFollowUpSettingsBody,
+} from "@/utils/actions/follow-up-reminders.validation";
 import { createKnowledgeBody } from "@/utils/actions/knowledge.validation";
 import {
   runRulesForMessage,
@@ -61,6 +65,8 @@ const splitFilterShape = z.object({
     .enum([
       MailSplitFilterKind.FROM,
       MailSplitFilterKind.TO,
+      MailSplitFilterKind.CC,
+      MailSplitFilterKind.SUBJECT,
       MailSplitFilterKind.LABEL,
       MailSplitFilterKind.CATEGORY,
       MailSplitFilterKind.UNREAD,
@@ -68,7 +74,7 @@ const splitFilterShape = z.object({
       MailSplitFilterKind.OLDER_THAN,
     ])
     .describe(
-      "FROM and TO take an address or @domain.com; LABEL a label name or ID; CATEGORY a category name; OLDER_THAN one of 3d, 1w, 1m; UNREAD and STARRED take no value.",
+      "FROM, TO (To or Cc) and CC (Cc only) take an address or @domain.com; SUBJECT text the subject contains, without quotes; LABEL a label name or ID; CATEGORY a category name; OLDER_THAN one of 3d, 1w, 1m; UNREAD and STARRED take no value.",
     ),
   value: z.string().trim().min(1).max(320).optional(),
 });
@@ -76,7 +82,14 @@ const splitFiltersShape = z
   .array(splitFilterShape)
   .max(25)
   .describe(
-    "Conditions, at most 25. Several FROM, TO or CATEGORY conditions need matchAll false.",
+    "Conditions, at most 25. Several FROM, TO, CC, SUBJECT or CATEGORY conditions need matchAll false.",
+  );
+
+const hideWhenEmptyShape = z
+  .boolean()
+  .optional()
+  .describe(
+    "true hides the tab while the split has no mail (Superhuman's Hide when empty). Left out keeps the current setting, off for a new split.",
   );
 
 export const organizeToolsInstructions =
@@ -112,6 +125,8 @@ export function registerOrganizeTools({
           matchAll: true,
           bundleInInbox: true,
           hideFromAll: true,
+          hideWhenEmpty: true,
+          notify: true,
           filters: {
             orderBy: { order: "asc" },
             select: { kind: true, value: true },
@@ -136,6 +151,7 @@ export function registerOrganizeTools({
           .boolean()
           .optional()
           .describe("true (default): mail must match every condition."),
+        hideWhenEmpty: hideWhenEmptyShape,
       },
       annotations: { ...settingsWriteAnnotations, title: "Create split" },
     },
@@ -145,6 +161,7 @@ export function registerOrganizeTools({
         name: args.name,
         filters: args.filters,
         matchAll: args.matchAll,
+        hideWhenEmpty: args.hideWhenEmpty,
       });
       const split = await createMailSplitOrThrow({
         emailAccountId: emailAccount.id,
@@ -159,13 +176,14 @@ export function registerOrganizeTools({
     {
       title: "Update split",
       description:
-        "Rename a split or replace its conditions. Fields left out stay as they are; filters, when given, replace every condition.",
+        "Rename a split, replace its conditions or change Hide when empty. Fields left out stay as they are; filters, when given, replace every condition.",
       inputSchema: {
         ...mcpAccountSelectorShape,
         id: z.string().describe("Split ID from list_splits."),
         name: z.string().trim().min(1).max(60).optional(),
         filters: splitFiltersShape.optional(),
         matchAll: z.boolean().optional(),
+        hideWhenEmpty: hideWhenEmptyShape,
       },
       annotations: { ...settingsWriteAnnotations, title: "Update split" },
     },
@@ -188,6 +206,7 @@ export function registerOrganizeTools({
         name: args.name ?? existing.name,
         filters: args.filters ?? existing.filters,
         matchAll: args.matchAll ?? existing.matchAll,
+        hideWhenEmpty: args.hideWhenEmpty,
       });
       await updateMailSplit({ emailAccountId: emailAccount.id, ...input });
       return { emailAccount, updated: true, id: input.id };
@@ -211,11 +230,19 @@ export function registerOrganizeTools({
     },
     runTool("delete_split", "mcp:write", async (args) => {
       const emailAccount = await account(args);
-      await deleteMailSplit({
+      const { notificationsReset } = await deleteMailSplit({
         emailAccountId: emailAccount.id,
         id: String(args.id),
       });
-      return { emailAccount, deleted: true, id: String(args.id) };
+      return {
+        emailAccount,
+        deleted: true,
+        id: String(args.id),
+        // Split notifications had no split left, so they moved to High priority.
+        ...(notificationsReset
+          ? { notificationModeChangedTo: "HIGH_PRIORITY" }
+          : {}),
+      };
     }),
   );
 
@@ -413,7 +440,7 @@ export function registerOrganizeTools({
     {
       title: "Get follow-up settings",
       description:
-        "Read the follow-up reminder settings: after how many days a thread awaiting a reply or needing yours is flagged (null means off), and whether a follow-up draft is written automatically.",
+        "Read the follow-up reminder settings: after how many days a thread awaiting a reply or needing yours is flagged (null means off), whether a follow-up draft is written automatically, and followUpReminderMode, Superhuman's Auto Reminders: OFF only labels, AI returns conversations the AI judged to be awaiting a reply to the inbox, EXTERNAL returns every sent conversation with a recipient outside your domain. Returned conversations come back unread with the Follow-up label after followUpAwaitingReplyDays weekdays without a reply.",
       inputSchema: mcpAccountSelectorShape,
       annotations: { ...readOnlyAnnotations, title: "Get follow-up settings" },
     },
@@ -428,7 +455,7 @@ export function registerOrganizeTools({
     {
       title: "Update follow-up settings",
       description:
-        "Change the follow-up reminder settings. Days may be fractional, up to 90; null switches that reminder off. Fields left out stay as they are.",
+        "Change the follow-up reminder settings. Days may be fractional, up to 90; null switches that reminder off (followUpAwaitingReplyDays null with no mode also turns Auto Reminders off). followUpReminderMode sets Auto Reminders (OFF, AI or EXTERNAL); turning it on from OFF with no awaiting-reply days sets them to 3, and asking for it with followUpAwaitingReplyDays null while it is already on is refused. Fields left out stay as they are.",
       inputSchema: {
         ...mcpAccountSelectorShape,
         followUpAwaitingReplyDays: z
@@ -444,6 +471,11 @@ export function registerOrganizeTools({
           .nullable()
           .optional(),
         followUpAutoDraftEnabled: z.boolean().optional(),
+        followUpReminderMode: followUpReminderModeSchema
+          .optional()
+          .describe(
+            "Auto Reminders: OFF (label only), AI (AI-judged awaiting replies return to the inbox) or EXTERNAL (every sent conversation with an outside recipient returns). Weekdays only.",
+          ),
       },
       annotations: {
         ...settingsWriteAnnotations,
@@ -464,12 +496,24 @@ export function registerOrganizeTools({
             : args.followUpNeedsReplyDays,
         followUpAutoDraftEnabled:
           args.followUpAutoDraftEnabled ?? current.followUpAutoDraftEnabled,
+        followUpReminderMode:
+          args.followUpReminderMode ?? current.followUpReminderMode,
       });
+      const reminders = resolveAutoReminderSettings({
+        days: next.followUpAwaitingReplyDays,
+        requestedMode:
+          args.followUpReminderMode == null
+            ? undefined
+            : next.followUpReminderMode,
+        storedMode: current.followUpReminderMode,
+      });
+      if (reminders.error !== undefined) throw new SafeError(reminders.error);
       await prisma.emailAccount.update({
         where: { id: emailAccount.id },
         data: {
-          followUpAwaitingReplyDays: next.followUpAwaitingReplyDays,
+          followUpAwaitingReplyDays: reminders.days,
           followUpNeedsReplyDays: next.followUpNeedsReplyDays,
+          followUpReminderMode: reminders.mode,
           ...(env.NEXT_PUBLIC_AUTO_DRAFT_DISABLED
             ? {}
             : { followUpAutoDraftEnabled: next.followUpAutoDraftEnabled }),
@@ -917,6 +961,7 @@ async function followUpSettings(emailAccountId: string) {
       followUpAwaitingReplyDays: true,
       followUpNeedsReplyDays: true,
       followUpAutoDraftEnabled: true,
+      followUpReminderMode: true,
     },
   });
   if (!settings) throw new SafeError("Email account not found");

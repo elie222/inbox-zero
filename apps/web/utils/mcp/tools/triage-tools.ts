@@ -15,6 +15,7 @@ import {
   optionalStringArray,
   resolveMcpMailbox,
 } from "@/utils/mcp/tools/context";
+import { followMutedLabelChange } from "@/utils/mute/mute";
 import {
   FOLDER_SEPARATOR,
   flattenOutlookFolders,
@@ -227,6 +228,14 @@ export async function moveThreadsForMcp({
         labelName: label.name,
       });
     await provider.archiveThread(id, emailAccount.email);
+  });
+  // Moving to the Muted label mutes the conversation.
+  await followMutedLabelChange({
+    emailAccountId: emailAccount.id,
+    threadIds: threads.flatMap((thread) =>
+      thread.ok ? [thread.threadId] : [],
+    ),
+    added: [label],
   });
   return {
     emailAccount,

@@ -7,7 +7,7 @@ import {
   updateBookingAvailability,
   updateDefaultAvailability,
 } from "@/utils/booking/manage";
-import { createCalendarEventProvidersFromConnections } from "@/utils/calendar/event-provider";
+import { fetchEnabledCalendarEventsInWindow } from "@/utils/calendar/fetch-events-in-window";
 import { respondToCalendarInvitation } from "@/utils/calendar/invitations/service";
 import {
   saveDigestSchedule,
@@ -37,9 +37,8 @@ vi.mock("@/utils/digest/settings", () => ({
   toggleDigest: vi.fn(),
   updateDigestItems: vi.fn(),
 }));
-vi.mock("@/utils/calendar/event-provider", () => ({
-  calendarConnectionProviderSelect: { id: true },
-  createCalendarEventProvidersFromConnections: vi.fn(),
+vi.mock("@/utils/calendar/fetch-events-in-window", () => ({
+  fetchEnabledCalendarEventsInWindow: vi.fn(),
 }));
 vi.mock("@/env", async (importActual) => {
   const actual = await importActual<typeof import("@/env")>();
@@ -100,23 +99,65 @@ describe("assistant tools", () => {
     expect(names).toContain("list_calendars");
   });
 
-  it("reads events only from connections whose primary calendar is on", async () => {
-    prisma.calendarConnection.findMany.mockResolvedValue([]);
-    vi.mocked(createCalendarEventProvidersFromConnections).mockReturnValue([]);
+  it("reads events from every enabled calendar, not only primary ones", async () => {
+    vi.mocked(fetchEnabledCalendarEventsInWindow).mockResolvedValue({
+      complete: true,
+      calendarsEnabled: true,
+      events: [
+        {
+          id: "event-1",
+          title: "Rota",
+          attendees: [],
+          startTime: new Date("2026-12-18T09:00:00.000Z"),
+          endTime: new Date("2026-12-18T09:30:00.000Z"),
+          calendarId: "cal-2",
+          calendarName: "Team",
+        },
+      ],
+    });
     const { call } = setup();
 
-    const result = await call("list_upcoming_events");
+    const result = await call("list_upcoming_events", {
+      timeMin: "2026-12-18T00:00:00.000Z",
+      maxResults: 5,
+    });
 
-    expect(prisma.calendarConnection.findMany).toHaveBeenCalledWith(
+    expect(fetchEnabledCalendarEventsInWindow).toHaveBeenCalledWith(
       expect.objectContaining({
-        where: {
-          emailAccountId: "acc-1",
-          isConnected: true,
-          calendars: { some: { primary: true, isEnabled: true } },
-        },
+        emailAccountId: "acc-1",
+        timeMin: new Date("2026-12-18T00:00:00.000Z"),
+        timeMax: undefined,
+        maxResultsPerCalendar: 5,
       }),
     );
-    expect(result).toMatchObject({ events: [] });
+    expect(result).toMatchObject({
+      complete: true,
+      calendarsEnabled: true,
+      events: [
+        {
+          id: "event-1",
+          calendarName: "Team",
+          startTime: "2026-12-18T09:00:00.000Z",
+        },
+      ],
+    });
+  });
+
+  it("says when no calendar is switched on", async () => {
+    vi.mocked(fetchEnabledCalendarEventsInWindow).mockResolvedValue({
+      complete: true,
+      calendarsEnabled: false,
+      events: [],
+    });
+    const { call } = setup();
+
+    const result = await call("list_upcoming_events", {});
+
+    expect(result).toMatchObject({
+      complete: true,
+      calendarsEnabled: false,
+      events: [],
+    });
   });
 
   it("registers reads under mcp:read, changes under mcp:write and the invitation answer under mcp:send", () => {
@@ -170,6 +211,38 @@ describe("assistant tools", () => {
         call("update_assistant_settings", { timezone: "Mars/Olympus" }),
       ).rejects.toThrow();
       expect(prisma.emailAccount.update).not.toHaveBeenCalled();
+    });
+
+    it("saves the Instant Intro line, storing null for the default", async () => {
+      const { call } = setup();
+      const result = await call("update_assistant_settings", {
+        instantIntroText: "  Cheers {first_name}, moving you to Bcc  ",
+      });
+      expect(prisma.emailAccount.update).toHaveBeenCalledWith({
+        where: { id: "acc-1" },
+        data: expect.objectContaining({
+          instantIntroText: "Cheers {first_name}, moving you to Bcc",
+        }),
+      });
+      expect(result.updated).toEqual(["instantIntroText"]);
+
+      await call("update_assistant_settings", { instantIntroText: "" });
+      expect(prisma.emailAccount.update).toHaveBeenLastCalledWith({
+        where: { id: "acc-1" },
+        data: expect.objectContaining({ instantIntroText: null }),
+      });
+    });
+
+    it("reads the Instant Intro line back with the default filled in", async () => {
+      const { call } = setup();
+      prisma.emailAccount.findUnique.mockResolvedValue({
+        about: null,
+        instantIntroText: null,
+      } as never);
+      const result = await call("get_assistant_settings");
+      expect(result.settings).toMatchObject({
+        instantIntroText: "Thanks {first_name} (moved to bcc)",
+      });
     });
 
     it("rejects a call with no settings", async () => {

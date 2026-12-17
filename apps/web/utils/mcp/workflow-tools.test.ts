@@ -8,6 +8,7 @@ import { resolveMcpEmailAccount } from "@/utils/mcp/account-selection";
 import prisma from "@/utils/__mocks__/prisma";
 import {
   cancelScheduledEmail,
+  listUpcomingScheduledEmails,
   scheduleEmail,
 } from "@/utils/scheduled-email/service";
 import { getSenderEmailStats } from "@/utils/sender-stats";
@@ -47,6 +48,7 @@ vi.mock("@/utils/mcp/account-selection", () => ({
 vi.mock("@/utils/scheduled-email/service", () => ({
   scheduleEmail: vi.fn(),
   cancelScheduledEmail: vi.fn(),
+  listUpcomingScheduledEmails: vi.fn(),
 }));
 vi.mock("@/utils/sender-stats", async (importActual) => {
   const actual = await importActual<typeof import("@/utils/sender-stats")>();
@@ -137,6 +139,138 @@ describe("MCP workflow tools", () => {
       logger,
     });
     expect(unsnoozed.unsnoozedThreadIds).toEqual(["thread_1"]);
+  });
+
+  it("snoozes with a mode and lists each reminder's mode", async () => {
+    vi.mocked(createEmailProvider).mockResolvedValue({
+      name: "google",
+    } as never);
+    vi.mocked(snoozeThreads).mockResolvedValue({
+      succeededThreadIds: ["thread_1"],
+      failedThreadIds: [],
+    });
+
+    const someday = await snoozeThreadsForMcp({
+      userId: "user_1",
+      threadIds: ["thread_1"],
+      mode: "someday",
+      logger,
+    });
+    expect(someday).toMatchObject({ mode: "someday", snoozedUntil: null });
+    expect(snoozeThreads).toHaveBeenCalledWith(
+      expect.objectContaining({ mode: "SOMEDAY", snoozedUntil: null }),
+    );
+
+    await snoozeThreadsForMcp({
+      userId: "user_1",
+      threadIds: ["thread_1"],
+      snoozedUntil: "2030-01-01T09:00:00.000Z",
+      mode: "if_no_reply",
+      logger,
+    });
+    expect(snoozeThreads).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        mode: "IF_NO_REPLY",
+        snoozedUntil: new Date("2030-01-01T09:00:00.000Z"),
+      }),
+    );
+
+    await expect(
+      snoozeThreadsForMcp({
+        userId: "user_1",
+        threadIds: ["thread_1"],
+        mode: "if_no_reply",
+        logger,
+      }),
+    ).rejects.toThrow("snoozedUntil is required");
+
+    prisma.snoozedThread.findMany.mockResolvedValue([
+      {
+        id: "snooze_2",
+        threadId: "thread_2",
+        scheduledFor: null,
+        status: "PENDING",
+        mode: "SOMEDAY",
+      },
+    ] as never);
+    const listed = await listSnoozedThreadsForMcp({ userId: "user_1" });
+    expect(listed.threads).toEqual([
+      expect.objectContaining({
+        threadId: "thread_2",
+        scheduledFor: null,
+        mode: "someday",
+      }),
+    ]);
+  });
+
+  it("schedules a reply that a recipient's reply cancels", async () => {
+    vi.mocked(createEmailProvider).mockResolvedValue({
+      getMessage: vi.fn().mockResolvedValue({
+        id: "msg_1",
+        threadId: "thread_1",
+        headers: { "message-id": "<m1@example.com>" },
+      }),
+    } as never);
+    vi.mocked(scheduleEmail).mockResolvedValue({
+      id: "sched_2",
+      status: "PENDING",
+      sendAt: new Date("2030-02-01T10:00:00.000Z"),
+      remindAt: null,
+      cancelOnReply: true,
+    } as never);
+
+    await expect(
+      scheduleEmailForMcp({
+        userId: "user_1",
+        to: "alice@example.com",
+        subject: "Later",
+        body: "Hello later",
+        sendAt: "2030-02-01T10:00:00.000Z",
+        cancelIfReply: true,
+        logger,
+      }),
+    ).rejects.toThrow("cancelIfReply works on replies only");
+    expect(scheduleEmail).not.toHaveBeenCalled();
+
+    const scheduled = await scheduleEmailForMcp({
+      userId: "user_1",
+      to: "alice@example.com",
+      subject: "Re: Plan",
+      body: "Following up",
+      sendAt: "2030-02-01T10:00:00.000Z",
+      replyToMessageId: "msg_1",
+      cancelIfReply: true,
+      logger,
+    });
+    expect(scheduled.cancelIfReply).toBe(true);
+    expect(scheduleEmail).toHaveBeenCalledWith(
+      "account_1",
+      expect.objectContaining({ threadId: "thread_1", cancelOnReply: true }),
+    );
+
+    vi.mocked(listUpcomingScheduledEmails).mockResolvedValue({
+      scheduledEmails: [
+        {
+          id: "sched_2",
+          status: "CANCELLED",
+          sendAt: new Date("2030-02-01T10:00:00.000Z"),
+          threadId: "thread_1",
+          error: null,
+          to: "alice@example.com",
+          subject: "Re: Plan",
+          draftMessageIds: [],
+          cancelOnReply: true,
+          cancelledByReplyAt: new Date("2030-01-31T08:00:00.000Z"),
+        },
+      ],
+    });
+    const listed = await listScheduledEmailsForMcp({ userId: "user_1" });
+    expect(listed.scheduledEmails[0]).toMatchObject({
+      id: "sched_2",
+      cancelIfReply: true,
+      cancelledBecauseTheyReplied: true,
+      cancelledAt: "2030-01-31T08:00:00.000Z",
+    });
   });
 
   it("lists and manages senders", async () => {

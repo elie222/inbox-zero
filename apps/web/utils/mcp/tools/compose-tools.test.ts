@@ -6,6 +6,8 @@ import type { McpToolContext } from "@/utils/mcp/tools/context";
 import { fetchMessagesAndGenerateDraftWithConfidenceThreshold } from "@/utils/reply-tracker/generate-draft";
 import type { ParsedMessage } from "@/utils/types";
 import { getEmailAccountWithAi } from "@/utils/user/get";
+import prisma from "@/utils/__mocks__/prisma";
+import { SNIPPET_ATTACHMENT_LIMITS } from "@/utils/snippets/snippet-attachment-limits";
 import { createAiDraftForMcp, registerComposeTools } from "./compose-tools";
 
 vi.mock("server-only", () => ({}));
@@ -58,6 +60,227 @@ describe("registerComposeTools", () => {
       create_ai_draft: "mcp:write",
       list_send_as_addresses: "mcp:read",
     });
+  });
+});
+
+describe("snippet tools", () => {
+  // Rows the fake database holds; a failed transaction puts them back.
+  let stored: { snippets: string[]; files: string[] };
+
+  beforeEach(() => {
+    stored = { snippets: [], files: [] };
+    prisma.snippet.create.mockImplementation((async () => {
+      stored.snippets.push("snip-1");
+      return {
+        id: "snip-1",
+        shortcut: "pricing",
+        content: "Our prices",
+        subject: "Pricing",
+        to: "sales@example.com",
+        cc: null,
+        bcc: null,
+      };
+    }) as never);
+    prisma.snippet.updateMany.mockImplementation((async () => {
+      stored.snippets.push("snip-1 updated");
+      return { count: 1 };
+    }) as never);
+    prisma.$queryRaw.mockResolvedValue([{ id: "snip-1" }] as never);
+    prisma.snippetAttachment.findMany.mockResolvedValue([]);
+    prisma.snippetAttachment.create.mockImplementation((async ({
+      data,
+    }: {
+      data: { filename: string; mimeType: string; size: number };
+    }) => {
+      stored.files.push(data.filename);
+      return {
+        id: "att-1",
+        filename: data.filename,
+        mimeType: data.mimeType,
+        size: data.size,
+      };
+    }) as never);
+    prisma.snippetAttachment.deleteMany.mockImplementation((async ({
+      where,
+    }: {
+      where: { id: { in: string[] } };
+    }) => ({ count: where.id.in.length })) as never);
+    prisma.$transaction.mockImplementation((async (
+      run: (tx: typeof prisma) => Promise<unknown>,
+    ) => {
+      const before = {
+        snippets: [...stored.snippets],
+        files: [...stored.files],
+      };
+      try {
+        return await run(prisma);
+      } catch (error) {
+        stored = before;
+        throw error;
+      }
+    }) as never);
+  });
+
+  it("creates a snippet with its subject, recipients and files", async () => {
+    const { handlers } = registerWithFakeServer();
+    const result = await handlers.create_snippet({
+      shortcut: "pricing",
+      content: "Our prices",
+      subject: "Pricing",
+      to: "sales@example.com",
+      attachments: [
+        {
+          filename: "prices.pdf",
+          mimeType: "application/pdf",
+          contentBase64: "AQID",
+        },
+      ],
+    });
+
+    expect(prisma.snippet.create).toHaveBeenCalledWith({
+      data: expect.objectContaining({
+        subject: "Pricing",
+        to: "sales@example.com",
+      }),
+    });
+    expect(result.snippet).toMatchObject({
+      subject: "Pricing",
+      attachments: [
+        { filename: "prices.pdf", mimeType: "application/pdf", size: 3 },
+      ],
+    });
+  });
+
+  it("refuses bad recipients and bad files before saving anything", async () => {
+    const { handlers } = registerWithFakeServer();
+    await expect(
+      handlers.create_snippet({
+        shortcut: "pricing",
+        content: "Our prices",
+        to: "not an address",
+      }),
+    ).rejects.toThrow();
+    await expect(
+      handlers.create_snippet({
+        shortcut: "pricing",
+        content: "Our prices",
+        attachments: [{ filename: "x.txt", contentBase64: "%%%" }],
+      }),
+    ).rejects.toThrow("base64");
+    expect(prisma.snippet.create).not.toHaveBeenCalled();
+  });
+
+  it("leaves no snippet behind when the files add up to more than the total", async () => {
+    const { handlers } = registerWithFakeServer();
+    // Each file is under the per-file limit; together they are over 10 MB.
+    const nearlyFull = Buffer.alloc(
+      SNIPPET_ATTACHMENT_LIMITS.maxFileBytes - 1024,
+    ).toString("base64");
+    await expect(
+      handlers.create_snippet({
+        shortcut: "pricing",
+        content: "Our prices",
+        attachments: Array.from({ length: 4 }, (_, index) => ({
+          filename: `part-${index}.bin`,
+          contentBase64: nearlyFull,
+        })),
+      }),
+    ).rejects.toThrow("add up to");
+    expect(stored).toEqual({ snippets: [], files: [] });
+  });
+
+  it("leaves no snippet behind for a file name that could break a header", async () => {
+    const { handlers } = registerWithFakeServer();
+    await expect(
+      handlers.create_snippet({
+        shortcut: "pricing",
+        content: "Our prices",
+        attachments: [
+          { filename: "ok.txt", contentBase64: "AQ==" },
+          { filename: "bad\r\nname.txt", contentBase64: "AQ==" },
+        ],
+      }),
+    ).rejects.toThrow("invalid");
+    expect(stored).toEqual({ snippets: [], files: [] });
+  });
+
+  it("rolls the whole update back when the snippet would carry too many files", async () => {
+    const { handlers } = registerWithFakeServer();
+    prisma.snippetAttachment.findMany.mockResolvedValue(
+      Array.from({ length: SNIPPET_ATTACHMENT_LIMITS.maxFiles - 1 }, () => ({
+        size: 1,
+      })) as never,
+    );
+    await expect(
+      handlers.update_snippet({
+        id: "snip-1",
+        shortcut: "pricing",
+        content: "New prices",
+        attachments: [
+          { filename: "a.txt", contentBase64: "AQ==" },
+          { filename: "b.txt", contentBase64: "AQ==" },
+        ],
+      }),
+    ).rejects.toThrow("files at most");
+    expect(prisma.snippet.updateMany).toHaveBeenCalled();
+    expect(stored).toEqual({ snippets: [], files: [] });
+  });
+
+  it("rolls the update back when a file to remove is not on the snippet", async () => {
+    const { handlers } = registerWithFakeServer();
+    prisma.snippetAttachment.deleteMany.mockResolvedValue({ count: 0 });
+    await expect(
+      handlers.update_snippet({
+        id: "snip-1",
+        shortcut: "pricing",
+        content: "New prices",
+        removeAttachmentIds: ["att-other"],
+      }),
+    ).rejects.toThrow("not found");
+    expect(stored).toEqual({ snippets: [], files: [] });
+  });
+
+  it("updates defaults and adds and removes files", async () => {
+    const { handlers } = registerWithFakeServer();
+    const result = await handlers.update_snippet({
+      id: "snip-1",
+      shortcut: "pricing",
+      content: "New prices",
+      bcc: "",
+      removeAttachmentIds: ["att-old"],
+      attachments: [{ filename: "new.txt", contentBase64: "AQ==" }],
+    });
+
+    expect(prisma.snippet.updateMany).toHaveBeenCalledWith({
+      where: { emailAccountId: "acc-1", id: "snip-1" },
+      data: { content: "New prices", shortcut: "pricing", bcc: null },
+    });
+    expect(prisma.snippetAttachment.deleteMany).toHaveBeenCalledWith({
+      where: { id: { in: ["att-old"] }, snippetId: "snip-1" },
+    });
+    expect(stored).toEqual({
+      snippets: ["snip-1 updated"],
+      files: ["new.txt"],
+    });
+    expect(result).toMatchObject({
+      attachmentsRemoved: ["att-old"],
+      attachmentsAdded: [{ filename: "new.txt", size: 1 }],
+    });
+  });
+
+  it("lists each snippet's defaults and files", async () => {
+    prisma.snippet.findMany.mockResolvedValue([]);
+    const { handlers } = registerWithFakeServer();
+    await handlers.list_snippets({});
+    expect(prisma.snippet.findMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        select: expect.objectContaining({
+          subject: true,
+          to: true,
+          attachments: expect.anything(),
+        }),
+      }),
+    );
   });
 });
 

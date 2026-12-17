@@ -22,10 +22,7 @@ import {
   updateBookingLink,
   updateDefaultAvailability,
 } from "@/utils/booking/manage";
-import {
-  calendarConnectionProviderSelect,
-  createCalendarEventProvidersFromConnections,
-} from "@/utils/calendar/event-provider";
+import { fetchEnabledCalendarEventsInWindow } from "@/utils/calendar/fetch-events-in-window";
 import { respondToCalendarInvitation } from "@/utils/calendar/invitations/service";
 import {
   saveDigestSchedule,
@@ -45,6 +42,11 @@ import {
   settingsDestructiveAnnotations,
   settingsWriteAnnotations,
 } from "@/utils/mcp/tools/context";
+import {
+  INSTANT_INTRO_MAX_LENGTH,
+  normalizeInstantIntroText,
+  resolveInstantIntroText,
+} from "@/utils/instant-intro/instant-intro";
 import prisma from "@/utils/prisma";
 import { createCanonicalTimeOfDay } from "@/utils/schedule";
 
@@ -123,6 +125,15 @@ const updateAssistantSettingsShape = {
     .describe(
       "Delete unused AI drafts after this many days. null turns cleanup off.",
     ),
+  instantIntroText: z
+    .string()
+    .trim()
+    .max(INSTANT_INTRO_MAX_LENGTH)
+    .nullable()
+    .optional()
+    .describe(
+      'The Instant Intro line the composer puts above a reply when Cmd+Shift+I moves the introducer to Bcc. Variables: {first_name}, {last_name}, {full_name}, {email} of the introducers. Empty or null goes back to the default, "Thanks {first_name} (moved to bcc)".',
+    ),
 };
 
 // Each entry is a rule lookup and maybe a write, all started together.
@@ -190,7 +201,7 @@ export function registerAssistantTools({
     {
       title: "Get assistant settings",
       description:
-        "Read what the AI assistant knows and how it drafts for one mailbox: about the user, writing style, draft signature, timezone, booking link, which mail gets AI drafts, multi-rule matching and draft cleanup days.",
+        "Read what the AI assistant knows and how it drafts for one mailbox: about the user, writing style, draft signature, timezone, booking link, which mail gets AI drafts, multi-rule matching, draft cleanup days, and the Instant Intro line (instantIntroText) the composer puts above a reply when Cmd+Shift+I moves the introducer to Bcc.",
       inputSchema: mcpAccountSelectorShape,
       annotations: { ...readOnlyAnnotations, title: "Get assistant settings" },
     },
@@ -207,9 +218,16 @@ export function registerAssistantTools({
           draftReplyConfidence: true,
           multiRuleSelectionEnabled: true,
           draftCleanupDays: true,
+          instantIntroText: true,
         },
       });
-      return { emailAccount, settings };
+      return {
+        emailAccount,
+        settings: settings && {
+          ...settings,
+          instantIntroText: resolveInstantIntroText(settings.instantIntroText),
+        },
+      };
     }),
   );
 
@@ -243,6 +261,10 @@ export function registerAssistantTools({
         draftReplyConfidence: input.draftReplyConfidence,
         multiRuleSelectionEnabled: input.multiRuleSelectionEnabled,
         draftCleanupDays: input.draftCleanupDays,
+        instantIntroText:
+          input.instantIntroText === undefined
+            ? undefined
+            : normalizeInstantIntroText(input.instantIntroText),
       };
       const changed = Object.keys(data).filter(
         (key) => data[key as keyof typeof data] !== undefined,
@@ -463,7 +485,7 @@ export function registerAssistantTools({
     {
       title: "List upcoming events",
       description:
-        "List upcoming events, soonest first, from now or from timeMin. Reads the primary calendar of each connected calendar account whose primary calendar is switched on in Inbox Zero; secondary calendars are not read.",
+        "List upcoming events, soonest first, from now or from timeMin. Reads every calendar switched on in Inbox Zero (list_calendars, isEnabled) across all connected calendar accounts, and names each event's calendar. complete is false when a calendar could not be read or hit maxResults. calendarsEnabled is false when no calendar is switched on, so an empty list says nothing about the user's time.",
       inputSchema: {
         ...mcpAccountSelectorShape,
         timeMin: z
@@ -479,50 +501,33 @@ export function registerAssistantTools({
           .max(MAX_UPCOMING_EVENTS)
           .optional()
           .describe(
-            `Per calendar connection, default 10, at most ${MAX_UPCOMING_EVENTS}.`,
+            `Per calendar, default 10, at most ${MAX_UPCOMING_EVENTS}.`,
           ),
       },
       annotations: { ...mailboxReadAnnotations, title: "List upcoming events" },
     },
     runTool("list_upcoming_events", "mcp:read", async (args) => {
       const emailAccount = await resolve(args);
-      // Event providers read each connection's primary calendar, so a
-      // connection counts only while that calendar is switched on.
-      const connections = await prisma.calendarConnection.findMany({
-        where: {
-          emailAccountId: emailAccount.id,
-          isConnected: true,
-          calendars: { some: { primary: true, isEnabled: true } },
-        },
-        select: calendarConnectionProviderSelect,
-      });
-      const providers = createCalendarEventProvidersFromConnections({
-        connections,
-        emailAccountId: emailAccount.id,
-        logger,
-      });
       const timeMin = optionalString(args.timeMin);
       const timeMax = optionalString(args.timeMax);
-      const events = await Promise.all(
-        providers.map((provider) =>
-          provider.fetchEvents({
-            timeMin: timeMin ? new Date(timeMin) : new Date(),
-            timeMax: timeMax ? new Date(timeMax) : undefined,
-            maxResults:
-              typeof args.maxResults === "number" ? args.maxResults : 10,
-          }),
-        ),
-      );
+      const { events, complete, calendarsEnabled } =
+        await fetchEnabledCalendarEventsInWindow({
+          emailAccountId: emailAccount.id,
+          timeMin: timeMin ? new Date(timeMin) : new Date(),
+          timeMax: timeMax ? new Date(timeMax) : undefined,
+          maxResultsPerCalendar:
+            typeof args.maxResults === "number" ? args.maxResults : 10,
+          logger,
+        });
       return {
         emailAccount,
-        events: events
-          .flat()
-          .sort((a, b) => a.startTime.getTime() - b.startTime.getTime())
-          .map((event) => ({
-            ...event,
-            startTime: event.startTime.toISOString(),
-            endTime: event.endTime.toISOString(),
-          })),
+        complete,
+        calendarsEnabled,
+        events: events.map((event) => ({
+          ...event,
+          startTime: event.startTime.toISOString(),
+          endTime: event.endTime.toISOString(),
+        })),
       };
     }),
   );

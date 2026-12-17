@@ -10,6 +10,11 @@ import { parsedMessageMetadata } from "@/utils/mail-api/observations";
 import { resolveMcpEmailAccount } from "@/utils/mcp/account-selection";
 import { textToHtmlParagraphs } from "@/utils/string";
 import type { Logger } from "@/utils/logger";
+import { followMutedLabelChange } from "@/utils/mute/mute";
+import {
+  clearRemindersLeavingInbox,
+  restoreRemindersReturningToInbox,
+} from "@/utils/snooze/reminder-label";
 import type { ParsedMessage } from "@/utils/types";
 
 const SEARCH_INBOX_MAX_RESULTS = 20;
@@ -463,12 +468,17 @@ export async function updateThreadsForMcp({
   });
 
   const labelNamesById = new Map<string, string>();
-  if (uniqueAddLabels.length) {
+  const removedLabels: { name: string }[] = [];
+  if (uniqueAddLabels.length || uniqueRemoveLabels.length) {
     const labels = await emailProvider.getLabels({ includeHidden: true });
     for (const labelId of uniqueAddLabels) {
       const label = labels.find(({ id }) => id === labelId);
       if (!label) throw new Error(`Label not found: ${labelId}`);
       labelNamesById.set(labelId, label.name);
+    }
+    for (const labelId of uniqueRemoveLabels) {
+      const label = labels.find(({ id }) => id === labelId);
+      if (label) removedLabels.push({ name: label.name });
     }
   }
 
@@ -508,6 +518,16 @@ export async function updateThreadsForMcp({
     )
     .map(({ threadId, error }) => ({ threadId, error }));
 
+  await syncThreadStateAfterUpdate({
+    emailProvider,
+    emailAccountId: emailAccount.id,
+    threadIds: updatedThreadIds,
+    action,
+    addedLabels: [...labelNamesById.values()].map((name) => ({ name })),
+    removedLabels,
+    logger,
+  });
+
   return {
     emailAccount,
     ...(action && { action }),
@@ -518,6 +538,44 @@ export async function updateThreadsForMcp({
     updatedThreadIds,
     failed,
   };
+}
+
+// Archiving ends the "Reminder" mark a returned reminder left on a
+// conversation and unarchiving soon after (an undo) puts it back. Adding or
+// removing the Muted label mutes or unmutes the conversation.
+async function syncThreadStateAfterUpdate({
+  emailProvider,
+  emailAccountId,
+  threadIds,
+  action,
+  addedLabels,
+  removedLabels,
+  logger,
+}: {
+  emailProvider: EmailProvider;
+  emailAccountId: string;
+  threadIds: string[];
+  action?: string;
+  addedLabels: { name: string }[];
+  removedLabels: { name: string }[];
+  logger: Logger;
+}) {
+  if (!threadIds.length) return;
+  if (action === "archive" || action === "unarchive") {
+    const sync =
+      action === "archive"
+        ? clearRemindersLeavingInbox
+        : restoreRemindersReturningToInbox;
+    await sync({ provider: emailProvider, emailAccountId, threadIds, logger });
+  }
+  if (addedLabels.length || removedLabels.length) {
+    await followMutedLabelChange({
+      emailAccountId,
+      threadIds,
+      added: addedLabels,
+      removed: removedLabels,
+    });
+  }
 }
 
 export async function listLabelsForMcp({
