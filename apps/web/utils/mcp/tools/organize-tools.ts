@@ -813,7 +813,7 @@ export function registerOrganizeTools({
           group: { select: { rule: { select: { organizationRuleId: true } } } },
         },
       });
-      if (pattern?.group.rule?.organizationRuleId)
+      if (pattern?.group?.rule?.organizationRuleId)
         throw new SafeError(RULE_MANAGED_BY_ORGANIZATION_ERROR);
       await deleteGroupItem({
         id: String(args.id),

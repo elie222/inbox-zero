@@ -252,7 +252,7 @@ describe("updateDigestItemsAction", () => {
         userId: "user-1",
         provider: "google",
       },
-    } as Awaited<ReturnType<typeof prisma.emailAccount.findUnique>>);
+    } as never);
   });
 
   it("fails the save when a rule's change could not be written", async () => {
