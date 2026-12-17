@@ -500,7 +500,7 @@ export async function handleMcpServerRequest(
       {
         title: "Unsnooze threads",
         description:
-          "Cancel snooze and return snoozed threads to the inbox. Threads in failedThreadIds still have their reminder, because another snooze change was running or the mailbox refused. Call again for those.",
+          "Cancel snooze and return snoozed threads to the inbox. Pass the reminder ids from list_snoozed_threads as snoozedThreadIds so a reminder set since is not removed. Threads in failedThreadIds still have their reminder, because another snooze change was running or the mailbox refused. To retry, read list_snoozed_threads again and pass the ids of the reminders you still mean to remove.",
         inputSchema: unsnoozeThreadsInputShape,
         annotations: { ...mailboxWriteAnnotations, title: "Unsnooze threads" },
       },
@@ -510,6 +510,9 @@ export async function handleMcpServerRequest(
           threadIds: Array.isArray(args.threadIds)
             ? args.threadIds.map(String)
             : [],
+          snoozedThreadIds: Array.isArray(args.snoozedThreadIds)
+            ? args.snoozedThreadIds.map(String)
+            : undefined,
           ...accountSelector(args),
           logger: toolLogger,
         }),

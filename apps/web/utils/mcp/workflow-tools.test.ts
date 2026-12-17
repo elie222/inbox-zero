@@ -161,6 +161,30 @@ describe("MCP workflow tools", () => {
     });
   });
 
+  it("removes only the reminders the agent names", async () => {
+    vi.mocked(createEmailProvider).mockResolvedValue({
+      name: "google",
+    } as never);
+    vi.mocked(unsnoozeThreads).mockResolvedValue({
+      unsnoozedThreadIds: [],
+      failedThreadIds: [],
+    });
+
+    await unsnoozeThreadsForMcp({
+      userId: "user_1",
+      threadIds: ["thread_1"],
+      snoozedThreadIds: ["reminder_1"],
+      logger,
+    });
+
+    expect(unsnoozeThreads).toHaveBeenCalledWith(
+      expect.objectContaining({
+        threadIds: ["thread_1"],
+        snoozedThreadIds: ["reminder_1"],
+      }),
+    );
+  });
+
   it("lists and manages senders", async () => {
     const bulkArchiveSenderOrThrow = vi.fn().mockResolvedValue(14);
     vi.mocked(createEmailProvider).mockResolvedValue({
