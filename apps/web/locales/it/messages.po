@@ -6371,6 +6371,10 @@ msgstr "Cerca nella posta inviata"
 msgid "Finding recent attachments..."
 msgstr "Ricerca degli allegati recenti..."
 
+#: app/(app)/[emailAccountId]/compose/ComposeEmailForm.tsx
+msgid "Finish or remove the address you're typing first."
+msgstr "Completa o rimuovi prima l'indirizzo che stai digitando."
+
 #: app/(app)/[emailAccountId]/onboarding/illustrations/SplitInboxIllustration.tsx
 msgid "Five ideas worth stealing this week"
 msgstr "Cinque idee da copiare questa settimana"
@@ -6759,7 +6763,7 @@ msgstr "Vai a {mailbox}"
 
 #: lib/shortcuts/registry.ts
 msgid "Go to All Mail"
-msgstr "Vai a Tutta la posta"
+msgstr "Vai a Tutti i messaggi"
 
 #: hooks/useCommandPaletteCommands.ts
 msgid "Go to Analytics"
@@ -6795,7 +6799,7 @@ msgstr "Vai a Pulizia profonda"
 
 #: lib/shortcuts/registry.ts
 msgid "Go to Done"
-msgstr "Vai a Fatte"
+msgstr "Vai a Fatto"
 
 #: app/(app)/[emailAccountId]/meetings/MeetingDetail.tsx
 msgid "Go to drafts"
@@ -6861,7 +6865,7 @@ msgstr "Vai a Spam"
 
 #: lib/shortcuts/registry.ts
 msgid "Go to Starred"
-msgstr "Vai a Con stella"
+msgstr "Vai ai messaggi con stella"
 
 #: lib/shortcuts/registry.ts
 msgid "Go to Trash"
@@ -8409,6 +8413,7 @@ msgstr "Token LLM utilizzati"
 msgid "Load from {providerName}"
 msgstr "Carica da {providerName}"
 
+#: app/(app)/[emailAccountId]/mail/RemindersList.tsx
 #: app/(app)/[emailAccountId]/mail/ThreadList.tsx
 #: app/(app)/[emailAccountId]/stats/LoadStatsButton.tsx
 msgid "Load more"
@@ -11030,6 +11035,7 @@ msgid "Rejected"
 msgstr "Rifiutata"
 
 #: app/(app)/[emailAccountId]/compose/DeliveryOptions.tsx
+#: components/SnoozeCommandList.tsx
 #: lib/shortcuts/registry.ts
 msgid "Remind me"
 msgstr "Ricordamelo"
@@ -12682,10 +12688,6 @@ msgstr "Snippet"
 #: app/(app)/[emailAccountId]/mail/SnoozeButton.tsx
 msgid "Snooze"
 msgstr "Posticipa"
-
-#: components/SnoozeCommandList.tsx
-msgid "Snooze until"
-msgstr "Posticipa fino a"
 
 #: app/(app)/[emailAccountId]/mail/LabelPickerDialog.tsx
 #: app/(app)/[emailAccountId]/mail/MailSidebar.tsx

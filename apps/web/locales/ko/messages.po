@@ -6371,6 +6371,10 @@ msgstr "보낸 메일에서 찾기"
 msgid "Finding recent attachments..."
 msgstr "최근 첨부 파일을 찾는 중..."
 
+#: app/(app)/[emailAccountId]/compose/ComposeEmailForm.tsx
+msgid "Finish or remove the address you're typing first."
+msgstr "입력 중인 주소를 먼저 완성하거나 삭제하세요."
+
 #: app/(app)/[emailAccountId]/onboarding/illustrations/SplitInboxIllustration.tsx
 msgid "Five ideas worth stealing this week"
 msgstr "이번 주에 참고할 만한 아이디어 5가지"
@@ -8409,6 +8413,7 @@ msgstr "사용한 LLM 토큰"
 msgid "Load from {providerName}"
 msgstr "{providerName}에서 불러오기"
 
+#: app/(app)/[emailAccountId]/mail/RemindersList.tsx
 #: app/(app)/[emailAccountId]/mail/ThreadList.tsx
 #: app/(app)/[emailAccountId]/stats/LoadStatsButton.tsx
 msgid "Load more"
@@ -11030,6 +11035,7 @@ msgid "Rejected"
 msgstr "거부됨"
 
 #: app/(app)/[emailAccountId]/compose/DeliveryOptions.tsx
+#: components/SnoozeCommandList.tsx
 #: lib/shortcuts/registry.ts
 msgid "Remind me"
 msgstr "나중에 알림"
@@ -11037,7 +11043,7 @@ msgstr "나중에 알림"
 #. placeholder {0}: formatDayAtTime(naturalLanguageDate, i18n)
 #: app/(app)/[emailAccountId]/mail/snooze-command-palette.ts
 msgid "Remind me {0}"
-msgstr "알림 {0}"
+msgstr "{0}에 알림"
 
 #: app/(app)/[emailAccountId]/compose/DeliveryOptions.tsx
 msgid "Remind me date and time"
@@ -12682,10 +12688,6 @@ msgstr "스니펫"
 #: app/(app)/[emailAccountId]/mail/SnoozeButton.tsx
 msgid "Snooze"
 msgstr "다시 알림"
-
-#: components/SnoozeCommandList.tsx
-msgid "Snooze until"
-msgstr "다시 알림 시각"
 
 #: app/(app)/[emailAccountId]/mail/LabelPickerDialog.tsx
 #: app/(app)/[emailAccountId]/mail/MailSidebar.tsx

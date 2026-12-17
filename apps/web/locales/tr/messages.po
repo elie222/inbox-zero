@@ -6371,6 +6371,10 @@ msgstr "Gönderilen postalarda bul"
 msgid "Finding recent attachments..."
 msgstr "Son ekler aranıyor..."
 
+#: app/(app)/[emailAccountId]/compose/ComposeEmailForm.tsx
+msgid "Finish or remove the address you're typing first."
+msgstr "Önce yazdığınız adresi tamamlayın veya silin."
+
 #: app/(app)/[emailAccountId]/onboarding/illustrations/SplitInboxIllustration.tsx
 msgid "Five ideas worth stealing this week"
 msgstr "Bu hafta çalmaya değer beş fikir"
@@ -6759,7 +6763,7 @@ msgstr "Git: {mailbox}"
 
 #: lib/shortcuts/registry.ts
 msgid "Go to All Mail"
-msgstr "Tüm Postalar'a git"
+msgstr "Tüm postaya git"
 
 #: hooks/useCommandPaletteCommands.ts
 msgid "Go to Analytics"
@@ -6795,7 +6799,7 @@ msgstr "Derin temizliğe git"
 
 #: lib/shortcuts/registry.ts
 msgid "Go to Done"
-msgstr "Tamamlananlar'a git"
+msgstr "Tamamlananlara git"
 
 #: app/(app)/[emailAccountId]/meetings/MeetingDetail.tsx
 msgid "Go to drafts"
@@ -6803,7 +6807,7 @@ msgstr "Taslaklara git"
 
 #: lib/shortcuts/registry.ts
 msgid "Go to Drafts"
-msgstr "Taslaklar'a git"
+msgstr "Taslaklara git"
 
 #: app/(app)/[emailAccountId]/mail/MailShell.tsx
 #: app/(app)/shared/SharedEmptyState.tsx
@@ -6837,31 +6841,31 @@ msgstr "Toplantı brifinglerine git"
 
 #: lib/shortcuts/registry.ts
 msgid "Go to Other"
-msgstr "Diğer'e git"
+msgstr "Diğer sekmesine git"
 
 #: lib/shortcuts/registry.ts
 msgid "Go to Reminders"
-msgstr "Hatırlatıcılar'a git"
+msgstr "Hatırlatıcılara git"
 
 #: lib/shortcuts/registry.ts
 msgid "Go to Scheduled"
-msgstr "Zamanlanmış'a git"
+msgstr "Zamanlanmışlara git"
 
 #: lib/shortcuts/registry.ts
 msgid "Go to Sent"
-msgstr "Gönderilenler'e git"
+msgstr "Gönderilenlere git"
 
 #: lib/shortcuts/registry.ts
 msgid "Go to Snippets"
-msgstr "Parçalar'a git"
+msgstr "Parçalara git"
 
 #: lib/shortcuts/registry.ts
 msgid "Go to Spam"
-msgstr "Spam'e git"
+msgstr "Spam klasörüne git"
 
 #: lib/shortcuts/registry.ts
 msgid "Go to Starred"
-msgstr "Yıldızlı'ya git"
+msgstr "Yıldızlılara git"
 
 #: lib/shortcuts/registry.ts
 msgid "Go to Trash"
@@ -8409,6 +8413,7 @@ msgstr "Kullanılan LLM token sayısı"
 msgid "Load from {providerName}"
 msgstr "Şuradan yükle: {providerName}"
 
+#: app/(app)/[emailAccountId]/mail/RemindersList.tsx
 #: app/(app)/[emailAccountId]/mail/ThreadList.tsx
 #: app/(app)/[emailAccountId]/stats/LoadStatsButton.tsx
 msgid "Load more"
@@ -11030,6 +11035,7 @@ msgid "Rejected"
 msgstr "Reddedildi"
 
 #: app/(app)/[emailAccountId]/compose/DeliveryOptions.tsx
+#: components/SnoozeCommandList.tsx
 #: lib/shortcuts/registry.ts
 msgid "Remind me"
 msgstr "Bana hatırlat"
@@ -12682,10 +12688,6 @@ msgstr "Parçalar"
 #: app/(app)/[emailAccountId]/mail/SnoozeButton.tsx
 msgid "Snooze"
 msgstr "Ertele"
-
-#: components/SnoozeCommandList.tsx
-msgid "Snooze until"
-msgstr "Şu zamana kadar ertele"
 
 #: app/(app)/[emailAccountId]/mail/LabelPickerDialog.tsx
 #: app/(app)/[emailAccountId]/mail/MailSidebar.tsx

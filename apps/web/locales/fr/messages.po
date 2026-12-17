@@ -6371,6 +6371,10 @@ msgstr "Rechercher dans les e-mails envoyés"
 msgid "Finding recent attachments..."
 msgstr "Recherche des pièces jointes récentes..."
 
+#: app/(app)/[emailAccountId]/compose/ComposeEmailForm.tsx
+msgid "Finish or remove the address you're typing first."
+msgstr "Termine ou supprime d’abord l’adresse que tu es en train de saisir."
+
 #: app/(app)/[emailAccountId]/onboarding/illustrations/SplitInboxIllustration.tsx
 msgid "Five ideas worth stealing this week"
 msgstr "Cinq idées à piquer cette semaine"
@@ -6812,7 +6816,7 @@ msgstr "Aller à la boîte de réception"
 
 #: lib/shortcuts/registry.ts
 msgid "Go to Inbox"
-msgstr "Aller à Boîte de réception"
+msgstr "Aller à la boîte de réception"
 
 #: hooks/useCommandPaletteCommands.ts
 msgid "Go to Integrations"
@@ -8409,6 +8413,7 @@ msgstr "Tokens de LLM utilisés"
 msgid "Load from {providerName}"
 msgstr "Charger depuis {providerName}"
 
+#: app/(app)/[emailAccountId]/mail/RemindersList.tsx
 #: app/(app)/[emailAccountId]/mail/ThreadList.tsx
 #: app/(app)/[emailAccountId]/stats/LoadStatsButton.tsx
 msgid "Load more"
@@ -9649,7 +9654,7 @@ msgstr "Aucun destinataire"
 
 #: app/(app)/[emailAccountId]/mail/RemindersList.tsx
 msgid "No reminders. Press H on a conversation to bring it back to your inbox later."
-msgstr "Aucun rappel. Appuyez sur H sur une conversation pour la faire revenir plus tard dans votre boîte de réception."
+msgstr "Aucun rappel. Appuie sur H sur une conversation pour la faire revenir plus tard dans ta boîte de réception."
 
 #: app/(app)/[emailAccountId]/stats/ResponseTimeAnalytics.tsx
 msgid "No response time data available for this period."
@@ -11030,6 +11035,7 @@ msgid "Rejected"
 msgstr "Refusée"
 
 #: app/(app)/[emailAccountId]/compose/DeliveryOptions.tsx
+#: components/SnoozeCommandList.tsx
 #: lib/shortcuts/registry.ts
 msgid "Remind me"
 msgstr "Me rappeler"
@@ -12682,10 +12688,6 @@ msgstr "Extraits"
 #: app/(app)/[emailAccountId]/mail/SnoozeButton.tsx
 msgid "Snooze"
 msgstr "Reporter"
-
-#: components/SnoozeCommandList.tsx
-msgid "Snooze until"
-msgstr "Reporter jusqu'à"
 
 #: app/(app)/[emailAccountId]/mail/LabelPickerDialog.tsx
 #: app/(app)/[emailAccountId]/mail/MailSidebar.tsx

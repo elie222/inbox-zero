@@ -6371,6 +6371,10 @@ msgstr "Znajdź w wysłanych"
 msgid "Finding recent attachments..."
 msgstr "Wyszukiwanie ostatnich załączników..."
 
+#: app/(app)/[emailAccountId]/compose/ComposeEmailForm.tsx
+msgid "Finish or remove the address you're typing first."
+msgstr "Najpierw dokończ lub usuń wpisywany adres."
+
 #: app/(app)/[emailAccountId]/onboarding/illustrations/SplitInboxIllustration.tsx
 msgid "Five ideas worth stealing this week"
 msgstr "Pięć pomysłów, które warto ukraść w tym tygodniu"
@@ -6759,7 +6763,7 @@ msgstr "Przejdź do: {mailbox}"
 
 #: lib/shortcuts/registry.ts
 msgid "Go to All Mail"
-msgstr "Przejdź do Wszystkich wiadomości"
+msgstr "Przejdź do Całej poczty"
 
 #: hooks/useCommandPaletteCommands.ts
 msgid "Go to Analytics"
@@ -6795,7 +6799,7 @@ msgstr "Przejdź do Głębokiego czyszczenia"
 
 #: lib/shortcuts/registry.ts
 msgid "Go to Done"
-msgstr "Przejdź do Zrobionych"
+msgstr "Przejdź do Gotowych"
 
 #: app/(app)/[emailAccountId]/meetings/MeetingDetail.tsx
 msgid "Go to drafts"
@@ -8409,6 +8413,7 @@ msgstr "Zużyte tokeny LLM"
 msgid "Load from {providerName}"
 msgstr "Załaduj z {providerName}"
 
+#: app/(app)/[emailAccountId]/mail/RemindersList.tsx
 #: app/(app)/[emailAccountId]/mail/ThreadList.tsx
 #: app/(app)/[emailAccountId]/stats/LoadStatsButton.tsx
 msgid "Load more"
@@ -11030,6 +11035,7 @@ msgid "Rejected"
 msgstr "Odrzucone"
 
 #: app/(app)/[emailAccountId]/compose/DeliveryOptions.tsx
+#: components/SnoozeCommandList.tsx
 #: lib/shortcuts/registry.ts
 msgid "Remind me"
 msgstr "Przypomnij mi"
@@ -12682,10 +12688,6 @@ msgstr "Fragmenty"
 #: app/(app)/[emailAccountId]/mail/SnoozeButton.tsx
 msgid "Snooze"
 msgstr "Odłóż"
-
-#: components/SnoozeCommandList.tsx
-msgid "Snooze until"
-msgstr "Odłóż do"
 
 #: app/(app)/[emailAccountId]/mail/LabelPickerDialog.tsx
 #: app/(app)/[emailAccountId]/mail/MailSidebar.tsx

@@ -6371,6 +6371,10 @@ msgstr "Zoeken in verzonden e-mail"
 msgid "Finding recent attachments..."
 msgstr "Recente bijlagen zoeken..."
 
+#: app/(app)/[emailAccountId]/compose/ComposeEmailForm.tsx
+msgid "Finish or remove the address you're typing first."
+msgstr "Maak eerst het adres af dat je aan het typen bent, of verwijder het."
+
 #: app/(app)/[emailAccountId]/onboarding/illustrations/SplitInboxIllustration.tsx
 msgid "Five ideas worth stealing this week"
 msgstr "Vijf ideeën om deze week te stelen"
@@ -8409,6 +8413,7 @@ msgstr "Gebruikte LLM-tokens"
 msgid "Load from {providerName}"
 msgstr "Laden vanuit {providerName}"
 
+#: app/(app)/[emailAccountId]/mail/RemindersList.tsx
 #: app/(app)/[emailAccountId]/mail/ThreadList.tsx
 #: app/(app)/[emailAccountId]/stats/LoadStatsButton.tsx
 msgid "Load more"
@@ -11030,6 +11035,7 @@ msgid "Rejected"
 msgstr "Afgewezen"
 
 #: app/(app)/[emailAccountId]/compose/DeliveryOptions.tsx
+#: components/SnoozeCommandList.tsx
 #: lib/shortcuts/registry.ts
 msgid "Remind me"
 msgstr "Herinner me"
@@ -12682,10 +12688,6 @@ msgstr "Fragmenten"
 #: app/(app)/[emailAccountId]/mail/SnoozeButton.tsx
 msgid "Snooze"
 msgstr "Snoozen"
-
-#: components/SnoozeCommandList.tsx
-msgid "Snooze until"
-msgstr "Snoozen tot"
 
 #: app/(app)/[emailAccountId]/mail/LabelPickerDialog.tsx
 #: app/(app)/[emailAccountId]/mail/MailSidebar.tsx

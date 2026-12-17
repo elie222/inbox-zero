@@ -248,7 +248,7 @@ msgstr "{0, plural, other {# 回開封 · 最終開封 {lastOpened}}}"
 #. placeholder {0}: snapshots.length
 #: app/(app)/[emailAccountId]/mail/use-thread-actions.ts
 msgid "{0, plural, one {Reminder set for {snoozedUntilLabel}} other {Reminders set for # conversations}}"
-msgstr "{0, plural, other {{snoozedUntilLabel}にリマインダーを設定しました}}"
+msgstr "{0, plural, =1 {{snoozedUntilLabel}にリマインダーを設定しました} other {# 件の会話にリマインダーを設定しました}}"
 
 #. placeholder {0}: data.updated
 #: app/(app)/[emailAccountId]/settings/ResetLabelColorsSection.tsx
@@ -6371,6 +6371,10 @@ msgstr "送信済みメールから探す"
 msgid "Finding recent attachments..."
 msgstr "最近の添付ファイルを探しています..."
 
+#: app/(app)/[emailAccountId]/compose/ComposeEmailForm.tsx
+msgid "Finish or remove the address you're typing first."
+msgstr "入力中のアドレスを完成させるか、削除してください。"
+
 #: app/(app)/[emailAccountId]/onboarding/illustrations/SplitInboxIllustration.tsx
 msgid "Five ideas worth stealing this week"
 msgstr "今週、真似したい5つのアイデア"
@@ -8409,6 +8413,7 @@ msgstr "使用したLLMトークン"
 msgid "Load from {providerName}"
 msgstr "{providerName}から読み込む"
 
+#: app/(app)/[emailAccountId]/mail/RemindersList.tsx
 #: app/(app)/[emailAccountId]/mail/ThreadList.tsx
 #: app/(app)/[emailAccountId]/stats/LoadStatsButton.tsx
 msgid "Load more"
@@ -11030,6 +11035,7 @@ msgid "Rejected"
 msgstr "却下"
 
 #: app/(app)/[emailAccountId]/compose/DeliveryOptions.tsx
+#: components/SnoozeCommandList.tsx
 #: lib/shortcuts/registry.ts
 msgid "Remind me"
 msgstr "リマインド"
@@ -12682,10 +12688,6 @@ msgstr "スニペット"
 #: app/(app)/[emailAccountId]/mail/SnoozeButton.tsx
 msgid "Snooze"
 msgstr "スヌーズ"
-
-#: components/SnoozeCommandList.tsx
-msgid "Snooze until"
-msgstr "スヌーズ期限"
 
 #: app/(app)/[emailAccountId]/mail/LabelPickerDialog.tsx
 #: app/(app)/[emailAccountId]/mail/MailSidebar.tsx

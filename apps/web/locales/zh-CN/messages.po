@@ -6371,6 +6371,10 @@ msgstr "在已发送邮件中查找"
 msgid "Finding recent attachments..."
 msgstr "正在查找最近的附件..."
 
+#: app/(app)/[emailAccountId]/compose/ComposeEmailForm.tsx
+msgid "Finish or remove the address you're typing first."
+msgstr "请先完成或删除正在输入的地址。"
+
 #: app/(app)/[emailAccountId]/onboarding/illustrations/SplitInboxIllustration.tsx
 msgid "Five ideas worth stealing this week"
 msgstr "本周值得借鉴的五个点子"
@@ -8409,6 +8413,7 @@ msgstr "已用 LLM 令牌"
 msgid "Load from {providerName}"
 msgstr "从 {providerName} 加载"
 
+#: app/(app)/[emailAccountId]/mail/RemindersList.tsx
 #: app/(app)/[emailAccountId]/mail/ThreadList.tsx
 #: app/(app)/[emailAccountId]/stats/LoadStatsButton.tsx
 msgid "Load more"
@@ -11030,6 +11035,7 @@ msgid "Rejected"
 msgstr "已拒绝"
 
 #: app/(app)/[emailAccountId]/compose/DeliveryOptions.tsx
+#: components/SnoozeCommandList.tsx
 #: lib/shortcuts/registry.ts
 msgid "Remind me"
 msgstr "提醒我"
@@ -12682,10 +12688,6 @@ msgstr "片段"
 #: app/(app)/[emailAccountId]/mail/SnoozeButton.tsx
 msgid "Snooze"
 msgstr "稍后提醒"
-
-#: components/SnoozeCommandList.tsx
-msgid "Snooze until"
-msgstr "稍后提醒时间"
 
 #: app/(app)/[emailAccountId]/mail/LabelPickerDialog.tsx
 #: app/(app)/[emailAccountId]/mail/MailSidebar.tsx
