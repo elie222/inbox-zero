@@ -29,7 +29,10 @@ const MAX_THREADS_PER_CALL = 50;
 const THREAD_NOT_FOUND = "Thread not found in the selected mailbox.";
 const LIST_DEFAULT = 25;
 const LIST_MAX = 50;
-const DETAIL_CONCURRENCY = 5;
+// Microsoft Graph allows four concurrent requests per mailbox. Listing stays
+// below that, as the Reminders list does, so a slot is left for sync and mail
+// actions.
+export const DETAIL_CONCURRENCY = 3;
 
 export const muteToolsInstructions =
   "mute_threads mutes conversations like Shift+M: they are marked done and later replies skip the inbox; unmute_threads ends that, and list_muted_threads is the Muted view.";

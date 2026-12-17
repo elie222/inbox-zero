@@ -5,7 +5,7 @@ import { createEmailProvider } from "@/utils/email/provider";
 import { resolveMcpEmailAccount } from "@/utils/mcp/account-selection";
 import type { McpToolContext } from "@/utils/mcp/tools/context";
 import { encodeMutedCursor } from "@/utils/mute/mute";
-import { registerMuteTools } from "./mute-tools";
+import { DETAIL_CONCURRENCY, registerMuteTools } from "./mute-tools";
 
 vi.mock("server-only", () => ({}));
 vi.mock("@/utils/prisma");
@@ -195,6 +195,31 @@ describe("registerMuteTools", () => {
       ],
       nextCursor: expect.any(String),
     });
+  });
+
+  it("leaves part of the mailbox's request limit free while adding details", async () => {
+    prisma.mutedThread.findMany.mockResolvedValue(
+      Array.from({ length: 10 }, (_, index) => ({
+        id: `r${index}`,
+        threadId: `t${index}`,
+        mutedAt: new Date("2026-01-01T00:00:00Z"),
+      })) as never,
+    );
+    let inFlight = 0;
+    let mostInFlight = 0;
+    provider.getLatestMessageInThread.mockImplementation(async (id: string) => {
+      inFlight++;
+      mostInFlight = Math.max(mostInFlight, inFlight);
+      await new Promise((resolve) => setTimeout(resolve, 1));
+      inFlight--;
+      return { subject: `Subject ${id}`, headers: { from: "a@example.com" } };
+    });
+
+    await call("list_muted_threads", { limit: 10 });
+
+    expect(provider.getLatestMessageInThread).toHaveBeenCalledTimes(10);
+    expect(mostInFlight).toBe(DETAIL_CONCURRENCY);
+    expect(DETAIL_CONCURRENCY).toBeLessThan(4);
   });
 
   it("pages with the cursor it returned and refuses another", async () => {
