@@ -570,8 +570,12 @@ export function registerAssistantTools({
               timeMin.getTime() + DEFAULT_EVENT_WINDOW_DAYS * 24 * 60 * 60_000,
             );
         // Providers refuse such a window, which would read as a calendar
-        // that needs reconnecting.
-        if (timeMax <= timeMin)
+        // that needs reconnecting. Google drops milliseconds, so the window
+        // must hold a whole second.
+        if (
+          Math.floor(timeMax.getTime() / 1000) <=
+          Math.floor(timeMin.getTime() / 1000)
+        )
           throw new Error("timeMax must be later than timeMin.");
         // A calendar whose connection was lost stays switched on, so it is
         // reported as failed rather than left out without a word.

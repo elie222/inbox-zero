@@ -232,6 +232,12 @@ describe("assistant tools", () => {
       const result = await call("list_upcoming_events");
 
       expect(fetchEvents).toHaveBeenCalledTimes(1);
+      expect(createCalendarEventProvider).toHaveBeenCalledTimes(1);
+      expect(createCalendarEventProvider).toHaveBeenCalledWith(
+        expect.objectContaining({
+          connection: expect.objectContaining({ id: "conn-1" }),
+        }),
+      );
       expect(result.failedCalendars).toEqual([
         { calendarId: "old", name: "old", disconnected: true },
         { calendarId: "revoked", name: "revoked", disconnected: true },
@@ -252,6 +258,13 @@ describe("assistant tools", () => {
         call("list_upcoming_events", {
           timeMin: "2026-12-17T00:00:00.000Z",
           timeMax: "2026-12-10T00:00:00.000Z",
+        }),
+      ).rejects.toThrow("timeMax must be later than timeMin.");
+      // Google drops milliseconds, so this window would start and end at once.
+      await expect(
+        call("list_upcoming_events", {
+          timeMin: "2026-12-17T10:00:00.100Z",
+          timeMax: "2026-12-17T10:00:00.200Z",
         }),
       ).rejects.toThrow("timeMax must be later than timeMin.");
       expect(prisma.calendar.findMany).not.toHaveBeenCalled();
