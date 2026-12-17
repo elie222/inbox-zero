@@ -138,10 +138,12 @@ function toReminder(row: Awaited<ReturnType<typeof findReminderRows>>[number]) {
 // mailbox: a provider that is rate limited or failing only drops the details.
 export async function listSnoozedThreadsWithDetails({
   emailAccountId,
+  userId,
   logger,
   after,
 }: {
   emailAccountId: string;
+  userId: string;
   logger: Logger;
   after?: ReminderCursor;
 }) {
@@ -157,7 +159,7 @@ export async function listSnoozedThreadsWithDetails({
       : null;
   const threads = pageRows.map(toReminder);
   const provider = threads.length
-    ? await createDetailsProvider(emailAccountId, logger)
+    ? await createDetailsProvider({ emailAccountId, userId, logger })
     : null;
   const details = provider
     ? await mapWithConcurrency(threads, DETAIL_LOOKUP_CONCURRENCY, (thread) =>
@@ -173,18 +175,35 @@ export async function listSnoozedThreadsWithDetails({
   };
 }
 
-async function createDetailsProvider(emailAccountId: string, logger: Logger) {
+async function createDetailsProvider({
+  emailAccountId,
+  userId,
+  logger,
+}: {
+  emailAccountId: string;
+  userId: string;
+  logger: Logger;
+}) {
   try {
-    const emailAccount = await prisma.emailAccount.findUnique({
-      where: { id: emailAccountId },
+    // Checked against the user again here: the middleware's ownership check
+    // can be served from a cache, and these details come from the mailbox.
+    const emailAccount = await prisma.emailAccount.findFirst({
+      where: { id: emailAccountId, userId },
       select: { account: { select: { provider: true } } },
     });
     if (!emailAccount) return null;
-    return await createEmailProvider({
+    const provider = await createEmailProvider({
       emailAccountId,
       provider: emailAccount.account.provider,
       logger,
     });
+    // Cold, each parallel lookup below would load Outlook's folder IDs and
+    // categories itself, well past Graph's limit per mailbox. If this fails,
+    // the lookups still load them on their own.
+    await provider.prepareMessageReads?.().catch((error) => {
+      logger.warn("Could not prepare reminder detail lookups", { error });
+    });
+    return provider;
   } catch (error) {
     logger.warn("Listing reminders without mailbox details", { error });
     return null;

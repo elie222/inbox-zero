@@ -1,5 +1,5 @@
 import { splitRecipientList } from "@/utils/email";
-import { mergeAndDedupeRecipients } from "@/utils/email/reply-all";
+import { moveRecipientsToBcc } from "@/app/(app)/[emailAccountId]/compose/compose-recipients";
 import {
   expandSnippetContent,
   snippetVariablesFromRecipient,
@@ -95,7 +95,8 @@ export type InstantIntroChange = {
 
 /**
  * The introducers (To) leave for Bcc and the people introduced (Cc) move up
- * to To. Null when there is nobody in To to thank.
+ * to To. Anyone who ends up in Bcc, an introducer also in Cc or someone the
+ * user already hid, stays out of To. Null when there is nobody in To to thank.
  */
 export function planInstantIntro(
   recipients: IntroRecipients,
@@ -105,14 +106,7 @@ export function planInstantIntro(
   return {
     line: renderInstantIntro(template, recipients.to),
     before: recipients,
-    after: {
-      to: recipients.cc,
-      cc: "",
-      bcc: mergeAndDedupeRecipients(
-        splitRecipientList(recipients.bcc),
-        recipients.to,
-      ).join(","),
-    },
+    after: moveRecipientsToBcc(recipients),
     applied: true,
   };
 }

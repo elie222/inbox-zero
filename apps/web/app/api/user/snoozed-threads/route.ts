@@ -36,6 +36,7 @@ export const GET = withEmailAccount("user/snoozed-threads", async (request) => {
   return NextResponse.json(
     (await listSnoozedThreadsWithDetails({
       emailAccountId: request.auth.emailAccountId,
+      userId: request.auth.userId,
       logger: request.logger,
       after,
     })) satisfies SnoozedThreadsResponse,

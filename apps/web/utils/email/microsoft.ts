@@ -1781,6 +1781,13 @@ export class OutlookProvider implements EmailProvider {
     return response.value.map((msg) => convertMessage(msg));
   }
 
+  async prepareMessageReads(): Promise<void> {
+    // One after the other: the folder lookups already use three of Graph's
+    // four requests per mailbox.
+    await getFolderIds(this.client, this.logger, { includeDrafts: false });
+    await getCategoryMap(this.client, this.logger);
+  }
+
   async getMessagesBatch(messageIds: string[]): Promise<ParsedMessage[]> {
     if (messageIds.length === 0) return [];
 

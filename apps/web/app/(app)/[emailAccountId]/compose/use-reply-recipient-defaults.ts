@@ -14,7 +14,7 @@ export function useReplyRecipientDefaults({
   getValues,
   setValue,
 }: RecipientDefaults & {
-  getValues: (field: "to" | "cc") => string | undefined;
+  getValues: (field: "to" | "cc" | "bcc") => string | undefined;
   setValue: (
     field: "to" | "cc",
     value: string,
@@ -38,6 +38,10 @@ export function useReplyRecipientDefaults({
     const previous = previousDefaults.current;
     const next = { to, cc };
     previousDefaults.current = next;
+    // People in Bcc stay hidden: a new default never copies them to To or Cc.
+    const blindCopied = new Set(
+      splitRecipientList(getValues("bcc") ?? "").map(recipientAddress),
+    );
     for (const field of ["to", "cc"] as const) {
       if (previous[field] === next[field]) continue;
       const current = getValues(field);
@@ -67,6 +71,7 @@ export function useReplyRecipientDefaults({
           nextDefault: next[field],
           removedByUser: removed,
           addedByUser: added,
+          blindCopied,
         }),
         { shouldDirty: true },
       );

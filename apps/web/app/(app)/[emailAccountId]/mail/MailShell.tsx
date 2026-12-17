@@ -1340,6 +1340,14 @@ export function MailShell() {
 
   const getOpenThreadKey = useStableCallback(() => openThreadKey);
   const getFocusedIndex = useStableCallback(() => focusedIndex);
+  // Which list is showing, so an action can tell that the user went to
+  // another mailbox, label or search while it was pending.
+  const listViewKey = isAllAccounts
+    ? `all-accounts:${searchQuery ?? displayedActiveSplitId}`
+    : JSON.stringify(query);
+  const getListView = useStableCallback(() =>
+    JSON.stringify([scopeType, scopeLabelId, scopeFolderId, listViewKey]),
+  );
   /** Where the reader landed: an opened row, a bundle row it closed on, or nothing. */
   const advanceReaderPast = useStableCallback(
     (
@@ -1413,6 +1421,7 @@ export function MailShell() {
       });
       if (!ids.length) return nothingQueued;
       const focusMovesAtStart = userFocusMoves.current;
+      const listViewAtStart = getListView();
       const removedOpenThreadKey =
         removeFromList && openThreadKey && ids.includes(openThreadKey)
           ? openThreadKey
@@ -1430,11 +1439,13 @@ export function MailShell() {
       const queuedOpenThread =
         removedOpenThreadKey !== null &&
         queuedThreadKeys.includes(removedOpenThreadKey);
+      const listViewAfter = getListView();
       // If it didn't queue, go back, unless the user has since moved on.
       // A reader closed on a bundle row has stayed put while focus has too;
       // one closed for any other reason can't tell staying from leaving.
       const stayedWhereAdvanced =
         advancedTo !== null &&
+        listViewAfter === listViewAtStart &&
         ("openedKey" in advancedTo
           ? getOpenThreadKey() === advancedTo.openedKey
           : getOpenThreadKey() === null &&
@@ -1446,13 +1457,15 @@ export function MailShell() {
       if (removedOpenThreadKey && autoAdvanceReader)
         userMovedOn = advancedTo
           ? !stayedWhereAdvanced
-          : getOpenThreadKey() !== null;
+          : getOpenThreadKey() !== null || listViewAfter !== listViewAtStart;
       else
         userMovedOn = didUserMoveOnDuringAction({
           openThreadKeyBefore: openThreadKey,
           openThreadKeyAfter: getOpenThreadKey(),
           focusMovesBefore: focusMovesAtStart,
           focusMovesAfter: userFocusMoves.current,
+          listViewBefore: listViewAtStart,
+          listViewAfter,
         });
       const result: RunOnResult = { queuedThreadKeys, userMovedOn };
       if (removedOpenThreadKey && !queuedOpenThread && stayedWhereAdvanced) {
@@ -3740,11 +3753,7 @@ export function MailShell() {
                           onScrolledChange={setIsListScrolled}
                           rowBundles={rowBundles}
                           onToggleBundle={collapseBundle}
-                          listKey={
-                            isAllAccounts
-                              ? `all-accounts:${searchQuery ?? displayedActiveSplitId}`
-                              : JSON.stringify(query)
-                          }
+                          listKey={listViewKey}
                         />
                       </LoadingContent>
                     </>

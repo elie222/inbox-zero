@@ -3,7 +3,10 @@ import type { Logger } from "@/utils/logger";
 import prisma from "@/utils/prisma";
 import { SnoozedThreadStatus } from "@/generated/prisma/enums";
 import { cancelSnoozedThreads } from "@/utils/snooze/scheduler";
-import { withSnoozeMutationLease } from "@/utils/snooze/mutation-lease";
+import {
+  type SnoozeMutationLease,
+  withSnoozeMutationLease,
+} from "@/utils/snooze/mutation-lease";
 import { sleep } from "@/utils/sleep";
 
 const ACTIVE_SNOOZE_STATUSES = [
@@ -42,9 +45,10 @@ export async function unsnoozeThreads({
 }): Promise<UnsnoozeResult> {
   // Snoozing holds the same lease, so no reminder can replace one of these
   // between the lookup below and the mailbox restore that follows it.
-  const run = () =>
+  const run = (lease: SnoozeMutationLease) =>
     unsnoozeWithLease({
       emailAccountId,
+      lease,
       logger,
       provider,
       threadIds,
@@ -63,12 +67,14 @@ export async function unsnoozeThreads({
 
 async function unsnoozeWithLease({
   emailAccountId,
+  lease,
   logger,
   provider,
   threadIds,
   snoozedThreadIds,
 }: {
   emailAccountId: string;
+  lease: SnoozeMutationLease;
   logger: Logger;
   provider: EmailProvider;
   threadIds: string[];
@@ -87,7 +93,14 @@ async function unsnoozeWithLease({
   const unsnoozedThreadIds: string[] = [];
   const failedThreadIds: string[] = [];
 
-  for (const threadId of uniqueThreadIds) {
+  for (const [index, threadId] of uniqueThreadIds.entries()) {
+    // A long batch can outlast the lease. Each restore first extends it, and
+    // once a snooze has taken it over the rest are left with their reminder.
+    if (!(await lease.renew())) {
+      logger.warn("Lost the snooze lease during a removal", { threadId });
+      failedThreadIds.push(...uniqueThreadIds.slice(index));
+      break;
+    }
     try {
       await provider.unarchiveThread(threadId);
       unsnoozedThreadIds.push(threadId);

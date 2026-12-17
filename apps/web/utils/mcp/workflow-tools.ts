@@ -68,6 +68,14 @@ export const unsnoozeThreadsInputShape = {
     .min(1)
     .max(MAX_SNOOZE_BATCH)
     .describe("One or more snoozed thread IDs to restore to the inbox."),
+  snoozedThreadIds: z
+    .array(z.string().trim().min(1).max(512))
+    .min(1)
+    .max(MAX_SNOOZE_BATCH)
+    .optional()
+    .describe(
+      "The reminder ids (id from list_snoozed_threads) to remove. A thread whose reminder has since been replaced is left alone.",
+    ),
 };
 
 export const listSendersInputShape = {
@@ -339,12 +347,14 @@ export async function snoozeThreadsForMcp({
 export async function unsnoozeThreadsForMcp({
   userId,
   threadIds,
+  snoozedThreadIds,
   emailAccountId,
   emailAddress,
   logger,
 }: {
   userId: string;
   threadIds: string[];
+  snoozedThreadIds?: string[];
   emailAccountId?: string;
   emailAddress?: string;
   logger: Logger;
@@ -364,6 +374,7 @@ export async function unsnoozeThreadsForMcp({
     logger,
     provider,
     threadIds,
+    snoozedThreadIds,
   });
 
   return {

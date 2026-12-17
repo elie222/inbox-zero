@@ -15,6 +15,7 @@ vi.mock("@/utils/email/provider");
 vi.mock("@/utils/snooze/unsnooze");
 const emailProvider = vi.hoisted(() => ({
   getLatestMessageInThread: vi.fn(),
+  prepareMessageReads: vi.fn(),
 }));
 
 vi.mock("@/utils/middleware", async () => {
@@ -32,9 +33,10 @@ vi.mock("@/utils/middleware", async () => {
 
 beforeEach(() => {
   vi.clearAllMocks();
-  prisma.emailAccount.findUnique.mockResolvedValue({
+  prisma.emailAccount.findFirst.mockResolvedValue({
     account: { provider: "microsoft" },
   } as never);
+  emailProvider.prepareMessageReads.mockResolvedValue(undefined);
   vi.mocked(createEmailProvider).mockResolvedValue(emailProvider as never);
 });
 
@@ -151,6 +153,57 @@ it("lists reminders from the database when the mailbox cannot be reached", async
     expect.objectContaining({ id: reminderId(0), threadId: "t0" }),
   ]);
   expect(body.threads[0].subject).toBeUndefined();
+});
+
+it("reads no mailbox details for an account the user no longer owns", async () => {
+  prisma.snoozedThread.findMany.mockResolvedValue(reminderRows(1) as never);
+  prisma.emailAccount.findFirst.mockResolvedValue(null);
+
+  const body = await (await listRequest()).json();
+
+  expect(prisma.emailAccount.findFirst).toHaveBeenCalledWith(
+    expect.objectContaining({
+      where: { id: "email-account-1", userId: "user-1" },
+    }),
+  );
+  expect(createEmailProvider).not.toHaveBeenCalled();
+  expect(emailProvider.getLatestMessageInThread).not.toHaveBeenCalled();
+  expect(body.threads[0].subject).toBeUndefined();
+});
+
+it("loads shared mailbox metadata once before the parallel lookups", async () => {
+  prisma.snoozedThread.findMany.mockResolvedValue(reminderRows(3) as never);
+  const calls: string[] = [];
+  emailProvider.prepareMessageReads.mockImplementation(async () => {
+    calls.push("prepare:start");
+    await new Promise((resolve) => setTimeout(resolve, 1));
+    calls.push("prepare:end");
+  });
+  emailProvider.getLatestMessageInThread.mockImplementation(
+    async (threadId: string) => {
+      calls.push(threadId);
+      return null;
+    },
+  );
+
+  await listRequest();
+
+  expect(emailProvider.prepareMessageReads).toHaveBeenCalledOnce();
+  expect(calls).toEqual(["prepare:start", "prepare:end", "t0", "t1", "t2"]);
+});
+
+it("still adds details when preparing the lookups fails", async () => {
+  prisma.snoozedThread.findMany.mockResolvedValue(reminderRows(1) as never);
+  emailProvider.prepareMessageReads.mockRejectedValue(new Error("throttled"));
+  emailProvider.getLatestMessageInThread.mockResolvedValue({
+    id: "m1",
+    subject: "Quarterly numbers",
+    headers: {},
+  });
+
+  const body = await (await listRequest()).json();
+
+  expect(body.threads[0].subject).toBe("Quarterly numbers");
 });
 
 it("pages reminders so every row on a page gets its mailbox details", async () => {

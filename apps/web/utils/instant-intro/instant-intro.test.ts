@@ -89,11 +89,45 @@ describe("planInstantIntro", () => {
       line: "Thanks Alex (moved to bcc)",
       before: recipients,
       after: {
-        to: "sam@example.com, kim@example.com",
+        to: "sam@example.com,kim@example.com",
         cc: "",
         bcc: "archive@example.com,Alex Rivera <alex@example.com>",
       },
       applied: true,
+    });
+  });
+
+  it("keeps an introducer who was also in Cc out of To", () => {
+    expect(
+      planInstantIntro(
+        {
+          to: "Alex Rivera <alex@example.com>",
+          cc: "ALEX@example.com, sam@example.com",
+          bcc: "",
+        },
+        null,
+      )?.after,
+    ).toEqual({
+      to: "sam@example.com",
+      cc: "",
+      bcc: "Alex Rivera <alex@example.com>",
+    });
+  });
+
+  it("does not move someone already in Bcc up to To", () => {
+    expect(
+      planInstantIntro(
+        {
+          to: "alex@example.com",
+          cc: "sam@example.com, archive@example.com",
+          bcc: "archive@example.com",
+        },
+        null,
+      )?.after,
+    ).toEqual({
+      to: "sam@example.com",
+      cc: "",
+      bcc: "archive@example.com,alex@example.com",
     });
   });
 

@@ -636,6 +636,8 @@ describe("didUserMoveOnDuringAction", () => {
         openThreadKeyAfter: null,
         focusMovesBefore: 3,
         focusMovesAfter: 4,
+        listViewBefore: "inbox",
+        listViewAfter: "inbox",
       }),
     ).toBe(true);
   });
@@ -647,6 +649,8 @@ describe("didUserMoveOnDuringAction", () => {
         openThreadKeyAfter: null,
         focusMovesBefore: 3,
         focusMovesAfter: 3,
+        listViewBefore: "inbox",
+        listViewAfter: "inbox",
       }),
     ).toBe(false);
   });
@@ -663,9 +667,24 @@ describe("didUserMoveOnDuringAction", () => {
           openThreadKeyAfter: after,
           focusMovesBefore: 0,
           focusMovesAfter: 0,
+          listViewBefore: "inbox",
+          listViewAfter: "inbox",
         }),
       ).toBe(true);
     }
+  });
+
+  it("counts going to another mailbox while no reader is open", () => {
+    expect(
+      didUserMoveOnDuringAction({
+        openThreadKeyBefore: null,
+        openThreadKeyAfter: null,
+        focusMovesBefore: 0,
+        focusMovesAfter: 0,
+        listViewBefore: '{"labelId":"L"}',
+        listViewAfter: '{"type":"inbox"}',
+      }),
+    ).toBe(true);
   });
 
   it("ignores a cursor move that leaves the open reader in place", () => {
@@ -675,6 +694,8 @@ describe("didUserMoveOnDuringAction", () => {
         openThreadKeyAfter: "a",
         focusMovesBefore: 0,
         focusMovesAfter: 2,
+        listViewBefore: "inbox",
+        listViewAfter: "inbox",
       }),
     ).toBe(false);
   });
@@ -685,6 +706,8 @@ describe("didUserMoveOnDuringAction", () => {
       openThreadKeyAfter: null,
       focusMovesBefore: 0,
       focusMovesAfter: 1,
+      listViewBefore: "inbox",
+      listViewAfter: "inbox",
     });
     expect(
       shouldMoveToPreviousAfterRemoval({
