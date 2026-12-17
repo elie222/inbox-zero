@@ -89,14 +89,16 @@ test("requires client consent, enforces read-only access, and disconnects existi
     page.getByRole("heading", { name: "Connect Playwright MCP client?" }),
   ).toBeVisible();
   await expect(
-    page.getByRole("checkbox", { name: "Read and search mail (required)" }),
+    page.getByRole("checkbox", {
+      name: "Read and search mail, calendar events, and assistant chats (required)",
+    }),
   ).toBeDisabled();
   await expect(
     page.getByRole("checkbox", { name: "Stay connected when you are away" }),
   ).toBeChecked();
   await expect(
     page.getByRole("checkbox", {
-      name: "Create drafts, organize mail, and manage rules",
+      name: "Create drafts, organize mail, and manage rules and assistant settings",
     }),
   ).toBeHidden();
   await capturePlaywrightCheckpoint(page, testInfo, "mcp-consent");
