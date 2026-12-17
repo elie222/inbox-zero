@@ -6967,13 +6967,13 @@ msgstr "{sender}의 대화를 찾는 중"
 msgid "Finding recent attachments..."
 msgstr "최근 첨부 파일을 찾는 중..."
 
-#: app/(app)/[emailAccountId]/recent-opens/RecentOpensFeed.tsx
-msgid "first {firstOpened}"
-msgstr "처음 {firstOpened}"
-
 #: app/(app)/[emailAccountId]/compose/ComposeEmailForm.tsx
 msgid "Finish or remove the address you're typing first."
 msgstr "입력 중인 주소를 먼저 완성하거나 삭제하세요."
+
+#: app/(app)/[emailAccountId]/recent-opens/RecentOpensFeed.tsx
+msgid "first {firstOpened}"
+msgstr "처음 {firstOpened}"
 
 #: app/(app)/[emailAccountId]/onboarding/illustrations/SplitInboxIllustration.tsx
 msgid "Five ideas worth stealing this week"
@@ -11078,6 +11078,7 @@ msgid "Open in email"
 msgstr "이메일에서 열기"
 
 #: app/(app)/[emailAccountId]/mail/mail-command-palette.ts
+#: app/(app)/[emailAccountId]/mail/RemindersList.tsx
 #: app/(app)/[emailAccountId]/mail/ThreadActionsMenu.tsx
 #: lib/shortcuts/registry.ts
 msgid "Open in email provider"

@@ -107,6 +107,15 @@ describe("mail v1 split routes", () => {
   });
 
   it("updates using the path ID rather than a body ID", async () => {
+    // Lock, filter delete, filter insert, split update (last, as it bumps
+    // the version the others check), then the notification fallback.
+    prisma.$transaction.mockResolvedValue([
+      [],
+      { count: 1 },
+      1,
+      { count: 1 },
+      { count: 0 },
+    ] as never);
     const response = await PATCH(
       request("PATCH", { ...draft, id: "foreign-split" }),
       context(),

@@ -73,6 +73,8 @@ describe("GET /api/user/calendar/upcoming-events", () => {
       complete: true,
       calendarsEnabled: true,
       events: [],
+      calendarCount: 1,
+      failedCalendars: [],
     });
 
     const response = await get(

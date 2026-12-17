@@ -55,7 +55,11 @@ import {
   type LabelColorName,
 } from "@/utils/label";
 import type { ThreadsQuery } from "@/utils/threads/validation";
-import { getMessageByRfc822Id, getRawMessage } from "@/utils/gmail/message";
+import {
+  getMessageByRfc822Id,
+  getRawMessage,
+  getRawMessagePrefix,
+} from "@/utils/gmail/message";
 import {
   buildMailMessage,
   draftEmail,
@@ -392,6 +396,10 @@ export class GmailProvider implements EmailProvider {
 
   async getMessageSource(messageId: string): Promise<Buffer> {
     return getRawMessage(messageId, this.client);
+  }
+
+  async getMessageSourcePrefix(messageId: string, maxBytes: number) {
+    return getRawMessagePrefix(messageId, maxBytes, this.client);
   }
 
   async getMessageByRfc822MessageId(

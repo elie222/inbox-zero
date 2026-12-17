@@ -45,6 +45,9 @@ export type DraftGenerationResult = {
   confidence: DraftReplyConfidence | null;
   attribution: DraftAttribution | null;
   draftContextMetadata?: DraftContextMetadata | null;
+  /** The message the draft answers, from the same thread read the draft was
+   * written from, so callers that save it reply to that message. */
+  replyTo?: ParsedMessage;
 };
 
 /**
@@ -123,6 +126,9 @@ export async function fetchMessagesAndGenerateDraftWithConfidenceThreshold(
       logger,
       minimumConfidence,
       selectedRuleId,
+      // A preview drafts from one test message, which must not become the
+      // cached reply a real run of the same message reuses.
+      { cacheReply: !testMessage },
     );
 
   if (draft == null) {
@@ -147,6 +153,7 @@ export async function fetchMessagesAndGenerateDraftWithConfidenceThreshold(
     attribution,
     draftContextMetadata,
     ...(selectedRuleId ? { attachments } : {}),
+    replyTo: lastMessage,
   };
 }
 
@@ -158,6 +165,7 @@ async function generateDraftContent(
   logger: Logger,
   minimumConfidence: DraftReplyConfidence,
   selectedRuleId?: string,
+  { cacheReply = true }: { cacheReply?: boolean } = {},
 ): Promise<DraftGenerationResult> {
   const lastMessage = threadMessages.at(-1);
 
@@ -461,6 +469,43 @@ async function generateDraftContent(
       messageId: lastMessage.id,
     });
 
+    if (cacheReply) {
+      try {
+        await saveReply({
+          emailAccountId: emailAccount.id,
+          messageId: lastMessage.id,
+          reply,
+          confidence,
+          attribution,
+          draftContextMetadata,
+          ...(selectedRuleId
+            ? {
+                attachments: attachmentSelection.selectedAttachments,
+                ruleId: selectedRuleId,
+              }
+            : {}),
+        });
+      } catch (error) {
+        logger.error("Failed to cache low-confidence draft", {
+          error,
+          messageId: lastMessage.id,
+          confidence,
+        });
+      }
+    }
+
+    return {
+      draft: null,
+      confidence,
+      attribution,
+      draftContextMetadata,
+      ...(selectedRuleId
+        ? { attachments: attachmentSelection.selectedAttachments }
+        : {}),
+    };
+  }
+
+  if (cacheReply) {
     try {
       await saveReply({
         emailAccountId: emailAccount.id,
@@ -477,45 +522,12 @@ async function generateDraftContent(
           : {}),
       });
     } catch (error) {
-      logger.error("Failed to cache low-confidence draft", {
+      logger.error("Failed to cache draft", {
         error,
         messageId: lastMessage.id,
         confidence,
       });
     }
-
-    return {
-      draft: null,
-      confidence,
-      attribution,
-      draftContextMetadata,
-      ...(selectedRuleId
-        ? { attachments: attachmentSelection.selectedAttachments }
-        : {}),
-    };
-  }
-
-  try {
-    await saveReply({
-      emailAccountId: emailAccount.id,
-      messageId: lastMessage.id,
-      reply,
-      confidence,
-      attribution,
-      draftContextMetadata,
-      ...(selectedRuleId
-        ? {
-            attachments: attachmentSelection.selectedAttachments,
-            ruleId: selectedRuleId,
-          }
-        : {}),
-    });
-  } catch (error) {
-    logger.error("Failed to cache draft", {
-      error,
-      messageId: lastMessage.id,
-      confidence,
-    });
   }
 
   return {

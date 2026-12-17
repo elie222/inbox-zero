@@ -161,6 +161,8 @@ describe("fetchEnabledCalendarEventsInWindow", () => {
     ]);
     expect(result.complete).toBe(true);
     expect(result.calendarsEnabled).toBe(true);
+    expect(result.calendarCount).toBe(2);
+    expect(result.failedCalendars).toEqual([]);
   });
 
   it("keeps a meeting on two calendars once and skips renamed cancellations", async () => {
@@ -216,6 +218,11 @@ describe("fetchEnabledCalendarEventsInWindow", () => {
       events: [],
       complete: false,
       calendarsEnabled: true,
+      calendarCount: 2,
+      failedCalendars: [
+        { calendarId: "cal-1", name: "A" },
+        { calendarId: "cal-2", name: "B" },
+      ],
     });
   });
 
@@ -230,6 +237,8 @@ describe("fetchEnabledCalendarEventsInWindow", () => {
       events: [],
       complete: true,
       calendarsEnabled: false,
+      calendarCount: 0,
+      failedCalendars: [],
     });
     expect(createCalendarEventProvidersFromConnections).not.toHaveBeenCalled();
   });
@@ -243,6 +252,8 @@ describe("fetchEnabledCalendarEventsInWindow", () => {
       events: [],
       complete: true,
       calendarsEnabled: false,
+      calendarCount: 0,
+      failedCalendars: [],
     });
   });
 
@@ -269,6 +280,42 @@ describe("fetchEnabledCalendarEventsInWindow", () => {
 
     expect(result.complete).toBe(false);
     expect(result.calendarsEnabled).toBe(true);
+    // A full page is a partial read, not a calendar that failed.
+    expect(result.failedCalendars).toEqual([]);
+  });
+
+  it("names the calendars of a connection that cannot be read, beside readable ones", async () => {
+    prisma.calendarConnection.findMany.mockResolvedValue([
+      {
+        ...connections(1)[0],
+        calendars: [{ id: "cal-1", calendarId: "a", name: "Work" }],
+      },
+      {
+        ...connections(2)[1],
+        calendars: [
+          { id: "cal-2", calendarId: "b", name: "Home" },
+          { id: "cal-3", calendarId: "c", name: "Family" },
+        ],
+      },
+    ] as never);
+    vi.mocked(createCalendarEventProvidersFromConnections)
+      .mockReturnValueOnce([
+        {
+          fetchEvents: vi.fn(async () => [
+            makeEvent("review", "2026-07-29T09:00:00.000Z"),
+          ]),
+        } as never,
+      ])
+      .mockReturnValueOnce([]);
+
+    const result = await fetchEnabledCalendarEventsInWindow(params);
+
+    expect(result.events.map((event) => event.id)).toEqual(["review"]);
+    expect(result.calendarCount).toBe(3);
+    expect(result.failedCalendars).toEqual([
+      { calendarId: "cal-2", name: "Home" },
+      { calendarId: "cal-3", name: "Family" },
+    ]);
   });
 });
 

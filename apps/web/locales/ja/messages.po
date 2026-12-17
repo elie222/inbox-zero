@@ -299,8 +299,6 @@ msgstr "{0, plural, =1 {返信がなければ{snoozedUntilLabel}にリマイン�
 #. placeholder {0}: snapshots.length
 #: app/(app)/[emailAccountId]/mail/use-thread-actions.ts
 msgid "{0, plural, one {Reminder set for {snoozedUntilLabel}} other {Reminders set for # conversations}}"
-msgstr "{0, plural, =1 {{snoozedUntilLabel}にリマインダーを設定しました} other {#件の会話にリマインダーを設定しました}}"
-
 msgstr "{0, plural, =1 {{snoozedUntilLabel}にリマインダーを設定しました} other {# 件の会話にリマインダーを設定しました}}"
 
 #. placeholder {0}: data.updated
@@ -6969,13 +6967,13 @@ msgstr "{sender} からの会話を検索中"
 msgid "Finding recent attachments..."
 msgstr "最近の添付ファイルを探しています..."
 
-#: app/(app)/[emailAccountId]/recent-opens/RecentOpensFeed.tsx
-msgid "first {firstOpened}"
-msgstr "初回 {firstOpened}"
-
 #: app/(app)/[emailAccountId]/compose/ComposeEmailForm.tsx
 msgid "Finish or remove the address you're typing first."
 msgstr "入力中のアドレスを完成させるか、削除してください。"
+
+#: app/(app)/[emailAccountId]/recent-opens/RecentOpensFeed.tsx
+msgid "first {firstOpened}"
+msgstr "初回 {firstOpened}"
 
 #: app/(app)/[emailAccountId]/onboarding/illustrations/SplitInboxIllustration.tsx
 msgid "Five ideas worth stealing this week"
@@ -11080,6 +11078,7 @@ msgid "Open in email"
 msgstr "メールで開く"
 
 #: app/(app)/[emailAccountId]/mail/mail-command-palette.ts
+#: app/(app)/[emailAccountId]/mail/RemindersList.tsx
 #: app/(app)/[emailAccountId]/mail/ThreadActionsMenu.tsx
 #: lib/shortcuts/registry.ts
 msgid "Open in email provider"

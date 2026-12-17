@@ -55,12 +55,13 @@ describe("split changes keep Split notifications from going silent", () => {
   });
 
   it("checks after a split's conditions are replaced, which can empty it", async () => {
+    // Lock, filter delete, filter insert, split update, fallback.
     prisma.$transaction.mockResolvedValue([
       [{ locked: true }],
-      { count: 1 },
       { count: 0 },
       0,
       { count: 1 },
+      { count: 0 },
     ] as never);
 
     await updateMailSplit({
@@ -71,6 +72,35 @@ describe("split changes keep Split notifications from going silent", () => {
       filters: [],
     });
 
+    expect(batched().at(-1)).toBe(FALLBACK);
+  });
+
+  it("saves Hide when empty under the version check and refuses a split changed since", async () => {
+    const updatedAt = new Date("2026-12-17T10:00:00.000Z");
+    prisma.$transaction.mockResolvedValue([
+      [{ locked: true }],
+      { count: 1 },
+      1,
+      { count: 0 },
+      { count: 0 },
+    ] as never);
+
+    await expect(
+      updateMailSplit({
+        emailAccountId: "acc-1",
+        id: "split-1",
+        name: "Billing",
+        matchAll: true,
+        hideWhenEmpty: true,
+        filters: [{ kind: "FROM", value: "@billing.example.com" }],
+        expectedUpdatedAt: updatedAt,
+      }),
+    ).rejects.toThrow("it changed while this update ran");
+
+    expect(prisma.mailSplit.updateMany).toHaveBeenCalledWith({
+      where: { id: "split-1", emailAccountId: "acc-1", updatedAt },
+      data: { name: "Billing", matchAll: true, hideWhenEmpty: true },
+    });
     expect(batched().at(-1)).toBe(FALLBACK);
   });
 

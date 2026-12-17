@@ -207,6 +207,64 @@ describe("archiveThread", () => {
 
     expect(post).not.toHaveBeenCalled();
   });
+
+  it("reports a rejected message move when the caller needs the move confirmed", async () => {
+    const { client, post } = createPagingClient([
+      { value: [{ id: "m1" }, { id: "m2" }] },
+    ]);
+    post
+      .mockResolvedValueOnce(undefined)
+      .mockRejectedValueOnce(new Error("Move rejected"));
+    const move = (requireMoved: boolean) =>
+      archiveThread({
+        client,
+        threadId: "thread-1",
+        ownerEmail: "user@example.com",
+        actionSource: "user",
+        folderId: "archive",
+        logger: createTestLogger(),
+        requireMoved,
+      });
+
+    await expect(move(true)).rejects.toThrow("Move rejected");
+  });
+
+  it("reports an empty conversation when the caller needs the move confirmed", async () => {
+    const { client, post } = createPagingClient([{ value: [] }]);
+
+    await expect(
+      archiveThread({
+        client,
+        threadId: "thread-1",
+        ownerEmail: "user@example.com",
+        actionSource: "user",
+        folderId: "archive",
+        logger: createTestLogger(),
+        requireMoved: true,
+      }),
+    ).rejects.toThrow("Thread not found");
+    expect(post).not.toHaveBeenCalled();
+  });
+
+  it("still skips a rejected message move for automation", async () => {
+    const { client, post } = createPagingClient([
+      { value: [{ id: "m1" }, { id: "m2" }] },
+    ]);
+    post
+      .mockResolvedValueOnce(undefined)
+      .mockRejectedValueOnce(new Error("Move rejected"));
+
+    await expect(
+      archiveThread({
+        client,
+        threadId: "thread-1",
+        ownerEmail: "user@example.com",
+        actionSource: "user",
+        folderId: "archive",
+        logger: createTestLogger(),
+      }),
+    ).resolves.toEqual({ status: 200 });
+  });
 });
 
 describe("markReadThread", () => {

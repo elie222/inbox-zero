@@ -58,10 +58,11 @@ export async function updateKnowledge({
   emailAccountId: string;
   userId: string;
   id: string;
-  title: string;
-  content: string;
+  /** Left out, the stored value stays. */
+  title?: string;
+  content?: string;
 }) {
-  if (content.length > KNOWLEDGE_BASIC_MAX_CHARS) {
+  if (content !== undefined && content.length > KNOWLEDGE_BASIC_MAX_CHARS) {
     const hasAccess = await checkHasAccess({
       userId,
       minimumTier: PremiumTier.PLUS_MONTHLY,
@@ -77,10 +78,13 @@ export async function updateKnowledge({
   return prisma.knowledge
     .update({
       where: { id, emailAccountId },
-      data: { title, content },
+      data: {
+        ...(title !== undefined && { title }),
+        ...(content !== undefined && { content }),
+      },
     })
     .catch((error) => {
-      throw duplicateTitleError(error, title);
+      throw title === undefined ? error : duplicateTitleError(error, title);
     });
 }
 

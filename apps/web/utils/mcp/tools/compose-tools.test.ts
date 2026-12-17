@@ -1,5 +1,7 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { z } from "zod";
 import { createTestLogger } from "@/__tests__/helpers";
+import { env } from "@/env";
 import { createEmailProvider } from "@/utils/email/provider";
 import { resolveMcpEmailAccount } from "@/utils/mcp/account-selection";
 import type { McpToolContext } from "@/utils/mcp/tools/context";
@@ -21,7 +23,13 @@ vi.mock("@/utils/reply-tracker/generate-draft", () => ({
   fetchMessagesAndGenerateDraftWithConfidenceThreshold: vi.fn(),
 }));
 vi.mock("@/utils/user/get", () => ({ getEmailAccountWithAi: vi.fn() }));
+vi.mock("@/env", async (importActual) => {
+  const actual = await importActual<typeof import("@/env")>();
+  return { env: { ...actual.env } };
+});
 
+// The real env object is read-only; the mock above is a plain copy tests flip.
+const mutableEnv = env as { NEXT_PUBLIC_AUTO_DRAFT_DISABLED?: boolean };
 const logger = createTestLogger();
 const emailAccount = {
   id: "acc-1",
@@ -60,6 +68,33 @@ describe("registerComposeTools", () => {
       create_ai_draft: "mcp:write",
       list_send_as_addresses: "mcp:read",
     });
+  });
+
+  describe("when the deployment switches AI drafting off", () => {
+    afterEach(() => {
+      mutableEnv.NEXT_PUBLIC_AUTO_DRAFT_DISABLED = false;
+    });
+
+    it("offers no AI draft tool", () => {
+      mutableEnv.NEXT_PUBLIC_AUTO_DRAFT_DISABLED = true;
+      const { scopes } = registerWithFakeServer();
+      expect(scopes).not.toHaveProperty("create_ai_draft");
+      expect(scopes).toHaveProperty("create_snippet");
+    });
+  });
+
+  it("accepts the shortcuts the shared snippet validator accepts", () => {
+    const { configs } = registerWithFakeServer();
+    const shortcut = z.object(configs.create_snippet.inputSchema).shape
+      .shortcut as z.ZodType;
+    const letters = (count: number) => "a".repeat(count);
+
+    expect(shortcut.safeParse(`/${letters(40)}`).success).toBe(true);
+    expect(shortcut.safeParse("//thanks").success).toBe(true);
+    expect(shortcut.safeParse("Thanks-2").success).toBe(true);
+    expect(shortcut.safeParse(letters(41)).success).toBe(false);
+    expect(shortcut.safeParse("2fa").success).toBe(false);
+    expect(shortcut.safeParse("/").success).toBe(false);
   });
 });
 
@@ -344,17 +379,52 @@ describe("createAiDraftForMcp", () => {
       sent: false,
     });
   });
+
+  it("replies to the message the text was written for, not an earlier read", async () => {
+    vi.mocked(
+      fetchMessagesAndGenerateDraftWithConfidenceThreshold,
+    ).mockResolvedValue({
+      draft: "Thanks, Friday works too.",
+      confidence: null,
+      attribution: null,
+      replyTo: message("newer", "thread-1", { from: "bob@example.com" }),
+    });
+    provider.draftEmail.mockResolvedValue({ draftId: "d10" });
+    provider.getDraft.mockResolvedValue(null);
+
+    const result = await createAiDraftForMcp({
+      userId: "u1",
+      threadId: "thread-1",
+      logger,
+    });
+
+    expect(provider.draftEmail).toHaveBeenCalledWith(
+      expect.objectContaining({ id: "newer" }),
+      { content: "Thanks, Friday works too." },
+      "owner@example.com",
+    );
+    expect(result).toMatchObject({
+      replyToMessageId: "newer",
+      to: "bob@example.com",
+    });
+  });
 });
 
 function registerWithFakeServer() {
   const scopes: Record<string, string> = {};
+  const configs: Record<string, { inputSchema: z.ZodRawShape }> = {};
   const handlers: Record<
     string,
     (args: Record<string, unknown>) => Promise<Record<string, unknown>>
   > = {};
   const ctx = {
     server: {
-      registerTool: (name: string, _config: unknown, handler: never) => {
+      registerTool: (
+        name: string,
+        config: { inputSchema: z.ZodRawShape },
+        handler: never,
+      ) => {
+        configs[name] = config;
         handlers[name] = handler;
       },
     },
@@ -370,7 +440,7 @@ function registerWithFakeServer() {
     },
   } as unknown as McpToolContext;
   registerComposeTools(ctx);
-  return { scopes, handlers };
+  return { scopes, handlers, configs };
 }
 
 function draft(

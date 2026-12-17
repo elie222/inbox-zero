@@ -14,6 +14,7 @@ import {
 import {
   followUpReminderModeSchema,
   resolveAutoReminderSettings,
+  type SaveFollowUpSettingsBody,
   saveFollowUpSettingsBody,
 } from "@/utils/actions/follow-up-reminders.validation";
 import { createKnowledgeBody } from "@/utils/actions/knowledge.validation";
@@ -30,6 +31,7 @@ import { getColdEmailRule } from "@/utils/cold-email/cold-email-rule";
 import { SafeError } from "@/utils/error";
 import { addGroupItem, deleteGroupItem } from "@/utils/group/group-item";
 import { createKnowledge, updateKnowledge } from "@/utils/knowledge/knowledge";
+import type { Logger } from "@/utils/logger";
 import { resolveMcpEmailAccount } from "@/utils/mcp/account-selection";
 import { mcpAccountSelectorShape } from "@/utils/mcp/email-tools";
 import {
@@ -55,7 +57,9 @@ import {
 // Organising tools: split inbox, sender categories, the cold email blocker,
 // reply tracking, the knowledge base and rule activity. Tools
 // that read or change mail in the mailbox register only when the mailbox
-// tools are switched on; the rest change Inbox Zero's own settings.
+// tools are switched on; the rest change Inbox Zero's own settings. Testing
+// rules on made-up text is gated too, since matching can read the mailbox's
+// send-as addresses.
 
 const RULE_HISTORY_MAX = 50;
 const REPLY_TRACKER_MAX = 50;
@@ -74,15 +78,18 @@ const splitFilterShape = z.object({
       MailSplitFilterKind.OLDER_THAN,
     ])
     .describe(
-      "FROM, TO (To or Cc) and CC (Cc only) take an address or @domain.com; SUBJECT text the subject contains, without quotes; LABEL a label name or ID; CATEGORY a category name; OLDER_THAN one of 3d, 1w, 1m; UNREAD and STARRED take no value.",
+      "FROM, TO (To or Cc) and CC (Cc only) take an address or @domain.com; SUBJECT text the subject contains, without quotes; LABEL a label name or ID from list_labels; CATEGORY a Gmail category (CATEGORY_PERSONAL, CATEGORY_SOCIAL, CATEGORY_UPDATES, CATEGORY_FORUMS, CATEGORY_PROMOTIONS) or an Outlook inbox section (focused, other); OLDER_THAN one of 3d, 1w, 1m; UNREAD and STARRED take no value.",
     ),
   value: z.string().trim().min(1).max(320).optional(),
 });
+// At least one condition: a split without any is the plain inbox, which the
+// app and delete_split never let anyone change or remove.
 const splitFiltersShape = z
   .array(splitFilterShape)
+  .min(1)
   .max(25)
   .describe(
-    "Conditions, at most 25. Several FROM, TO, CC, SUBJECT or CATEGORY conditions need matchAll false.",
+    "Conditions, 1 to 25. Several FROM, TO, CC, SUBJECT or CATEGORY conditions need matchAll false.",
   );
 
 const hideWhenEmptyShape = z
@@ -159,7 +166,11 @@ export function registerOrganizeTools({
       const emailAccount = await account(args);
       const input = createMailSplitBody.parse({
         name: args.name,
-        filters: args.filters,
+        filters: await withLabelIds(
+          emailAccount,
+          splitFiltersShape.parse(args.filters),
+          logger,
+        ),
         matchAll: args.matchAll,
         hideWhenEmpty: args.hideWhenEmpty,
       });
@@ -176,7 +187,7 @@ export function registerOrganizeTools({
     {
       title: "Update split",
       description:
-        "Rename a split, replace its conditions or change Hide when empty. Fields left out stay as they are; filters, when given, replace every condition.",
+        "Rename a split, replace its conditions or change Hide when empty. Fields left out stay as they are; filters, when given, replace every condition. A split changed by someone else while this runs is left alone and reported, so read it again and retry.",
       inputSchema: {
         ...mcpAccountSelectorShape,
         id: z.string().describe("Split ID from list_splits."),
@@ -194,6 +205,7 @@ export function registerOrganizeTools({
         select: {
           name: true,
           matchAll: true,
+          updatedAt: true,
           filters: {
             orderBy: { order: "asc" },
             select: { kind: true, value: true },
@@ -204,11 +216,24 @@ export function registerOrganizeTools({
       const input = updateMailSplitBody.parse({
         id: String(args.id),
         name: args.name ?? existing.name,
-        filters: args.filters ?? existing.filters,
+        filters:
+          args.filters === undefined
+            ? existing.filters
+            : await withLabelIds(
+                emailAccount,
+                splitFiltersShape.parse(args.filters),
+                logger,
+              ),
         matchAll: args.matchAll ?? existing.matchAll,
         hideWhenEmpty: args.hideWhenEmpty,
       });
-      await updateMailSplit({ emailAccountId: emailAccount.id, ...input });
+      // The values left out come from the read above; the version check makes
+      // the save fail rather than write them over a change made since.
+      await updateMailSplit({
+        emailAccountId: emailAccount.id,
+        ...input,
+        expectedUpdatedAt: existing.updatedAt,
+      });
       return { emailAccount, updated: true, id: input.id };
     }),
   );
@@ -370,13 +395,14 @@ export function registerOrganizeTools({
     },
     runTool("list_cold_emails", "mcp:read", async (args) => {
       const emailAccount = await account(args);
-      const [rule, result] = await Promise.all([
+      const status = args.status === "not_cold" ? "not_cold" : "blocked";
+      const [rule, { coldEmails, totalPages }] = await Promise.all([
         getColdEmailRule(emailAccount.id),
         getColdEmails(
           {
             emailAccountId: emailAccount.id,
             status:
-              args.status === "not_cold"
+              status === "not_cold"
                 ? ColdEmailStatus.USER_REJECTED_COLD
                 : ColdEmailStatus.AI_LABELED_COLD,
           },
@@ -393,7 +419,9 @@ export function registerOrganizeTools({
               actions: rule.actions.map((action) => action.type),
             }
           : null,
-        ...result,
+        // Rows carry the status values this tool takes, not the stored ones.
+        coldEmails: coldEmails.map((coldEmail) => ({ ...coldEmail, status })),
+        totalPages,
       };
     }),
   );
@@ -484,41 +512,32 @@ export function registerOrganizeTools({
     },
     runTool("update_follow_up_settings", "mcp:write", async (args) => {
       const emailAccount = await account(args);
-      const current = await followUpSettings(emailAccount.id);
-      const next = saveFollowUpSettingsBody.parse({
-        followUpAwaitingReplyDays:
-          args.followUpAwaitingReplyDays === undefined
-            ? current.followUpAwaitingReplyDays
-            : args.followUpAwaitingReplyDays,
-        followUpNeedsReplyDays:
-          args.followUpNeedsReplyDays === undefined
-            ? current.followUpNeedsReplyDays
-            : args.followUpNeedsReplyDays,
-        followUpAutoDraftEnabled:
-          args.followUpAutoDraftEnabled ?? current.followUpAutoDraftEnabled,
-        followUpReminderMode:
-          args.followUpReminderMode ?? current.followUpReminderMode,
-      });
-      const reminders = resolveAutoReminderSettings({
-        days: next.followUpAwaitingReplyDays,
-        requestedMode:
-          args.followUpReminderMode == null
+      // Each field is checked on its own and only the fields given are
+      // written, so a concurrent change to another field is never undone.
+      const { followUpReminderMode: requestedMode, ...fields } =
+        saveFollowUpSettingsBody.partial().parse({
+          followUpAwaitingReplyDays: args.followUpAwaitingReplyDays,
+          followUpNeedsReplyDays: args.followUpNeedsReplyDays,
+          followUpAutoDraftEnabled: env.NEXT_PUBLIC_AUTO_DRAFT_DISABLED
             ? undefined
-            : next.followUpReminderMode,
-        storedMode: current.followUpReminderMode,
-      });
-      if (reminders.error !== undefined) throw new SafeError(reminders.error);
-      await prisma.emailAccount.update({
-        where: { id: emailAccount.id },
-        data: {
-          followUpAwaitingReplyDays: reminders.days,
-          followUpNeedsReplyDays: next.followUpNeedsReplyDays,
-          followUpReminderMode: reminders.mode,
-          ...(env.NEXT_PUBLIC_AUTO_DRAFT_DISABLED
-            ? {}
-            : { followUpAutoDraftEnabled: next.followUpAutoDraftEnabled }),
-        },
-      });
+            : args.followUpAutoDraftEnabled,
+          followUpReminderMode: args.followUpReminderMode ?? undefined,
+        });
+      const data = {
+        ...Object.fromEntries(
+          Object.entries(fields).filter(([, value]) => value !== undefined),
+        ),
+        ...(await autoReminderChanges({
+          emailAccountId: emailAccount.id,
+          days: fields.followUpAwaitingReplyDays,
+          requestedMode,
+        })),
+      };
+      if (Object.keys(data).length)
+        await prisma.emailAccount.update({
+          where: { id: emailAccount.id },
+          data,
+        });
       return { emailAccount, ...(await followUpSettings(emailAccount.id)) };
     }),
   );
@@ -592,15 +611,17 @@ export function registerOrganizeTools({
       const emailAccount = await account(args);
       const existing = await prisma.knowledge.findFirst({
         where: { id: String(args.id), emailAccountId: emailAccount.id },
-        select: { title: true, content: true },
+        select: { id: true },
       });
       if (!existing) throw new SafeError("Knowledge entry not found");
+      // Only the fields given are written, so an edit made to the other one
+      // meanwhile is kept.
       const entry = await updateKnowledge({
         emailAccountId: emailAccount.id,
         userId,
-        id: String(args.id),
-        title: optionalString(args.title) ?? existing.title,
-        content: optionalString(args.content) ?? existing.content,
+        id: existing.id,
+        title: optionalString(args.title),
+        content: optionalString(args.content),
       });
       return { emailAccount, entry: { id: entry.id, title: entry.title } };
     }),
@@ -711,31 +732,6 @@ export function registerOrganizeTools({
             ? `${last.createdAt.toISOString()}_${last.id}`
             : null,
       };
-    }),
-  );
-
-  server.registerTool(
-    "check_rules_on_content",
-    {
-      title: "Test rules on content",
-      description:
-        "Ask which enabled AI rule would match a made-up email text, without touching any mail. Returns the matching rule, its actions and the reason. Uses an AI call.",
-      inputSchema: {
-        ...mcpAccountSelectorShape,
-        content: z.string().trim().min(1).max(20_000),
-      },
-      annotations: { ...readOnlyAnnotations, title: "Test rules on content" },
-    },
-    runTool("check_rules_on_content", "mcp:read", async (args) => {
-      await assertMcpAiAccess(userId);
-      const emailAccount = await account(args);
-      const results = await testRulesOnContent({
-        emailAccountId: emailAccount.id,
-        provider: emailAccount.provider,
-        logger,
-        content: String(args.content),
-      });
-      return { emailAccount, results: results.map(serializeRunResult) };
     }),
   );
 
@@ -855,6 +851,31 @@ export function registerOrganizeTools({
   if (!env.MCP_MAILBOX_TOOLS_ENABLED) return;
 
   server.registerTool(
+    "check_rules_on_content",
+    {
+      title: "Test rules on content",
+      description:
+        "Ask which enabled AI rule would match a made-up email text, without touching any mail. Returns the matching rule, its actions and the reason. Uses an AI call.",
+      inputSchema: {
+        ...mcpAccountSelectorShape,
+        content: z.string().trim().min(1).max(20_000),
+      },
+      annotations: { ...readOnlyAnnotations, title: "Test rules on content" },
+    },
+    runTool("check_rules_on_content", "mcp:read", async (args) => {
+      await assertMcpAiAccess(userId);
+      const emailAccount = await account(args);
+      const results = await testRulesOnContent({
+        emailAccountId: emailAccount.id,
+        provider: emailAccount.provider,
+        logger,
+        content: String(args.content),
+      });
+      return { emailAccount, results: results.map(serializeRunResult) };
+    }),
+  );
+
+  server.registerTool(
     "mark_not_cold_email",
     {
       title: "Mark not cold email",
@@ -968,6 +989,38 @@ async function followUpSettings(emailAccountId: string) {
   return settings;
 }
 
+// The awaiting-reply days and Auto Reminders depend on each other (no days
+// turns Auto Reminders off, turning them on from off sets 3 days), so they
+// are resolved together. Only the ones given or changed by that are written.
+async function autoReminderChanges({
+  emailAccountId,
+  days,
+  requestedMode,
+}: {
+  emailAccountId: string;
+  days: number | null | undefined;
+  requestedMode: SaveFollowUpSettingsBody["followUpReminderMode"];
+}) {
+  if (days === undefined && requestedMode === undefined) return {};
+  const current = await followUpSettings(emailAccountId);
+  const reminders = resolveAutoReminderSettings({
+    days: days === undefined ? current.followUpAwaitingReplyDays : days,
+    requestedMode,
+    storedMode: current.followUpReminderMode,
+  });
+  if (reminders.error !== undefined) throw new SafeError(reminders.error);
+  return {
+    ...(days !== undefined ||
+    reminders.days !== current.followUpAwaitingReplyDays
+      ? { followUpAwaitingReplyDays: reminders.days }
+      : {}),
+    ...(requestedMode !== undefined ||
+    reminders.mode !== current.followUpReminderMode
+      ? { followUpReminderMode: reminders.mode }
+      : {}),
+  };
+}
+
 async function findRule(emailAccountId: string, ruleId: string) {
   const rule = await prisma.rule.findFirst({
     where: { id: ruleId, emailAccountId },
@@ -1014,4 +1067,34 @@ function serializeRunResult(result: {
     ...(result.status && { status: result.status }),
     ...(result.existing && { existing: true }),
   };
+}
+
+// Split conditions store a label's ID, which a client may only know by name,
+// so LABEL values are looked up in the mailbox's labels before saving.
+async function withLabelIds(
+  emailAccount: { id: string; provider: string },
+  filters: z.infer<typeof splitFiltersShape>,
+  logger: Logger,
+) {
+  if (!filters.some((filter) => filter.kind === MailSplitFilterKind.LABEL))
+    return filters;
+  const provider = await createEmailProvider({
+    emailAccountId: emailAccount.id,
+    provider: emailAccount.provider,
+    logger,
+  });
+  const labels = await provider.getLabels({ includeHidden: true });
+  return filters.map((filter) => {
+    if (filter.kind !== MailSplitFilterKind.LABEL) return filter;
+    const ref = String(filter.value ?? "");
+    const wanted = ref.trim().toLowerCase();
+    const label = labels.find(
+      (item) => item.id === ref || item.name.toLowerCase() === wanted,
+    );
+    if (!label)
+      throw new SafeError(
+        `Unknown label "${ref}". Give a label name or ID from list_labels.`,
+      );
+    return { ...filter, value: label.id };
+  });
 }

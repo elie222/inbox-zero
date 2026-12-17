@@ -1,5 +1,6 @@
-import { env } from "@/env";
+import { TZDate } from "@date-fns/tz";
 import { z } from "zod";
+import { env } from "@/env";
 import { ActionType, DraftReplyConfidence } from "@/generated/prisma/enums";
 import {
   createBookingLinkBody,
@@ -9,6 +10,7 @@ import {
 } from "@/utils/actions/booking.validation";
 import { updateTimezoneBody } from "@/utils/actions/calendar.validation";
 import { updateMeetingBriefsMinutesBeforeBody } from "@/utils/actions/meeting-briefs.validation";
+import { saveDigestScheduleBody } from "@/utils/actions/settings.validation";
 import {
   draftCleanupDaysSchema,
   saveAboutBody,
@@ -58,13 +60,17 @@ export const assistantToolsInstructions =
   "get_assistant_settings, get_digest_settings, list_calendars, list_booking_links and get_meeting_brief_settings read the assistant's setup; their update_ and create_ partners change it.";
 
 const MAX_UPCOMING_EVENTS = 20;
+// Outlook's calendar view needs an end, so every calendar gets the same one.
+const DEFAULT_EVENT_WINDOW_DAYS = 30;
 const MAX_CHAT_MESSAGES = 50;
 const TIME_OF_DAY = /^([01]\d|2[0-3]):([0-5]\d)$/;
 
 const timeOfDayShape = z
   .string()
   .regex(TIME_OF_DAY)
-  .describe("Time of day as HH:MM, 24-hour, in the account's timezone.");
+  .describe(
+    "Time of day as HH:MM, 24-hour, in the account's timezone (get_assistant_settings), or the server's when none is set.",
+  );
 const windowsShape = z
   .array(
     z.object({
@@ -150,7 +156,7 @@ const updateDigestSettingsShape = {
   timeOfDay: timeOfDayShape
     .optional()
     .describe(
-      "HH:MM, 24-hour. Sets the time when turning the digest on, or with a full schedule.",
+      "HH:MM, 24-hour, in the account's timezone. With a full schedule it is that schedule's time; alone it sets the time of a digest that is on, or with enabled true the time of one being turned on.",
     ),
   intervalDays: z
     .number()
@@ -171,19 +177,15 @@ const updateDigestSettingsShape = {
     .describe(
       "Schedule: weekday bitmask, Sunday 64, Monday 32, Tuesday 16, Wednesday 8, Thursday 4, Friday 2, Saturday 1; 127 is every day.",
     ),
-  occurrences: z
-    .number()
-    .int()
-    .positive()
-    .nullable()
+  occurrences: saveDigestScheduleBody.shape.occurrences
     .optional()
-    .describe("Schedule: digests per interval, usually 1."),
+    .describe("Schedule: digests per interval, usually 1, at most 24."),
   rules: z
     .array(z.object({ ruleId: z.string().min(1), digest: z.boolean() }))
     .max(MAX_DIGEST_RULES)
     .optional()
     .describe(
-      "Rules whose matching mail goes into the digest (digest: true) or not.",
+      "Rules whose matching mail goes into the digest (digest: true) or not. The result says per rule whether it was added, removed, unchanged or skipped (not this mailbox's, or managed by its organization).",
     ),
 };
 
@@ -289,7 +291,8 @@ export function registerAssistantTools({
     },
     runTool("get_digest_settings", "mcp:read", async (args) => {
       const emailAccount = await resolve(args);
-      const [schedule, rules] = await Promise.all([
+      const [timezone, schedule, rules] = await Promise.all([
+        accountTimezone(emailAccount.id),
         prisma.schedule.findUnique({
           where: { emailAccountId: emailAccount.id },
           select: {
@@ -315,7 +318,7 @@ export function registerAssistantTools({
         enabled: Boolean(schedule),
         schedule: schedule && {
           ...schedule,
-          timeOfDay: formatTimeOfDay(schedule.timeOfDay),
+          timeOfDay: formatTimeOfDay(schedule.timeOfDay, timezone),
           nextOccurrenceAt: schedule.nextOccurrenceAt?.toISOString() ?? null,
         },
         rules: rules.map((rule) => ({
@@ -334,7 +337,7 @@ export function registerAssistantTools({
     {
       title: "Update digest settings",
       description:
-        "Turn the email digest on or off, set its schedule, and choose which rules feed it, for one mailbox. Fields left out stay as they are. Requires a plan that includes digests when turning it on or adding rules.",
+        "Turn the email digest on or off, set its schedule, and choose which rules feed it, for one mailbox. Fields left out stay as they are. Turning it on also adds the newsletter rule to it; a digest already on keeps its rules. A request that is refused changes nothing. Requires a plan that includes digests when turning it on or adding rules.",
       inputSchema: updateDigestSettingsShape,
       annotations: {
         ...settingsWriteAnnotations,
@@ -358,46 +361,87 @@ export function registerAssistantTools({
         throw new Error(
           "Give intervalDays, daysOfWeek, occurrences and timeOfDay together to set a schedule.",
         );
-      if (input.enabled === false && (hasSchedule || input.rules?.length))
+      if (hasSchedule && !input.intervalDays && !input.daysOfWeek)
+        throw new Error("Choose days of the week or an interval in days.");
+      if (
+        input.enabled === false &&
+        (hasSchedule || input.rules?.length || input.timeOfDay)
+      )
         throw new Error("Turning the digest off takes no other fields.");
-      if (input.enabled === undefined && !hasSchedule && !input.rules?.length)
-        throw new Error("Give enabled, a schedule, or rules.");
+      if (
+        input.enabled === undefined &&
+        !hasSchedule &&
+        !input.timeOfDay &&
+        !input.rules?.length
+      )
+        throw new Error("Give enabled, a schedule, timeOfDay, or rules.");
 
-      const timeOfDay = input.timeOfDay
-        ? parseTimeOfDay(input.timeOfDay)
-        : undefined;
       const scope = { emailAccountId: emailAccount.id, userId };
-      if (input.enabled !== undefined)
-        await toggleDigest({
-          ...scope,
-          enabled: input.enabled,
-          timeOfDay: hasSchedule ? undefined : timeOfDay,
-        });
+      if (input.enabled === false) {
+        await toggleDigest({ ...scope, enabled: false });
+        return { emailAccount, enabled: false };
+      }
+
+      // Everything is checked before the first write, so a refused request
+      // leaves the digest as it was.
+      const [current, timezone] = await Promise.all([
+        prisma.schedule.findUnique({
+          where: { emailAccountId: emailAccount.id },
+          select: { intervalDays: true, daysOfWeek: true, occurrences: true },
+        }),
+        accountTimezone(emailAccount.id),
+      ]);
+      if (
+        !current &&
+        input.enabled !== true &&
+        (hasSchedule || input.timeOfDay)
+      )
+        throw new Error(
+          "The digest is off. Add enabled true to turn it on with this schedule.",
+        );
+      const timeOfDay = input.timeOfDay
+        ? parseTimeOfDay(input.timeOfDay, timezone)
+        : undefined;
+      const scheduleInput = hasSchedule
+        ? {
+            intervalDays: input.intervalDays ?? null,
+            daysOfWeek: input.daysOfWeek ?? null,
+            occurrences: input.occurrences ?? null,
+          }
+        : // A time alone moves a digest that is on, keeping its pattern.
+          current && timeOfDay
+          ? current
+          : undefined;
+
       const schedule =
-        hasSchedule && timeOfDay
+        scheduleInput && timeOfDay
           ? await saveDigestSchedule({
               ...scope,
-              input: {
-                intervalDays: input.intervalDays ?? null,
-                daysOfWeek: input.daysOfWeek ?? null,
-                occurrences: input.occurrences ?? null,
-                timeOfDay,
-              },
+              input: { ...scheduleInput, timeOfDay },
             })
           : undefined;
-      if (input.rules?.length)
-        await updateDigestItems({
+      // Only a digest being switched on gets the default newsletter rule;
+      // one already on keeps the rules its owner chose.
+      if (input.enabled === true && !current)
+        await toggleDigest({
           ...scope,
-          logger,
-          ruleDigestPreferences: Object.fromEntries(
-            input.rules.map((rule) => [rule.ruleId, rule.digest]),
-          ),
+          enabled: true,
+          timeOfDay: schedule ? undefined : timeOfDay,
         });
+      const rules = input.rules?.length
+        ? await updateDigestItems({
+            ...scope,
+            logger,
+            ruleDigestPreferences: Object.fromEntries(
+              input.rules.map((rule) => [rule.ruleId, rule.digest]),
+            ),
+          })
+        : undefined;
       return {
         emailAccount,
         ...(input.enabled !== undefined && { enabled: input.enabled }),
         ...(schedule && { nextOccurrenceAt: schedule.nextOccurrenceAt }),
-        ...(input.rules?.length && { rulesChanged: input.rules.length }),
+        ...(rules && { rules: rules.rules }),
       };
     }),
   );
@@ -480,60 +524,93 @@ export function registerAssistantTools({
     }),
   );
 
-  server.registerTool(
-    "list_upcoming_events",
-    {
-      title: "List upcoming events",
-      description:
-        "List upcoming events, soonest first, from now or from timeMin. Reads every calendar switched on in Inbox Zero (list_calendars, isEnabled) across all connected calendar accounts, and names each event's calendar. complete is false when a calendar could not be read or hit maxResults. calendarsEnabled is false when no calendar is switched on, so an empty list says nothing about the user's time.",
-      inputSchema: {
-        ...mcpAccountSelectorShape,
-        timeMin: z
-          .string()
-          .datetime()
-          .optional()
-          .describe("ISO start, default now."),
-        timeMax: z.string().datetime().optional().describe("ISO end."),
-        maxResults: z
-          .number()
-          .int()
-          .min(1)
-          .max(MAX_UPCOMING_EVENTS)
-          .optional()
-          .describe(
-            `Per calendar, default 10, at most ${MAX_UPCOMING_EVENTS}.`,
-          ),
+  // Events, the invitation answer and assistant chats show or send personal
+  // content beyond settings, so they come only with the mailbox tools, which
+  // the consent screen describes. The invitation answer reads the
+  // invitation from the mailbox and may email the organiser.
+  if (env.MCP_MAILBOX_TOOLS_ENABLED) {
+    server.registerTool(
+      "list_upcoming_events",
+      {
+        title: "List upcoming events",
+        description: `List upcoming events, soonest first, from every calendar switched on in Inbox Zero (list_calendars), between timeMin (default now) and timeMax (default ${DEFAULT_EVENT_WINDOW_DAYS} days after timeMin). Each event names its calendar; calendars that could not be read are listed in failedCalendars. complete is false when a calendar could not be read or hit maxResults. calendarsEnabled is false when no calendar is switched on, so an empty list says nothing about the user's time.`,
+        inputSchema: {
+          ...mcpAccountSelectorShape,
+          timeMin: z
+            .string()
+            .datetime()
+            .optional()
+            .describe("ISO start, default now."),
+          timeMax: z
+            .string()
+            .datetime()
+            .optional()
+            .describe(
+              `ISO end, default ${DEFAULT_EVENT_WINDOW_DAYS} days after the start.`,
+            ),
+          maxResults: z
+            .number()
+            .int()
+            .min(1)
+            .max(MAX_UPCOMING_EVENTS)
+            .optional()
+            .describe(
+              `Per calendar, default 10, at most ${MAX_UPCOMING_EVENTS}.`,
+            ),
+        },
+        annotations: {
+          ...mailboxReadAnnotations,
+          title: "List upcoming events",
+        },
       },
-      annotations: { ...mailboxReadAnnotations, title: "List upcoming events" },
-    },
-    runTool("list_upcoming_events", "mcp:read", async (args) => {
-      const emailAccount = await resolve(args);
-      const timeMin = optionalString(args.timeMin);
-      const timeMax = optionalString(args.timeMax);
-      const { events, complete, calendarsEnabled } =
-        await fetchEnabledCalendarEventsInWindow({
+      runTool("list_upcoming_events", "mcp:read", async (args) => {
+        const emailAccount = await resolve(args);
+        const timeMin = optionalString(args.timeMin)
+          ? new Date(String(args.timeMin))
+          : new Date();
+        // Every calendar gets the same end, so a provider's own default
+        // range never decides which events come back.
+        const timeMax = optionalString(args.timeMax)
+          ? new Date(String(args.timeMax))
+          : new Date(
+              timeMin.getTime() + DEFAULT_EVENT_WINDOW_DAYS * 24 * 60 * 60_000,
+            );
+        // Each calendar is read on its own: one that cannot be read is named
+        // in failedCalendars and hides none of the others.
+        const {
+          events,
+          complete,
+          calendarsEnabled,
+          calendarCount,
+          failedCalendars,
+        } = await fetchEnabledCalendarEventsInWindow({
           emailAccountId: emailAccount.id,
-          timeMin: timeMin ? new Date(timeMin) : new Date(),
-          timeMax: timeMax ? new Date(timeMax) : undefined,
+          timeMin,
+          timeMax,
           maxResultsPerCalendar:
             typeof args.maxResults === "number" ? args.maxResults : 10,
           logger,
         });
-      return {
-        emailAccount,
-        complete,
-        calendarsEnabled,
-        events: events.map((event) => ({
-          ...event,
-          startTime: event.startTime.toISOString(),
-          endTime: event.endTime.toISOString(),
-        })),
-      };
-    }),
-  );
+        if (calendarCount > 0 && failedCalendars.length === calendarCount)
+          throw new Error(
+            "None of the mailbox's calendars could be read. Reconnect them in the calendar settings.",
+          );
+        return {
+          emailAccount,
+          timeMin: timeMin.toISOString(),
+          timeMax: timeMax.toISOString(),
+          complete,
+          calendarsEnabled,
+          events: events.map((event) => ({
+            ...event,
+            startTime: event.startTime.toISOString(),
+            endTime: event.endTime.toISOString(),
+          })),
+          ...(failedCalendars.length && { failedCalendars }),
+        };
+      }),
+    );
 
-  // It reads the invitation from the mailbox and may email the organiser.
-  if (env.MCP_MAILBOX_TOOLS_ENABLED) {
     server.registerTool(
       "respond_to_calendar_invitation",
       {
@@ -572,6 +649,77 @@ export function registerAssistantTools({
           logger,
         });
         return { emailAccount, ...result };
+      }),
+    );
+
+    server.registerTool(
+      "list_assistant_chats",
+      {
+        title: "List assistant chats",
+        description:
+          "List the conversations the user had with Inbox Zero's own assistant in the app for one mailbox, newest first.",
+        inputSchema: mcpAccountSelectorShape,
+        annotations: { ...readOnlyAnnotations, title: "List assistant chats" },
+      },
+      runTool("list_assistant_chats", "mcp:read", async (args) => {
+        const emailAccount = await resolve(args);
+        const chats = await prisma.chat.findMany({
+          where: { emailAccountId: emailAccount.id, deletedAt: null },
+          orderBy: { updatedAt: "desc" },
+          take: 50,
+          select: { id: true, name: true, createdAt: true, updatedAt: true },
+        });
+        return {
+          emailAccount,
+          chats: chats.map((chat) => ({
+            ...chat,
+            createdAt: chat.createdAt.toISOString(),
+            updatedAt: chat.updatedAt.toISOString(),
+          })),
+        };
+      }),
+    );
+
+    server.registerTool(
+      "read_assistant_chat",
+      {
+        title: "Read assistant chat",
+        description: `Read the text of one assistant chat from list_assistant_chats, the last ${MAX_CHAT_MESSAGES} messages. Tool steps show by name only.`,
+        inputSchema: {
+          ...mcpAccountSelectorShape,
+          chatId: z.string().min(1),
+        },
+        annotations: { ...readOnlyAnnotations, title: "Read assistant chat" },
+      },
+      runTool("read_assistant_chat", "mcp:read", async (args) => {
+        const emailAccount = await resolve(args);
+        const chat = await prisma.chat.findFirst({
+          where: {
+            id: String(args.chatId),
+            emailAccountId: emailAccount.id,
+            deletedAt: null,
+          },
+          select: {
+            id: true,
+            name: true,
+            messages: {
+              orderBy: { createdAt: "desc" },
+              take: MAX_CHAT_MESSAGES,
+              select: { role: true, parts: true, createdAt: true },
+            },
+          },
+        });
+        if (!chat) throw new Error("Chat not found for the selected mailbox.");
+        return {
+          emailAccount,
+          id: chat.id,
+          name: chat.name,
+          messages: chat.messages.reverse().map((message) => ({
+            role: message.role,
+            createdAt: message.createdAt.toISOString(),
+            ...summarizeParts(message.parts),
+          })),
+        };
       }),
     );
   }
@@ -754,7 +902,12 @@ export function registerAssistantTools({
       inputSchema: {
         ...mcpAccountSelectorShape,
         windows: windowsShape,
-        bookingLinkId: z.string().optional(),
+        bookingLinkId: z
+          .string()
+          .trim()
+          .min(1)
+          .optional()
+          .describe("Booking link id from list_booking_links."),
         minimumNoticeMinutes: z
           .number()
           .int()
@@ -768,8 +921,16 @@ export function registerAssistantTools({
       },
     },
     runTool("update_availability", "mcp:write", async (args) => {
+      const bookingLinkId = optionalString(args.bookingLinkId)?.trim();
+      // Without a link the default hours would change and the notice be
+      // dropped, so an incomplete request is refused before any write.
+      if (args.bookingLinkId !== undefined && !bookingLinkId)
+        throw new Error("bookingLinkId is empty.");
+      if (!bookingLinkId && args.minimumNoticeMinutes !== undefined)
+        throw new Error(
+          "minimumNoticeMinutes applies to a booking link: give its bookingLinkId too.",
+        );
       const emailAccount = await resolve(args);
-      const bookingLinkId = optionalString(args.bookingLinkId);
       if (bookingLinkId) {
         const input = updateBookingAvailabilityBody.parse({
           bookingLinkId,
@@ -870,77 +1031,6 @@ export function registerAssistantTools({
       };
     }),
   );
-
-  server.registerTool(
-    "list_assistant_chats",
-    {
-      title: "List assistant chats",
-      description:
-        "List the conversations the user had with Inbox Zero's own assistant in the app for one mailbox, newest first.",
-      inputSchema: mcpAccountSelectorShape,
-      annotations: { ...readOnlyAnnotations, title: "List assistant chats" },
-    },
-    runTool("list_assistant_chats", "mcp:read", async (args) => {
-      const emailAccount = await resolve(args);
-      const chats = await prisma.chat.findMany({
-        where: { emailAccountId: emailAccount.id, deletedAt: null },
-        orderBy: { updatedAt: "desc" },
-        take: 50,
-        select: { id: true, name: true, createdAt: true, updatedAt: true },
-      });
-      return {
-        emailAccount,
-        chats: chats.map((chat) => ({
-          ...chat,
-          createdAt: chat.createdAt.toISOString(),
-          updatedAt: chat.updatedAt.toISOString(),
-        })),
-      };
-    }),
-  );
-
-  server.registerTool(
-    "read_assistant_chat",
-    {
-      title: "Read assistant chat",
-      description: `Read the text of one assistant chat from list_assistant_chats, the last ${MAX_CHAT_MESSAGES} messages. Tool steps show by name only.`,
-      inputSchema: {
-        ...mcpAccountSelectorShape,
-        chatId: z.string().min(1),
-      },
-      annotations: { ...readOnlyAnnotations, title: "Read assistant chat" },
-    },
-    runTool("read_assistant_chat", "mcp:read", async (args) => {
-      const emailAccount = await resolve(args);
-      const chat = await prisma.chat.findFirst({
-        where: {
-          id: String(args.chatId),
-          emailAccountId: emailAccount.id,
-          deletedAt: null,
-        },
-        select: {
-          id: true,
-          name: true,
-          messages: {
-            orderBy: { createdAt: "desc" },
-            take: MAX_CHAT_MESSAGES,
-            select: { role: true, parts: true, createdAt: true },
-          },
-        },
-      });
-      if (!chat) throw new Error("Chat not found for the selected mailbox.");
-      return {
-        emailAccount,
-        id: chat.id,
-        name: chat.name,
-        messages: chat.messages.reverse().map((message) => ({
-          role: message.role,
-          createdAt: message.createdAt.toISOString(),
-          ...summarizeParts(message.parts),
-        })),
-      };
-    }),
-  );
 }
 
 function withoutAccount(args: Record<string, unknown>) {
@@ -953,16 +1043,31 @@ function parseBookingUrl(value: string) {
   return z.string().url("Must be a valid URL").parse(value.trim());
 }
 
-function parseTimeOfDay(value: string) {
-  const match = TIME_OF_DAY.exec(value);
-  if (!match) throw new Error("timeOfDay must be HH:MM.");
-  return createCanonicalTimeOfDay(Number(match[1]), Number(match[2]));
+async function accountTimezone(emailAccountId: string) {
+  const account = await prisma.emailAccount.findUnique({
+    where: { id: emailAccountId },
+    select: { timezone: true },
+  });
+  return account?.timezone ?? null;
 }
 
-function formatTimeOfDay(value: Date | null) {
+// The scheduler reads a stored time with the server's clock, and the settings
+// page stores the instant of the chosen time on 1 January 1970 in the
+// browser's timezone. A time given in the account's timezone is stored the
+// same way, so both reach the scheduler alike.
+function parseTimeOfDay(value: string, timezone: string | null) {
+  const match = TIME_OF_DAY.exec(value);
+  if (!match) throw new Error("timeOfDay must be HH:MM.");
+  const [hours, minutes] = [Number(match[1]), Number(match[2])];
+  if (!timezone) return createCanonicalTimeOfDay(hours, minutes);
+  return new Date(new TZDate(1970, 0, 1, hours, minutes, timezone).getTime());
+}
+
+function formatTimeOfDay(value: Date | null, timezone: string | null) {
   if (!value) return null;
+  const time = timezone ? new TZDate(value.getTime(), timezone) : value;
   const pad = (n: number) => String(n).padStart(2, "0");
-  return `${pad(value.getHours())}:${pad(value.getMinutes())}`;
+  return `${pad(time.getHours())}:${pad(time.getMinutes())}`;
 }
 
 function summarizeParts(parts: unknown) {

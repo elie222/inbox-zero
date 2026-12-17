@@ -39,16 +39,19 @@ export const GET = withEmailAccount(
     );
 
     if (window) {
-      const result = await fetchEnabledCalendarEventsInWindow({
-        emailAccountId,
-        timeMin: window.start,
-        timeMax: window.end,
-        maxResultsPerCalendar: MAX_EVENTS_PER_CALENDAR,
-        logger: request.logger,
-      });
-      return NextResponse.json(
-        result satisfies GetCalendarUpcomingEventsResponse,
-      );
+      const { events, complete, calendarsEnabled } =
+        await fetchEnabledCalendarEventsInWindow({
+          emailAccountId,
+          timeMin: window.start,
+          timeMax: window.end,
+          maxResultsPerCalendar: MAX_EVENTS_PER_CALENDAR,
+          logger: request.logger,
+        });
+      return NextResponse.json({
+        events,
+        complete,
+        calendarsEnabled,
+      } satisfies GetCalendarUpcomingEventsResponse);
     }
 
     const result = await getData({

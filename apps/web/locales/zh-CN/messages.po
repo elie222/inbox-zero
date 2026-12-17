@@ -6967,13 +6967,13 @@ msgstr "正在查找来自 {sender} 的会话"
 msgid "Finding recent attachments..."
 msgstr "正在查找最近的附件..."
 
-#: app/(app)/[emailAccountId]/recent-opens/RecentOpensFeed.tsx
-msgid "first {firstOpened}"
-msgstr "首次 {firstOpened}"
-
 #: app/(app)/[emailAccountId]/compose/ComposeEmailForm.tsx
 msgid "Finish or remove the address you're typing first."
 msgstr "请先完成或删除正在输入的地址。"
+
+#: app/(app)/[emailAccountId]/recent-opens/RecentOpensFeed.tsx
+msgid "first {firstOpened}"
+msgstr "首次 {firstOpened}"
 
 #: app/(app)/[emailAccountId]/onboarding/illustrations/SplitInboxIllustration.tsx
 msgid "Five ideas worth stealing this week"
@@ -11078,6 +11078,7 @@ msgid "Open in email"
 msgstr "在邮件中打开"
 
 #: app/(app)/[emailAccountId]/mail/mail-command-palette.ts
+#: app/(app)/[emailAccountId]/mail/RemindersList.tsx
 #: app/(app)/[emailAccountId]/mail/ThreadActionsMenu.tsx
 #: lib/shortcuts/registry.ts
 msgid "Open in email provider"

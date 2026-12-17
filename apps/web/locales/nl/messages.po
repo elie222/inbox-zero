@@ -6967,13 +6967,13 @@ msgstr "Gesprekken van {sender} zoeken"
 msgid "Finding recent attachments..."
 msgstr "Recente bijlagen zoeken..."
 
-#: app/(app)/[emailAccountId]/recent-opens/RecentOpensFeed.tsx
-msgid "first {firstOpened}"
-msgstr "eerst {firstOpened}"
-
 #: app/(app)/[emailAccountId]/compose/ComposeEmailForm.tsx
 msgid "Finish or remove the address you're typing first."
 msgstr "Maak eerst het adres af dat je aan het typen bent, of verwijder het."
+
+#: app/(app)/[emailAccountId]/recent-opens/RecentOpensFeed.tsx
+msgid "first {firstOpened}"
+msgstr "eerst {firstOpened}"
 
 #: app/(app)/[emailAccountId]/onboarding/illustrations/SplitInboxIllustration.tsx
 msgid "Five ideas worth stealing this week"
@@ -11078,6 +11078,7 @@ msgid "Open in email"
 msgstr "Openen in e-mail"
 
 #: app/(app)/[emailAccountId]/mail/mail-command-palette.ts
+#: app/(app)/[emailAccountId]/mail/RemindersList.tsx
 #: app/(app)/[emailAccountId]/mail/ThreadActionsMenu.tsx
 #: lib/shortcuts/registry.ts
 msgid "Open in email provider"

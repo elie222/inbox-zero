@@ -156,6 +156,8 @@ export type CalendarEventWithCalendar = CalendarEvent & {
 };
 
 export interface EnabledCalendarEventsInWindow {
+  /** How many switched-on calendars the fetch tried to read. */
+  calendarCount: number;
   /**
    * False when no calendar is switched on in the calendar settings (or no
    * connection has calendars yet), so an empty list says nothing about the
@@ -168,6 +170,8 @@ export interface EnabledCalendarEventsInWindow {
    */
   complete: boolean;
   events: CalendarEventWithCalendar[];
+  /** Switched-on calendars that could not be read, by Inbox Zero's id. */
+  failedCalendars: { calendarId: string; name: string }[];
 }
 
 /**
@@ -203,7 +207,7 @@ export async function fetchEnabledCalendarEventsInWindow({
 
   type Target = {
     provider: CalendarEventProvider | null;
-    calendar: { id: string; calendarId: string; name: string } | null;
+    calendar: { id: string; calendarId: string; name: string };
   };
   const targets = connections.flatMap((connection): Target[] => {
     if (connection.calendars.length === 0) return [];
@@ -212,18 +216,27 @@ export async function fetchEnabledCalendarEventsInWindow({
       emailAccountId,
       logger,
     });
-    // A connection that cannot be read still counts against completeness.
-    if (!provider) return [{ provider: null, calendar: null }];
-    return connection.calendars.map((calendar) => ({ provider, calendar }));
+    // A connection that cannot be read still counts against completeness,
+    // and each of its calendars is reported as unread.
+    return connection.calendars.map((calendar) => ({
+      provider: provider ?? null,
+      calendar,
+    }));
   });
 
   const calendarsEnabled = targets.length > 0;
   let complete = true;
+  const failedIds = new Set<string>();
+  const markFailed = (calendar: Target["calendar"]) => {
+    complete = false;
+    failedIds.add(calendar.id);
+  };
+  // Each calendar is read on its own, so one that fails hides no other.
   const results = await Promise.all(
     targets.map(
       async ({ provider, calendar }): Promise<CalendarEventWithCalendar[]> => {
-        if (!provider || !calendar) {
-          complete = false;
+        if (!provider) {
+          markFailed(calendar);
           return [];
         }
         try {
@@ -240,7 +253,7 @@ export async function fetchEnabledCalendarEventsInWindow({
             calendarName: calendar.name,
           }));
         } catch (error) {
-          complete = false;
+          markFailed(calendar);
           logger.warn("Failed calendar event fetch", {
             calendarId: calendar.id,
             error,
@@ -265,7 +278,18 @@ export async function fetchEnabledCalendarEventsInWindow({
     })
     .sort((a, b) => a.startTime.getTime() - b.startTime.getTime());
 
-  return { events, complete, calendarsEnabled };
+  return {
+    events,
+    complete,
+    calendarsEnabled,
+    calendarCount: targets.length,
+    failedCalendars: targets
+      .filter(({ calendar }) => failedIds.has(calendar.id))
+      .map(({ calendar }) => ({
+        calendarId: calendar.id,
+        name: calendar.name,
+      })),
+  };
 }
 
 // Some clients keep a cancelled event on the calendar with a renamed title

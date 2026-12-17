@@ -42,9 +42,9 @@ describe("nextDueRefreshMs", () => {
   });
 
   it("times the refresh by the dated reminder next to Someday ones", () => {
-    expect(
-      nextDueRefreshMs([page(null, "2026-12-17T12:10:00Z")], NOW),
-    ).toBe(10 * 60_000 + 5000);
+    expect(nextDueRefreshMs([page(null, "2026-12-17T12:10:00Z")], NOW)).toBe(
+      10 * 60_000 + 5000,
+    );
   });
 
   it("stops polling once the list is empty", () => {

@@ -11,14 +11,20 @@ import { getEmailAccountWithAi } from "@/utils/user/get";
 // the mail screen's translate action and the MCP translate_thread tool.
 export async function translateThreadMessages({
   emailAccountId,
-  emailProvider,
+  getEmailProvider,
   messageIds,
   targetLanguage,
+  subject: conversationSubject,
 }: {
   emailAccountId: string;
-  emailProvider: EmailProvider;
+  // A factory, so a user without AI access is refused before any mailbox
+  // connection is made.
+  getEmailProvider: () => Promise<EmailProvider>;
   messageIds: string[];
   targetLanguage: string;
+  /** The conversation's subject when the caller already knows it; otherwise
+   * the subject is taken from the oldest of these messages. */
+  subject?: string;
 }) {
   const emailAccount = await getEmailAccountWithAi({ emailAccountId });
   if (!emailAccount) throw new SafeError("Email account not found");
@@ -28,15 +34,18 @@ export async function translateThreadMessages({
     hasUserApiKey: !!emailAccount.user.aiApiKey,
   });
 
+  const emailProvider = await getEmailProvider();
   const messages = await emailProvider.getMessagesBatch(messageIds);
   if (!messages.length) throw new SafeError("Email not found");
 
   const subject =
+    conversationSubject ??
     getConversationSubject(
       [...messages].sort(
         (a, b) => getMessageTimestamp(a) - getMessageTimestamp(b),
       ),
-    ) ?? "";
+    ) ??
+    "";
   const [subjectTranslation, ...messageTranslations] = await aiTranslateEmails({
     texts: [
       subject,
@@ -62,5 +71,8 @@ export async function translateThreadMessages({
       id,
       ...(translationsById.get(id) ?? { text: "", sourceLanguage: null }),
     })),
+    // A blank message also translates to "", so callers that report what was
+    // translated need the IDs the provider did not return.
+    missingIds: messageIds.filter((id) => !translationsById.has(id)),
   };
 }

@@ -205,8 +205,9 @@ describe("mcp-server", () => {
 
     it("keeps only tools that never touch the mailbox when mailbox tools are off", async () => {
       env.MCP_MAILBOX_TOOLS_ENABLED = false;
-      const tools = await registered();
-      expect(tools.slice(0, 8)).toEqual([
+      // The whole list, so any other tool advertised with the flag off fails
+      // here, not only the ones a hand-picked deny list remembers.
+      expect(await registered()).toEqual([
         "list_email_accounts",
         "list_rules",
         "get_rule",
@@ -215,36 +216,48 @@ describe("mcp-server", () => {
         "delete_rule",
         "get_stats_by_period",
         "get_response_time_stats",
+        "list_splits",
+        "create_split",
+        "update_split",
+        "delete_split",
+        "add_senders_to_split",
+        "list_categories",
+        "set_sender_category",
+        "list_cold_emails",
+        "list_follow_ups",
+        "get_follow_up_settings",
+        "update_follow_up_settings",
+        "list_knowledge",
+        "create_knowledge",
+        "update_knowledge",
+        "delete_knowledge",
+        "list_rule_history",
+        "list_learned_patterns",
+        "add_learned_pattern",
+        "remove_learned_pattern",
+        "get_assistant_settings",
+        "update_assistant_settings",
+        "get_digest_settings",
+        "update_digest_settings",
+        "list_calendars",
+        "toggle_calendar",
+        "list_booking_links",
+        "create_booking_link",
+        "update_booking_link",
+        "delete_booking_link",
+        "update_availability",
+        "get_meeting_brief_settings",
+        "update_meeting_brief_settings",
+        "get_notification_settings",
+        "update_notification_settings",
       ]);
-      expect(tools).toContain("list_splits");
-      expect(tools).toContain("get_assistant_settings");
-      expect(tools).toContain("get_notification_settings");
-      expect(tools).toContain("update_notification_settings");
-      // Calendar tools reach the calendar, never the mailbox.
+    });
+
+    it("offers the calendar tools only with the mailbox tools", async () => {
+      const tools = await registered();
       expect(tools).toContain("get_free_slots");
       expect(tools).toContain("create_calendar_event");
-      for (const mailboxTool of [
-        "search_inbox",
-        "update_threads",
-        "move_thread",
-        "create_ai_draft",
-        "mute_threads",
-        "unmute_threads",
-        "list_muted_threads",
-        "get_smart_send_time",
-        "get_reply_suggestions",
-        "add_blocked_sender",
-        "remove_blocked_sender",
-        "list_blocked_senders",
-        "mark_not_cold_email",
-        "run_rules_on_thread",
-        "archive_older_than",
-        "restore_bulk_archive",
-        "move_to_split",
-        "summarize_thread",
-        "list_recent_opens",
-      ])
-        expect(tools).not.toContain(mailboxTool);
+      expect(tools).toContain("list_upcoming_events");
     });
 
     it("lists recent opens when the mailbox tools are on", async () => {

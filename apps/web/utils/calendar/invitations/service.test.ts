@@ -12,6 +12,27 @@ const mocks = vi.hoisted(() => ({
   connections: vi.fn(),
   findEvent: vi.fn(),
   respond: vi.fn(),
+  redisStore: new Map<string, string>(),
+}));
+vi.mock("@/env", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/env")>();
+  return {
+    ...actual,
+    env: {
+      ...actual.env,
+      REDIS_HTTP_URL: "https://redis.test",
+      REDIS_HTTP_TOKEN: "test-token",
+    },
+  };
+});
+vi.mock("@/utils/redis", () => ({
+  redis: {
+    get: vi.fn(async (key: string) => mocks.redisStore.get(key) ?? null),
+    set: vi.fn(async (key: string, value: string) => {
+      mocks.redisStore.set(key, value);
+      return "OK";
+    }),
+  },
 }));
 vi.mock("@/utils/prisma", () => ({
   default: { calendarConnection: { findMany: mocks.connections } },
@@ -47,6 +68,7 @@ beforeEach(() => {
   mocks.connections.mockResolvedValue([]);
   mocks.findEvent.mockResolvedValue({ id: "event", response: null });
   mocks.respond.mockResolvedValue(undefined);
+  mocks.redisStore.clear();
 });
 
 describe("responding to calendar invitations", () => {
@@ -90,6 +112,33 @@ describe("responding to calendar invitations", () => {
     expect(sendEmail.mock.calls[0][0].attachments[0].content).toContain(
       "METHOD:REPLY",
     );
+  });
+
+  it("does not email the organiser the same answer again on a retry", async () => {
+    await expect(respondToCalendarInvitation(params)).resolves.toEqual({
+      response: "accepted",
+      calendarSynced: false,
+    });
+    await expect(respondToCalendarInvitation(params)).resolves.toEqual({
+      response: "accepted",
+      calendarSynced: false,
+      alreadySent: true,
+    });
+    expect(sendEmail).toHaveBeenCalledOnce();
+  });
+
+  it("emails every changed answer, including a switch back to an earlier one", async () => {
+    for (const response of ["accepted", "declined", "accepted"] as const) {
+      await expect(
+        respondToCalendarInvitation({ ...params, response }),
+      ).resolves.toEqual({ response, calendarSynced: false });
+    }
+    expect(sendEmail).toHaveBeenCalledTimes(3);
+    expect(sendEmail.mock.calls.map(([email]) => email.messageText)).toEqual([
+      "Invitation response: accepted.",
+      "Invitation response: declined.",
+      "Invitation response: accepted.",
+    ]);
   });
 
   it("updates a matched event without sending a duplicate reply email", async () => {

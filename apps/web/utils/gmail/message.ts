@@ -13,6 +13,7 @@ import { GmailLabel } from "@/utils/gmail/label";
 import { isIgnoredSender } from "@/utils/filter-ignored-senders";
 import parse from "gmail-api-parse-message";
 import { withGmailRetry } from "@/utils/gmail/retry";
+import { SafeError } from "@/utils/error";
 import type { Logger } from "@/utils/logger";
 import {
   extractHtmlContentIds,
@@ -20,6 +21,8 @@ import {
 } from "@/utils/attachments/inline";
 import { getEmbeddedGmailAttachmentDescriptors } from "./attachment";
 import { gmailMessageBodies } from "./message-bodies";
+
+const MAX_WHOLE_RAW_MESSAGE_BYTES = 10_000_000;
 
 export function parseMessage(
   message: MessageWithPayload,
@@ -176,6 +179,36 @@ export async function getRawMessage(
     gmail.users.messages.get({ userId: "me", id: messageId, format: "raw" }),
   );
   return Buffer.from(message.data.raw ?? "", "base64url");
+}
+
+/**
+ * At most the first maxBytes of the message's raw source. Gmail returns the
+ * source only whole, so the stored size is read first and a message too large
+ * to hold in memory is refused before it is downloaded.
+ */
+export async function getRawMessagePrefix(
+  messageId: string,
+  maxBytes: number,
+  gmail: gmail_v1.Gmail,
+) {
+  const { data } = await withGmailRetry(() =>
+    gmail.users.messages.get({
+      userId: "me",
+      id: messageId,
+      format: "minimal",
+      fields: "sizeEstimate",
+    }),
+  );
+  if ((data.sizeEstimate ?? 0) > MAX_WHOLE_RAW_MESSAGE_BYTES)
+    throw new SafeError(
+      `This message is about ${Math.ceil((data.sizeEstimate ?? 0) / 1_000_000)} MB. Gmail returns a message's source only whole, so sources larger than ${MAX_WHOLE_RAW_MESSAGE_BYTES / 1_000_000} MB cannot be read.`,
+    );
+  const source = await getRawMessage(messageId, gmail);
+  return {
+    source: source.subarray(0, maxBytes),
+    sizeBytes: source.length,
+    truncated: source.length > maxBytes,
+  };
 }
 
 export async function getMessageByRfc822Id(
