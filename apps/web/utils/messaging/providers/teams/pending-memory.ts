@@ -10,16 +10,20 @@ export async function getPendingTeamsMemoryChatId({
   memoryScope: string;
   batchSize: number;
 }) {
-  const [batch] = await prisma.chatMessage.groupBy({
-    by: ["chatId"],
-    where: {
-      role: "user",
-      metadata: { path: ["pendingMemoryExtractionFor"], equals: memoryScope },
-      chat: { emailAccountId, deletedAt: null },
-    },
-    having: { id: { _count: { gte: batchSize } } },
-    orderBy: { _min: { createdAt: "asc" } },
-    take: 1,
-  });
+  // Keep the literal predicate aligned with the partial index for prepared queries.
+  const [batch] = await prisma.$queryRaw<{ chatId: string }[]>`
+    SELECT m."chatId"
+    FROM "ChatMessage" m
+    JOIN "Chat" c ON c."id" = m."chatId"
+    WHERE m."role" = 'user'
+      AND m."metadata" ->> 'pendingMemoryExtractionFor' LIKE 'teams:%'
+      AND m."metadata" ->> 'pendingMemoryExtractionFor' = ${memoryScope}
+      AND c."emailAccountId" = ${emailAccountId}
+      AND c."deletedAt" IS NULL
+    GROUP BY m."chatId"
+    HAVING COUNT(*) >= ${batchSize}
+    ORDER BY MIN(m."createdAt"), m."chatId"
+    LIMIT 1
+  `;
   return batch?.chatId;
 }
