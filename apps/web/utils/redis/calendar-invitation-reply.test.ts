@@ -34,64 +34,76 @@ describe("calendar invitation reply claim", () => {
     vi.clearAllMocks();
   });
 
-  it("stores the response and reads the earlier one in one atomic write", async () => {
-    vi.mocked(redis.set).mockResolvedValue(null);
+  it("claims in one script call, passing a fresh attempt ID with the answer", async () => {
+    vi.mocked(redis.eval).mockResolvedValue(0);
 
-    const claim = await claimInvitationReply(reply, logger);
+    const first = await claimInvitationReply(reply, logger);
+    const second = await claimInvitationReply(reply, logger);
 
-    expect(claim.claimed).toBe(true);
-    expect(redis.set).toHaveBeenCalledWith(key, "accepted", {
-      ex: 24 * 60 * 60,
-      get: true,
-    });
+    expect(first.status).toBe("claimed");
+    expect(second.status).toBe("claimed");
+    const calls = vi.mocked(redis.eval).mock.calls;
+    expect(calls[0]).toEqual([
+      expect.stringContaining("-- claim"),
+      [key],
+      [expect.any(String), "accepted", String(5 * 60)],
+    ]);
+    expect(calls[0][2][0]).not.toBe(calls[1][2][0]);
   });
 
-  it("refuses the claim only when the same response was stored before", async () => {
-    vi.mocked(redis.set).mockResolvedValue("accepted");
+  it("tells a finished send from one still under way", async () => {
+    vi.mocked(redis.eval).mockResolvedValue(1);
     await expect(claimInvitationReply(reply, logger)).resolves.toEqual({
-      claimed: false,
+      status: "sent",
     });
 
-    vi.mocked(redis.set).mockResolvedValue("declined");
-    await expect(claimInvitationReply(reply, logger)).resolves.toMatchObject({
-      claimed: true,
+    vi.mocked(redis.eval).mockResolvedValue(2);
+    await expect(claimInvitationReply(reply, logger)).resolves.toEqual({
+      status: "pending",
     });
   });
 
-  it("puts the earlier response back on release, only while its claim holds", async () => {
-    vi.mocked(redis.set).mockResolvedValue("declined");
+  it("settles and releases only with its own attempt ID", async () => {
+    vi.mocked(redis.eval).mockResolvedValue(0);
     const claim = await claimInvitationReply(reply, logger);
-    if (!claim.claimed) throw new Error("expected a claim");
+    if (claim.status !== "claimed") throw new Error("expected a claim");
+    const attempt = vi.mocked(redis.eval).mock.calls[0][2][0];
 
+    await claim.markSent();
     await claim.release();
 
     expect(redis.eval).toHaveBeenCalledWith(
-      expect.stringContaining('redis.call("GET", KEYS[1]) ~= ARGV[1]'),
+      expect.stringContaining("-- mark sent"),
       [key],
-      ["accepted", "declined", String(24 * 60 * 60)],
+      [attempt, "accepted", String(24 * 60 * 60)],
+    );
+    expect(redis.eval).toHaveBeenCalledWith(
+      expect.stringContaining("-- release"),
+      [key],
+      [attempt, String(24 * 60 * 60)],
     );
   });
 
   it("lets the call send when Redis fails, clearing the earlier answer", async () => {
-    vi.mocked(redis.set).mockRejectedValue(new Error("redis down"));
+    vi.mocked(redis.eval).mockRejectedValue(new Error("redis down"));
     await expect(claimInvitationReply(reply, logger)).resolves.toMatchObject({
-      claimed: true,
+      status: "claimed",
     });
     expect(redis.del).toHaveBeenCalledWith(key);
   });
 
   it("still lets the call send when clearing the earlier answer fails too", async () => {
-    vi.mocked(redis.set).mockRejectedValue(new Error("redis down"));
+    vi.mocked(redis.eval).mockRejectedValue(new Error("redis down"));
     vi.mocked(redis.del).mockRejectedValue(new Error("redis down"));
     await expect(claimInvitationReply(reply, logger)).resolves.toMatchObject({
-      claimed: true,
+      status: "claimed",
     });
   });
 
   it("records a response sent through the calendar, clearing it when that fails", async () => {
     vi.mocked(redis.set).mockResolvedValue("OK");
     await recordInvitationReply(reply, logger);
-    expect(redis.set).toHaveBeenCalledWith(key, "accepted", {
+    expect(redis.set).toHaveBeenCalledWith(key, "sent::accepted", {
       ex: 24 * 60 * 60,
     });
     expect(redis.del).not.toHaveBeenCalled();

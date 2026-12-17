@@ -25,31 +25,40 @@ vi.mock("@/env", async (importOriginal) => {
     },
   };
 });
+// Stands in for the Lua scripts of utils/redis/calendar-invitation-reply.ts,
+// which Redis runs atomically. Values: "sent:<attempt>:<response>" and
+// "pending:<attempt>:<response>:<response last sent>".
 vi.mock("@/utils/redis", () => ({
   redis: {
-    get: vi.fn(async (key: string) => mocks.redisStore.get(key) ?? null),
-    // SET with GET: stores the value and returns the one before, atomically.
-    set: vi.fn(
-      async (key: string, value: string, options?: { get?: boolean }) => {
-        const previous = mocks.redisStore.get(key) ?? null;
-        mocks.redisStore.set(key, value);
-        return options?.get ? previous : "OK";
-      },
-    ),
+    set: vi.fn(async (key: string, value: string) => {
+      mocks.redisStore.set(key, value);
+      return "OK";
+    }),
     del: vi.fn(async (key: string) => (mocks.redisStore.delete(key) ? 1 : 0)),
-    // The release script: put the earlier answer back while the claim holds.
-    eval: vi.fn(
-      async (
-        _script: string,
-        [key]: string[],
-        [claimed, previous]: string[],
-      ) => {
-        if (mocks.redisStore.get(key) !== claimed) return 0;
-        if (previous) mocks.redisStore.set(key, previous);
-        else mocks.redisStore.delete(key);
+    eval: vi.fn(async (script: string, [key]: string[], args: string[]) => {
+      const current = mocks.redisStore.get(key) ?? "";
+      const [state, attempt, response, lastSent = ""] = current.split(":");
+      if (script.startsWith("-- claim")) {
+        const [id, wanted] = args;
+        if (response === wanted && state === "sent") return 1;
+        if (response === wanted && state === "pending") return 2;
+        const previous =
+          state === "sent" ? response : state === "pending" ? lastSent : "";
+        mocks.redisStore.set(key, `pending:${id}:${wanted}:${previous}`);
+        return 0;
+      }
+      if (script.startsWith("-- mark sent")) {
+        const [id, sent] = args;
+        if (state === "pending" && attempt !== id) return 0;
+        mocks.redisStore.set(key, `sent:${id}:${sent}`);
         return 1;
-      },
-    ),
+      }
+      const [id] = args;
+      if (state !== "pending" || attempt !== id) return 0;
+      if (lastSent) mocks.redisStore.set(key, `sent::${lastSent}`);
+      else mocks.redisStore.delete(key);
+      return 1;
+    }),
   },
 }));
 vi.mock("@/utils/prisma", () => ({
@@ -159,17 +168,77 @@ describe("responding to calendar invitations", () => {
     ]);
   });
 
-  it("sends one reply when two calls with the same answer run at once", async () => {
-    const results = await Promise.all([
-      respondToCalendarInvitation(params),
-      respondToCalendarInvitation(params),
-    ]);
-    expect(sendEmail).toHaveBeenCalledOnce();
-    expect(results).toContainEqual({
+  it("refuses a second call with the same answer while the first is sending", async () => {
+    const send = deferred();
+    sendEmail.mockReturnValueOnce(send.promise);
+    const first = respondToCalendarInvitation(params);
+    await vi.waitFor(() => expect(sendEmail).toHaveBeenCalledOnce());
+
+    // The first send may still fail, so the second is not told it was sent.
+    await expect(respondToCalendarInvitation(params)).rejects.toThrow(
+      "being emailed to the organiser",
+    );
+
+    send.resolve(undefined);
+    await expect(first).resolves.toEqual({
       response: "accepted",
       calendarSynced: false,
+    });
+    await expect(respondToCalendarInvitation(params)).resolves.toMatchObject({
       alreadySent: true,
     });
+    expect(sendEmail).toHaveBeenCalledOnce();
+  });
+
+  it("lets a retry send when the send it waited for failed", async () => {
+    const send = deferred();
+    sendEmail.mockReturnValueOnce(send.promise);
+    const first = respondToCalendarInvitation(params);
+    await vi.waitFor(() => expect(sendEmail).toHaveBeenCalledOnce());
+    await expect(respondToCalendarInvitation(params)).rejects.toThrow(
+      "being emailed to the organiser",
+    );
+
+    send.reject(new Error("Send failed"));
+    await expect(first).rejects.toThrow("Send failed");
+    await expect(respondToCalendarInvitation(params)).resolves.toEqual({
+      response: "accepted",
+      calendarSynced: false,
+    });
+    expect(sendEmail).toHaveBeenCalledTimes(2);
+  });
+
+  it("leaves a later answer's record alone when an earlier send fails", async () => {
+    const send = deferred();
+    sendEmail.mockReturnValueOnce(send.promise);
+    const first = respondToCalendarInvitation(params);
+    await vi.waitFor(() => expect(sendEmail).toHaveBeenCalledOnce());
+    await respondToCalendarInvitation({ ...params, response: "declined" });
+    await respondToCalendarInvitation(params);
+
+    send.reject(new Error("Send failed"));
+    await expect(first).rejects.toThrow("Send failed");
+    // The later accept went out, so a retry of it is not sent again.
+    await expect(respondToCalendarInvitation(params)).resolves.toMatchObject({
+      alreadySent: true,
+    });
+    expect(sendEmail).toHaveBeenCalledTimes(3);
+  });
+
+  it("records the answer that reached the organiser last", async () => {
+    const send = deferred();
+    sendEmail.mockReturnValueOnce(send.promise);
+    const accept = respondToCalendarInvitation(params);
+    await vi.waitFor(() => expect(sendEmail).toHaveBeenCalledOnce());
+    await respondToCalendarInvitation({ ...params, response: "declined" });
+
+    // The accept arrives after the decline, so declining again must send.
+    send.resolve(undefined);
+    await accept;
+    await expect(
+      respondToCalendarInvitation({ ...params, response: "declined" }),
+    ).resolves.toEqual({ response: "declined", calendarSynced: false });
+    expect(sendEmail).toHaveBeenCalledTimes(3);
   });
 
   it("lets a retry send after the emailed reply failed", async () => {
@@ -199,7 +268,7 @@ describe("responding to calendar invitations", () => {
   it("sends a changed answer after a failed claim left the earlier one stored", async () => {
     const { redis } = await import("@/utils/redis");
     await respondToCalendarInvitation(params);
-    vi.mocked(redis.set).mockRejectedValueOnce(new Error("redis down"));
+    vi.mocked(redis.eval).mockRejectedValueOnce(new Error("redis down"));
     await expect(
       respondToCalendarInvitation({ ...params, response: "declined" }),
     ).resolves.toEqual({ response: "declined", calendarSynced: false });
@@ -562,3 +631,13 @@ describe("loading calendar invitations", () => {
     expect(sendEmail).not.toHaveBeenCalled();
   });
 });
+
+function deferred() {
+  let resolve!: (value: unknown) => void;
+  let reject!: (error: Error) => void;
+  const promise = new Promise((res, rej) => {
+    resolve = res;
+    reject = rej;
+  });
+  return { promise, resolve, reject };
+}
