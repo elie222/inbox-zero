@@ -6,6 +6,7 @@ import {
   getSearchFocus,
   groupThreadsByDate,
   getNextThreadAfterRemoval,
+  getPreviousThreadAfterRemoval,
   resolveThreadActionTargets,
   scrollElementIntoContainer,
   shouldPrefetchMoreThreads,
@@ -515,5 +516,34 @@ describe("getComposeTargetMessageId", () => {
 
   it("waits for a message when the thread has not loaded", () => {
     expect(getComposeTargetMessageId([])).toBeUndefined();
+  });
+});
+
+describe("getPreviousThreadAfterRemoval", () => {
+  it("has nothing above the first conversation, so the removal's choice stays", () => {
+    expect(
+      getPreviousThreadAfterRemoval({
+        threadIds: ["a", "b", "c"],
+        currentThreadIndex: 0,
+        removedThreadIds: ["a"],
+      }),
+    ).toBeNull();
+  });
+
+  it("skips removed conversations and indexes the shortened list", () => {
+    expect(
+      getPreviousThreadAfterRemoval({
+        threadIds: ["a", "b", "c", "d"],
+        currentThreadIndex: 3,
+        removedThreadIds: ["b", "c", "d"],
+      }),
+    ).toEqual({ id: "a", index: 0 });
+    expect(
+      getPreviousThreadAfterRemoval({
+        threadIds: ["a", "b", "c", "d"],
+        currentThreadIndex: 3,
+        removedThreadIds: ["a", "d"],
+      }),
+    ).toEqual({ id: "c", index: 1 });
   });
 });

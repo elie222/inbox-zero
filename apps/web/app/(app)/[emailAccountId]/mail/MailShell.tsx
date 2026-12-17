@@ -75,6 +75,7 @@ import {
   getActiveThreadIndex,
   getSearchFocus,
   getNextThreadAfterRemoval,
+  getPreviousThreadAfterRemoval,
   resolveThreadActionTargets,
 } from "@/app/(app)/[emailAccountId]/mail/thread-list-behavior";
 import {
@@ -163,7 +164,10 @@ import {
 } from "@/utils/split-inbox/split-query";
 import { getActionErrorMessage } from "@/utils/error";
 import { prefixPath } from "@/utils/path";
-import { getMailAccountUrl } from "@/app/(app)/[emailAccountId]/mail/mail-account-url";
+import {
+  getMailAccountUrl,
+  parseInboxView,
+} from "@/app/(app)/[emailAccountId]/mail/mail-account-url";
 import { redirectToSafeUrl } from "@/utils/redirect";
 import { getInboxZeroDesktopApp } from "@/utils/desktop-app";
 import { LoadingMiniSpinner } from "@/components/Loading";
@@ -1662,7 +1666,12 @@ export function MailShell() {
   }, []);
 
   const resetInboxView = useCallback(
-    (view: { type: string | null; q: string | null; split: string | null }) => {
+    (view: {
+      type: string | null;
+      q: string | null;
+      split: string | null;
+      filter: string | null;
+    }) => {
       setSearchDraft(undefined);
       selection.clear();
       setFocusedIndex(0);
@@ -1672,10 +1681,12 @@ export function MailShell() {
       setScopeFolderId(null);
       setSearchParam(view.q);
       setActiveSplitId(view.split);
+      setListFilter(view.filter);
     },
     [
       selection.clear,
       setActiveSplitId,
+      setListFilter,
       setOpenThread,
       setScopeFolderId,
       setScopeLabelId,
@@ -1686,7 +1697,7 @@ export function MailShell() {
 
   const resetAllView = useCallback(
     (splitId: string | null) => {
-      resetInboxView({ type: null, q: null, split: splitId });
+      resetInboxView({ type: null, q: null, split: splitId, filter: null });
       setAccountScope("all");
     },
     [resetInboxView, setAccountScope],
@@ -1697,14 +1708,9 @@ export function MailShell() {
     if (isAllAccounts) return desktop?.onResetCombinedInbox?.(resetAllView);
     // A tab click that carries a mailbox view or search over from another
     // account reuses this loaded inbox and applies it here.
-    return desktop?.onApplyInboxView?.((search) => {
-      const params = new URLSearchParams(search);
-      resetInboxView({
-        type: params.get("type"),
-        q: params.get("q"),
-        split: params.get("split"),
-      });
-    });
+    return desktop?.onApplyInboxView?.((search) =>
+      resetInboxView(parseInboxView(search)),
+    );
   }, [isAllAccounts, resetAllView, resetInboxView]);
 
   const selectAllAccounts = useCallback(() => {
@@ -1883,8 +1889,34 @@ export function MailShell() {
     const removeViewedLabel =
       viewedLabelId && canLabel && !isMailOverlayOpen
         ? (step: 0 | 1 | -1) => async () => {
+            // Chosen before the rows leave: a relative move on the old list
+            // afterwards could land on a conversation that was just removed.
+            const previous =
+              step === -1
+                ? getPreviousThreadAfterRemoval({
+                    threadIds: orderedIds,
+                    currentThreadIndex: clampedIndex,
+                    removedThreadIds: actionTargets.map((target) => target.key),
+                  })
+                : null;
+            const readerWasOpen = Boolean(openThreadId);
+            const removedOpenKey = openThreadKey;
             await removeLabelsFromTargets([viewedLabelId], true);
-            if (step === -1) move(-1);
+            if (!previous) return;
+            // A removal that failed reopens the conversation; stay with it.
+            if (removedOpenKey && getOpenThreadKey() === removedOpenKey) return;
+            const previousRow = threads.find(
+              (thread) => getListThreadKey(thread) === previous.id,
+            );
+            if (!previousRow) return;
+            setFocusedIndex(previous.index);
+            if (readerWasOpen || layout === "split")
+              setOpenThread(
+                getListThreadSelection(previousRow, emailAccountId),
+                {
+                  history: "replace",
+                },
+              );
           }
         : undefined;
     const targetUserLabelIds = isAllAccounts
