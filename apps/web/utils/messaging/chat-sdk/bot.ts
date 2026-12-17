@@ -57,6 +57,7 @@ import {
 import { createScopedLogger, type Logger } from "@/utils/logger";
 import { consumeMessagingLinkCode } from "@/utils/messaging/chat-sdk/link-code-consume";
 import type { MessagingPlatform } from "@/utils/messaging/platforms";
+import { disconnectTeamsAccounts } from "@/utils/messaging/providers/teams/disconnect";
 import { getSlackTeamId } from "@/utils/messaging/action-event-identifiers";
 import { buildPendingEmailPreview } from "@/utils/messaging/pending-email-preview";
 import { markdownToSlackMrkdwn } from "@/utils/messaging/providers/slack/format";
@@ -574,12 +575,12 @@ async function processMessagingAssistantMessage({
   });
   if (linkCommandHandled) return true;
 
-  const switchCommandHandled = await handleSwitchCommand({
+  const accountCommandHandled = await handleAccountCommand({
     thread,
     message,
     logger,
   });
-  if (switchCommandHandled) return true;
+  if (accountCommandHandled) return true;
 
   const helpCommandHandled = await handleHelpCommand({
     thread,
@@ -1827,10 +1828,17 @@ async function handleMessagingLinkCommand({
   if (provider !== "teams" && provider !== "telegram") return false;
 
   const code = extractConnectCode(message.text);
-  if (!code) return false;
+  const needsInstructions =
+    provider === "teams" && /^\/?connect$/i.test(message.text.trim());
+  if (!code && !needsInstructions) return false;
 
   if (!thread.isDM) {
     await sendDmRequiredMessage({ provider, thread, logger });
+    return true;
+  }
+
+  if (!code) {
+    await sendLinkRequiredMessage({ provider, thread, logger });
     return true;
   }
 
@@ -1854,7 +1862,7 @@ async function handleMessagingLinkCommand({
 
   if (!linkedCode) {
     await thread.post(
-      "That connect code is invalid or expired. Generate a new code in Inbox Zero settings and try again.",
+      "That connect code is invalid or expired. Generate a new code on the Inbox Zero Channels page and try again.",
     );
     return true;
   }
@@ -1866,7 +1874,7 @@ async function handleMessagingLinkCommand({
 
   if (!emailAccount) {
     await thread.post(
-      "This connect code is no longer valid. Generate a new code in Inbox Zero settings and try again.",
+      "This connect code is no longer valid. Generate a new code on the Inbox Zero Channels page and try again.",
     );
     return true;
   }
@@ -1918,7 +1926,7 @@ async function handleMessagingLinkCommand({
   await postMessagingThreadMessage({
     thread,
     logger,
-    message: `Connected successfully. You can now chat with your Inbox Zero assistant in this ${provider === "teams" ? "Microsoft Teams" : "Telegram"} direct message. Type \`/help\` to see what I can do.`,
+    message: `Connected successfully. You can now chat with your Inbox Zero assistant in this ${provider === "teams" ? "Microsoft Teams" : "Telegram"} direct message. Type \`${provider === "teams" ? "" : "/"}help\` to see what I can do.`,
     errorLogMessage: "Failed to send messaging link confirmation",
     logMeta: {
       provider,
@@ -1939,9 +1947,9 @@ function extractConnectCode(text: string): string | null {
   return match[1] ?? null;
 }
 
-const SWITCH_COMMAND_REGEX = /^\/switch(?:@[A-Za-z0-9_]+)?(?:\s+(\d+))?\s*$/i;
+const SWITCH_COMMAND_REGEX = /^\/?switch(?:@[A-Za-z0-9_]+)?(?:\s+(\d+))?\s*$/i;
 
-async function handleSwitchCommand({
+async function handleAccountCommand({
   thread,
   message,
   logger,
@@ -1954,8 +1962,11 @@ async function handleSwitchCommand({
   if (provider !== "teams" && provider !== "telegram") return false;
 
   const trimmed = message.text.trim();
+  const disconnect = provider === "teams" && /^\/?disconnect$/i.test(trimmed);
+  const prefix = provider === "teams" ? "" : "/";
+  if (provider === "telegram" && !trimmed.startsWith("/")) return false;
   const match = SWITCH_COMMAND_REGEX.exec(trimmed);
-  if (!match) return false;
+  if (!match && !disconnect) return false;
 
   if (!thread.isDM) {
     await sendDmRequiredMessage({ provider, thread, logger });
@@ -1974,10 +1985,21 @@ async function handleSwitchCommand({
     return true;
   }
 
-  const dbProvider = toMessagingProvider(provider);
+  if (disconnect) {
+    const count = await disconnectTeamsAccounts(identity);
+    if (!count) {
+      await sendLinkRequiredMessage({ provider, thread, logger });
+      return true;
+    }
+    await thread.post(
+      "Disconnected all your Inbox Zero accounts in this Teams organization. You are still signed in to Teams. Type connect to link again.",
+    );
+    return true;
+  }
+
   const channels = await prisma.messagingChannel.findMany({
     where: {
-      provider: dbProvider,
+      provider: toMessagingProvider(provider),
       teamId: identity.teamId,
       providerUserId: identity.providerUserId,
       isConnected: true,
@@ -2014,7 +2036,7 @@ async function handleSwitchCommand({
     return true;
   }
 
-  const arg = match[1];
+  const arg = match?.[1];
 
   if (!arg) {
     const list = channels
@@ -2026,14 +2048,16 @@ async function handleSwitchCommand({
       .join("\n");
 
     await thread.post(
-      `Your connected accounts:\n${list}\n\nReply with /switch <number> to switch.`,
+      `Your connected accounts:\n${list}\n\nReply with ${prefix}switch <number> to switch.`,
     );
     return true;
   }
 
   const index = Number.parseInt(arg, 10) - 1;
   if (Number.isNaN(index) || index < 0 || index >= channels.length) {
-    await thread.post("Invalid number. Use /switch to see your options.");
+    await thread.post(
+      `Invalid number. Use ${prefix}switch to see your options.`,
+    );
     return true;
   }
 
@@ -2067,6 +2091,7 @@ async function handleHelpCommand({
   if (provider !== "telegram" && provider !== "teams") return false;
   const isHelp =
     isHelpCommand(message.text) ||
+    (provider === "teams" && message.text.trim().toLowerCase() === "help") ||
     (provider === "telegram" && isTelegramStartCommand(message.text));
   if (!isHelp) return false;
 
@@ -2110,8 +2135,7 @@ async function handleUnsupportedCommand({
   await postMessagingThreadMessage({
     thread,
     logger,
-    message:
-      "Sorry, I don't recognize that command. Type `/help` to see the commands I support.",
+    message: `Sorry, I don't recognize that command. Type \`${provider === "teams" ? "" : "/"}help\` to see the commands I support.`,
     errorLogMessage: `Failed to send ${provider} unsupported command response`,
     logMeta: { provider },
   });
@@ -2311,8 +2335,9 @@ async function resolveLinkedProviderMessagingContext({
     orderBy: { updatedAt: "desc" },
   });
 
+  // A Teams user may still have active links in another tenant after signing out.
   const candidates =
-    scopedCandidates.length > 0
+    provider === "teams" || scopedCandidates.length > 0
       ? scopedCandidates
       : await prisma.messagingChannel.findMany({
           where: {
@@ -2371,7 +2396,7 @@ function resolveTeamsIdentity({
   message: Message;
 }): LinkedProviderIdentity | null {
   const messageText = normalizeMessagingUserText({
-    text: expandPromptCommand(message.text.trim()),
+    text: expandPromptCommand(message.text.trim(), "teams"),
   });
   const hasAttachments = message.attachments.length > 0;
   if (!messageText && !hasAttachments) return null;
@@ -2772,9 +2797,9 @@ async function sendLinkRequiredMessage({
       "To get started:",
       `1. Sign in or create an account at ${baseUrl}.`,
       `2. Open ${baseUrl}/channels and choose ${providerName}.`,
-      "3. Generate a connect code and send `/connect <code>` in this direct message.",
+      `3. Generate a connect code and send \`${provider === "teams" ? "" : "/"}connect <code>\` in this direct message.`,
       "",
-      `Type \`/help\` for supported commands or contact ${env.NEXT_PUBLIC_SUPPORT_EMAIL} for help.`,
+      `Type \`${provider === "teams" ? "" : "/"}help\` for supported commands or contact ${env.NEXT_PUBLIC_SUPPORT_EMAIL} for help.`,
     ].join("\n"),
     errorLogMessage: "Failed to send link-required message",
     logMeta: { provider },

@@ -45,8 +45,15 @@ The **Channels** page is the central place to connect chat apps and route Inbox 
 2. Find **Slack**, **Microsoft Teams**, or **Telegram** and select **Connect**.
 3. Complete the provider-specific flow:
    - **Slack:** approve the Slack OAuth request and return to Inbox Zero.
-   - **Teams or Telegram:** copy the generated `/connect` command and send it in a direct message to the Inbox Zero bot.
+   - **Teams:** send the generated `connect <code>` command in a personal chat with the Inbox Zero bot.
+   - **Telegram:** copy the generated `/connect` command and send it in a direct message to the Inbox Zero bot.
 4. Confirm that the provider displays a **Connected** badge.
+
+## Use the Microsoft Teams bot
+
+In the personal chat, type `help` for commands or `connect` for setup instructions. Try `summary` to see what needs attention or `draftreply` to prepare a reply for review. Use `switch` to see linked accounts and `switch 2` to select the second one.
+
+Type `disconnect` to unlink **all your Inbox Zero accounts in this Teams organization** and stop their notifications. You stay signed in to Microsoft Teams. To unlink just one account, use **Disconnect** on that account’s **Channels** page. To reconnect, generate a fresh command there.
 
 ## Route rule notifications
 

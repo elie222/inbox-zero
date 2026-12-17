@@ -47,10 +47,10 @@ export async function sendTeamsInstallationWelcome(activity: unknown) {
             `An active Inbox Zero account is required. Sign in or sign up at ${baseUrl}.`,
           ),
           CardText(
-            `Open ${baseUrl}/channels, select Connect for Microsoft Teams, then send the generated /connect <code> command in this chat.`,
+            `Open ${baseUrl}/channels, select Connect for Microsoft Teams, then send the generated connect <code> command in this chat.`,
           ),
           CardText(
-            `Type /help for commands. Setup and help: ${baseUrl}/docs/essentials/channels. Contact ${env.NEXT_PUBLIC_SUPPORT_EMAIL}.`,
+            `Type help for commands or disconnect to unlink all your accounts in this organization. Setup and help: ${baseUrl}/docs/essentials/channels. Contact ${env.NEXT_PUBLIC_SUPPORT_EMAIL}.`,
           ),
           CardText(
             `AI-generated content may be inaccurate. Review before using it. Report objectionable AI-generated content to ${env.NEXT_PUBLIC_SUPPORT_EMAIL}.`,

@@ -8,7 +8,7 @@ This guide is for self-hosted deployments that want to enable Teams chat with th
 ## What Teams currently supports
 
 - AI assistant chat in **direct messages** with the Inbox Zero bot
-- Account linking with one-time `/connect <code>` commands
+- Account linking with one-time `connect <code>` commands
 - Direct-message delivery for meeting briefs, follow-up reminders, email digests, filing alerts, and rule notifications configured from **Channels**
 
 Currently not supported on Teams:
@@ -83,8 +83,8 @@ Create a `manifest.json` file with your bot details:
     "full": "Inbox Zero Assistant"
   },
   "description": {
-    "short": "Manage email with Inbox Zero for Microsoft Teams",
-    "full": "Manage email with your Inbox Zero AI assistant in Microsoft Teams. An active Inbox Zero account is required. Sign up or get started at https://your-domain.com. For help, visit https://your-domain.com/docs/essentials/channels or contact support@your-domain.com. AI-generated content may be inaccurate and should be reviewed before use. Report objectionable AI-generated content to support@your-domain.com."
+    "short": "Summarize email and draft replies in a personal Microsoft Teams chat",
+    "full": "Chat privately with the Inbox Zero AI assistant in Microsoft Teams to summarize email, find follow-ups and draft replies for review. Receive configured alerts in the same personal chat. Type help for commands or disconnect to unlink all your accounts in this organization. An active Inbox Zero account is required. Sign up or get started at https://your-domain.com. For help, visit https://your-domain.com/docs/essentials/channels or contact support@your-domain.com. AI-generated content may be inaccurate and should be reviewed before use. Report objectionable AI-generated content to support@your-domain.com."
   },
   "icons": {
     "outline": "outline.png",
@@ -101,8 +101,9 @@ Create a `manifest.json` file with your bot details:
         {
           "scopes": ["personal"],
           "commands": [
-            { "title": "connect", "description": "Link an Inbox Zero account with a connect code" },
+            { "title": "connect", "description": "Show setup instructions or link an account with a one-time code" },
             { "title": "switch", "description": "List or switch linked Inbox Zero accounts" },
+            { "title": "disconnect", "description": "Unlink all your Inbox Zero accounts in this Teams organization" },
             { "title": "help", "description": "Show help and supported commands" },
             { "title": "cleanup", "description": "Help clean up your inbox" },
             { "title": "summary", "description": "Summarize what needs attention" },
@@ -151,9 +152,9 @@ If `TEAMS_BOT_APP_ID`, `TEAMS_BOT_APP_PASSWORD`, or `TEAMS_BOT_APP_TENANT_ID` is
 
 Each Inbox Zero email account links to a Teams user via a connect code:
 
-1. In Inbox Zero, go to **Settings** → **Connected Apps**
-2. Click **Connect Teams**
-3. Copy the generated command: `/connect <code>`
+1. In Inbox Zero, go to **Channels**
+2. Select **Connect** for **Teams**
+3. Copy the generated command: `connect <code>`
 4. Open a DM with the Inbox Zero bot in Teams
 5. Send the command
 
@@ -164,10 +165,11 @@ After linking, the user can chat with the assistant in that DM.
 Quick checks:
 
 1. `POST /api/teams/events` returns `200` for valid bot activity
-2. Before linking, `Hello` returns account setup guidance and `/help` lists supported commands
-3. An unknown slash command points the user to `/help`
-4. Sending `/connect <code>` in the bot DM links the account
-5. `/summary`, `/cleanup`, `/draftreply`, and `/followups` return useful responses after linking
+2. Before linking, `Hello` and `connect` return setup guidance. `help` lists commands directly in the chat.
+3. Send `connect <code>` to link the account. Reusing the code should fail.
+4. Try `summary`, `cleanup`, `draftreply`, and `followups` with a populated test mailbox.
+5. Use `switch` to list accounts. With two linked accounts, `switch 2` selects the second.
+6. Send `disconnect` to unlink all your accounts in this Teams organization and stop their bot notifications. You stay signed in to Teams. Sending `summary` now returns setup guidance.
 
 If linking fails, generate a new code — codes are one-time and expire after 10 minutes.
 
