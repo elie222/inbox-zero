@@ -10,6 +10,7 @@ import {
 import { createCalendarEventProvider } from "@/utils/calendar/event-provider";
 import { respondToCalendarInvitation } from "@/utils/calendar/invitations/service";
 import {
+  moveDigestTimeOfDay,
   saveDigestSchedule,
   toggleDigest,
   updateDigestItems,
@@ -33,6 +34,7 @@ vi.mock("@/utils/booking/manage", () => ({
   updateDefaultAvailability: vi.fn(),
 }));
 vi.mock("@/utils/digest/settings", () => ({
+  moveDigestTimeOfDay: vi.fn(),
   saveDigestSchedule: vi.fn(),
   toggleDigest: vi.fn(),
   updateDigestItems: vi.fn(),
@@ -350,9 +352,9 @@ describe("assistant tools", () => {
       expect(saveDigestSchedule).not.toHaveBeenCalled();
     });
 
-    it("saves the schedule before turning the digest on, so a refused one changes nothing", async () => {
+    it("turns the digest on with its schedule in one write, so a refused one changes nothing", async () => {
       prisma.schedule.findUnique.mockResolvedValue(null);
-      vi.mocked(saveDigestSchedule).mockRejectedValue(new Error("Upgrade"));
+      vi.mocked(toggleDigest).mockRejectedValue(new Error("Upgrade"));
       const { call } = setup();
       await expect(
         call("update_digest_settings", {
@@ -361,17 +363,26 @@ describe("assistant tools", () => {
           daysOfWeek: 32,
           occurrences: 1,
           timeOfDay: "08:30",
+          rules: [{ ruleId: "r1", digest: true }],
         }),
       ).rejects.toThrow("Upgrade");
-      expect(toggleDigest).not.toHaveBeenCalled();
+      // The schedule goes with the newsletter rule, not in a write before it.
+      expect(toggleDigest).toHaveBeenCalledWith(
+        expect.objectContaining({
+          enabled: true,
+          schedule: expect.objectContaining({
+            intervalDays: 7,
+            daysOfWeek: 32,
+            occurrences: 1,
+          }),
+        }),
+      );
+      expect(saveDigestSchedule).not.toHaveBeenCalled();
+      expect(updateDigestItems).not.toHaveBeenCalled();
     });
 
     it("keeps a digest's rules when it is already on", async () => {
-      prisma.schedule.findUnique.mockResolvedValue({
-        intervalDays: 1,
-        daysOfWeek: 127,
-        occurrences: 1,
-      } as never);
+      prisma.schedule.findUnique.mockResolvedValue({ id: "sched-1" } as never);
       vi.mocked(saveDigestSchedule).mockResolvedValue({
         success: true,
         nextOccurrenceAt: null,
@@ -385,32 +396,31 @@ describe("assistant tools", () => {
         timeOfDay: "08:30",
       });
       expect(saveDigestSchedule).toHaveBeenCalledOnce();
+      // enabled true may bring back a digest turned off meanwhile.
+      expect(
+        vi.mocked(saveDigestSchedule).mock.calls[0][0].expectedScheduleId,
+      ).toBeUndefined();
       expect(toggleDigest).not.toHaveBeenCalled();
     });
 
-    it("moves an active digest to a new time and keeps its pattern", async () => {
-      prisma.schedule.findUnique.mockResolvedValue({
-        intervalDays: 7,
-        daysOfWeek: 32,
-        occurrences: 1,
-      } as never);
+    it("moves an active digest to a new time, keeping its next day", async () => {
+      prisma.schedule.findUnique.mockResolvedValue({ id: "sched-1" } as never);
       prisma.emailAccount.findUnique.mockResolvedValue({
         timezone: "Europe/Berlin",
       } as never);
-      vi.mocked(saveDigestSchedule).mockResolvedValue({
+      vi.mocked(moveDigestTimeOfDay).mockResolvedValue({
         success: true,
         nextOccurrenceAt: null,
       });
       const { call } = setup();
       await call("update_digest_settings", { timeOfDay: "09:00" });
-      const input = vi.mocked(saveDigestSchedule).mock.calls[0][0].input;
-      expect(input).toMatchObject({
-        intervalDays: 7,
-        daysOfWeek: 32,
-        occurrences: 1,
-      });
+      const options = vi.mocked(moveDigestTimeOfDay).mock.calls[0][0];
+      // Only the schedule read above may change, so one turned off stays off.
+      expect(options.expectedScheduleId).toBe("sched-1");
       // 09:00 in Berlin on the canonical day, as the settings page stores it.
-      expect(input.timeOfDay?.toISOString()).toBe("1970-01-01T08:00:00.000Z");
+      expect(options.timeOfDay.toISOString()).toBe("1970-01-01T08:00:00.000Z");
+      expect(saveDigestSchedule).not.toHaveBeenCalled();
+      expect(toggleDigest).not.toHaveBeenCalled();
     });
 
     it("refuses a time it could not use", async () => {
@@ -452,11 +462,7 @@ describe("assistant tools", () => {
     });
 
     it("saves a full schedule and the rules that feed the digest", async () => {
-      prisma.schedule.findUnique.mockResolvedValue({
-        intervalDays: 1,
-        daysOfWeek: 127,
-        occurrences: 1,
-      } as never);
+      prisma.schedule.findUnique.mockResolvedValue({ id: "sched-1" } as never);
       vi.mocked(saveDigestSchedule).mockResolvedValue({
         success: true,
         nextOccurrenceAt: "2026-12-18T08:30:00.000Z",
@@ -479,7 +485,10 @@ describe("assistant tools", () => {
           { ruleId: "r2", digest: false },
         ],
       });
-      const input = vi.mocked(saveDigestSchedule).mock.calls[0][0].input;
+      const saved = vi.mocked(saveDigestSchedule).mock.calls[0][0];
+      // Without enabled true, a digest turned off meanwhile stays off.
+      expect(saved.expectedScheduleId).toBe("sched-1");
+      const input = saved.input;
       expect(input).toMatchObject({
         intervalDays: 7,
         daysOfWeek: 32,

@@ -30,6 +30,7 @@ import {
 } from "@/utils/calendar/event-provider";
 import { respondToCalendarInvitation } from "@/utils/calendar/invitations/service";
 import {
+  moveDigestTimeOfDay,
   saveDigestSchedule,
   toggleDigest,
   updateDigestItems,
@@ -168,7 +169,9 @@ const updateDigestSettingsShape = {
     ),
   occurrences: saveDigestScheduleBody.shape.occurrences
     .optional()
-    .describe("Schedule: digests per interval, usually 1, at most 24."),
+    .describe(
+      "Schedule: digests per interval, usually 1. At most one a day, so at most intervalDays, and 1 for a weekday schedule.",
+    ),
   rules: z
     .array(z.object({ ruleId: z.string().min(1), digest: z.boolean() }))
     .max(MAX_DIGEST_RULES)
@@ -365,7 +368,7 @@ export function registerAssistantTools({
       const [current, timezone] = await Promise.all([
         prisma.schedule.findUnique({
           where: { emailAccountId: emailAccount.id },
-          select: { intervalDays: true, daysOfWeek: true, occurrences: true },
+          select: { id: true },
         }),
         accountTimezone(emailAccount.id),
       ]);
@@ -380,32 +383,43 @@ export function registerAssistantTools({
       const timeOfDay = input.timeOfDay
         ? parseTimeOfDay(input.timeOfDay, timezone)
         : undefined;
-      const scheduleInput = hasSchedule
-        ? {
-            intervalDays: input.intervalDays ?? null,
-            daysOfWeek: input.daysOfWeek ?? null,
-            occurrences: input.occurrences ?? null,
-          }
-        : // A time alone moves a digest that is on, keeping its pattern.
-          current && timeOfDay
-          ? current
+      const scheduleInput =
+        hasSchedule && timeOfDay
+          ? {
+              intervalDays: input.intervalDays ?? null,
+              daysOfWeek: input.daysOfWeek ?? null,
+              occurrences: input.occurrences ?? null,
+              timeOfDay,
+            }
           : undefined;
 
-      const schedule =
-        scheduleInput && timeOfDay
-          ? await saveDigestSchedule({
-              ...scope,
-              input: { ...scheduleInput, timeOfDay },
-            })
-          : undefined;
-      // Only a digest being switched on gets the default newsletter rule;
-      // one already on keeps the rules its owner chose.
-      if (input.enabled === true && !current)
-        await toggleDigest({
+      let schedule: { nextOccurrenceAt?: string | null } | undefined;
+      if (!current) {
+        // Only a digest being switched on gets the default newsletter rule;
+        // the schedule and that rule are saved together.
+        if (input.enabled === true)
+          schedule = await toggleDigest({
+            ...scope,
+            enabled: true,
+            timeOfDay: scheduleInput ? undefined : timeOfDay,
+            schedule: scheduleInput,
+          });
+      } else if (scheduleInput) {
+        // Only an explicit enabled true may bring back a digest turned off
+        // since the read above.
+        schedule = await saveDigestSchedule({
           ...scope,
-          enabled: true,
-          timeOfDay: schedule ? undefined : timeOfDay,
+          input: scheduleInput,
+          ...(input.enabled !== true && { expectedScheduleId: current.id }),
         });
+      } else if (timeOfDay) {
+        // A time alone keeps the pattern and the day of the next digest.
+        schedule = await moveDigestTimeOfDay({
+          ...scope,
+          timeOfDay,
+          expectedScheduleId: current.id,
+        });
+      }
       const rules = input.rules?.length
         ? await updateDigestItems({
             ...scope,

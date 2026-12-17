@@ -1,5 +1,4 @@
 import prisma from "@/utils/prisma";
-import type { Prisma } from "@/generated/prisma/client";
 import { ActionType, SystemType } from "@/generated/prisma/enums";
 import {
   MAX_DIGEST_OCCURRENCES,
@@ -18,18 +17,111 @@ import {
 
 // Shared by the digest settings server actions and the MCP settings tools.
 
+const DIGEST_CHANGED_MESSAGE =
+  "The digest was turned off or changed while this ran. Read its settings again and retry.";
+
 export async function saveDigestSchedule({
   emailAccountId,
   userId,
   input,
+  expectedScheduleId,
 }: {
   emailAccountId: string;
   userId: string;
   input: SaveDigestScheduleBody;
+  /** Change only this schedule, never create one: a digest turned off since
+   * the caller read it stays off. */
+  expectedScheduleId?: string;
 }) {
   await assertCanUseDigests(userId);
+  assertDeliverableSchedule(input);
 
-  const { intervalDays, daysOfWeek, timeOfDay, occurrences } = input;
+  const data = scheduleData(input);
+
+  if (expectedScheduleId) {
+    const { count } = await prisma.schedule.updateMany({
+      where: { id: expectedScheduleId, emailAccountId },
+      data,
+    });
+    if (!count) throw new SafeError(DIGEST_CHANGED_MESSAGE);
+    return {
+      success: true,
+      nextOccurrenceAt: data.nextOccurrenceAt?.toISOString() ?? null,
+    };
+  }
+
+  const schedule = await prisma.schedule.upsert({
+    where: { emailAccountId },
+    create: { emailAccountId, ...data },
+    update: data,
+  });
+
+  return {
+    success: true,
+    nextOccurrenceAt: schedule.nextOccurrenceAt?.toISOString() ?? null,
+  };
+}
+
+/** Moves a digest that is on to a new time of day, keeping the day of its
+ * next digest. Saving the whole schedule would start its interval again
+ * today, so a digest every 14 days could skip a week. A next digest moved to
+ * a time already past goes out on the next run. */
+export async function moveDigestTimeOfDay({
+  emailAccountId,
+  userId,
+  timeOfDay,
+  expectedScheduleId,
+}: {
+  emailAccountId: string;
+  userId: string;
+  timeOfDay: Date;
+  expectedScheduleId: string;
+}) {
+  await assertCanUseDigests(userId);
+  const current = await prisma.schedule.findFirst({
+    where: { id: expectedScheduleId, emailAccountId },
+    select: {
+      intervalDays: true,
+      daysOfWeek: true,
+      occurrences: true,
+      nextOccurrenceAt: true,
+    },
+  });
+  if (!current) throw new SafeError(DIGEST_CHANGED_MESSAGE);
+
+  const nextOccurrenceAt = current.nextOccurrenceAt
+    ? new Date(current.nextOccurrenceAt)
+    : calculateNextScheduleDate({ ...current, timeOfDay });
+  // The scheduler applies a time of day the same way.
+  nextOccurrenceAt?.setHours(
+    timeOfDay.getHours(),
+    timeOfDay.getMinutes(),
+    0,
+    0,
+  );
+
+  // A digest sent, rescheduled or turned off since the read is left alone.
+  const { count } = await prisma.schedule.updateMany({
+    where: {
+      id: expectedScheduleId,
+      emailAccountId,
+      nextOccurrenceAt: current.nextOccurrenceAt,
+    },
+    data: { timeOfDay, nextOccurrenceAt },
+  });
+  if (!count) throw new SafeError(DIGEST_CHANGED_MESSAGE);
+
+  return {
+    success: true,
+    nextOccurrenceAt: nextOccurrenceAt?.toISOString() ?? null,
+  };
+}
+
+function assertDeliverableSchedule({
+  intervalDays,
+  daysOfWeek,
+  occurrences,
+}: SaveDigestScheduleBody) {
   // With neither pattern no next date can be computed, so the digest would
   // look switched on and never be sent.
   if (!intervalDays && !daysOfWeek)
@@ -38,9 +130,22 @@ export async function saveDigestSchedule({
     throw new SafeError(
       `A digest can be sent at most ${MAX_DIGEST_OCCURRENCES} times per interval.`,
     );
+  // The scheduler places each digest of an interval on its own day at the
+  // same time, and a weekday pattern sends once per chosen day, so more would
+  // fall on the same moment and arrive as one.
+  if (
+    occurrences &&
+    occurrences > 1 &&
+    (!intervalDays || occurrences > intervalDays)
+  )
+    throw new SafeError(
+      "A digest is sent at most once a day: occurrences can be at most intervalDays, and must be 1 for a weekday schedule.",
+    );
+}
 
-  const create: Prisma.ScheduleUpsertArgs["create"] = {
-    emailAccountId,
+function scheduleData(input: SaveDigestScheduleBody) {
+  const { intervalDays, daysOfWeek, timeOfDay, occurrences } = input;
+  return {
     intervalDays,
     daysOfWeek,
     timeOfDay,
@@ -50,19 +155,6 @@ export async function saveDigestSchedule({
       ...input,
       lastOccurrenceAt: null,
     }),
-  };
-
-  const { emailAccountId: _emailAccountId, ...update } = create;
-
-  const schedule = await prisma.schedule.upsert({
-    where: { emailAccountId },
-    create,
-    update,
-  });
-
-  return {
-    success: true,
-    nextOccurrenceAt: schedule.nextOccurrenceAt?.toISOString() ?? null,
   };
 }
 
@@ -145,55 +237,67 @@ export async function toggleDigest({
   userId,
   enabled,
   timeOfDay,
-}: ToggleDigestBody & { emailAccountId: string; userId: string }) {
+  schedule,
+}: ToggleDigestBody & {
+  emailAccountId: string;
+  userId: string;
+  /** The schedule to turn the digest on with, in place of a daily one. */
+  schedule?: SaveDigestScheduleBody;
+}) {
   if (enabled) {
     await assertCanUseDigests(userId);
 
-    const defaultSchedule = {
+    const input = schedule ?? {
       intervalDays: 1,
       occurrences: 1,
       daysOfWeek: 127,
       timeOfDay: timeOfDay ?? createCanonicalTimeOfDay(9, 0),
     };
+    assertDeliverableSchedule(input);
+    const data = scheduleData(input);
 
-    await prisma.schedule.upsert({
-      where: { emailAccountId },
-      create: {
-        emailAccountId,
-        ...defaultSchedule,
-        lastOccurrenceAt: new Date(),
-        nextOccurrenceAt: calculateNextScheduleDate({
-          ...defaultSchedule,
-          lastOccurrenceAt: null,
-        }),
-      },
-      update: {},
-    });
-
-    const newsletterRule = await prisma.rule.findFirst({
-      where: { emailAccountId, systemType: SystemType.NEWSLETTER },
-      include: { actions: true },
-    });
-
-    if (
-      newsletterRule &&
-      !newsletterRule.actions.some((a) => a.type === ActionType.DIGEST)
-    ) {
-      await prisma.action.create({
-        data: addActionOwnershipToInput(
-          {
-            ruleId: newsletterRule.id,
-            type: ActionType.DIGEST,
-          },
-          emailAccountId,
-        ),
+    // The schedule and the newsletter rule's digest action are saved
+    // together: a schedule saved alone would read as a digest that is on, and
+    // turning it on again would then skip the newsletter rule.
+    const saved = await prisma.$transaction(async (tx) => {
+      const saved = await tx.schedule.upsert({
+        where: { emailAccountId },
+        create: { emailAccountId, ...data },
+        // A digest already on keeps its schedule unless one is given.
+        update: schedule ? data : {},
       });
-    }
-  } else {
-    await prisma.schedule.deleteMany({
-      where: { emailAccountId },
+
+      const newsletterRule = await tx.rule.findFirst({
+        where: { emailAccountId, systemType: SystemType.NEWSLETTER },
+        include: { actions: true },
+      });
+
+      if (
+        newsletterRule &&
+        !newsletterRule.actions.some((a) => a.type === ActionType.DIGEST)
+      ) {
+        await tx.action.create({
+          data: addActionOwnershipToInput(
+            {
+              ruleId: newsletterRule.id,
+              type: ActionType.DIGEST,
+            },
+            emailAccountId,
+          ),
+        });
+      }
+      return saved;
     });
+
+    return {
+      success: true,
+      nextOccurrenceAt: saved.nextOccurrenceAt?.toISOString() ?? null,
+    };
   }
+
+  await prisma.schedule.deleteMany({
+    where: { emailAccountId },
+  });
 
   return { success: true };
 }
