@@ -169,7 +169,7 @@ export function ThreadActionsMenu({
 
           <DropdownMenuItem onSelect={onDelete}>
             <Trash2Icon aria-hidden className="mr-2 size-4" />
-            <Trans>Delete</Trans>
+            <Trans>Trash</Trans>
             {showActionShortcuts && <MenuShortcut id="delete" />}
           </DropdownMenuItem>
 

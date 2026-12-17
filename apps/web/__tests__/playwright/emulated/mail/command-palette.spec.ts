@@ -78,7 +78,7 @@ test("Command K archives the open side-panel conversation through the durable ou
   // name is not just the label. Match the label element instead.
   const archiveCommand = page
     .getByRole("option")
-    .filter({ has: page.getByText("Archive", { exact: true }) });
+    .filter({ has: page.getByText("Mark done", { exact: true }) });
   await expect(archiveCommand).toBeVisible();
   await archiveCommand.click();
 
@@ -157,7 +157,7 @@ test("Command K acts on highlighted and selected conversations", async ({
     "Command palette for highlighted conversation",
   );
 
-  await palette.getByRole("option", { name: "Snooze" }).click();
+  await palette.getByRole("option", { name: "Remind me" }).click();
   await expect(
     palette.getByPlaceholder("When should it return? Try Friday at 3pm"),
   ).toBeFocused();
@@ -171,7 +171,7 @@ test("Command K acts on highlighted and selected conversations", async ({
     palette.getByRole("option", { name: /^Tomorrow/ }),
   ).toBeVisible();
   await expect(palette.getByText("Back to commands")).toHaveCount(0);
-  await expect(palette.getByText("Archive conversation")).toHaveCount(0);
+  await expect(palette.getByText("Mark done", { exact: true })).toHaveCount(0);
   await capturePlaywrightCheckpoint(palette, testInfo, "Snooze preset options");
 
   const snoozeInput = palette.getByPlaceholder(
@@ -189,7 +189,7 @@ test("Command K acts on highlighted and selected conversations", async ({
 
   await snoozeInput.fill("tomorrow at 3pm");
   const naturalLanguageOption = palette.getByRole("option", {
-    name: /^Snooze until /,
+    name: /^Remind me /,
   });
   await expect(naturalLanguageOption).toHaveCount(1);
   await expect(naturalLanguageOption).toBeVisible();
@@ -205,7 +205,9 @@ test("Command K acts on highlighted and selected conversations", async ({
 
   await page.keyboard.press("Escape");
   await expect(palette).toBeVisible();
-  await expect(palette.getByRole("option", { name: "Snooze" })).toBeVisible();
+  await expect(
+    palette.getByRole("option", { name: "Remind me" }),
+  ).toBeVisible();
   await page.keyboard.press("Escape");
   await expect(palette).toBeHidden();
 
@@ -561,8 +563,8 @@ test("Command K opens the keyboard shortcuts dialog", async ({ page }) => {
   const dialog = page.getByRole("dialog", { name: "Keyboard shortcuts" });
   await expect(dialog).toBeVisible();
   await expect(dialog.getByText("Next message", { exact: true })).toBeVisible();
-  await expect(dialog.getByText("Archive", { exact: true })).toBeVisible();
-  await expect(dialog.getByText("New message", { exact: true })).toBeVisible();
+  await expect(dialog.getByText("Mark done", { exact: true })).toBeVisible();
+  await expect(dialog.getByText("Compose", { exact: true })).toBeVisible();
   await expect(dialog.getByText("Send", { exact: true })).toBeVisible();
   await page.keyboard.press("Escape");
   await expect(dialog).toBeHidden();

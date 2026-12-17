@@ -433,8 +433,8 @@ export function useThreadActions({
         const snoozedUntilLabel = formatDayAtTime(snoozedUntil, i18n);
         toast.success(
           t(i18n)`${plural(snapshots.length, {
-            one: `Snoozed until ${snoozedUntilLabel}`,
-            other: "Snoozed # conversations",
+            one: `Reminder set for ${snoozedUntilLabel}`,
+            other: "Reminders set for # conversations",
           })}`,
         );
       }
@@ -515,6 +515,15 @@ export function useThreadActions({
       ) => runUndoable(labelAction(labelId, archive), threadKeys),
       [runUndoable],
     ),
+    removeLabels: useCallback(
+      (
+        threadKeys: string[],
+        labelIds: string[],
+        { removesFromView = false }: { removesFromView?: boolean } = {},
+      ) =>
+        runUndoable(removeLabelsAction(labelIds, removesFromView), threadKeys),
+      [runUndoable],
+    ),
     moveToFolder: useCallback(
       (threadKeys: string[], folderId: string) =>
         runUndoable(
@@ -547,8 +556,8 @@ const ARCHIVE: UndoableAction = {
   steps: [{ change: { kind: "archive" }, compensation: { kind: "unarchive" } }],
   done: (i18n, count) =>
     t(i18n)`${plural(count, {
-      one: "Archived",
-      other: "Archived # conversations",
+      one: "Marked done",
+      other: "Marked # conversations done",
     })}`,
   queueFailed: (i18n, failedCount, total) =>
     failedCount === total
@@ -564,8 +573,8 @@ const MOVE_TO_INBOX: UndoableAction = {
   steps: [{ change: { kind: "unarchive" }, compensation: { kind: "archive" } }],
   done: (i18n, count) =>
     t(i18n)`${plural(count, {
-      one: "Moved to inbox",
-      other: "Moved # conversations to inbox",
+      one: "Marked not done",
+      other: "Marked # conversations not done",
     })}`,
   queueFailed: (i18n, failedCount, total) =>
     failedCount === total
@@ -598,6 +607,38 @@ const TRASH: UndoableAction = {
         })}`,
   removesFromView: true,
 };
+
+function removeLabelsAction(
+  labelIds: string[],
+  removesFromView: boolean,
+): UndoableAction {
+  const label = (id: string, present: boolean): MetadataChange => ({
+    kind: "set_membership",
+    membership: "label",
+    id,
+    present,
+  });
+  return {
+    steps: labelIds.map((id) => ({
+      change: label(id, false),
+      compensation: label(id, true),
+      compensates: (target: ThreadActionTarget) => target.labelIds.includes(id),
+    })),
+    done: (i18n, count) =>
+      t(i18n)`${plural(count, {
+        one: "Label removed",
+        other: "Labels removed from # conversations",
+      })}`,
+    queueFailed: (i18n, failedCount, total) =>
+      failedCount === total
+        ? t(i18n)`Couldn't queue removing labels`
+        : t(i18n)`${plural(failedCount, {
+            one: `Couldn't queue # of ${total} for removing labels`,
+            other: `Couldn't queue # of ${total} for removing labels`,
+          })}`,
+    removesFromView,
+  };
+}
 
 function labelAction(labelId: string, archive: boolean): UndoableAction {
   const label = (present: boolean): MetadataChange => ({

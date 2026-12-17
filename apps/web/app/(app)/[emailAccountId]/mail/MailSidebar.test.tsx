@@ -84,22 +84,26 @@ describe("MailSidebar", () => {
 
     expect(
       [
+        "Starred",
         "Drafts",
         "Sent",
-        "Archived",
-        "Starred",
+        "Done",
+        "Reminders",
         "Scheduled",
+        "All Mail",
         "Spam",
         "Trash",
       ].map((name) =>
         screen.getByText(name).closest("a")?.getAttribute("href"),
       ),
     ).toEqual([
+      "/mail?type=starred",
       "/mail?type=draft",
       "/mail?type=sent",
       "/mail?type=archive",
-      "/mail?type=starred",
+      "/mail?type=snoozed",
       "/mail?type=scheduled",
+      "/mail?type=all",
       "/mail?type=spam",
       "/mail?type=trash",
     ]);

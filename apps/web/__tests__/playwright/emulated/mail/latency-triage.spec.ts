@@ -39,7 +39,7 @@ test("archives a conversation without waiting on the network", async ({
           },
         ],
         act: () =>
-          page.getByRole("button", { name: "Archive", exact: true }).click(),
+          page.getByRole("button", { name: "Mark done", exact: true }).click(),
       }).then(() => {}),
     // Other specs share this mailbox, so put the conversation back.
     async () => {

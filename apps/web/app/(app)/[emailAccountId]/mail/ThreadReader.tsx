@@ -92,6 +92,8 @@ export type ThreadReaderProps = {
    * a message that already has an AI draft.
    */
   autoOpenReplyForMessageId?: string;
+  /** The reply opened by `autoOpenReplyForMessageId` goes to everyone. */
+  autoOpenReplyAll?: boolean;
   autoOpenForwardForMessageId?: string;
   showActionShortcuts?: boolean;
   showChat?: boolean;
@@ -123,6 +125,7 @@ export function ThreadReader({
   refetch,
   onSendSuccess,
   autoOpenReplyForMessageId,
+  autoOpenReplyAll,
   autoOpenForwardForMessageId,
   menu,
   showActionShortcuts = true,
@@ -265,6 +268,7 @@ export function ThreadReader({
           renderMessageMenu={renderMessageMenu}
           enableMessageNavigation={enableMessageNavigation}
           autoOpenReplyForMessageId={autoOpenReplyForMessageId}
+          autoOpenReplyAll={autoOpenReplyAll}
           autoOpenForwardForMessageId={autoOpenForwardForMessageId}
           key={threadId}
           messages={messages}

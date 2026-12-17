@@ -2,25 +2,35 @@ import { NextResponse } from "next/server";
 import { z } from "zod";
 import { SnoozedThreadStatus } from "@/generated/prisma/enums";
 import { snoozeThreadsBody } from "@/utils/actions/snooze.validation";
-import { withEmailAccount, withEmailProvider } from "@/utils/middleware";
+import { mapWithConcurrency } from "@/utils/async";
+import type { EmailProvider } from "@/utils/email/types";
+import { withEmailProvider } from "@/utils/middleware";
 import prisma from "@/utils/prisma";
 import { snoozeThreads } from "@/utils/snooze/snooze";
 import { unsnoozeThreads } from "@/utils/snooze/unsnooze";
+
+const DETAIL_LOOKUP_CONCURRENCY = 5;
+const MAX_DETAILED_THREADS = 50;
 
 const unsnoozeThreadsBody = z.object({
   threadIds: z.array(z.string().min(1).max(512)).min(1).max(100),
 });
 
 export type SnoozedThreadsResponse = Awaited<
-  ReturnType<typeof listSnoozedThreads>
+  ReturnType<typeof listSnoozedThreadsWithDetails>
 >;
 export type SnoozeThreadsResponse = Awaited<ReturnType<typeof snoozeThreads>>;
 export type UnsnoozeThreadsResponse = Awaited<
   ReturnType<typeof unsnoozeThreads>
 >;
 
-export const GET = withEmailAccount("user/snoozed-threads", async (request) =>
-  NextResponse.json(await listSnoozedThreads(request.auth.emailAccountId)),
+export const GET = withEmailProvider("user/snoozed-threads", async (request) =>
+  NextResponse.json(
+    (await listSnoozedThreadsWithDetails(
+      request.auth.emailAccountId,
+      request.emailProvider,
+    )) satisfies SnoozedThreadsResponse,
+  ),
 );
 
 export const POST = withEmailProvider(
@@ -87,4 +97,40 @@ async function listSnoozedThreads(emailAccountId: string) {
       status: row.status,
     })),
   };
+}
+
+// The Reminders view cannot read these from the local mail store, which drops
+// snoozed (archived) conversations on its next sync, so the server adds them.
+async function listSnoozedThreadsWithDetails(
+  emailAccountId: string,
+  provider: EmailProvider,
+) {
+  const { threads } = await listSnoozedThreads(emailAccountId);
+  const details = await mapWithConcurrency(
+    threads.slice(0, MAX_DETAILED_THREADS),
+    DETAIL_LOOKUP_CONCURRENCY,
+    (thread) => latestMessageDetails(provider, thread.threadId),
+  );
+  return {
+    threads: threads.map((thread, index) => ({
+      ...thread,
+      ...(details[index] ?? {}),
+    })),
+  };
+}
+
+async function latestMessageDetails(provider: EmailProvider, threadId: string) {
+  try {
+    const message = await provider.getLatestMessageInThread(threadId);
+    if (!message) return {};
+    return {
+      messageId: message.id,
+      subject: message.subject ?? message.headers.subject ?? "",
+      from: message.headers.from ?? "",
+      snippet: message.snippet ?? "",
+      date: message.date ?? message.headers.date ?? "",
+    };
+  } catch {
+    return {};
+  }
 }

@@ -71,16 +71,65 @@ describe("shortcut registry", () => {
     expect(formatShortcutKeys(getShortcut("sendAndMarkDone"))).toBe("⌘⇧↵");
     expect(formatShortcutKeys(getShortcut("sendLater"))).toBe("⌘⇧L");
     expect(formatShortcutKeys(getShortcut("remindMe"))).toBe("⌘⇧H");
-    expect(formatShortcutKeys(getShortcut("attachFiles"))).toBe("⌘⇧U");
+    expect(formatShortcutKeys(getShortcut("attachFiles"))).toBe("⌘⇧A");
     expect(formatShortcutKeys(getShortcut("discardDraft"))).toBe("⌘⇧,");
-    expect(formatShortcutKeys(getShortcut("backToApp"))).toBe("G A");
+    expect(formatShortcutKeys(getShortcut("backToApp"))).toBe("G Z");
     expect(formatShortcutKeys(getShortcut("delete"))).toBe("#");
-    expect(formatShortcutKeys(getShortcut("markUnread"))).toBe("U");
+    expect(formatShortcutKeys(getShortcut("toggleRead"))).toBe("U");
     expect(formatShortcutKeys(getShortcut("move"))).toBe("V");
     expect(formatShortcutKeys(getShortcut("toggleLayout"))).toBe("⇧V");
     expect(formatShortcutKeys(getShortcut("markSpam"))).toBe("!");
     expect(formatShortcutKeys(getShortcut("openExternal"))).toBe("G G");
     expect(formatShortcutKeys(getShortcut("forward"))).toBe("F");
+  });
+
+  // Superhuman's keys, so muscle memory carries over.
+  it.each([
+    ["goToInbox", "G I"],
+    ["goToStarred", "G S"],
+    ["goToDrafts", "G D"],
+    ["goToSent", "G T"],
+    ["goToDone", "G E"],
+    ["goToReminders", "G H"],
+    ["goToSpam", "G !"],
+    ["goToTrash", "G #"],
+    ["goToAllMail", "G A"],
+    ["goToLabel", "G L"],
+    ["goToSnippets", "G ;"],
+    ["goToOther", "G O"],
+    ["goToScheduled", "G U"],
+    ["archive", "E"],
+    ["markNotDone", "⇧E"],
+    ["snooze", "H"],
+    ["unsubscribe", "⌘U"],
+    ["removeLabel", "Y"],
+    ["removeAllLabels", "⇧Y"],
+    ["expandMessage", "O"],
+    ["expandAllMessages", "⇧O"],
+    ["nextMessage", "N"],
+    ["filterUnread", "⇧U"],
+    ["filterStarred", "⇧S"],
+    ["filterImportant", "⇧I"],
+    ["composePopOut", "⇧C"],
+    ["focusTo", "⌘⇧O"],
+    ["focusCc", "⌘⇧C"],
+    ["focusBcc", "⌘⇧B"],
+    ["focusFrom", "⌘⇧F"],
+    ["focusSubject", "⌘⇧S"],
+    ["focusBody", "⌘⇧M"],
+    ["moveToBcc", "⌘⇧I"],
+    ["insertSnippet", "⌘;"],
+    ["switchToDraft", "⌘D"],
+    ["popOutDraft", "⌘⇧P"],
+    ["copyPageLink", "⌃/"],
+  ] as const)("binds %s to Superhuman's %s", (id, keys) => {
+    vi.spyOn(window.navigator, "userAgent", "get").mockReturnValue("Macintosh");
+    expect(formatShortcutKeys(getShortcut(id))).toBe(keys);
+  });
+
+  it("keeps Inbox Zero's own features off Superhuman's keys", () => {
+    expect(formatShortcutKeys(getShortcut("toggleAutoArchive"))).toBe("⇧A");
+    expect(formatShortcutKeys(getShortcut("copyEmail"))).toBe("⇧D");
   });
 
   it.each([
@@ -106,7 +155,7 @@ describe("shortcut registry", () => {
       "enter",
     ]);
     expect(getShortcutKeyLabels("sendLater")).toEqual(["⌘", "shift", "L"]);
-    expect(getShortcutKeyLabels("backToApp")).toEqual(["G", "A"]);
+    expect(getShortcutKeyLabels("goToAllMail")).toEqual(["G", "A"]);
   });
 });
 
@@ -219,20 +268,6 @@ describe("createSequencePrefixTracker", () => {
 
     expect(tracker.pendingPrefix()).toBeNull();
   });
-
-  it("marks the press that completed the sequence", () => {
-    const tracker = createSequencePrefixTracker();
-    const completing = new KeyboardEvent("keydown", { key: "a" });
-
-    tracker.start("g");
-    tracker.resolve(completing);
-
-    expect(tracker.pendingPrefix()).toBeNull();
-    expect(tracker.wasResolvedBy(completing)).toBe(true);
-    expect(
-      tracker.wasResolvedBy(new KeyboardEvent("keydown", { key: "a" })),
-    ).toBe(false);
-  });
 });
 
 describe("buildShortcutPaletteCommands", () => {
@@ -245,7 +280,7 @@ describe("buildShortcutPaletteCommands", () => {
     expect(rest).toEqual([]);
     expect(command).toMatchObject({
       id: "archive",
-      label: "Archive",
+      label: "Mark done",
       section: "actions",
       shortcut: "E",
     });
@@ -301,7 +336,7 @@ function buildEntry(overrides: Partial<ShortcutEntry>): ShortcutEntry {
     id: "test",
     keys: ["t"],
     scope: "mail",
-    group: "Triage",
+    group: "Conversations",
     label: msg`Test`,
     ...overrides,
   };
