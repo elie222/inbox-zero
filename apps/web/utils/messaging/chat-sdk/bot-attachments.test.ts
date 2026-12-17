@@ -114,6 +114,46 @@ describe("messaging attachment handling", () => {
     global.inboxZeroMessagingChatSdk = undefined;
   });
 
+  it("does not replay a mailbox disconnected on the web into a new Teams account", async () => {
+    const { thread, message } = createMessagingInput({
+      provider: "teams",
+      isDM: true,
+      text: "Summarize my inbox",
+    });
+    message.raw = { channelData: { tenant: { id: "tenant-a" } } };
+    prisma.chat.upsert.mockResolvedValueOnce({
+      id: "chat-test",
+      emailAccountId: "old-account",
+      lastSeenRulesRevision: 19,
+      messages: [
+        {
+          id: "old-message",
+          role: "user",
+          parts: [{ type: "text", text: "Private history" }],
+        },
+      ],
+      compactions: [{ id: "old-compaction" }],
+    } as never);
+    prisma.$transaction.mockResolvedValueOnce([
+      {},
+      {
+        id: "chat-test",
+        emailAccountId: "email-account-test",
+        lastSeenRulesRevision: null,
+        messages: [],
+        compactions: [],
+      },
+    ]);
+    await onSubscribedMessage(thread, message);
+    expect(aiProcessAssistantChat).toHaveBeenCalledWith(
+      expect.objectContaining({
+        emailAccountId: "email-account-test",
+        chatLastSeenRulesRevision: null,
+        messages: [expect.objectContaining({ role: "user" })],
+      }),
+    );
+  });
+
   it("keeps pending DM preferences separate when the same chat switches accounts", async () => {
     const { thread, message } = createMessagingInput({
       isDM: true,

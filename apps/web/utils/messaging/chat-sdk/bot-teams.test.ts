@@ -68,7 +68,25 @@ describe("Teams personal commands", () => {
       })) as never,
     );
     expect(await send("switch")).toContain("switch <number>");
+    prisma.chat.findUnique.mockResolvedValueOnce({
+      emailAccountId: "a",
+    } as never);
+    prisma.$transaction.mockResolvedValueOnce([
+      {},
+      { id: "teams-teams-dm", emailAccountId: "b" },
+    ]);
     expect(await send("switch 2")).toContain("Switched to b@example.com");
+    expect(prisma.chat.update).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: { id: "teams-teams-dm", emailAccountId: "a" },
+        data: { id: expect.stringMatching(/^teams-archived-/) },
+      }),
+    );
+    expect(prisma.chat.create).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: { id: "teams-teams-dm", emailAccountId: "b" },
+      }),
+    );
     expect(prisma.messagingChannel.findMany).toHaveBeenCalledWith(
       expect.objectContaining({ where: scope }),
     );

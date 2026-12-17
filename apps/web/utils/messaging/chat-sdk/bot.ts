@@ -57,6 +57,7 @@ import {
 import { createScopedLogger, type Logger } from "@/utils/logger";
 import { consumeMessagingLinkCode } from "@/utils/messaging/chat-sdk/link-code-consume";
 import type { MessagingPlatform } from "@/utils/messaging/platforms";
+import { changeTeamsChatAccount } from "@/utils/messaging/providers/teams/change-account";
 import { disconnectTeamsAccounts } from "@/utils/messaging/providers/teams/disconnect";
 import { getSlackTeamId } from "@/utils/messaging/action-event-identifiers";
 import { buildPendingEmailPreview } from "@/utils/messaging/pending-email-preview";
@@ -648,7 +649,7 @@ async function processMessagingAssistantMessage({
       return false;
     }
 
-    const chat = await prisma.chat.upsert({
+    let chat = await prisma.chat.upsert({
       where: { id: context.chatId },
       create: {
         id: context.chatId,
@@ -657,6 +658,7 @@ async function processMessagingAssistantMessage({
       update: {},
       select: {
         id: true,
+        emailAccountId: true,
         lastSeenRulesRevision: true,
         messages: {
           orderBy: { createdAt: "desc" },
@@ -669,6 +671,17 @@ async function processMessagingAssistantMessage({
         },
       },
     });
+
+    if (
+      context.provider === "teams" &&
+      chat.emailAccountId !== context.emailAccountId
+    ) {
+      chat = await changeTeamsChatAccount({
+        chatId: context.chatId,
+        previousEmailAccountId: chat.emailAccountId,
+        emailAccountId: context.emailAccountId,
+      });
+    }
 
     const existingMessages: UIMessage[] = [...chat.messages]
       .reverse()
@@ -694,7 +707,7 @@ async function processMessagingAssistantMessage({
         chat: { connect: { id: chat.id } },
         role: "user",
         parts: newUserMessage.parts as Prisma.InputJsonValue,
-        // /switch changes the account on the chat but keeps its messages.
+        // Telegram can switch accounts while retaining messages.
         ...(thread.isDM && {
           metadata: { pendingMemoryExtractionFor: emailAccountUser.id },
         }),
@@ -2033,11 +2046,7 @@ async function handleAccountCommand({
   if (channels.length === 1) {
     const only = channels[0];
     if (only.emailAccountId !== existingChat?.emailAccountId) {
-      await prisma.chat.upsert({
-        where: { id: chatId },
-        update: { emailAccountId: only.emailAccountId },
-        create: { id: chatId, emailAccountId: only.emailAccountId },
-      });
+      await setActiveAccount(chatId, only.emailAccountId);
     }
     await thread.post(`Only one account connected: ${only.emailAccount.email}`);
     return true;
@@ -2075,14 +2084,29 @@ async function handleAccountCommand({
     return true;
   }
 
-  await prisma.chat.upsert({
-    where: { id: chatId },
-    update: { emailAccountId: selected.emailAccountId },
-    create: { id: chatId, emailAccountId: selected.emailAccountId },
-  });
-
+  await setActiveAccount(chatId, selected.emailAccountId);
   await thread.post(`Switched to ${selected.emailAccount.email}.`);
   return true;
+
+  async function setActiveAccount(id: string, emailAccountId: string) {
+    if (provider === "teams") {
+      if (!existingChat) {
+        await prisma.chat.create({ data: { id, emailAccountId } });
+        return;
+      }
+      await changeTeamsChatAccount({
+        chatId: id,
+        previousEmailAccountId: existingChat.emailAccountId,
+        emailAccountId,
+      });
+      return;
+    }
+    await prisma.chat.upsert({
+      where: { id },
+      update: { emailAccountId },
+      create: { id, emailAccountId },
+    });
+  }
 }
 
 async function handleHelpCommand({

@@ -1,5 +1,6 @@
 import { afterAll, beforeEach, describe, expect, it } from "vitest";
 import { saveExtractedChatMemories } from "@/utils/ai/assistant/save-chat-memory";
+import { changeTeamsChatAccount } from "@/utils/messaging/providers/teams/change-account";
 import { disconnectTeamsAccounts } from "@/utils/messaging/providers/teams/disconnect";
 import prisma from "@/utils/prisma";
 
@@ -31,6 +32,37 @@ describe.skipIf(!process.env.RUN_DB_TESTS)("Teams disconnect", () => {
     }
   });
   afterAll(cleanup);
+
+  it("preserves the previous mailbox history when another account takes over a Teams DM", async () => {
+    const chatId = "teams-web-unlink";
+    const previousEmailAccountId = `${userId}-first`;
+    const emailAccountId = `${userId}-second`;
+    await prisma.chat.create({
+      data: {
+        id: chatId,
+        emailAccountId: previousEmailAccountId,
+        messages: { create: { role: "user", parts: [] } },
+      },
+    });
+    await changeTeamsChatAccount({
+      chatId,
+      previousEmailAccountId,
+      emailAccountId,
+    });
+    const chats = await prisma.chat.findMany({
+      where: { emailAccount: { userId } },
+      include: { messages: true },
+    });
+    expect(chats).toHaveLength(2);
+    expect(chats.find((chat) => chat.id === chatId)).toMatchObject({
+      emailAccountId,
+      messages: [],
+    });
+    expect(
+      chats.find((chat) => chat.emailAccountId === previousEmailAccountId)
+        ?.messages,
+    ).toHaveLength(1);
+  });
 
   it.each([
     "first",
