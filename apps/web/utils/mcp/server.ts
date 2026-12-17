@@ -499,7 +499,8 @@ export async function handleMcpServerRequest(
       "unsnooze_threads",
       {
         title: "Unsnooze threads",
-        description: "Cancel snooze and return snoozed threads to the inbox.",
+        description:
+          "Cancel snooze and return snoozed threads to the inbox. Threads in failedThreadIds still have their reminder, because another snooze change was running or the mailbox refused. Call again for those.",
         inputSchema: unsnoozeThreadsInputShape,
         annotations: { ...mailboxWriteAnnotations, title: "Unsnooze threads" },
       },

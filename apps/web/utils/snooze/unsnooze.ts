@@ -4,12 +4,24 @@ import prisma from "@/utils/prisma";
 import { SnoozedThreadStatus } from "@/generated/prisma/enums";
 import { cancelSnoozedThreads } from "@/utils/snooze/scheduler";
 import { withSnoozeMutationLease } from "@/utils/snooze/mutation-lease";
+import { sleep } from "@/utils/sleep";
 
 const ACTIVE_SNOOZE_STATUSES = [
   SnoozedThreadStatus.PREPARING,
   SnoozedThreadStatus.PENDING,
   SnoozedThreadStatus.EXECUTING,
 ];
+
+// A snooze or another removal holds the lease for one provider call, so a
+// removal waits a few seconds for it instead of failing a quick second click.
+const LEASE_RETRY_INTERVAL_MS = 250;
+const LEASE_WAIT_MS = 5000;
+
+type UnsnoozeResult = {
+  unsnoozedThreadIds: string[];
+  /** Threads that still have their reminder, so the caller can say so. */
+  failedThreadIds: string[];
+};
 
 export async function unsnoozeThreads({
   emailAccountId,
@@ -27,23 +39,26 @@ export async function unsnoozeThreads({
    * is left alone, so a stale removal cannot cancel the newer schedule.
    */
   snoozedThreadIds?: string[];
-}): Promise<{ unsnoozedThreadIds: string[] }> {
+}): Promise<UnsnoozeResult> {
   // Snoozing holds the same lease, so no reminder can replace one of these
   // between the lookup below and the mailbox restore that follows it.
-  const result = await withSnoozeMutationLease(emailAccountId, () =>
+  const run = () =>
     unsnoozeWithLease({
       emailAccountId,
       logger,
       provider,
       threadIds,
       snoozedThreadIds,
-    }),
-  );
-  if (!result) {
-    logger.warn("Another reminder change is in progress", { threadIds });
-    return { unsnoozedThreadIds: [] };
+    });
+  const attempts = Math.floor(LEASE_WAIT_MS / LEASE_RETRY_INTERVAL_MS) + 1;
+  for (let attempt = 1; attempt <= attempts; attempt++) {
+    const result = await withSnoozeMutationLease(emailAccountId, run);
+    if (result) return result;
+    if (attempt < attempts) await sleep(LEASE_RETRY_INTERVAL_MS);
   }
-  return result;
+
+  logger.warn("Another reminder change is in progress", { threadIds });
+  return { unsnoozedThreadIds: [], failedThreadIds: [...new Set(threadIds)] };
 }
 
 async function unsnoozeWithLease({
@@ -58,7 +73,7 @@ async function unsnoozeWithLease({
   provider: EmailProvider;
   threadIds: string[];
   snoozedThreadIds?: string[];
-}) {
+}): Promise<UnsnoozeResult> {
   const active = await prisma.snoozedThread.findMany({
     where: {
       emailAccountId,
@@ -70,6 +85,7 @@ async function unsnoozeWithLease({
   });
   const uniqueThreadIds = [...new Set(active.map((row) => row.threadId))];
   const unsnoozedThreadIds: string[] = [];
+  const failedThreadIds: string[] = [];
 
   for (const threadId of uniqueThreadIds) {
     try {
@@ -77,6 +93,7 @@ async function unsnoozeWithLease({
       unsnoozedThreadIds.push(threadId);
     } catch (error) {
       logger.error("Failed to unsnooze thread", { error, threadId });
+      failedThreadIds.push(threadId);
     }
   }
 
@@ -90,5 +107,5 @@ async function unsnoozeWithLease({
     });
   }
 
-  return { unsnoozedThreadIds };
+  return { unsnoozedThreadIds, failedThreadIds };
 }

@@ -93,6 +93,7 @@ describe("MCP workflow tools", () => {
     });
     vi.mocked(unsnoozeThreads).mockResolvedValue({
       unsnoozedThreadIds: ["thread_1"],
+      failedThreadIds: [],
     });
     prisma.snoozedThread.findMany.mockResolvedValue([
       {
@@ -137,6 +138,27 @@ describe("MCP workflow tools", () => {
       logger,
     });
     expect(unsnoozed.unsnoozedThreadIds).toEqual(["thread_1"]);
+  });
+
+  it("tells the agent which threads it could not unsnooze", async () => {
+    vi.mocked(createEmailProvider).mockResolvedValue({
+      name: "google",
+    } as never);
+    vi.mocked(unsnoozeThreads).mockResolvedValue({
+      unsnoozedThreadIds: [],
+      failedThreadIds: ["thread_1"],
+    });
+
+    const unsnoozed = await unsnoozeThreadsForMcp({
+      userId: "user_1",
+      threadIds: ["thread_1"],
+      logger,
+    });
+
+    expect(unsnoozed).toMatchObject({
+      unsnoozedThreadIds: [],
+      failedThreadIds: ["thread_1"],
+    });
   });
 
   it("lists and manages senders", async () => {

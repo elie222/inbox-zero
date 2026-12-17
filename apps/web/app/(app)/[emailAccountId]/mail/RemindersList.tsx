@@ -1,5 +1,6 @@
 "use client";
 
+import { useState } from "react";
 import useSWRInfinite from "swr/infinite";
 import { AlarmClockIcon } from "lucide-react";
 import { Trans, useLingui } from "@lingui/react/macro";
@@ -131,9 +132,10 @@ function ReminderRow({
   provider: string | undefined;
   userEmail: string | undefined;
   onOpen: (threadId: string) => void;
-  onRemove: (row: SnoozedThread) => void;
+  onRemove: (row: SnoozedThread) => Promise<void>;
 }) {
   const { t, i18n } = useLingui();
+  const [removing, setRemoving] = useState(false);
   // The server reads subject and sender from the mailbox; the local store is
   // only a fallback and tells whether the reader can open the conversation.
   const { data } = useThread({ id: row.threadId });
@@ -186,7 +188,17 @@ function ReminderRow({
           <Trans>Open in email provider</Trans>
         </InlineActionButton>
       )}
-      <InlineActionButton onClick={() => onRemove(row)}>
+      <InlineActionButton
+        disabled={removing}
+        onClick={async () => {
+          setRemoving(true);
+          try {
+            await onRemove(row);
+          } finally {
+            setRemoving(false);
+          }
+        }}
+      >
         <Trans>Remove reminder</Trans>
       </InlineActionButton>
     </li>

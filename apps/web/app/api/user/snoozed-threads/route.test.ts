@@ -201,7 +201,10 @@ it("ends the pages when no reminder is left", async () => {
 });
 
 it("removes only the reminder the row showed", async () => {
-  vi.mocked(unsnoozeThreads).mockResolvedValue({ unsnoozedThreadIds: ["t1"] });
+  vi.mocked(unsnoozeThreads).mockResolvedValue({
+    unsnoozedThreadIds: ["t1"],
+    failedThreadIds: [],
+  });
 
   const response = await DELETE(
     new NextRequest("http://localhost/api/user/snoozed-threads", {

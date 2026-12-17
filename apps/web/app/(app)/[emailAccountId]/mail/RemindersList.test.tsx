@@ -64,7 +64,7 @@ describe("RemindersList", () => {
 
   it("removes the reminder the row shows, by its own id", async () => {
     vi.mocked(fetchWithAccount).mockResolvedValue(
-      Response.json({ unsnoozedThreadIds: ["thread-1"] }),
+      Response.json({ unsnoozedThreadIds: ["thread-1"], failedThreadIds: [] }),
     );
     renderList([{ threads: [reminder], nextCursor: null }]);
 
@@ -81,9 +81,40 @@ describe("RemindersList", () => {
     expect(toastError).not.toHaveBeenCalled();
   });
 
+  it("disables a row's Remove button while its removal runs", async () => {
+    let finish: (response: Response) => void = () => {};
+    vi.mocked(fetchWithAccount).mockReturnValue(
+      new Promise<Response>((resolve) => {
+        finish = resolve;
+      }),
+    );
+    // The list reloads after the removal, and the row comes back enabled.
+    renderWithFetcher(
+      vi.fn().mockResolvedValue({ threads: [reminder], nextCursor: null }),
+    );
+    const remove = await screen.findByRole("button", {
+      name: "Remove reminder",
+    });
+
+    fireEvent.click(remove);
+    await waitFor(() => expect(remove).toHaveProperty("disabled", true));
+    fireEvent.click(remove);
+    expect(fetchWithAccount).toHaveBeenCalledTimes(1);
+
+    await act(async () => {
+      finish(
+        Response.json({
+          unsnoozedThreadIds: ["thread-1"],
+          failedThreadIds: [],
+        }),
+      );
+    });
+    await waitFor(() => expect(remove).toHaveProperty("disabled", false));
+  });
+
   it("reports a removal the server could not carry out", async () => {
     vi.mocked(fetchWithAccount).mockResolvedValue(
-      Response.json({ unsnoozedThreadIds: [] }),
+      Response.json({ unsnoozedThreadIds: [], failedThreadIds: ["thread-1"] }),
     );
     renderList([{ threads: [reminder], nextCursor: null }]);
 
