@@ -192,6 +192,55 @@ describe("createGenerateText fallback chain", () => {
     expect(mockGenerateText.mock.calls[1][0].model).toBe(fallbackModel);
   });
 
+  it("falls back on exhausted credits without retrying the same model", async () => {
+    const { extractLLMErrorInfo } =
+      await vi.importActual<typeof import("./retry")>("./retry");
+    mockExtractLLMErrorInfo.mockImplementation(extractLLMErrorInfo);
+
+    const primaryModel = createModel("primary-model");
+    const fallbackModel = createModel("fallback-model");
+    const modelOptions = createModelOptions({
+      provider: "openai",
+      modelName: "primary",
+      model: primaryModel,
+      fallbackModels: [
+        createResolvedModel({
+          provider: "google",
+          modelName: "fallback",
+          model: fallbackModel,
+        }),
+      ],
+    });
+    mockGenerateText
+      .mockRejectedValueOnce(
+        new APICallError({
+          message: "You exceeded your current quota",
+          url: "https://example.com",
+          requestBodyValues: {},
+          statusCode: 429,
+          responseHeaders: {},
+          responseBody: JSON.stringify({
+            error: { type: "insufficient_quota", code: "insufficient_quota" },
+          }),
+        }),
+      )
+      .mockResolvedValueOnce(createTextResult({ text: "fallback success" }));
+
+    const generateText = createGenerateTextForTest({
+      label: "Exhausted credits fallback",
+      modelOptions,
+    });
+
+    const result = await generateText({
+      prompt: "hello",
+      model: primaryModel,
+    });
+
+    expect(result.text).toBe("fallback success");
+    expect(mockGenerateText).toHaveBeenCalledTimes(2);
+    expect(mockGenerateText.mock.calls[1][0].model).toBe(fallbackModel);
+  });
+
   it("falls back when the primary model is no longer available", async () => {
     const primaryModel = createModel("primary-model");
     const fallbackModel = createModel("fallback-model");

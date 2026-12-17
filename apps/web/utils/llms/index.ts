@@ -1305,7 +1305,18 @@ async function handleError(
     );
   }
 
-  if (RetryError.isInstance(error) && isAiQuotaExceededError(error)) {
+  // With SDK retries disabled these arrive as raw provider errors rather
+  // than RetryError wrappers, so classify them directly as well.
+  const errorInfo = extractLLMErrorInfo(error);
+  const rawApiError = getAIApiCallError(error);
+  // A Gemini spending cap on our key is an operator problem, not the
+  // user's quota, even though it also arrives as a 429.
+  const isSpendingCap = !!rawApiError && isGeminiSpendingCapError(rawApiError);
+  if (
+    (RetryError.isInstance(error) && isAiQuotaExceededError(error)) ||
+    ((errorInfo.isRateLimit || errorInfo.isInsufficientCredits) &&
+      !isSpendingCap)
+  ) {
     return await addUserErrorMessageWithNotification({
       userId,
       userEmail,
@@ -1479,6 +1490,7 @@ function getLlmFallbackFailureCategory(
   const errorInfo = extractLLMErrorInfo(error);
   if (
     errorInfo.isRateLimit ||
+    errorInfo.isInsufficientCredits ||
     (RetryError.isInstance(error) && isAiQuotaExceededError(error))
   ) {
     return "rate_limit";
@@ -1517,7 +1529,11 @@ function shouldFallbackToNextModel(error: unknown): boolean {
   }
 
   const llmErrorInfo = extractLLMErrorInfo(error);
-  if (llmErrorInfo.retryable) return true;
+  // Exhausted credits should not retry the same model, but another
+  // provider's model may still have balance.
+  if (llmErrorInfo.retryable || llmErrorInfo.isInsufficientCredits) {
+    return true;
+  }
 
   return isTransientNetworkError(error);
 }

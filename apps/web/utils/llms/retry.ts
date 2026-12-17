@@ -150,6 +150,9 @@ export async function withNetworkRetry<T>(
 }
 
 interface LLMErrorInfo {
+  // Exhausted balance: never retry the same model, but a fallback model on
+  // another provider may still work, so callers treat this separately.
+  isInsufficientCredits: boolean;
   isRateLimit: boolean;
   retryAfterMs?: number;
   retryable: boolean;
@@ -176,17 +179,26 @@ export function extractLLMErrorInfo(error: unknown): LLMErrorInfo {
     original?.statusCode ??
     cause?.response?.status;
   const message: string = cause?.message ?? original?.message ?? "";
+  const errorCodes = [
+    cause?.code,
+    original?.code,
+    cause?.error?.code,
+    cause?.error?.type,
+    original?.error?.code,
+    original?.error?.type,
+    getResponseBodyErrorField(cause, "code"),
+    getResponseBodyErrorField(cause, "type"),
+    getResponseBodyErrorField(original, "code"),
+    getResponseBodyErrorField(original, "type"),
+  ].filter((code): code is string => typeof code === "string");
+  // An unrelated wrapper code must not mask an exhausted balance reported
+  // deeper in the provider body.
   const errorCode: string =
-    cause?.code ??
-    original?.code ??
-    cause?.error?.code ??
-    cause?.error?.type ??
-    original?.error?.code ??
-    original?.error?.type ??
-    getResponseBodyErrorField(cause, "code") ??
-    getResponseBodyErrorField(cause, "type") ??
-    getResponseBodyErrorField(original, "code") ??
-    getResponseBodyErrorField(original, "type") ??
+    errorCodes.find(
+      (code) =>
+        code === "insufficient_quota" || code === "credit_balance_exhausted",
+    ) ??
+    errorCodes[0] ??
     "";
 
   // An exhausted balance also arrives as a 429, but waiting never fixes it,
@@ -206,11 +218,14 @@ export function extractLLMErrorInfo(error: unknown): LLMErrorInfo {
       /quota.?exceeded/i.test(message) ||
       /too.?many.?requests/i.test(message));
 
+  // Mirrors the statuses the AI SDK retried by default before maxRetries: 0
+  // made this the only retry layer (408/409/429/5xx, incl. Anthropic 529).
   const isServerError =
-    status === 500 ||
-    status === 502 ||
-    status === 503 ||
-    status === 504 ||
+    status === 408 ||
+    status === 409 ||
+    (status !== undefined && status >= 500) ||
+    errorCode === "overloaded_error" ||
+    /overloaded/i.test(message) ||
     /internal.?error/i.test(message) ||
     /server.?error/i.test(message);
 
@@ -244,6 +259,7 @@ export function extractLLMErrorInfo(error: unknown): LLMErrorInfo {
   return {
     retryable: isRateLimit || isServerError,
     isRateLimit,
+    isInsufficientCredits,
     retryAfterMs,
   };
 }
@@ -279,7 +295,7 @@ export async function withLLMRetry<T>(
       const delayMs =
         errorInfo.retryAfterMs ?? Math.min(baseDelayMs, MAX_RETRY_DELAY_MS);
       const jitter = Math.random() * 0.1 * delayMs;
-      const totalDelayMs = delayMs + jitter;
+      const totalDelayMs = Math.min(delayMs + jitter, MAX_RETRY_DELAY_MS);
 
       logger.warn("LLM rate limit error, retrying", {
         label,

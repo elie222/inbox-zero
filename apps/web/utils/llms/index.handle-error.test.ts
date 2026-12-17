@@ -91,6 +91,17 @@ describe("LLM call errors from misconfigured AI providers", () => {
     }
   });
 
+  it.each([
+    ["a raw rate-limit error", createRateLimitError],
+    ["a raw exhausted-credits error", createInsufficientQuotaError],
+  ])("records the quota notice for %s on our key", async (_name, create) => {
+    await getGenerateTextFailure({ hasUserApiKey: false, error: create() });
+
+    expect(mockAddUserErrorMessageWithNotification).toHaveBeenCalledWith(
+      expect.objectContaining({ errorType: "AI_QUOTA_ERROR" }),
+    );
+  });
+
   describe.each([
     ["a model the provider no longer serves", createRetiredModelError],
     ["a Gemini project over its spending cap", createSpendingCapError],
@@ -186,5 +197,37 @@ function createSpendingCapError() {
       error: { code: 429, message, status: "RESOURCE_EXHAUSTED" },
     }),
     isRetryable: true,
+  });
+}
+
+function createRateLimitError() {
+  const message = "Too many requests";
+  return new APICallError({
+    message,
+    url: "https://api.openai.com/v1/chat/completions",
+    requestBodyValues: {},
+    statusCode: 429,
+    responseBody: JSON.stringify({
+      error: { code: "rate_limit_exceeded", message },
+    }),
+    isRetryable: true,
+  });
+}
+
+function createInsufficientQuotaError() {
+  const message = "You exceeded your current quota";
+  return new APICallError({
+    message,
+    url: "https://api.openai.com/v1/chat/completions",
+    requestBodyValues: {},
+    statusCode: 429,
+    responseBody: JSON.stringify({
+      error: {
+        type: "insufficient_quota",
+        code: "insufficient_quota",
+        message,
+      },
+    }),
+    isRetryable: false,
   });
 }

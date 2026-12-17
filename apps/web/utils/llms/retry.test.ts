@@ -1,5 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { RetryError } from "ai";
+import { sleep } from "@/utils/sleep";
 import { extractLLMErrorInfo, withLLMRetry } from "./retry";
 
 vi.mock("@/utils/sleep", () => ({
@@ -112,6 +113,22 @@ describe("extractLLMErrorInfo", () => {
       expect(result.retryable).toBe(true);
     });
 
+    it.each([408, 409, 507, 529])("detects %i as retryable", (status) => {
+      const result = extractLLMErrorInfo({ status, message: "Transient" });
+
+      expect(result.retryable).toBe(true);
+    });
+
+    it("detects Anthropic overloaded_error code", () => {
+      const result = extractLLMErrorInfo({
+        status: 529,
+        code: "overloaded_error",
+        message: "Overloaded",
+      });
+
+      expect(result.retryable).toBe(true);
+    });
+
     it("detects internal error in message", () => {
       const error = { message: "An internal error occurred" };
       const result = extractLLMErrorInfo(error);
@@ -216,6 +233,8 @@ describe("extractLLMErrorInfo", () => {
       const result = extractLLMErrorInfo(error);
 
       expect(result.retryable).toBe(false);
+      expect(result.isRateLimit).toBe(false);
+      expect(result.isInsufficientCredits).toBe(true);
     });
 
     it("does not retry insufficient_quota in the response body", () => {
@@ -229,6 +248,21 @@ describe("extractLLMErrorInfo", () => {
       const result = extractLLMErrorInfo(error);
 
       expect(result.retryable).toBe(false);
+    });
+
+    it("does not let a wrapper code mask insufficient_quota in the body", () => {
+      const error = {
+        statusCode: 429,
+        code: "some_wrapper_code",
+        message: "You exceeded your current quota",
+        responseBody: JSON.stringify({
+          error: { type: "insufficient_quota" },
+        }),
+      };
+      const result = extractLLMErrorInfo(error);
+
+      expect(result.retryable).toBe(false);
+      expect(result.isInsufficientCredits).toBe(true);
     });
 
     it("extracts retry time from error message", () => {
@@ -340,7 +374,6 @@ describe("withLLMRetry", () => {
   });
 
   it("does not sleep after the final attempt", async () => {
-    const { sleep } = await import("@/utils/sleep");
     const rateLimitError = createError("Rate limited", { status: 429 });
     const fn = vi.fn().mockRejectedValue(rateLimitError);
 
@@ -353,8 +386,25 @@ describe("withLLMRetry", () => {
     expect(sleep).toHaveBeenCalledTimes(2);
   });
 
+  it("caps the final jittered delay at 60 seconds", async () => {
+    vi.spyOn(Math, "random").mockReturnValue(1);
+    const error = new Error("Rate limited") as Error & { cause: unknown };
+    error.cause = {
+      status: 429,
+      response: { headers: { "retry-after": "3600" } },
+    };
+    const fn = vi
+      .fn()
+      .mockRejectedValueOnce(error)
+      .mockResolvedValueOnce("success");
+
+    await withLLMRetry(fn, { label: "test" });
+
+    expect(sleep).toHaveBeenCalledWith(60_000);
+    vi.restoreAllMocks();
+  });
+
   it("calls sleep with delay on retry", async () => {
-    const { sleep } = await import("@/utils/sleep");
     const rateLimitError = createError("Rate limited", { status: 429 });
     const fn = vi
       .fn()
