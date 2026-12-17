@@ -1,6 +1,7 @@
 import { setupI18n } from "@lingui/core";
 import { describe, expect, it } from "vitest";
 import {
+  didUserMoveOnDuringAction,
   getComposeTargetMessageId,
   getActiveThreadIndex,
   getSearchFocus,
@@ -600,6 +601,74 @@ describe("getRemovedOpenThreadKey", () => {
     expect(
       getRemovedOpenThreadKey({ openThreadKey: null, removedThreadIds: ["a"] }),
     ).toBeNull();
+  });
+});
+
+describe("didUserMoveOnDuringAction", () => {
+  it("counts a row cursor move while no reader is open", () => {
+    expect(
+      didUserMoveOnDuringAction({
+        openThreadKeyBefore: null,
+        openThreadKeyAfter: null,
+        focusMovesBefore: 3,
+        focusMovesAfter: 4,
+      }),
+    ).toBe(true);
+  });
+
+  it("stays put when nothing changed while no reader is open", () => {
+    expect(
+      didUserMoveOnDuringAction({
+        openThreadKeyBefore: null,
+        openThreadKeyAfter: null,
+        focusMovesBefore: 3,
+        focusMovesAfter: 3,
+      }),
+    ).toBe(false);
+  });
+
+  it("counts opening, closing or switching the reader", () => {
+    for (const [before, after] of [
+      [null, "a"],
+      ["a", null],
+      ["a", "b"],
+    ] as const) {
+      expect(
+        didUserMoveOnDuringAction({
+          openThreadKeyBefore: before,
+          openThreadKeyAfter: after,
+          focusMovesBefore: 0,
+          focusMovesAfter: 0,
+        }),
+      ).toBe(true);
+    }
+  });
+
+  it("ignores a cursor move that leaves the open reader in place", () => {
+    expect(
+      didUserMoveOnDuringAction({
+        openThreadKeyBefore: "a",
+        openThreadKeyAfter: "a",
+        focusMovesBefore: 0,
+        focusMovesAfter: 2,
+      }),
+    ).toBe(false);
+  });
+
+  it("keeps a closed list's J/K move when combined with the previous-row step", () => {
+    const userMovedOn = didUserMoveOnDuringAction({
+      openThreadKeyBefore: null,
+      openThreadKeyAfter: null,
+      focusMovesBefore: 0,
+      focusMovesAfter: 1,
+    });
+    expect(
+      shouldMoveToPreviousAfterRemoval({
+        queuedThreadKeys: ["b"],
+        removedOpenThreadKey: null,
+        userMovedOn,
+      }),
+    ).toBe(false);
   });
 });
 
