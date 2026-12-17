@@ -45,8 +45,7 @@ export function conversationSummaryToListThread(
     },
   }));
   const thread = {
-    hasDraft:
-      !conversation.messageParticipants && labelIds.includes(ROLE_LABEL.draft),
+    hasDraft: labelIds.includes(ROLE_LABEL.draft),
     id: conversation.key.conversationId,
     messageIds: messages.map((message) => message.id),
     snippet: conversation.preview,
@@ -66,11 +65,14 @@ export function getListParticipantMessages(
     ...(thread.participantMessages ?? []),
     ...thread.messages,
   ];
+  const hasUnidentifiedDraft =
+    thread.hasDraft &&
+    !messages.some((message) => message.labelIds?.includes(ROLE_LABEL.draft));
   const participants = messages.filter(({ headers, labelIds }) => {
     if (labelIds?.includes(ROLE_LABEL.draft)) return true;
     // A blank sender can carry the only known recipient in an older snapshot.
     if (!headers.from.trim())
-      return Boolean(thread.hasDraft && headers.to.trim());
+      return Boolean(hasUnidentifiedDraft && headers.to.trim());
     return !isIgnoredSender(headers.from);
   });
   return participants.length ? participants : messages;

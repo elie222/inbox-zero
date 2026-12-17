@@ -1,10 +1,13 @@
 import { describe, expect, it } from "vitest";
-import type { MailPredicate } from "@inboxzero/mail-core/queries";
+import {
+  conversationSummarySchema,
+  type MailPredicate,
+} from "@inboxzero/mail-core/queries";
 import type { ProviderChange } from "@inboxzero/mail-core/sync";
 import { createNodeSqliteDriver } from "./node-sqlite";
 import { createSqliteMailStore } from "./store";
 
-const LONG_THREAD_SIZE = 120;
+const LONG_THREAD_SIZE = 502;
 const PAGE_SIZE = 25;
 
 describe("query corpora", () => {
@@ -305,6 +308,8 @@ describe("query corpora", () => {
             conversationId: "c-long",
             receivedAtMs: index,
             subject: "Long thread",
+            draft: index === LONG_THREAD_SIZE - 1,
+            from: index === LONG_THREAD_SIZE - 1 ? "" : undefined,
           }),
         ),
         requiredHydration: [],
@@ -324,7 +329,15 @@ describe("query corpora", () => {
     expect(inbox.view.counts.matchingConversations).toBe(1);
     expect(inbox.view.conversations).toHaveLength(1);
     expect(inbox.view.conversations[0]?.key.conversationId).toBe("c-long");
-    expect(inbox.view.conversations[0]?.senders).toHaveLength(LONG_THREAD_SIZE);
+    const summary = conversationSummarySchema.parse(
+      inbox.view.conversations[0],
+    );
+    expect(summary.senders).toHaveLength(LONG_THREAD_SIZE - 1);
+    expect(summary.messageParticipants).toHaveLength(LONG_THREAD_SIZE);
+    expect(summary.messageParticipants?.at(-1)).toMatchObject({
+      from: "",
+      isDraft: true,
+    });
 
     const messageIds: string[] = [];
     let after: string | null = null;
@@ -588,6 +601,7 @@ function messagePatch(input: {
   conversationId: string;
   receivedAtMs: number;
   subject: string;
+  from?: string;
   preview?: string;
   draft?: boolean;
   hiddenIn?: "trash" | "spam";
@@ -606,7 +620,7 @@ function messagePatch(input: {
     fields: {
       subject: input.subject,
       preview: input.preview ?? input.subject,
-      from: `${input.accountId}@example.com`,
+      from: input.from ?? `${input.accountId}@example.com`,
       to: ["me@example.com"],
       cc: [],
       receivedAtMs: input.receivedAtMs,

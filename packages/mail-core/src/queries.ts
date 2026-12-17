@@ -138,7 +138,7 @@ export const conversationSummarySchema = z.object({
   preview: z.string(),
   from: z.string(),
   to: z.string(),
-  senders: z.array(z.string()).max(500),
+  senders: z.array(z.string()),
   // Desktop and other tabs can serve snapshots from a different engine version.
   messageParticipants: z
     .array(
@@ -149,7 +149,6 @@ export const conversationSummarySchema = z.object({
       }),
     )
     .min(1)
-    .max(500)
     .optional(),
   latestMessageAtMs: z.number().int(),
   unread: z.boolean(),

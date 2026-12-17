@@ -146,7 +146,7 @@ export function bundleInboxThreads({
     if (!groupBySender) return null;
     // A conversation the user has written in is a real exchange, not a feed.
     const hasUserMessage =
-      // Older snapshots identify only the conversation containing a draft.
+      // The summary flag also covers older snapshots without per-message draft labels.
       thread.hasDraft ||
       // A draft counts even from a send-as alias, which the address misses.
       thread.messages.some((message) =>

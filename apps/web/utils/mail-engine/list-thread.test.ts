@@ -1,3 +1,7 @@
+import {
+  getThreadOtpCode,
+  isOtpThread,
+} from "@/app/(app)/[emailAccountId]/mail/otp-code";
 import { getThreadParticipantNames } from "@/app/(app)/[emailAccountId]/mail/thread-participants";
 import { describe, expect, it } from "vitest";
 import {
@@ -200,6 +204,28 @@ describe("conversationSummaryToListThread", () => {
     expect(
       getThreadParticipantNames(thread.messages, "me@example.com", "me"),
     ).toEqual(["Jordan"]);
+  });
+
+  it.each([
+    true,
+    false,
+  ])("does not offer a code from a draft preview (per-message data: %s)", (hasParticipants) => {
+    const thread = conversationSummaryToListThread(
+      summary({
+        subject: "Your login code",
+        preview: "Code: 123456",
+        roles: ["inbox", "draft"],
+        senders: ["ada@example.com", "me@example.com"],
+        messageParticipants: hasParticipants
+          ? [
+              { from: "ada@example.com", to: "me@example.com", isDraft: false },
+              { from: "me@example.com", to: "ada@example.com", isDraft: true },
+            ]
+          : undefined,
+      }),
+    );
+    expect(getThreadOtpCode(thread, {})).toBeNull();
+    expect(isOtpThread(thread, {})).toBe(false);
   });
 
   it("attaches combined-account identity when provided", () => {
