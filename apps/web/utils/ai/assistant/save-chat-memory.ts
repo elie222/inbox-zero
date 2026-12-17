@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { isDuplicateError, isNotFoundError } from "@/utils/prisma-helpers";
+import { isDuplicateError } from "@/utils/prisma-helpers";
 import type { Prisma } from "@/generated/prisma/client";
 import prisma from "@/utils/prisma";
 
@@ -48,12 +48,10 @@ export async function saveExtractedChatMemories({
   emailAccountId,
   chatId,
   memories,
-  sourceMessageId,
 }: {
   emailAccountId: string;
   chatId: string;
   memories: { content: string }[];
-  sourceMessageId?: string;
 }) {
   const contents = new Set(memories.map((memory) => memory.content));
   if (!contents.size) return;
@@ -63,34 +61,18 @@ export async function saveExtractedChatMemories({
   });
   for (const memory of existing) contents.delete(memory.content);
   if (!contents.size) return;
-  try {
-    await persist(chatId);
-  } catch (error) {
-    if (!sourceMessageId || !isNotFoundError(error)) throw error;
-    // A disconnect can move the source messages while extraction is in flight.
-    const source = await prisma.chatMessage.findUnique({
-      where: { id: sourceMessageId },
-      select: { chatId: true },
-    });
-    if (!source || source.chatId === chatId) throw error;
-    await persist(source.chatId);
-  }
-
-  function persist(targetChatId: string) {
-    return writeMemory(
-      targetChatId,
-      prisma.chatMemory.createMany({
-        skipDuplicates: true,
-        data: [...contents].map((content) => ({
-          id: getChatMemoryId(emailAccountId, content),
-          content,
-          chatId: targetChatId,
-          emailAccountId,
-        })),
-      }),
-      sourceMessageId,
-    );
-  }
+  await writeMemory(
+    chatId,
+    prisma.chatMemory.createMany({
+      skipDuplicates: true,
+      data: [...contents].map((content) => ({
+        id: getChatMemoryId(emailAccountId, content),
+        content,
+        chatId,
+        emailAccountId,
+      })),
+    }),
+  );
 }
 
 // Lock before checking deletion. A concurrent delete either redacts this write
@@ -98,17 +80,12 @@ export async function saveExtractedChatMemories({
 async function writeMemory(
   chatId: string | undefined,
   write: Prisma.PrismaPromise<unknown>,
-  sourceMessageId?: string,
 ) {
   if (!chatId) return await write;
   await prisma.$transaction([
     prisma.$queryRaw`SELECT "id" FROM "Chat" WHERE "id" = ${chatId} FOR UPDATE`,
     prisma.chat.findUniqueOrThrow({
-      where: {
-        id: chatId,
-        deletedAt: null,
-        ...(sourceMessageId && { messages: { some: { id: sourceMessageId } } }),
-      },
+      where: { id: chatId, deletedAt: null },
       select: { id: true },
     }),
     write,

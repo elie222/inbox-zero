@@ -1,6 +1,7 @@
 import { afterAll, beforeEach, describe, expect, it } from "vitest";
 import { saveExtractedChatMemories } from "@/utils/ai/assistant/save-chat-memory";
 import { changeTeamsChatAccount } from "@/utils/messaging/providers/teams/change-account";
+import { getPendingTeamsMemoryChatId } from "@/utils/messaging/providers/teams/pending-memory";
 import { disconnectTeamsAccounts } from "@/utils/messaging/providers/teams/disconnect";
 import prisma from "@/utils/prisma";
 
@@ -34,34 +35,61 @@ describe.skipIf(!process.env.RUN_DB_TESTS)("Teams disconnect", () => {
   afterAll(cleanup);
 
   it("preserves the previous mailbox history when another account takes over a Teams DM", async () => {
-    const chatId = "teams-web-unlink";
+    const teamsThreadId = "teams-web-unlink";
     const previousEmailAccountId = `${userId}-first`;
     const emailAccountId = `${userId}-second`;
-    await prisma.chat.create({
+    const memoryScope = "teams:test:first";
+    const sourceChat = await prisma.chat.create({
       data: {
-        id: chatId,
+        teamsThreadId,
         emailAccountId: previousEmailAccountId,
-        messages: { create: { role: "user", parts: [] } },
+        messages: {
+          create: {
+            role: "user",
+            parts: [],
+            metadata: { pendingMemoryExtractionFor: memoryScope },
+          },
+        },
       },
     });
     await changeTeamsChatAccount({
-      chatId,
+      teamsThreadId,
       previousEmailAccountId,
       emailAccountId,
     });
+    // A web run that started before the switch must finish on its original chat.
+    await prisma.chatMessage.create({
+      data: { chatId: sourceChat.id, role: "assistant", parts: [] },
+    });
+    expect(
+      await getPendingTeamsMemoryChatId({
+        emailAccountId: previousEmailAccountId,
+        memoryScope,
+        batchSize: 1,
+      }),
+    ).toBe(sourceChat.id);
+    expect(
+      await getPendingTeamsMemoryChatId({
+        emailAccountId,
+        memoryScope,
+        batchSize: 1,
+      }),
+    ).toBeUndefined();
     const chats = await prisma.chat.findMany({
       where: { emailAccount: { userId } },
       include: { messages: true },
     });
     expect(chats).toHaveLength(2);
-    expect(chats.find((chat) => chat.id === chatId)).toMatchObject({
+    expect(
+      chats.find((chat) => chat.teamsThreadId === teamsThreadId),
+    ).toMatchObject({
       emailAccountId,
       messages: [],
     });
     expect(
       chats.find((chat) => chat.emailAccountId === previousEmailAccountId)
         ?.messages,
-    ).toHaveLength(1);
+    ).toHaveLength(2);
   });
 
   it.each([
@@ -95,11 +123,11 @@ describe.skipIf(!process.env.RUN_DB_TESTS)("Teams disconnect", () => {
         },
       });
     }
-    const chatId = "teams-disconnect-test-dm";
+    const teamsThreadId = "teams-disconnect-test-dm";
     const source = await prisma.chat.create({
       include: { messages: true },
       data: {
-        id: chatId,
+        teamsThreadId,
         emailAccountId: `${userId}-${owner}`,
         messages: {
           create: {
@@ -109,28 +137,29 @@ describe.skipIf(!process.env.RUN_DB_TESTS)("Teams disconnect", () => {
         },
       },
     });
-    expect(await disconnectTeamsAccounts({ ...sender, chatId })).toBe(2);
+    expect(await disconnectTeamsAccounts({ ...sender, teamsThreadId })).toBe(2);
     const original = await prisma.chat.findFirstOrThrow({
       where: { emailAccountId: `${userId}-${owner}`, deletedAt: null },
       include: { messages: true },
     });
-    expect(original.id).not.toBe(chatId);
+    expect(original.id).toBe(source.id);
+    expect(original.teamsThreadId).toBeNull();
     expect(original.messages).toMatchObject([
       { parts: [{ type: "text", text: "Original message" }] },
     ]);
     const freshChat = await prisma.chat.upsert({
-      where: { id: chatId },
-      create: { id: chatId, emailAccountId: `${userId}-second` },
+      where: { teamsThreadId },
+      create: { teamsThreadId, emailAccountId: `${userId}-second` },
       update: {},
       include: { messages: true },
     });
+    expect(freshChat.id).not.toBe(source.id);
     expect(freshChat.emailAccountId).toBe(`${userId}-second`);
     expect(freshChat.messages).toEqual([]);
     // Extraction began before disconnect, but completes after the DM ID is reused.
     await saveExtractedChatMemories({
       emailAccountId: source.emailAccountId,
       chatId: source.id,
-      sourceMessageId: source.messages[0].id,
       memories: [{ content: "Prefer short summaries" }],
     });
     expect(
@@ -139,9 +168,9 @@ describe.skipIf(!process.env.RUN_DB_TESTS)("Teams disconnect", () => {
         select: { chatId: true },
       }),
     ).toEqual([{ chatId: original.id }]);
-    expect(await disconnectTeamsAccounts({ ...sender, chatId })).toBe(0);
+    expect(await disconnectTeamsAccounts({ ...sender, teamsThreadId })).toBe(0);
     expect(
-      await prisma.chat.findUnique({ where: { id: chatId } }),
+      await prisma.chat.findUnique({ where: { teamsThreadId } }),
     ).not.toBeNull();
     const channels = await prisma.messagingChannel.findMany({
       where: { emailAccount: { userId } },

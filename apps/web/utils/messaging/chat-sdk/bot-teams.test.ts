@@ -78,13 +78,13 @@ describe("Teams personal commands", () => {
     expect(await send("switch 2")).toContain("Switched to b@example.com");
     expect(prisma.chat.update).toHaveBeenCalledWith(
       expect.objectContaining({
-        where: { id: "teams-teams-dm", emailAccountId: "a" },
-        data: { id: expect.stringMatching(/^teams-archived-/) },
+        where: { teamsThreadId: expect.any(String), emailAccountId: "a" },
+        data: { teamsThreadId: null },
       }),
     );
     expect(prisma.chat.create).toHaveBeenCalledWith(
       expect.objectContaining({
-        data: { id: "teams-teams-dm", emailAccountId: "b" },
+        data: { teamsThreadId: expect.any(String), emailAccountId: "b" },
       }),
     );
     expect(prisma.messagingChannel.findMany).toHaveBeenCalledWith(
@@ -105,8 +105,7 @@ describe("Teams personal commands", () => {
     expect(await send("disconnect confirm")).toContain("Disconnected");
     expect(prisma.$executeRaw).toHaveBeenCalledWith(
       expect.anything(),
-      expect.stringMatching(/^teams-archived-/),
-      "teams-teams-dm",
+      expect.stringMatching(/^[a-f0-9]{64}$/),
       scope.teamId,
       scope.providerUserId,
     );

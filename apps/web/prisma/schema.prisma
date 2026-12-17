@@ -1549,6 +1549,9 @@ model Chat {
 
   name String?
 
+  // Only the current conversation owns the Teams DM routing key.
+  teamsThreadId String? @unique
+
   compactionCount       Int       @default(0)
   lastSeenRulesRevision Int?
   activeStreamId        String?

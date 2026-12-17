@@ -43,7 +43,7 @@ export async function softDeleteChat({
   const [, , , memoryCount] = await prisma.$transaction([
     prisma.chat.update({
       where: { id: chat.id },
-      data: { deletedAt: new Date(), name: null },
+      data: { deletedAt: new Date(), name: null, teamsThreadId: null },
     }),
     prisma.chatMessage.updateMany({
       where: { chatId: chat.id },

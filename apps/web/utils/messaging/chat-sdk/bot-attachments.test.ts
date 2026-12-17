@@ -264,7 +264,6 @@ describe("messaging attachment handling", () => {
         where: {
           id: "chat-test",
           deletedAt: null,
-          messages: { some: { id: batch[0].id } },
         },
       }),
     );
@@ -281,7 +280,7 @@ describe("messaging attachment handling", () => {
       ],
     });
     expect(prisma.chatMessage.updateMany).toHaveBeenCalledWith({
-      where: { id: { in: batch.map((m) => m.id) } },
+      where: { chatId: "chat-test", id: { in: batch.map((m) => m.id) } },
       data: { metadata: {} },
     });
   });

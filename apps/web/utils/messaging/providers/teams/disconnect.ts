@@ -3,11 +3,11 @@ import { recordAdditionalWrite } from "@/utils/audit/prisma-extension";
 import prisma from "@/utils/prisma";
 
 export async function disconnectTeamsAccounts({
-  chatId,
+  teamsThreadId,
   teamId,
   providerUserId,
 }: {
-  chatId: string;
+  teamsThreadId: string;
   teamId: string;
   providerUserId: string;
 }) {
@@ -18,8 +18,8 @@ export async function disconnectTeamsAccounts({
     // Authorize against the sender's live links, independent of the chat owner.
     prisma.$executeRaw`
       UPDATE "Chat"
-      SET "id" = ${`teams-archived-${crypto.randomUUID()}`}
-      WHERE "id" = ${chatId}
+      SET "teamsThreadId" = NULL
+      WHERE "teamsThreadId" = ${teamsThreadId}
         AND EXISTS (
           SELECT 1 FROM "MessagingChannel"
           WHERE "provider" = 'TEAMS' AND "teamId" = ${teamId}

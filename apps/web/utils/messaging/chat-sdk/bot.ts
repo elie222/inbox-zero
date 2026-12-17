@@ -58,6 +58,7 @@ import { createScopedLogger, type Logger } from "@/utils/logger";
 import { consumeMessagingLinkCode } from "@/utils/messaging/chat-sdk/link-code-consume";
 import type { MessagingPlatform } from "@/utils/messaging/platforms";
 import { changeTeamsChatAccount } from "@/utils/messaging/providers/teams/change-account";
+import { getPendingTeamsMemoryChatId } from "@/utils/messaging/providers/teams/pending-memory";
 import { disconnectTeamsAccounts } from "@/utils/messaging/providers/teams/disconnect";
 import { getSlackTeamId } from "@/utils/messaging/action-event-identifiers";
 import { buildPendingEmailPreview } from "@/utils/messaging/pending-email-preview";
@@ -649,10 +650,14 @@ async function processMessagingAssistantMessage({
       return false;
     }
 
+    const lookup =
+      context.provider === "teams"
+        ? { teamsThreadId: context.chatId }
+        : { id: context.chatId };
     let chat = await prisma.chat.upsert({
-      where: { id: context.chatId },
+      where: lookup,
       create: {
-        id: context.chatId,
+        ...lookup,
         emailAccountId: context.emailAccountId,
       },
       update: {},
@@ -677,7 +682,7 @@ async function processMessagingAssistantMessage({
       chat.emailAccountId !== context.emailAccountId
     ) {
       chat = await changeTeamsChatAccount({
-        chatId: context.chatId,
+        teamsThreadId: context.chatId,
         previousEmailAccountId: chat.emailAccountId,
         emailAccountId: context.emailAccountId,
       });
@@ -700,6 +705,10 @@ async function processMessagingAssistantMessage({
         provider: context.provider,
       });
 
+    const memoryScope =
+      context.provider === "teams"
+        ? `teams:${context.chatId}:${emailAccountUser.id}`
+        : emailAccountUser.id;
     await prisma.chatMessage.upsert({
       where: { id: userMessageId },
       create: {
@@ -709,7 +718,7 @@ async function processMessagingAssistantMessage({
         parts: newUserMessage.parts as Prisma.InputJsonValue,
         // Telegram can switch accounts while retaining messages.
         ...(thread.isDM && {
-          metadata: { pendingMemoryExtractionFor: emailAccountUser.id },
+          metadata: { pendingMemoryExtractionFor: memoryScope },
         }),
       },
       update: {},
@@ -734,6 +743,8 @@ async function processMessagingAssistantMessage({
       after(() =>
         rememberMessagingPreferences({
           user: emailAccountUser,
+          memoryScope,
+          provider: context.provider,
           chatId: chat.id,
           logger: threadLogger,
         }),
@@ -903,11 +914,14 @@ async function handlePendingEmailConfirmAction({
   if (!provider) return;
 
   const parsedAction = parsePendingEmailActionValue(event.value);
-  const chatId = getMessagingChatIdForThread({
-    provider,
-    thread,
-  });
-  if (!chatId) {
+  const teamId = getTeamIdFromActionEvent({ provider, event });
+  const threadKey =
+    provider === "teams"
+      ? teamId &&
+        thread.isDM &&
+        getTeamsThreadId(thread.id, teamId, event.user.userId)
+      : getMessagingChatIdForThread({ provider, thread });
+  if (!threadKey) {
     await postPendingEmailActionFeedback({
       event,
       provider,
@@ -917,6 +931,22 @@ async function handlePendingEmailConfirmAction({
     return;
   }
 
+  const chat = await prisma.chat.findUnique({
+    where:
+      provider === "teams" ? { teamsThreadId: threadKey } : { id: threadKey },
+    select: { id: true, emailAccountId: true },
+  });
+  if (!chat) {
+    await postPendingEmailActionFeedback({
+      event,
+      provider,
+      text: "I couldn't find that draft anymore. Ask me to prepare it again.",
+      logger,
+    });
+    return;
+  }
+
+  const chatId = chat.id;
   if (
     parsedAction?.kind === "legacy" &&
     parsedAction.payload.chatId !== chatId
@@ -938,21 +968,6 @@ async function handlePendingEmailConfirmAction({
     return;
   }
 
-  const chat = await prisma.chat.findUnique({
-    where: { id: chatId },
-    select: { emailAccountId: true },
-  });
-  if (!chat) {
-    await postPendingEmailActionFeedback({
-      event,
-      provider,
-      text: "I couldn't find that draft anymore. Ask me to prepare it again.",
-      logger,
-    });
-    return;
-  }
-
-  const teamId = getTeamIdFromActionEvent({ provider, event });
   const authorizedChannel = await prisma.messagingChannel.findFirst({
     where: {
       provider: toMessagingProvider(provider),
@@ -1573,6 +1588,16 @@ function getSupportedPlatform(adapterName: string): SupportedPlatform | null {
   return null;
 }
 
+function getTeamsThreadId(
+  threadId: string,
+  teamId: string,
+  providerUserId: string,
+) {
+  return createHash("sha256")
+    .update(JSON.stringify([threadId, teamId, providerUserId]))
+    .digest("hex");
+}
+
 function getMessagingChatIdForThread({
   provider,
   thread,
@@ -1999,7 +2024,10 @@ async function handleAccountCommand({
     return true;
   }
 
-  const chatId = getMessagingChatIdForThread({ provider, thread });
+  const chatId =
+    provider === "teams"
+      ? getTeamsThreadId(thread.id, identity.teamId, identity.providerUserId)
+      : getMessagingChatIdForThread({ provider, thread });
   if (!chatId) return false;
 
   if (disconnect) {
@@ -2009,7 +2037,10 @@ async function handleAccountCommand({
       );
       return true;
     }
-    const count = await disconnectTeamsAccounts({ ...identity, chatId });
+    const count = await disconnectTeamsAccounts({
+      ...identity,
+      teamsThreadId: chatId,
+    });
     if (!count) {
       await sendLinkRequiredMessage({ provider, thread, logger });
       return true;
@@ -2039,7 +2070,7 @@ async function handleAccountCommand({
   }
 
   const existingChat = await prisma.chat.findUnique({
-    where: { id: chatId },
+    where: provider === "teams" ? { teamsThreadId: chatId } : { id: chatId },
     select: { emailAccountId: true },
   });
 
@@ -2091,11 +2122,13 @@ async function handleAccountCommand({
   async function setActiveAccount(id: string, emailAccountId: string) {
     if (provider === "teams") {
       if (!existingChat) {
-        await prisma.chat.create({ data: { id, emailAccountId } });
+        await prisma.chat.create({
+          data: { teamsThreadId: id, emailAccountId },
+        });
         return;
       }
       await changeTeamsChatAccount({
-        chatId: id,
+        teamsThreadId: id,
         previousEmailAccountId: existingChat.emailAccountId,
         emailAccountId,
       });
@@ -2351,7 +2384,10 @@ async function resolveLinkedProviderMessagingContext({
   }
 
   const dbProvider = toMessagingProvider(provider);
-  const chatId = `${provider}-${normalizeThreadIdForStorage(thread.id)}`;
+  const chatId =
+    provider === "teams"
+      ? getTeamsThreadId(thread.id, identity.teamId, identity.providerUserId)
+      : `${provider}-${normalizeThreadIdForStorage(thread.id)}`;
 
   const scopedCandidates = await prisma.messagingChannel.findMany({
     where: {
@@ -2696,6 +2732,7 @@ async function resolveLinkedProviderCandidate({
     candidates,
     chatId,
     logger,
+    isTeams: provider === "teams",
     warningMessage:
       "Multiple linked messaging accounts found; using first match",
     warningMeta: { provider, teamId },
@@ -2753,18 +2790,20 @@ async function selectCandidateFromExistingChat<
   chatId,
   logger,
   warningMessage,
+  isTeams,
   warningMeta,
 }: {
   candidates: TCandidate[];
   chatId: string;
   logger: Logger;
+  isTeams?: boolean;
   warningMessage: string;
   warningMeta: Record<string, unknown>;
 }): Promise<TCandidate> {
   if (candidates.length === 1) return candidates[0];
 
   const existingChat = await prisma.chat.findUnique({
-    where: { id: chatId },
+    where: isTeams ? { teamsThreadId: chatId } : { id: chatId },
     select: { emailAccountId: true },
   });
 
@@ -3298,21 +3337,34 @@ function isFalseAttribute(value: string | undefined) {
 
 async function rememberMessagingPreferences({
   user,
-  chatId,
+  memoryScope,
+  provider,
+  chatId: currentChatId,
   logger,
 }: {
   user: EmailAccountWithAI;
+  memoryScope: string;
+  provider: SupportedPlatform;
   chatId: string;
   logger: Logger;
 }) {
   try {
     const batchSize = MAX_CHAT_CONTEXT_MESSAGES / 2;
+    const pending = {
+      role: "user",
+      metadata: { path: ["pendingMemoryExtractionFor"], equals: memoryScope },
+    };
+    const chatId =
+      provider === "teams"
+        ? await getPendingTeamsMemoryChatId({
+            emailAccountId: user.id,
+            memoryScope,
+            batchSize,
+          })
+        : currentChatId;
+    if (!chatId) return;
     const messages = await prisma.chatMessage.findMany({
-      where: {
-        chatId,
-        role: "user",
-        metadata: { path: ["pendingMemoryExtractionFor"], equals: user.id },
-      },
+      where: { chatId, ...pending },
       orderBy: [{ createdAt: "asc" }, { id: "asc" }],
       take: batchSize,
       select: { id: true, parts: true },
@@ -3330,12 +3382,11 @@ async function rememberMessagingPreferences({
     await saveExtractedChatMemories({
       emailAccountId: user.id,
       chatId,
-      sourceMessageId: messages[0].id,
       memories,
     });
     // Leave failed batches pending so the next DM retries them.
     await prisma.chatMessage.updateMany({
-      where: { id: { in: messages.map((message) => message.id) } },
+      where: { chatId, id: { in: messages.map((message) => message.id) } },
       data: { metadata: {} },
     });
   } catch (error) {
