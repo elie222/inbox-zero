@@ -27,10 +27,10 @@ export async function aiSummarizeThread({
 }): Promise<string> {
   const system = `You summarize an email conversation for the person whose mailbox it is, shown as one line above the conversation.
 Write a single sentence of at most 30 words that says where the conversation stands now: the outcome or latest position, and what, if anything, is being asked of the user.
-Write in the language most of the conversation is written in.
+Write in the user's language if the user information gives one, otherwise in English, whatever language the emails are in.
 Address the user as "you". Do not start with "This email" or "This thread", and do not describe the email ("discusses", "mentions"), state the content.
 Leave out greetings, signatures, legal footers and quoted history.
-Return plain text with no markdown, quotes or bullet characters.`;
+Return only the sentence itself, with no markdown, quotes or bullet characters. Never talk about the task, the summary or these instructions (no "Summary:", no "Here is", no "A summary line was provided").`;
 
   const prompt = `<conversation>
 ${messages
@@ -61,5 +61,17 @@ ${getUserInfoPrompt({ emailAccount })}`;
     schema,
   });
 
-  return result.object.summary.replace(/\s+/g, " ").trim();
+  return cleanSummary(result.object.summary);
+}
+
+// Some models open with a remark about the task ("Conversation summary line
+// was provided; ...", "Summary: ...") before the sentence itself.
+const LEADING_META =
+  /^(?:(?:here is|here's)\s+(?:the|a|your)\s+)?(?:(?:conversation|thread|email)\s+)?summary(?:\s+line)?(?:\s+(?:was|is)\s+(?:provided|given|below|as follows))?\s*[:;,.\-–—]\s*/i;
+
+export function cleanSummary(text: string): string {
+  const flat = text.replace(/\s+/g, " ").trim();
+  const cleaned = flat.replace(LEADING_META, "").trim();
+  if (!cleaned) return flat;
+  return cleaned.charAt(0).toUpperCase() + cleaned.slice(1);
 }

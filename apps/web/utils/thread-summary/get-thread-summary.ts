@@ -1,4 +1,7 @@
-import { aiSummarizeThread } from "@/utils/ai/thread-summary/summarize-thread";
+import {
+  aiSummarizeThread,
+  cleanSummary,
+} from "@/utils/ai/thread-summary/summarize-thread";
 import { getMessageTimestamp } from "@/utils/email/message-timestamp";
 import type { EmailProvider } from "@/utils/email/types";
 import { SafeError } from "@/utils/error";
@@ -135,7 +138,8 @@ function storedResult(
   if (stored.summary !== null)
     return {
       status: "ready",
-      summary: stored.summary,
+      // Rows stored before cleanSummary existed may still open with a remark.
+      summary: cleanSummary(stored.summary),
       lastMessageId: stored.lastMessageId,
       cached: true,
     };

@@ -11,9 +11,15 @@ vi.mock("server-only", () => ({}));
 vi.mock("@/utils/prisma");
 vi.mock("@/utils/premium/limits", () => ({ assertHasAiAccess: vi.fn() }));
 vi.mock("@/utils/user/get", () => ({ getEmailAccountWithAi: vi.fn() }));
-vi.mock("@/utils/ai/thread-summary/summarize-thread", () => ({
-  aiSummarizeThread: vi.fn(),
-}));
+vi.mock(
+  "@/utils/ai/thread-summary/summarize-thread",
+  async (importOriginal) => ({
+    ...(await importOriginal<
+      typeof import("@/utils/ai/thread-summary/summarize-thread")
+    >()),
+    aiSummarizeThread: vi.fn(),
+  }),
+);
 
 const EMAIL_ACCOUNT_ID = "acc-1";
 const THREAD_ID = "thread-1";

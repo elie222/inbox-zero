@@ -45,6 +45,7 @@ import {
 import { Button } from "@/components/ui/button";
 import { cn } from "@/utils";
 import { useCloseComposeOnMailExit } from "./useCloseComposeOnMailExit";
+import { COMPOSE_INNER_ESCAPE_OWNERS } from "./compose-escape";
 
 export type PoppedOutReply = {
   emailAccountId: string;
@@ -268,8 +269,10 @@ export function ComposeModalProvider(props: { children: React.ReactNode }) {
             const target = event.target;
             if (
               target instanceof Element &&
-              target.closest("[data-email-editor-link-dialog]")
+              target.closest(COMPOSE_INNER_ESCAPE_OWNERS)
             ) {
+              // Escape belongs to the inner box (link dialog, Write with AI),
+              // which closes itself; the compose window stays open.
               event.preventDefault();
             }
           }}

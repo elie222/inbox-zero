@@ -12,8 +12,9 @@ import { WRITE_WITH_AI_MAX_INSTRUCTION_LENGTH } from "@/utils/ai/compose/write-w
 import { getActionErrorMessage } from "@/utils/error";
 import { cn } from "@/utils";
 
-/** Marks the box so the composer's own keys (⌘↵ sends) leave it alone. */
-export const WRITE_WITH_AI_ATTRIBUTE = "data-write-with-ai";
+import { WRITE_WITH_AI_ATTRIBUTE } from "./write-with-ai-attribute";
+
+export { WRITE_WITH_AI_ATTRIBUTE };
 
 type WriteWithAiResponse = {
   html: string;
