@@ -113,12 +113,15 @@ export async function getShareAvailability({
   now = new Date(),
   days = DEFAULT_SHARE_DAYS,
   durationMinutes = DEFAULT_SLOT_MINUTES,
+  fallbackTimeZone,
 }: {
   emailAccountId: string;
   logger: Logger;
   now?: Date;
   days?: number;
   durationMinutes?: number;
+  /** Used when the account has no time zone set, e.g. the browser's own zone. */
+  fallbackTimeZone?: string;
 }): Promise<ShareAvailability> {
   const [account, schedule, calendarConnected] = await Promise.all([
     prisma.emailAccount.findUnique({
@@ -146,7 +149,10 @@ export async function getShareAvailability({
   ]);
   if (!account) throw new SafeError("Email account not found");
 
-  const timezone = getAccountTimezone(account.timezone);
+  const timezone = resolveAvailabilityTimezone(
+    account.timezone,
+    fallbackTimeZone,
+  );
   const ownRules = schedule?.windows ?? [];
   const rules = ownRules.length ? ownRules : DEFAULT_WORKING_HOURS;
 
@@ -250,4 +256,18 @@ function roundUpToGrid(date: Date) {
 
 function roundDownToGrid(date: Date) {
   return Math.floor(date.getTime() / GRID_MS) * GRID_MS;
+}
+
+/**
+ * The account's own time zone when one is set; otherwise the caller's (the
+ * browser's) zone, so an account that never chose one does not offer times in
+ * UTC; UTC only when neither is a valid zone.
+ */
+export function resolveAvailabilityTimezone(
+  accountTimezone: string | null | undefined,
+  fallbackTimeZone: string | null | undefined,
+) {
+  const own = getAccountTimezone(accountTimezone);
+  if (accountTimezone && own === accountTimezone) return own;
+  return getAccountTimezone(fallbackTimeZone);
 }

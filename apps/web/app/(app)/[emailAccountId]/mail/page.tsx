@@ -1,6 +1,7 @@
 import { redirect } from "next/navigation";
 import { MailShell } from "@/app/(app)/[emailAccountId]/mail/MailShell";
 import { PermissionsCheck } from "@/app/(app)/[emailAccountId]/PermissionsCheck";
+import { TimezoneDetector } from "@/components/TimezoneDetector";
 import { EmailLabelsProvider } from "@/providers/EmailLabelsProvider";
 import { auth } from "@/utils/auth";
 import { MailEngineHost } from "@/utils/mail-engine/MailEngineHost";
@@ -26,6 +27,7 @@ export default async function Mail() {
       <MailEngineHost>
         <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
           <PermissionsCheck />
+          <TimezoneDetector fillOnly />
           <MailShell />
         </div>
       </MailEngineHost>

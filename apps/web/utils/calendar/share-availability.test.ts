@@ -7,6 +7,7 @@ import {
   computeFreeDays,
   DEFAULT_WORKING_HOURS,
   getShareAvailability,
+  resolveAvailabilityTimezone,
 } from "./share-availability";
 
 vi.mock("@/utils/prisma");
@@ -218,5 +219,21 @@ describe("getShareAvailability", () => {
     await expect(
       getShareAvailability({ emailAccountId: "acc-1", logger, now }),
     ).rejects.toThrow("could not be read");
+  });
+});
+
+describe("resolveAvailabilityTimezone", () => {
+  it("prefers the account's zone, then the browser's, then UTC", () => {
+    expect(
+      resolveAvailabilityTimezone("Europe/Berlin", "America/New_York"),
+    ).toBe("Europe/Berlin");
+    expect(resolveAvailabilityTimezone(null, "Europe/Berlin")).toBe(
+      "Europe/Berlin",
+    );
+    expect(resolveAvailabilityTimezone("Not/AZone", "Europe/Berlin")).toBe(
+      "Europe/Berlin",
+    );
+    expect(resolveAvailabilityTimezone(null, "nonsense")).toBe("UTC");
+    expect(resolveAvailabilityTimezone(undefined, undefined)).toBe("UTC");
   });
 });

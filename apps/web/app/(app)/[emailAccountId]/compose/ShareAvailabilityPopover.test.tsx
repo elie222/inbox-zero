@@ -72,8 +72,10 @@ describe("ShareAvailabilityPopover", () => {
     );
 
     await screen.findByText("Intro call");
+    // The browser's zone goes along for accounts with no time zone set.
     expect(getShareAvailabilityAction).toHaveBeenCalledWith("account-1", {
       durationMinutes: 30,
+      timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
     });
     expect(screen.getByText("No free time")).toBeTruthy();
 

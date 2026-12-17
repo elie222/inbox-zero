@@ -88,6 +88,15 @@ export function registerCalendarTools({
           .describe(
             `Shortest free range worth offering, in minutes, default ${DEFAULT_SLOT_MINUTES}.`,
           ),
+        timeZone: z
+          .string()
+          .trim()
+          .min(1)
+          .max(64)
+          .optional()
+          .describe(
+            "IANA time zone (e.g. Europe/Berlin) to use when the account has none set; the account's own zone wins. Without either, UTC.",
+          ),
       },
       annotations: { ...mailboxReadAnnotations, title: "Get free slots" },
     },
@@ -101,6 +110,8 @@ export function registerCalendarTools({
           typeof args.durationMinutes === "number"
             ? args.durationMinutes
             : undefined,
+        fallbackTimeZone:
+          typeof args.timeZone === "string" ? args.timeZone : undefined,
       });
       return { emailAccount, ...availability };
     }),

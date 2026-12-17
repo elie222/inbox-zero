@@ -50,6 +50,12 @@ export const getShareAvailabilityAction = actionClient
   .action(
     async ({
       ctx: { emailAccountId, logger },
-      parsedInput: { durationMinutes },
-    }) => getShareAvailability({ emailAccountId, logger, durationMinutes }),
+      parsedInput: { durationMinutes, timeZone },
+    }) =>
+      getShareAvailability({
+        emailAccountId,
+        logger,
+        durationMinutes,
+        fallbackTimeZone: timeZone,
+      }),
   );

@@ -68,7 +68,10 @@ export function ShareAvailabilityPopover({
     const request = ++requestRef.current;
     setIsLoading(true);
     setError(null);
-    getShareAvailabilityAction(emailAccountId, { durationMinutes })
+    getShareAvailabilityAction(emailAccountId, {
+      durationMinutes,
+      timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+    })
       .then((result) => {
         if (request !== requestRef.current) return;
         const availability = result?.data;
