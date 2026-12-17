@@ -187,18 +187,25 @@ export function getRemovedOpenThreadKey({
  * stays empty whatever the user does, so a move of the row cursor (J/K, a
  * click, extending the selection) counts as well. Only moves the user made
  * are counted: the list re-anchoring its cursor as rows leave is not one.
+ * Going to another mailbox, label or search counts too, since the rows the
+ * action captured belong to the list the user left.
  */
 export function didUserMoveOnDuringAction({
   openThreadKeyBefore,
   openThreadKeyAfter,
   focusMovesBefore,
   focusMovesAfter,
+  listViewBefore,
+  listViewAfter,
 }: {
   openThreadKeyBefore: string | null;
   openThreadKeyAfter: string | null;
   focusMovesBefore: number;
   focusMovesAfter: number;
+  listViewBefore: string;
+  listViewAfter: string;
 }): boolean {
+  if (listViewAfter !== listViewBefore) return true;
   if (openThreadKeyAfter !== openThreadKeyBefore) return true;
   return openThreadKeyBefore === null && focusMovesAfter !== focusMovesBefore;
 }
