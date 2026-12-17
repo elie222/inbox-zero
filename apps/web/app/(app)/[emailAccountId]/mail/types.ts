@@ -2,8 +2,9 @@ import type { CombinedListThread } from "@/utils/threads/load-combined";
 import type { ThreadListItem } from "@/utils/threads/load";
 
 export type ListThread = (ThreadListItem | CombinedListThread) & {
-  /** Draft status for a conversation summary with a shared preview. */
+  /** Older snapshots report a draft on the thread without identifying its message. */
   hasDraft?: boolean;
+  /** The preview can come from a received message even when the thread has a draft. */
   previewMayBeDraft?: boolean;
 };
 export type ListMessage = ListThread["messages"][number];
