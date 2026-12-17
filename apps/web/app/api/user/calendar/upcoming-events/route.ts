@@ -71,7 +71,10 @@ function parseWindow(start: string | null, end: string | null) {
     !endDate ||
     Number.isNaN(startDate.getTime()) ||
     Number.isNaN(endDate.getTime()) ||
-    endDate <= startDate ||
+    // Google drops milliseconds, so the window must hold a whole second or
+    // every calendar would read as failed.
+    Math.floor(endDate.getTime() / 1000) <=
+      Math.floor(startDate.getTime() / 1000) ||
     endDate.getTime() - startDate.getTime() > MAX_WINDOW_MS
   )
     throw new SafeError("Invalid calendar window", 400);

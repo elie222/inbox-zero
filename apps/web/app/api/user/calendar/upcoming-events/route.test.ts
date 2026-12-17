@@ -108,4 +108,11 @@ describe("GET /api/user/calendar/upcoming-events", () => {
       "Invalid calendar window",
     );
   });
+
+  it("refuses a window shorter than a second, which Google reads as empty", async () => {
+    await expect(
+      get("?start=2026-12-02T10:00:00.100Z&end=2026-12-02T10:00:00.200Z"),
+    ).rejects.toThrow("Invalid calendar window");
+    expect(fetchEnabledCalendarEventsInWindow).not.toHaveBeenCalled();
+  });
 });
