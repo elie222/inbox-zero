@@ -4,6 +4,7 @@ import prisma from "@/utils/__mocks__/prisma";
 import { createTestLogger } from "@/__tests__/helpers";
 import { env } from "@/env";
 import {
+  deleteBookingLink,
   updateBookingAvailability,
   updateDefaultAvailability,
 } from "@/utils/booking/manage";
@@ -17,6 +18,7 @@ import {
 } from "@/utils/digest/settings";
 import { createEmailProvider } from "@/utils/email/provider";
 import { resolveMcpEmailAccount } from "@/utils/mcp/account-selection";
+import { assertCanUseDigests } from "@/utils/premium/server";
 import type { McpToolContext } from "@/utils/mcp/tools/context";
 import { registerAssistantTools } from "./assistant-tools";
 
@@ -38,6 +40,9 @@ vi.mock("@/utils/digest/settings", () => ({
   saveDigestSchedule: vi.fn(),
   toggleDigest: vi.fn(),
   updateDigestItems: vi.fn(),
+}));
+vi.mock("@/utils/premium/server", () => ({
+  assertCanUseDigests: vi.fn(),
 }));
 vi.mock("@/utils/calendar/event-provider", () => ({
   calendarConnectionProviderSelect: { id: true },
@@ -333,7 +338,52 @@ describe("assistant tools", () => {
     });
   });
 
+  describe("delete_booking_link", () => {
+    it("keeps a link whose guests have bookings still to come", async () => {
+      const { call } = setup();
+      await call("delete_booking_link", { id: "link-1" });
+      expect(deleteBookingLink).toHaveBeenCalledWith({
+        emailAccountId: "acc-1",
+        id: "link-1",
+        keepUpcomingBookings: true,
+      });
+    });
+  });
+
   describe("update_digest_settings", () => {
+    it("checks the plan before the first write, so a refusal changes nothing", async () => {
+      prisma.schedule.findUnique.mockResolvedValue({ id: "sched-1" } as never);
+      vi.mocked(assertCanUseDigests).mockRejectedValueOnce(
+        new Error("Digests are available on the Plus plan."),
+      );
+      const { call } = setup();
+      await expect(
+        call("update_digest_settings", {
+          intervalDays: 7,
+          daysOfWeek: null,
+          occurrences: 1,
+          timeOfDay: "08:30",
+          rules: [{ ruleId: "r1", digest: true }],
+        }),
+      ).rejects.toThrow("Digests are available on the Plus plan.");
+      expect(saveDigestSchedule).not.toHaveBeenCalled();
+      expect(updateDigestItems).not.toHaveBeenCalled();
+    });
+
+    it("needs no plan to take rules out of the digest", async () => {
+      prisma.schedule.findUnique.mockResolvedValue({ id: "sched-1" } as never);
+      vi.mocked(updateDigestItems).mockResolvedValue({
+        success: true,
+        rules: [{ ruleId: "r1", outcome: "removed" }],
+      });
+      const { call } = setup();
+      await call("update_digest_settings", {
+        rules: [{ ruleId: "r1", digest: false }],
+      });
+      expect(assertCanUseDigests).not.toHaveBeenCalled();
+      expect(updateDigestItems).toHaveBeenCalledOnce();
+    });
+
     it("turns the digest off alone, refusing other fields with it", async () => {
       const { call } = setup();
       await expect(

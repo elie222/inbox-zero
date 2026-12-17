@@ -48,6 +48,7 @@ import {
   settingsDestructiveAnnotations,
   settingsWriteAnnotations,
 } from "@/utils/mcp/tools/context";
+import { assertCanUseDigests } from "@/utils/premium/server";
 import prisma from "@/utils/prisma";
 import { createCanonicalTimeOfDay } from "@/utils/schedule";
 
@@ -393,6 +394,16 @@ export function registerAssistantTools({
               timeOfDay,
             }
           : undefined;
+      // The plan is checked once here as well: the schedule and the rules are
+      // saved apart, so a refusal at the rules would come after the schedule
+      // had changed.
+      if (
+        input.enabled === true ||
+        scheduleInput ||
+        timeOfDay ||
+        input.rules?.some((rule) => rule.digest)
+      )
+        await assertCanUseDigests(userId);
 
       let schedule: { nextOccurrenceAt?: string | null } | undefined;
       if (!current) {
@@ -906,7 +917,7 @@ export function registerAssistantTools({
     {
       title: "Update booking link",
       description:
-        "Change a booking link from list_booking_links: title, slug, description, active (true puts its public page live again), duration, location, notice, days ahead, destination calendar. Fields left out stay.",
+        "Change a booking link from list_booking_links: title, slug, description, isActive (false takes its public page offline and keeps its bookings, true puts it live again), duration, location, notice, days ahead, destination calendar. Fields left out stay.",
       inputSchema: {
         ...mcpAccountSelectorShape,
         id: z.string().describe("Booking link id."),
@@ -942,7 +953,7 @@ export function registerAssistantTools({
     {
       title: "Delete booking link",
       description:
-        "Delete a booking link. Its public page stops working at once; existing bookings stay in the calendar. It cannot be restored.",
+        "Delete a booking link and its booking records; the events in the calendar stay. Its public page stops working at once, and it cannot be restored. Refused while the link has upcoming bookings, whose guests could then no longer cancel or reschedule: to stop new bookings, set isActive false with update_booking_link instead.",
       inputSchema: {
         ...mcpAccountSelectorShape,
         id: z.string().describe("Booking link id from list_booking_links."),
@@ -957,6 +968,7 @@ export function registerAssistantTools({
       await deleteBookingLink({
         emailAccountId: emailAccount.id,
         id: String(args.id),
+        keepUpcomingBookings: true,
       });
       return { emailAccount, id: String(args.id), deleted: true };
     }),
@@ -967,7 +979,7 @@ export function registerAssistantTools({
     {
       title: "Update availability",
       description:
-        "Replace weekly availability. With bookingLinkId it sets that booking link's hours and minimum notice; without it sets the default hours, which also limit AI-suggested meeting times.",
+        "Replace weekly availability. Without bookingLinkId it sets the default hours, which also limit AI-suggested meeting times. With bookingLinkId it sets that booking link's hours and minimum notice; a link created with create_booking_link uses the default hours, so setting its hours changes the default hours too.",
       inputSchema: {
         ...mcpAccountSelectorShape,
         windows: windowsShape,
