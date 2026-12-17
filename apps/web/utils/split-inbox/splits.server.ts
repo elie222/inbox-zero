@@ -5,7 +5,7 @@ import type {
   DeleteMailSplitBody,
 } from "@/utils/actions/mail-split.validation";
 import { randomUUID } from "node:crypto";
-import type { MailSplit } from "@/generated/prisma/client";
+import { type MailSplit, Prisma } from "@/generated/prisma/client";
 import { MailSplitFilterKind } from "@/generated/prisma/enums";
 import {
   MAX_SPLIT_FILTERS,
@@ -349,22 +349,26 @@ export async function updateMailSplit({
   name,
   filters,
   matchAll,
-}: UpdateMailSplitBody & { emailAccountId: string }) {
+  expectedUpdatedAt,
+}: UpdateMailSplitBody & {
+  emailAccountId: string;
+  /** The split's updatedAt when the caller read the values it merged in; a
+   * split changed since then is refused instead of overwritten. */
+  expectedUpdatedAt?: Date;
+}) {
+  const version = expectedUpdatedAt ? { updatedAt: expectedUpdatedAt } : {};
   try {
     // One transaction so a split can never end up renamed but still
     // carrying its old conditions. Filters are replaced wholesale rather
     // than diffed: the builder hands back the conditions it is showing, so
-    // anything missing from that list was removed.
-    const [, { count }] = await prisma.$transaction([
+    // anything missing from that list was removed. The split row is updated
+    // last, since that bumps the version the other statements check.
+    const [, , , { count }] = await prisma.$transaction([
       lockMailSplits(emailAccountId),
-      prisma.mailSplit.updateMany({
-        where: { id, emailAccountId },
-        data: { name, matchAll },
-      }),
       // Scoped through the split's owner, so another account's id can't
       // reach these rows even though `id` is caller-supplied.
       prisma.mailSplitFilter.deleteMany({
-        where: { mailSplitId: id, mailSplit: { emailAccountId } },
+        where: { mailSplitId: id, mailSplit: { emailAccountId, ...version } },
       }),
       prisma.$executeRaw`
             INSERT INTO "MailSplitFilter" ("id", "kind", "value", "order", "mailSplitId")
@@ -379,10 +383,20 @@ export async function updateMailSplit({
             WHERE EXISTS (
               SELECT 1 FROM "MailSplit"
               WHERE "id" = ${id} AND "emailAccountId" = ${emailAccountId}
+                ${expectedUpdatedAt ? Prisma.sql`AND "updatedAt" = ${expectedUpdatedAt}` : Prisma.empty}
             )
           `,
+      prisma.mailSplit.updateMany({
+        where: { id, emailAccountId, ...version },
+        data: { name, matchAll },
+      }),
     ]);
-    if (!count) throw new SafeError("Split not found");
+    if (!count)
+      throw new SafeError(
+        expectedUpdatedAt
+          ? "Split not found, or it changed while this update ran. Read it again and retry."
+          : "Split not found",
+      );
   } catch (error) {
     if (isDuplicateError(error, "name")) {
       throw new SafeError(`You already have a "${name}" split.`);

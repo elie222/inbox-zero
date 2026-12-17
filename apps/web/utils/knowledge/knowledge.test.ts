@@ -48,4 +48,18 @@ describe("knowledge store", () => {
       }),
     ).rejects.toThrow('You already have a knowledge entry called "Pricing".');
   });
+
+  it("writes only the fields given, so a concurrent edit to the other stays", async () => {
+    prisma.knowledge.update.mockResolvedValue({ id: "k-1" } as never);
+    await updateKnowledge({
+      emailAccountId: "acc-1",
+      userId: "user-1",
+      id: "k-1",
+      title: "Pricing 2027",
+    });
+    expect(prisma.knowledge.update).toHaveBeenCalledWith({
+      where: { id: "k-1", emailAccountId: "acc-1" },
+      data: { title: "Pricing 2027" },
+    });
+  });
 });

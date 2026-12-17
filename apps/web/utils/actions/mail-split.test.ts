@@ -222,8 +222,8 @@ describe("mail split actions", () => {
     prisma.$transaction.mockResolvedValue([
       [{ locked: true }],
       { count: 1 },
-      { count: 1 },
       1,
+      { count: 1 },
     ] as never);
 
     await updateMailSplitAction(EMAIL_ACCOUNT_ID, {

@@ -5,10 +5,15 @@ import { env } from "@/env";
 import { runRulesForMessage } from "@/utils/ai/choose-rule/run-rules-for-message";
 import { updateCategoryForSender } from "@/utils/categorize/senders/categorize";
 import { createEmailProvider } from "@/utils/email/provider";
+import { getColdEmails } from "@/utils/cold-email/cold-email-senders";
 import { addGroupItem } from "@/utils/group/group-item";
+import { updateKnowledge } from "@/utils/knowledge/knowledge";
 import { resolveMcpEmailAccount } from "@/utils/mcp/account-selection";
 import type { McpToolContext } from "@/utils/mcp/tools/context";
-import { updateMailSplit } from "@/utils/split-inbox/splits.server";
+import {
+  createMailSplitOrThrow,
+  updateMailSplit,
+} from "@/utils/split-inbox/splits.server";
 import { registerOrganizeTools } from "./organize-tools";
 
 vi.mock("server-only", () => ({}));
@@ -44,6 +49,16 @@ vi.mock("@/utils/group/group-item", () => ({
   addGroupItem: vi.fn(),
   deleteGroupItem: vi.fn(),
 }));
+vi.mock("@/utils/cold-email/cold-email-senders", () => ({
+  getColdEmails: vi.fn(),
+}));
+vi.mock("@/utils/cold-email/cold-email-rule", () => ({
+  getColdEmailRule: vi.fn(async () => null),
+}));
+vi.mock("@/utils/knowledge/knowledge", () => ({
+  createKnowledge: vi.fn(),
+  updateKnowledge: vi.fn(async () => ({ id: "k-1", title: "Pricing" })),
+}));
 
 const logger = createTestLogger();
 const emailAccount = {
@@ -52,7 +67,7 @@ const emailAccount = {
   name: null,
   provider: "google",
 };
-const provider = { getLatestMessageInThread: vi.fn() };
+const provider = { getLatestMessageInThread: vi.fn(), getLabels: vi.fn() };
 
 type Handler = (args: Record<string, unknown>) => Promise<unknown>;
 
@@ -116,10 +131,10 @@ describe("registerOrganizeTools", () => {
       update_knowledge: "mcp:write",
       delete_knowledge: "mcp:write",
       list_rule_history: "mcp:read",
-      check_rules_on_content: "mcp:read",
       list_learned_patterns: "mcp:read",
       add_learned_pattern: "mcp:write",
       remove_learned_pattern: "mcp:write",
+      check_rules_on_content: "mcp:read",
       mark_not_cold_email: "mcp:write",
       // A real run also needs mcp:send, checked in the handler.
       run_rules_on_thread: "mcp:write",
@@ -133,12 +148,15 @@ describe("registerOrganizeTools", () => {
     expect(names).toContain("list_knowledge");
     expect(names).not.toContain("mark_not_cold_email");
     expect(names).not.toContain("run_rules_on_thread");
+    expect(names).not.toContain("check_rules_on_content");
   });
 
   it("keeps a split's name and match mode when only its conditions change", async () => {
+    const updatedAt = new Date("2026-12-17T10:00:00.000Z");
     prisma.mailSplit.findFirst.mockResolvedValue({
       name: "Finance",
       matchAll: false,
+      updatedAt,
       filters: [{ kind: "FROM", value: "@bank.com" }],
     } as never);
 
@@ -160,8 +178,78 @@ describe("registerOrganizeTools", () => {
           expect.objectContaining({ kind: "FROM", value: "@bank.com" }),
           expect.objectContaining({ kind: "FROM", value: "@stripe.com" }),
         ],
+        // The kept values come from that read, so a change since must fail.
+        expectedUpdatedAt: updatedAt,
       }),
     );
+  });
+
+  it("refuses a split without conditions, which could never be deleted", async () => {
+    await expect(
+      call("create_split", { name: "Empty", filters: [] }),
+    ).rejects.toThrow();
+    expect(createMailSplitOrThrow).not.toHaveBeenCalled();
+  });
+
+  it("stores a label condition by the label's ID when given its name", async () => {
+    provider.getLabels.mockResolvedValue([
+      { id: "Label_123", name: "Receipts" },
+    ]);
+    vi.mocked(createMailSplitOrThrow).mockResolvedValue({
+      id: "split-2",
+      name: "Receipts",
+    } as never);
+
+    await call("create_split", {
+      name: "Receipts",
+      filters: [{ kind: "LABEL", value: "receipts" }],
+    });
+
+    expect(createMailSplitOrThrow).toHaveBeenCalledWith(
+      expect.objectContaining({
+        filters: [
+          expect.objectContaining({ kind: "LABEL", value: "Label_123" }),
+        ],
+      }),
+    );
+    await expect(
+      call("create_split", {
+        name: "Nope",
+        filters: [{ kind: "LABEL", value: "Nope" }],
+      }),
+    ).rejects.toThrow('Unknown label "Nope"');
+  });
+
+  it("lists cold emails with the status values the tool takes", async () => {
+    vi.mocked(getColdEmails).mockResolvedValue({
+      coldEmails: [
+        {
+          id: "gi-1",
+          fromEmail: "sales@example.com",
+          status: "USER_REJECTED_COLD",
+        },
+      ],
+      totalPages: 1,
+    } as never);
+
+    const result = await call("list_cold_emails", { status: "not_cold" });
+
+    expect(result).toMatchObject({
+      coldEmails: [{ id: "gi-1", status: "not_cold" }],
+      totalPages: 1,
+    });
+  });
+
+  it("changes only the knowledge field given", async () => {
+    prisma.knowledge.findFirst.mockResolvedValue({ id: "k-1" } as never);
+    await call("update_knowledge", { id: "k-1", title: "Pricing" });
+    expect(updateKnowledge).toHaveBeenCalledWith({
+      emailAccountId: "acc-1",
+      userId: "user-1",
+      id: "k-1",
+      title: "Pricing",
+      content: undefined,
+    });
   });
 
   it("refuses a split of another mailbox", async () => {
@@ -278,21 +366,19 @@ describe("registerOrganizeTools", () => {
     );
   });
 
-  it("keeps follow-up settings that are left out", async () => {
+  it("writes only the follow-up settings given", async () => {
     prisma.emailAccount.findUnique.mockResolvedValue({
       followUpAwaitingReplyDays: 3,
-      followUpNeedsReplyDays: 2,
+      followUpNeedsReplyDays: null,
       followUpAutoDraftEnabled: true,
     } as never);
 
     await call("update_follow_up_settings", { followUpNeedsReplyDays: null });
 
+    // A value read earlier is never written back over someone else's change.
     expect(prisma.emailAccount.update).toHaveBeenCalledWith({
       where: { id: "acc-1" },
-      data: expect.objectContaining({
-        followUpAwaitingReplyDays: 3,
-        followUpNeedsReplyDays: null,
-      }),
+      data: { followUpNeedsReplyDays: null },
     });
   });
 
