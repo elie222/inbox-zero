@@ -657,7 +657,7 @@ async function restoreActiveSnoozes(
   try {
     const result = await client.query<{ id: string }>(
       `UPDATE "SnoozedThread"
-       SET status = 'PENDING', "scheduledFor" = NOW()
+       SET status = 'PENDING', "scheduledFor" = (NOW() AT TIME ZONE 'UTC') - INTERVAL '1 minute'
        WHERE "emailAccountId" = $1
          AND "threadId" = ANY($2)
          AND status IN ('PENDING', 'EXECUTING')
@@ -673,6 +673,11 @@ async function restoreActiveSnoozes(
         },
       });
       expect(response.ok()).toBeTruthy();
+      const restored = await client.query(
+        `SELECT status FROM "SnoozedThread" WHERE id = $1`,
+        [id],
+      );
+      expect(restored.rows[0].status).toBe("COMPLETED");
     }
   } finally {
     await client.end();
