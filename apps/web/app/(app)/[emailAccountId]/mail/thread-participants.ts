@@ -6,7 +6,7 @@ import {
 import { GmailLabel } from "@/utils/gmail/label";
 import type { ParsedMessageHeaders } from "@/utils/types";
 
-type ParticipantMessage = {
+export type ParticipantMessage = {
   headers: Pick<ParsedMessageHeaders, "from" | "to">;
   labelIds?: string[] | null;
 };
