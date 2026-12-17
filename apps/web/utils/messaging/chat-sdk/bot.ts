@@ -1962,7 +1962,8 @@ async function handleAccountCommand({
   if (provider !== "teams" && provider !== "telegram") return false;
 
   const trimmed = message.text.trim();
-  const disconnect = provider === "teams" && /^\/?disconnect$/i.test(trimmed);
+  const disconnect =
+    provider === "teams" && /^\/?disconnect(?:\s+(confirm))?$/i.exec(trimmed);
   const prefix = provider === "teams" ? "" : "/";
   if (provider === "telegram" && !trimmed.startsWith("/")) return false;
   const match = SWITCH_COMMAND_REGEX.exec(trimmed);
@@ -1985,8 +1986,17 @@ async function handleAccountCommand({
     return true;
   }
 
+  const chatId = getMessagingChatIdForThread({ provider, thread });
+  if (!chatId) return false;
+
   if (disconnect) {
-    const count = await disconnectTeamsAccounts(identity);
+    if (!disconnect[1]) {
+      await thread.post(
+        "This will unlink all your Inbox Zero accounts in this Teams organization, stop their notifications and reset the assistant conversation. Send disconnect confirm to continue. To keep your accounts connected, take no action.",
+      );
+      return true;
+    }
+    const count = await disconnectTeamsAccounts({ ...identity, chatId });
     if (!count) {
       await sendLinkRequiredMessage({ provider, thread, logger });
       return true;
@@ -2014,9 +2024,6 @@ async function handleAccountCommand({
     await sendLinkRequiredMessage({ provider, thread, logger });
     return true;
   }
-
-  const chatId = getMessagingChatIdForThread({ provider, thread });
-  if (!chatId) return false;
 
   const existingChat = await prisma.chat.findUnique({
     where: { id: chatId },

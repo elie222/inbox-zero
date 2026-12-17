@@ -41,7 +41,7 @@ Provide working test access through Partner Center certification notes only. Kee
 3. Send `summary`, then `draftreply`. Expect the urgent request in the summary and a proposed reply for review. Verify no email was sent. Try `followups` and `cleanup` for pending correspondence and inbox organization suggestions. Review suggested actions before confirming anything.
 4. In Channels, enable **Notify only** for the test rule under Teams. Send a matching synthetic email. Expect a notification in the personal chat. Disable the rule after testing.
 5. Send `switch` with only A connected. Expect A. Repeat step 2 with B and a fresh code. Send `switch` and use the displayed number for B, for example `switch 2`. Expect confirmation naming B. Ask for B's itinerary and check the response against B. Try `switch 99` for recovery instructions.
-6. Send `disconnect`. Expect all links for this Teams user in this organization to close while Teams stays signed in. Refresh both Channels pages. Expect both disconnected. Send `summary` and expect setup guidance without mailbox content. Verify a separate test user remains connected. Reconnect with a fresh code, confirm chat works and disconnect again to reset.
+6. Send `disconnect`. Check the warning and send `disconnect confirm`. Expect all links for this Teams user in this organization to close while Teams stays signed in. Refresh both Channels pages. Expect both disconnected. Send `summary` and expect setup guidance without mailbox content. Verify a separate test user remains connected. Reconnect with a fresh code, confirm chat works and disconnect again to reset.
 
 ## Capture plan
 

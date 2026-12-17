@@ -59,8 +59,24 @@ describe.skipIf(!process.env.RUN_DB_TESTS)("Teams disconnect", () => {
         },
       });
     }
-    expect(await disconnectTeamsAccounts(sender)).toBe(2);
-    expect(await disconnectTeamsAccounts(sender)).toBe(0);
+    const chatId = "teams-disconnect-test-dm";
+    await prisma.chat.create({
+      data: {
+        id: chatId,
+        emailAccountId: `${userId}-first`,
+        messages: { create: { role: "user", parts: [] } },
+      },
+    });
+    expect(await disconnectTeamsAccounts({ ...sender, chatId })).toBe(2);
+    const freshChat = await prisma.chat.upsert({
+      where: { id: chatId },
+      create: { id: chatId, emailAccountId: `${userId}-other` },
+      update: {},
+      include: { messages: true },
+    });
+    expect(freshChat.emailAccountId).toBe(`${userId}-other`);
+    expect(freshChat.messages).toEqual([]);
+    expect(await disconnectTeamsAccounts({ ...sender, chatId })).toBe(0);
     const channels = await prisma.messagingChannel.findMany({
       where: { emailAccount: { userId } },
       include: { routes: true },

@@ -74,9 +74,21 @@ describe("Teams personal commands", () => {
     );
   });
 
+  it("explains the scope before disconnecting", async () => {
+    expect(await send("disconnect")).toContain("disconnect confirm");
+    expect(prisma.$transaction).not.toHaveBeenCalled();
+  });
+
   it("revokes all and only this sender's tenant links and routes atomically", async () => {
-    prisma.$transaction.mockResolvedValueOnce([{ count: 2 }, { count: 3 }]);
-    expect(await send("disconnect")).toContain("Disconnected");
+    prisma.chat.updateMany.mockResolvedValueOnce({ count: 1 });
+    prisma.messagingChannel.updateMany.mockResolvedValueOnce({ count: 2 });
+    prisma.messagingRoute.deleteMany.mockResolvedValueOnce({ count: 3 });
+    prisma.$transaction.mockResolvedValueOnce([
+      { count: 1 },
+      { count: 2 },
+      { count: 3 },
+    ]);
+    expect(await send("disconnect confirm")).toContain("Disconnected");
     expect(prisma.messagingChannel.updateMany).toHaveBeenCalledWith({
       where: scope,
       data: { isConnected: false },
@@ -84,12 +96,20 @@ describe("Teams personal commands", () => {
     expect(prisma.messagingRoute.deleteMany).toHaveBeenCalledWith({
       where: { messagingChannel: { ...scope, isConnected: false } },
     });
-    expect(prisma.$transaction).toHaveBeenCalledOnce();
+    expect(prisma.$transaction).toHaveBeenCalledExactlyOnceWith([
+      prisma.chat.updateMany.mock.results[0].value,
+      prisma.messagingChannel.updateMany.mock.results[0].value,
+      prisma.messagingRoute.deleteMany.mock.results[0].value,
+    ]);
   });
 
   it("offers setup on repeated disconnect without revealing accounts", async () => {
-    prisma.$transaction.mockResolvedValueOnce([{ count: 0 }, { count: 0 }]);
-    expect(await send("disconnect")).toContain("connect <code>");
+    prisma.$transaction.mockResolvedValueOnce([
+      { count: 0 },
+      { count: 0 },
+      { count: 0 },
+    ]);
+    expect(await send("disconnect confirm")).toContain("connect <code>");
     expect(prisma.messagingChannel.findMany).not.toHaveBeenCalled();
   });
 
@@ -107,7 +127,7 @@ describe("Teams personal commands", () => {
     { tenant: "" },
     { provider: "telegram" },
   ])("does not disconnect outside an identified Teams DM %j", async (options) => {
-    await send("disconnect", options);
+    await send("disconnect confirm", options);
     expect(prisma.messagingChannel.updateMany).not.toHaveBeenCalled();
     expect(prisma.messagingRoute.deleteMany).not.toHaveBeenCalled();
   });
