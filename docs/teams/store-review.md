@@ -4,6 +4,8 @@
 
 The [setup guide](setup.mdx) contains a self-hosting manifest example. The release owner needs to locate the actual app project or exported ZIP in the Teams Developer Portal or release workspace. The publisher controls the offer, localized listings, media and certification notes in Partner Center. The production package, listing and named owner are not identified in this repository.
 
+Before enabling the new commands, verify that all webhook traffic reaches the updated build. Older builds can fall back to another tenant’s links after a disconnect. Keep the tenant-scoped lookup in any rollback build.
+
 Before review, reconcile the deployed bot, ZIP and every listing locale. Keep the existing app and bot IDs, increment the package version and check the icons, domains, privacy, terms, support and sign-up links. Match both bot and command list scopes to `personal`. Copy the eight plain command titles and descriptions from the template. Remove claims about posting to Teams channels or group chats from descriptions, captions and videos. Validate the ZIP in Developer Portal and install that exact build in a test tenant.
 
 ## Suggested listing
@@ -31,8 +33,9 @@ AI can make mistakes. Check generated content before using it. See the [setup gu
 Provide working test access through Partner Center certification notes only. Keep credentials, codes, tenant identifiers and private URLs out of source control and public media. Maintain access for the listing lifetime. Test from a clean browser with no employee session, approval prompt, payment or dependence on a staff member for MFA.
 
 - Provide a Teams test user with installation allowed, the correct tenant, any consent steps and two test mailboxes with assistant access. Verify that the release bot accepts the review tenant and that Teams appears on Channels.
+- Provide a second Teams test user in the same organization, already linked to a third synthetic mailbox. Include its login and tenant selection instructions in the private notes. In a separate browser profile, open the bot as this user and send `switch` before and after the first user's disconnect. Both responses should identify only the third mailbox.
 - Seed mailbox A with an unread urgent request for a sample project deadline, an older sent question awaiting a reply, and a newsletter. Give B a distinct test itinerary. Include a test rule for a unique subject and a synthetic sender that can trigger it. Refresh dated fixtures before review.
-- Start unlinked. Supply the exact login URL, account selection steps, test plan entitlements, support contact and accessible walkthrough link. Check the instructions from a second clean session.
+- Start the first Teams user unlinked. Supply the exact login URL, account selection steps, test plan entitlements, support contact and accessible walkthrough link. Check the instructions from a second clean session.
 
 ## Reviewer walkthrough and expected results
 

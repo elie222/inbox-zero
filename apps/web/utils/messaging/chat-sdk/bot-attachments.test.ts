@@ -220,7 +220,13 @@ describe("messaging attachment handling", () => {
       }),
     );
     expect(prisma.chat.findUniqueOrThrow).toHaveBeenCalledWith(
-      expect.objectContaining({ where: { id: "chat-test", deletedAt: null } }),
+      expect.objectContaining({
+        where: {
+          id: "chat-test",
+          deletedAt: null,
+          messages: { some: { id: batch[0].id } },
+        },
+      }),
     );
     expect(prisma.$transaction).toHaveBeenCalledWith([lock, check, insert]);
     expect(prisma.chatMemory.createMany).toHaveBeenCalledWith({
@@ -235,7 +241,7 @@ describe("messaging attachment handling", () => {
       ],
     });
     expect(prisma.chatMessage.updateMany).toHaveBeenCalledWith({
-      where: { chatId: "chat-test", id: { in: batch.map((m) => m.id) } },
+      where: { id: { in: batch.map((m) => m.id) } },
       data: { metadata: {} },
     });
   });

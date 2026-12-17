@@ -1,4 +1,5 @@
 import { afterAll, beforeEach, describe, expect, it } from "vitest";
+import { saveExtractedChatMemories } from "@/utils/ai/assistant/save-chat-memory";
 import { disconnectTeamsAccounts } from "@/utils/messaging/providers/teams/disconnect";
 import prisma from "@/utils/prisma";
 
@@ -63,7 +64,8 @@ describe.skipIf(!process.env.RUN_DB_TESTS)("Teams disconnect", () => {
       });
     }
     const chatId = "teams-disconnect-test-dm";
-    await prisma.chat.create({
+    const source = await prisma.chat.create({
+      include: { messages: true },
       data: {
         id: chatId,
         emailAccountId: `${userId}-${owner}`,
@@ -92,6 +94,19 @@ describe.skipIf(!process.env.RUN_DB_TESTS)("Teams disconnect", () => {
     });
     expect(freshChat.emailAccountId).toBe(`${userId}-second`);
     expect(freshChat.messages).toEqual([]);
+    // Extraction began before disconnect, but completes after the DM ID is reused.
+    await saveExtractedChatMemories({
+      emailAccountId: source.emailAccountId,
+      chatId: source.id,
+      sourceMessageId: source.messages[0].id,
+      memories: [{ content: "Prefer short summaries" }],
+    });
+    expect(
+      await prisma.chatMemory.findMany({
+        where: { emailAccountId: source.emailAccountId },
+        select: { chatId: true },
+      }),
+    ).toEqual([{ chatId: original.id }]);
     expect(await disconnectTeamsAccounts({ ...sender, chatId })).toBe(0);
     expect(
       await prisma.chat.findUnique({ where: { id: chatId } }),

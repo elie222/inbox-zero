@@ -3306,11 +3306,12 @@ async function rememberMessagingPreferences({
     await saveExtractedChatMemories({
       emailAccountId: user.id,
       chatId,
+      sourceMessageId: messages[0].id,
       memories,
     });
     // Leave failed batches pending so the next DM retries them.
     await prisma.chatMessage.updateMany({
-      where: { chatId, id: { in: messages.map((message) => message.id) } },
+      where: { id: { in: messages.map((message) => message.id) } },
       data: { metadata: {} },
     });
   } catch (error) {
