@@ -280,8 +280,13 @@ describe("browser engine observations", () => {
             subject: "Example message",
             preview: "Example preview",
             from: "sender@example.com",
-            to: "recipient@example.com",
-            senders: ["sender@example.com"],
+            messageParticipants: [
+              {
+                from: "sender@example.com",
+                to: "recipient@example.com",
+                isDraft: false,
+              },
+            ],
             latestMessageAtMs: 1,
             unread: false,
             starred: false,

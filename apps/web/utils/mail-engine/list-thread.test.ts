@@ -1,3 +1,4 @@
+import { getThreadParticipantNames } from "@/app/(app)/[emailAccountId]/mail/thread-participants";
 import { describe, expect, it } from "vitest";
 import {
   conversationLabelIds,
@@ -19,8 +20,13 @@ describe("conversationSummaryToListThread", () => {
     const thread = conversationSummaryToListThread(
       summary({
         from: "me@example.com",
-        to: "Jordan Example <jordan@example.com>",
-        senders: ["me@example.com"],
+        messageParticipants: [
+          {
+            from: "me@example.com",
+            to: "Jordan Example <jordan@example.com>",
+            isDraft: true,
+          },
+        ],
         roles: ["draft"],
       }),
     );
@@ -35,8 +41,18 @@ describe("conversationSummaryToListThread", () => {
     const thread = conversationSummaryToListThread(
       summary({
         from: "me@example.com",
-        to: "Dana Example <dana@example.com>",
-        senders: ["Dana Example <dana@example.com>", "me@example.com"],
+        messageParticipants: [
+          {
+            from: "Dana Example <dana@example.com>",
+            to: "me@example.com",
+            isDraft: false,
+          },
+          {
+            from: "me@example.com",
+            to: "Dana Example <dana@example.com>",
+            isDraft: false,
+          },
+        ],
       }),
     );
     expect(thread.messages.map((message) => message.headers.from)).toEqual([
@@ -44,6 +60,40 @@ describe("conversationSummaryToListThread", () => {
       "me@example.com",
     ]);
     expect(thread.messages).toHaveLength(2);
+  });
+
+  it("names the original recipient when a reminder follows a draft", () => {
+    const me = "me@example.com";
+    const reminder = "Reminder <reminder@superhuman.com>";
+    const thread = conversationSummaryToListThread(
+      summary({
+        from: reminder,
+        roles: ["inbox", "sent", "draft"],
+        labelIds: ["DRAFT"],
+        messageParticipants: [
+          { from: me, to: "Jordan <jordan@example.com>", isDraft: false },
+          { from: me, to: "jordan@example.com", isDraft: true },
+          { from: reminder, to: me, isDraft: false },
+        ],
+      }),
+    );
+    expect(getThreadParticipantNames(thread.messages, me, "me")).toEqual([
+      "Jordan",
+    ]);
+    expect(
+      thread.messages.filter((m) => m.labelIds?.includes("DRAFT")),
+    ).toHaveLength(1);
+  });
+
+  it("keeps a row when only the reminder has synced", () => {
+    const from = "Reminder <reminder@superhuman.com>";
+    const thread = conversationSummaryToListThread(
+      summary({
+        from,
+        messageParticipants: [{ from, to: "me@example.com", isDraft: false }],
+      }),
+    );
+    expect(thread.messages[0]?.headers.from).toBe(from);
   });
 
   it("attaches combined-account identity when provided", () => {
@@ -76,8 +126,9 @@ function summary(
     subject: "Hello",
     preview: "Hi",
     from: "Ada <ada@example.com>",
-    to: "me@example.com",
-    senders: ["Ada <ada@example.com>"],
+    messageParticipants: [
+      { from: "Ada <ada@example.com>", to: "me@example.com", isDraft: false },
+    ],
     latestMessageAtMs: 1_700_000_000_000,
     unread: true,
     starred: false,

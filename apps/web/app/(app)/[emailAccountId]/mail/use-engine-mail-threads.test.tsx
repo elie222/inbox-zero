@@ -421,8 +421,9 @@ function conversation(
     subject: `Subject ${conversationId}`,
     preview: "Preview",
     from: "ada@example.com",
-    to: "me@example.com",
-    senders: ["ada@example.com"],
+    messageParticipants: [
+      { from: "ada@example.com", to: "me@example.com", isDraft: false },
+    ],
     latestMessageAtMs: 1,
     unread: false,
     starred: false,

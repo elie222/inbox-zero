@@ -168,6 +168,11 @@ describe("mail client queries", () => {
       original.fields.subject = "Original subject";
       const reply = messagePatch("reply", "conversation", 2000, ["sent"]);
       reply.fields.subject = "Re: Original subject";
+      reply.fields.from = "me@example.com";
+      reply.fields.to = ["ada@example.com"];
+      const draft = messagePatch("draft", "conversation", 1500, ["draft"]);
+      draft.fields.from = "me@example.com";
+      draft.fields.to = ["other@example.com"];
       await store.applySyncPage({
         ownerId: "owner",
         page: {
@@ -175,7 +180,7 @@ describe("mail client queries", () => {
           requestId: "bootstrap",
           from: { streamId: "primary", generation: "g1", checkpoint: null },
           to: { streamId: "primary", generation: "g1", checkpoint: "1" },
-          changes: [original, reply],
+          changes: [original, reply, draft],
           requiredHydration: [],
           roundComplete: true,
         },
@@ -190,6 +195,11 @@ describe("mail client queries", () => {
       expect(result.view.conversations[0]).toMatchObject({
         subject: "Original subject",
         preview: "reply",
+        messageParticipants: [
+          { from: "ada@example.com", to: "me@example.com", isDraft: false },
+          { from: "me@example.com", to: "other@example.com", isDraft: true },
+          { from: "me@example.com", to: "ada@example.com", isDraft: false },
+        ],
       });
     } finally {
       await store.close();

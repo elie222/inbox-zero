@@ -750,8 +750,13 @@ function mailboxWindowStore(requestedPageCounts: number[]): MailStore {
               subject: `c${pageCount}`,
               preview: `c${pageCount}`,
               from: "ada@example.com",
-              to: "me@example.com",
-              senders: ["ada@example.com"],
+              messageParticipants: [
+                {
+                  from: "ada@example.com",
+                  to: "me@example.com",
+                  isDraft: false,
+                },
+              ],
               latestMessageAtMs: pageCount,
               unread: false,
               starred: false,

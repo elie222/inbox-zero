@@ -575,10 +575,11 @@ async function readConversationSummaries(
       subject: String(subjectMessage.subject),
       preview: String(message.preview),
       from: String(message.from_address),
-      to: jsonStringArray(message.to_json).join(", "),
-      senders: conversationMembers
-        .map((member) => String(member.from_address))
-        .filter(Boolean),
+      messageParticipants: conversationMembers.map((member) => ({
+        from: String(member.from_address),
+        to: jsonStringArray(member.to_json).join(", "),
+        isDraft: jsonStringArray(member.roles_json).includes("draft"),
+      })),
       latestMessageAtMs: Number(row.latest),
       unread: Number(row.unread) === 1,
       starred: Number(row.starred) === 1,

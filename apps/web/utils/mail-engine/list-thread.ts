@@ -4,6 +4,7 @@ import type {
   MessageMetadata,
 } from "@inboxzero/mail-core/messages";
 import type { ListThread } from "@/app/(app)/[emailAccountId]/mail/types";
+import { isIgnoredSender } from "@/utils/filter-ignored-senders";
 import type { CombinedListThread } from "@/utils/threads/load-combined";
 
 const ROLE_LABEL: Record<MailboxRole, string> = {
@@ -20,23 +21,26 @@ export function conversationSummaryToListThread(
 ): ListThread {
   const date = new Date(conversation.latestMessageAtMs).toISOString();
   const labelIds = conversationLabelIds(conversation);
-  const senders =
-    conversation.senders.length > 0
-      ? conversation.senders
-      : [conversation.from];
-  const messages = senders.map((from, index) => ({
+  const nonDraftLabels = labelIds.filter((label) => label !== ROLE_LABEL.draft);
+  const participants = conversation.messageParticipants.filter(
+    ({ from }) => !isIgnoredSender(from),
+  );
+  // Keep the row usable if the only synced message is a reminder.
+  const messages = (
+    participants.length ? participants : conversation.messageParticipants
+  ).map(({ from, to, isDraft }, index) => ({
     id: `${conversation.key.conversationId}:p:${index}`,
     threadId: conversation.key.conversationId,
     snippet: conversation.preview,
     subject: conversation.subject,
     date,
     internalDate: String(conversation.latestMessageAtMs),
-    labelIds,
+    labelIds: isDraft ? labelIds : nonDraftLabels,
     parentFolderId: undefined,
     hasAttachment: conversation.hasAttachments,
     headers: {
       from,
-      to: conversation.to,
+      to,
       date,
       subject: conversation.subject,
     },

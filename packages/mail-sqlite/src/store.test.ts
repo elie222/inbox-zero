@@ -289,8 +289,9 @@ describe("sqlite mail store", () => {
     expect(
       pending.view.conversations.map((row) => row.key.conversationId),
     ).toEqual(["c2"]);
-    expect(pending.view.conversations[0]?.to).toBe("me@example.com");
-    expect(pending.view.conversations[0]?.senders).toEqual(["ada@example.com"]);
+    expect(pending.view.conversations[0]?.messageParticipants).toEqual([
+      { from: "ada@example.com", to: "me@example.com", isDraft: false },
+    ]);
 
     await store.close();
 

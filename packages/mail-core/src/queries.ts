@@ -137,8 +137,16 @@ export const conversationSummarySchema = z.object({
   subject: z.string(),
   preview: z.string(),
   from: z.string(),
-  to: z.string(),
-  senders: z.array(z.string()).max(500),
+  messageParticipants: z
+    .array(
+      z.object({
+        from: z.string(),
+        to: z.string(),
+        isDraft: z.boolean(),
+      }),
+    )
+    .min(1)
+    .max(500),
   latestMessageAtMs: z.number().int(),
   unread: z.boolean(),
   starred: z.boolean(),
