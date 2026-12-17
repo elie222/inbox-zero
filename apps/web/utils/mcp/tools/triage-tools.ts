@@ -1,9 +1,13 @@
+import chunk from "lodash/chunk";
 import { z } from "zod";
 import { bcp47LanguageTag } from "@/app/api/ai/translate/validation";
 import { translateThreadMessages } from "@/utils/ai/translate-thread";
+import { mapWithConcurrency } from "@/utils/async";
 import { getLabelCounts } from "@/utils/email/label-counts";
+import { getConversationSubject } from "@/utils/email/subject";
 import { isMicrosoftProvider } from "@/utils/email/provider-types";
 import type { EmailProvider } from "@/utils/email/types";
+import { GmailLabel } from "@/utils/gmail/label";
 import type { Logger } from "@/utils/logger";
 import { mcpAccountSelectorShape } from "@/utils/mcp/email-tools";
 import {
@@ -25,9 +29,14 @@ import {
 // raw message source and translation.
 
 const MOVE_MAX_THREADS = 50;
+// A few threads at a time keeps a batch inside the provider's per-mailbox
+// quota; Outlook already moves each thread's messages in parallel.
+const MOVE_CONCURRENCY = 3;
 const DEFAULT_SOURCE_BYTES = 200_000;
 const MAX_SOURCE_BYTES = 1_000_000;
-const MAX_TRANSLATED_MESSAGES = 19;
+// One slot of the translator's 20-text limit goes to the subject.
+const TRANSLATE_BATCH_SIZE = 19;
+const MAX_TRANSLATED_MESSAGES = 100;
 
 export const triageToolsInstructions =
   "move_thread moves threads to an Outlook folder (list_folders) or a Gmail label; get_mailbox_counts, get_message_source and translate_thread only read.";
@@ -44,7 +53,7 @@ const moveInputShape = {
     .trim()
     .min(1)
     .describe(
-      "Where to move the threads: an Outlook folder name, path or ID from list_folders, or a Gmail label name or ID from list_labels.",
+      "Where to move the threads: an Outlook folder ID or path from list_folders (a path with / between folder names also works, and a folder name when only one folder has it), or a Gmail label name or ID from list_labels.",
     ),
 };
 
@@ -62,7 +71,7 @@ const messageSourceInputShape = {
     .max(MAX_SOURCE_BYTES)
     .optional()
     .describe(
-      `How much of the source to return, default ${DEFAULT_SOURCE_BYTES} bytes, at most ${MAX_SOURCE_BYTES}.`,
+      `How much of the source to read and return, default ${DEFAULT_SOURCE_BYTES} bytes, at most ${MAX_SOURCE_BYTES}.`,
     ),
 };
 
@@ -94,7 +103,7 @@ export function registerTriageTools({
     {
       title: "Move thread",
       description:
-        "Move threads out of the inbox to a folder or label, like V in the mail screen. Outlook moves them to the folder; Gmail adds the label and archives them. Reports each thread's outcome.",
+        "Move threads out of the inbox to a folder or label, like V in the mail screen. Outlook moves them to the folder; Gmail adds the label and archives them in one change. Reports each thread's outcome; a thread counts as moved only when all of its messages were.",
       inputSchema: moveInputShape,
       annotations: { ...mailboxWriteAnnotations, title: "Move thread" },
     },
@@ -114,7 +123,7 @@ export function registerTriageTools({
     {
       title: "List folders",
       description:
-        "List an Outlook mailbox's folders with their paths, IDs and counts, as move targets for move_thread. Gmail has labels instead of folders: use list_labels there.",
+        'List an Outlook mailbox\'s folders with their IDs, full paths (folder names joined by " ⦙ "), message counts and unread counts, as move targets for move_thread. Gmail has labels instead of folders: use list_labels there.',
       inputSchema: mcpAccountSelectorShape,
       annotations: { ...mailboxReadAnnotations, title: "List folders" },
     },
@@ -128,7 +137,7 @@ export function registerTriageTools({
     {
       title: "Get mailbox counts",
       description:
-        "Count conversations, total and unread, in each view the sidebar shows: Gmail's Inbox, Drafts, Sent, its categories and user labels, or every Outlook folder. partial is true when some counts could not be read.",
+        "Count total and unread mail in each view the sidebar shows: Gmail's Inbox, Drafts, Sent, its categories and user labels, counted as conversations, or every Outlook folder, counted as messages (two messages of one conversation count twice). partial is true when some counts could not be read.",
       inputSchema: mcpAccountSelectorShape,
       annotations: { ...mailboxReadAnnotations, title: "Get mailbox counts" },
     },
@@ -142,7 +151,7 @@ export function registerTriageTools({
     {
       title: "Get message source",
       description:
-        "Return one message's raw RFC 822 source (all headers, MIME parts, encoded bodies), like Show original in the mail screen. Use it to check authentication results, routing or exact headers; read_thread is the way to read content.",
+        "Return the start of one message's raw RFC 822 source (all headers, MIME parts, encoded bodies), like Show original in the mail screen. Use it to check authentication results, routing or exact headers; read_thread is the way to read content. encoding says how source is given: utf8 when the bytes are valid UTF-8 text, otherwise base64 of the exact bytes. sizeBytes is the whole message's size, null when Outlook's source was cut off before its end.",
       inputSchema: messageSourceInputShape,
       annotations: { ...mailboxReadAnnotations, title: "Get message source" },
     },
@@ -161,7 +170,7 @@ export function registerTriageTools({
     "translate_thread",
     {
       title: "Translate thread",
-      description: `Translate a thread's subject and the new text of each of its latest ${MAX_TRANSLATED_MESSAGES} messages with the mailbox's AI, like Translate in the mail screen. Quoted history is left out. Returns each message's translation and detected source language; changes nothing in the mailbox.`,
+      description: `Translate a thread's subject and the new text of each of its messages (the latest ${MAX_TRANSLATED_MESSAGES} in a longer thread) with the mailbox's AI, like Translate in the mail screen. Quoted history is left out. Returns each message's translation and detected source language; changes nothing in the mailbox.`,
       inputSchema: translateInputShape,
       annotations: { ...mailboxReadAnnotations, title: "Translate thread" },
     },
@@ -203,11 +212,13 @@ export async function moveThreadsForMcp({
       target,
     );
     const threads = await forEachThread(ids, (id) =>
-      provider.moveThreadToFolder(id, emailAccount.email, folder.id),
+      provider.moveThreadToFolder(id, emailAccount.email, folder.id, {
+        requireMoved: true,
+      }),
     );
     return {
       emailAccount,
-      target: { kind: "folder", id: folder.id, name: displayPath(folder.path) },
+      target: { kind: "folder", id: folder.id, name: folder.path },
       ...summarize(threads),
     };
   }
@@ -217,16 +228,22 @@ export async function moveThreadsForMcp({
     target,
   );
   const threads = await forEachThread(ids, async (id) => {
-    const thread = await provider.getThread(id);
-    if (!thread.messages.length)
+    // One thread-level change adds the label and leaves the inbox together,
+    // so a failure cannot leave the thread labelled but still in the inbox.
+    await provider.archiveThreadWithLabel(id, emailAccount.email, label.id);
+    // The provider skips a thread that is gone, so the result is read back.
+    const { messages } = await provider.getThread(id);
+    if (!messages.length)
       throw new Error("Thread not found in the selected mailbox.");
-    for (const message of thread.messages)
-      await provider.labelMessage({
-        messageId: message.id,
-        labelId: label.id,
-        labelName: label.name,
-      });
-    await provider.archiveThread(id, emailAccount.email);
+    const moved = messages.filter(
+      (message) =>
+        message.labelIds?.includes(label.id) &&
+        !message.labelIds.includes(GmailLabel.INBOX),
+    ).length;
+    if (moved < messages.length)
+      throw new Error(
+        `Only ${moved} of the thread's ${messages.length} messages were moved.`,
+      );
   });
   return {
     emailAccount,
@@ -258,7 +275,7 @@ export async function listFoldersForMcp({
     folders: folders.map((folder) => ({
       id: folder.id,
       name: folder.displayName,
-      path: displayPath(folder.path),
+      path: folder.path,
       ...(folder.systemType && { systemType: folder.systemType }),
       total: folder.totalItemCount ?? 0,
       unread: folder.unreadItemCount ?? 0,
@@ -301,13 +318,14 @@ export async function getMessageSourceForMcp({
     logger,
     ...selector,
   });
-  const source = await provider.getMessageSource(messageId);
+  const { source, sizeBytes, truncated } =
+    await provider.getMessageSourcePrefix(messageId, limit);
   return {
     emailAccount,
     messageId,
-    sizeBytes: source.length,
-    truncated: source.length > limit,
-    source: source.subarray(0, limit).toString("utf8"),
+    sizeBytes,
+    truncated,
+    ...encodeSource(source, truncated),
   };
 }
 
@@ -329,47 +347,76 @@ export async function translateThreadForMcp({
     logger,
     ...selector,
   });
-  const thread = await provider.getThread(threadId);
+  // Every page of the conversation, so the latest messages are really the
+  // latest; the providers return it oldest first.
+  const thread = await provider.getThread(threadId, { complete: true });
   if (!thread.messages.length)
     throw new Error("Thread not found in the selected mailbox.");
-  const messages = thread.messages.slice(-MAX_TRANSLATED_MESSAGES);
-  const translation = await translateThreadMessages({
-    emailAccountId: emailAccount.id,
-    emailProvider: provider,
-    messageIds: messages.map((message) => message.id),
-    targetLanguage,
-  });
+  const selected = thread.messages.slice(-MAX_TRANSLATED_MESSAGES);
+  // The conversation is titled by its first message, which a long thread's
+  // selection may leave out.
+  const subject = getConversationSubject(thread.messages) ?? "";
+
+  let subjectTranslation = "";
+  const messages: Awaited<
+    ReturnType<typeof translateThreadMessages>
+  >["messages"] = [];
+  const missingIds: string[] = [];
+  // Batches run one after another, like the mail screen's, so a long thread
+  // does not start many AI calls at once.
+  for (const [index, batch] of chunk(
+    selected.map((message) => message.id),
+    TRANSLATE_BATCH_SIZE,
+  ).entries()) {
+    const translation = await translateThreadMessages({
+      emailAccountId: emailAccount.id,
+      getEmailProvider: async () => provider,
+      messageIds: batch,
+      targetLanguage,
+      subject: index === 0 ? subject : "",
+    });
+    if (index === 0) subjectTranslation = translation.subject;
+    messages.push(...translation.messages);
+    missingIds.push(...translation.missingIds);
+  }
+
+  const notes = [
+    thread.messages.length > selected.length &&
+      `Only the latest ${selected.length} of ${thread.messages.length} messages were translated.`,
+    missingIds.length > 0 &&
+      `${missingIds.length} of them could not be read from the mailbox, so they are untranslated: ${missingIds.join(", ")}.`,
+  ].filter(Boolean);
   return {
     emailAccount,
     threadId,
     targetLanguage,
-    ...translation,
-    ...(thread.messages.length > messages.length && {
-      note: `Only the latest ${MAX_TRANSLATED_MESSAGES} of ${thread.messages.length} messages were translated.`,
-    }),
+    subject: subjectTranslation,
+    messages,
+    ...(notes.length && { note: notes.join(" ") }),
   };
 }
 
-// One thread at a time keeps a batch inside the provider's per-mailbox quota;
-// a failure is reported for that thread and the rest still run.
+// A failure is reported for its thread and the rest still run.
 async function forEachThread(
   threadIds: string[],
   change: (threadId: string) => Promise<unknown>,
 ): Promise<ThreadOutcome[]> {
-  const outcomes: ThreadOutcome[] = [];
-  for (const threadId of threadIds) {
-    try {
-      await change(threadId);
-      outcomes.push({ threadId, ok: true });
-    } catch (error) {
-      outcomes.push({
-        threadId,
-        ok: false,
-        error: error instanceof Error ? error.message : String(error),
-      });
-    }
-  }
-  return outcomes;
+  return mapWithConcurrency(
+    threadIds,
+    MOVE_CONCURRENCY,
+    async (threadId): Promise<ThreadOutcome> => {
+      try {
+        await change(threadId);
+        return { threadId, ok: true };
+      } catch (error) {
+        return {
+          threadId,
+          ok: false,
+          error: error instanceof Error ? error.message : String(error),
+        };
+      }
+    },
+  );
 }
 
 function summarize(threads: ThreadOutcome[]) {
@@ -392,36 +439,64 @@ function findLabel(
   return label;
 }
 
+// Most exact reference first: an ID, the full path list_folders shows, the
+// path written with /, then a folder name or system folder type. A folder
+// whose own name holds a / is reached by its full path, so it never collides
+// with a nested folder the / form also names.
 function findFolder(
   folders: ReturnType<typeof flattenOutlookFolders>,
   ref: string,
 ) {
-  const wanted = normalizeFolderPath(ref);
   const byId = folders.find((folder) => folder.id === ref);
   if (byId) return byId;
-  const matches = folders.filter(
-    (folder) =>
-      normalizeFolderPath(displayPath(folder.path)) === wanted ||
+  const wanted = ref.trim().toLowerCase();
+  const matchers = [
+    (folder: (typeof folders)[number]) =>
+      normalizeFolderPath(folder.path, FOLDER_SEPARATOR) ===
+      normalizeFolderPath(ref, FOLDER_SEPARATOR),
+    (folder: (typeof folders)[number]) =>
+      normalizeFolderPath(
+        folder.path.split(FOLDER_SEPARATOR).join("/"),
+        "/",
+      ) === normalizeFolderPath(ref, "/"),
+    (folder: (typeof folders)[number]) =>
       folder.displayName.trim().toLowerCase() === wanted ||
       folder.systemType?.toLowerCase() === wanted,
-  );
-  if (matches.length === 1) return matches[0];
-  if (matches.length > 1)
-    throw new Error(
-      `Several folders are called "${ref}". Give the folder's ID or full path from list_folders.`,
-    );
+  ];
+  for (const matches of matchers) {
+    const found = folders.filter(matches);
+    if (found.length === 1) return found[0];
+    if (found.length > 1)
+      throw new Error(
+        `Several folders match "${ref}". Give the folder's ID or full path from list_folders.`,
+      );
+  }
   throw new Error(
     `Unknown folder "${ref}". list_folders shows this mailbox's folders.`,
   );
 }
 
-function displayPath(path: string) {
-  return path.split(FOLDER_SEPARATOR).join("/");
+// Parts are compared case-insensitively and joined with a character no folder
+// name holds, so "A/B" as one name never equals the path A ⦙ B.
+function normalizeFolderPath(path: string, separator: string) {
+  return path
+    .split(separator.trim())
+    .map((part) => part.trim().toLowerCase())
+    .join("\u0000");
 }
 
-function normalizeFolderPath(path: string) {
-  return path
-    .split("/")
-    .map((part) => part.trim().toLowerCase())
-    .join("/");
+// Lossless either way: text when the bytes are UTF-8, otherwise base64, so a
+// source in another charset reaches the client byte for byte. A character the
+// cap cut in two is left out of the text rather than garbled.
+function encodeSource(bytes: Buffer, truncated: boolean) {
+  try {
+    return {
+      encoding: "utf8" as const,
+      source: new TextDecoder("utf-8", { fatal: true }).decode(bytes, {
+        stream: truncated,
+      }),
+    };
+  } catch {
+    return { encoding: "base64" as const, source: bytes.toString("base64") };
+  }
 }

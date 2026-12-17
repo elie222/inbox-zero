@@ -12,17 +12,12 @@ export const translateThreadAction = actionClient
     async ({
       ctx: { emailAccountId, provider, logger },
       parsedInput: { messageIds, targetLanguage },
-    }) => {
-      const emailProvider = await createEmailProvider({
+    }) =>
+      translateThreadMessages({
         emailAccountId,
-        provider,
-        logger,
-      });
-      return translateThreadMessages({
-        emailAccountId,
-        emailProvider,
+        getEmailProvider: () =>
+          createEmailProvider({ emailAccountId, provider, logger }),
         messageIds,
         targetLanguage,
-      });
-    },
+      }),
   );
