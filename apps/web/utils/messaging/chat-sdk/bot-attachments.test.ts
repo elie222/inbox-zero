@@ -154,6 +154,37 @@ describe("messaging attachment handling", () => {
     );
   });
 
+  it("finishes a partial batch when the Teams chat detached before the callback ran", async () => {
+    const text = "I prefer concise summaries.";
+    const { thread, message } = createMessagingInput({
+      provider: "teams",
+      isDM: true,
+      text,
+    });
+    message.raw = { channelData: { tenant: { id: "tenant-a" } } };
+    prisma.chat.upsert.mockResolvedValueOnce({
+      id: "source-chat",
+      emailAccountId: "email-account-test",
+      messages: [],
+      compactions: [],
+    } as never);
+    await onSubscribedMessage(thread, message);
+    prisma.$queryRaw.mockResolvedValueOnce([{ chatId: "source-chat" }]);
+    prisma.chatMessage.findMany.mockResolvedValueOnce([
+      { id: "pending", parts: [{ type: "text", text }] },
+    ] as never);
+    vi.mocked(extractMemories).mockResolvedValueOnce([]);
+    await afterTasks[0]();
+    expect(extractMemories).toHaveBeenCalledWith(
+      expect.objectContaining({ messages: [{ role: "user", content: text }] }),
+    );
+    expect(prisma.chatMessage.updateMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: { chatId: "source-chat", id: { in: ["pending"] } },
+      }),
+    );
+  });
+
   it("keeps pending DM preferences separate when the same chat switches accounts", async () => {
     const { thread, message } = createMessagingInput({
       isDM: true,

@@ -22,7 +22,9 @@ export async function getPendingTeamsMemoryChatId({
       AND c."deletedAt" IS NULL
     GROUP BY m."chatId"
     HAVING COUNT(*) >= ${batchSize} OR BOOL_AND(c."teamsThreadId" IS NULL)
-    ORDER BY MIN(m."createdAt"), m."chatId"
+    ORDER BY BOOL_OR(c."teamsThreadId" IS NOT NULL) DESC,
+             (COUNT(*) >= ${batchSize}) DESC,
+             MIN(m."createdAt"), m."chatId"
     LIMIT 1
   `;
   return batch?.chatId;

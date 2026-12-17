@@ -99,6 +99,36 @@ describe.skipIf(!process.env.RUN_DB_TESTS)("Teams disconnect", () => {
     ).toHaveLength(2);
   });
 
+  it("prioritizes the active batch over an older detached batch", async () => {
+    const emailAccountId = `${userId}-first`;
+    const memoryScope = "teams:test:first";
+    const pending = {
+      role: "user",
+      parts: [],
+      metadata: { pendingMemoryExtractionFor: memoryScope },
+    };
+    await prisma.chat.create({
+      data: {
+        emailAccountId,
+        messages: { create: { ...pending, createdAt: new Date(0) } },
+      },
+    });
+    const active = await prisma.chat.create({
+      data: {
+        emailAccountId,
+        teamsThreadId: "active-thread",
+        messages: { create: [pending, pending] },
+      },
+    });
+    expect(
+      await getPendingTeamsMemoryChatId({
+        emailAccountId,
+        memoryScope,
+        batchSize: 2,
+      }),
+    ).toBe(active.id);
+  });
+
   it.each([
     "first",
     "other",

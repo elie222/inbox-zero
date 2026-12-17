@@ -3372,11 +3372,8 @@ async function rememberMessagingPreferences({
       take: batchSize,
       select: { id: true, parts: true },
     });
-    if (
-      !messages.length ||
-      (messages.length < batchSize && chatId === currentChatId)
-    )
-      return;
+    if (!messages.length) return;
+    if (provider !== "teams" && messages.length < batchSize) return;
     const textMessages = messages
       .map((message) => ({
         role: "user" as const,
