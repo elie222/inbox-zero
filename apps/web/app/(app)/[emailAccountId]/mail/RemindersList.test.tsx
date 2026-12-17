@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 
 import {
+  act,
   cleanup,
   fireEvent,
   render,
@@ -120,14 +121,71 @@ describe("RemindersList", () => {
 
     expect(await screen.findByText("Second page")).toBeTruthy();
     expect(screen.getByText("Quarterly numbers")).toBeTruthy();
-    // Loading more must not look up the first page's reminders again.
-    expect(fetcher.mock.calls.map(([key]) => key[0])).toEqual([
-      "/api/user/snoozed-threads?offset=0",
-      "/api/user/snoozed-threads?offset=50",
-    ]);
+    const urls = fetcher.mock.calls.map(([key]) => key[0]);
+    expect(urls[0]).toBe("/api/user/snoozed-threads?offset=0");
+    expect(
+      urls.filter((url) => url === "/api/user/snoozed-threads?offset=50"),
+    ).toHaveLength(1);
     expect(screen.queryByRole("button", { name: "Load more" })).toBeNull();
   });
+
+  describe("refresh", () => {
+    afterEach(() => vi.useRealTimers());
+
+    it("drops a reminder from the list once it comes due", async () => {
+      vi.useFakeTimers({ shouldAdvanceTime: true });
+      const due = { ...reminder, scheduledFor: inSeconds(1) };
+      const fetcher = vi
+        .fn()
+        .mockResolvedValueOnce({ threads: [due], nextOffset: null })
+        .mockResolvedValue({ threads: [], nextOffset: null });
+      renderWithFetcher(fetcher);
+      await screen.findByText("Quarterly numbers");
+
+      await act(() => vi.advanceTimersByTimeAsync(20_000));
+
+      expect(fetcher).toHaveBeenCalledTimes(2);
+      await waitFor(() =>
+        expect(screen.queryByText("Quarterly numbers")).toBeNull(),
+      );
+    });
+
+    it("refreshes when the window regains focus", async () => {
+      vi.useFakeTimers({ shouldAdvanceTime: true });
+      const later = { ...reminder, scheduledFor: inSeconds(86_400) };
+      const fetcher = vi
+        .fn()
+        .mockResolvedValue({ threads: [later], nextOffset: null });
+      renderWithFetcher(fetcher);
+      await screen.findByText("Quarterly numbers");
+      // SWR ignores focus events within a few seconds of the last refresh.
+      await act(() => vi.advanceTimersByTimeAsync(6000));
+      const before = fetcher.mock.calls.length;
+
+      await act(async () => {
+        window.dispatchEvent(new Event("focus"));
+      });
+
+      await waitFor(() =>
+        expect(fetcher.mock.calls.length).toBeGreaterThan(before),
+      );
+    });
+  });
 });
+
+function inSeconds(seconds: number) {
+  return new Date(Date.now() + seconds * 1000).toISOString();
+}
+
+function renderWithFetcher(fetcher: (key: [string, string]) => unknown) {
+  return render(
+    <SWRConfig
+      value={{ provider: () => new Map(), fetcher, dedupingInterval: 0 }}
+    >
+      <RemindersList onOpen={vi.fn()} />
+    </SWRConfig>,
+  );
+}
 
 function renderList(pages: unknown[]) {
   const fetcher = vi.fn();

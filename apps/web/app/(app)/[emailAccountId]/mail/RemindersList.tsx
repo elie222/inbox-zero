@@ -35,6 +35,8 @@ export function RemindersList({
   const { t } = useLingui();
   const { emailAccountId, provider, userEmail } = useAccount();
   // Each row costs the server a mailbox lookup, so reminders come in pages.
+  // Timed, focus and reconnect refreshes refetch only the first page. That is
+  // enough: reminders come soonest first, so the ones falling due are there.
   const { data, isLoading, error, mutate, size, setSize, isValidating } =
     useSWRInfinite<SnoozedThreadsResponse>(
       (pageIndex, previousPage: SnoozedThreadsResponse | null) => {
@@ -42,7 +44,7 @@ export function RemindersList({
         const offset = pageIndex === 0 ? 0 : previousPage?.nextOffset;
         return [`/api/user/snoozed-threads?offset=${offset}`, emailAccountId];
       },
-      { refreshInterval: nextDueRefreshMs, revalidateFirstPage: false },
+      { refreshInterval: nextDueRefreshMs },
     );
   const rows = uniqueReminders(data);
   const hasMore = data?.at(-1)?.nextOffset != null;
