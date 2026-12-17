@@ -219,12 +219,10 @@ describe("mail split actions", () => {
   });
 
   it("replaces an edited split's conditions in the same locked transaction", async () => {
-    prisma.$transaction.mockResolvedValue([
-      [{ locked: true }],
-      { count: 1 },
-      1,
-      { count: 1 },
-    ] as never);
+    prisma.$transaction.mockImplementation(((
+      run: (tx: typeof prisma) => unknown,
+    ) => run(prisma)) as never);
+    prisma.mailSplit.updateMany.mockResolvedValue({ count: 1 });
 
     await updateMailSplitAction(EMAIL_ACCOUNT_ID, {
       id: "split-1",

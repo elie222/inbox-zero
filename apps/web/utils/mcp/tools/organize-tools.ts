@@ -186,7 +186,6 @@ export function registerOrganizeTools({
         select: {
           name: true,
           matchAll: true,
-          updatedAt: true,
           filters: {
             orderBy: { order: "asc" },
             select: { kind: true, value: true },
@@ -207,12 +206,12 @@ export function registerOrganizeTools({
               ),
         matchAll: args.matchAll ?? existing.matchAll,
       });
-      // The values left out come from the read above; the version check makes
+      // The values left out come from the read above; passing that read makes
       // the save fail rather than write them over a change made since.
       await updateMailSplit({
         emailAccountId: emailAccount.id,
         ...input,
-        expectedUpdatedAt: existing.updatedAt,
+        expected: existing,
       });
       return { emailAccount, updated: true, id: input.id };
     }),

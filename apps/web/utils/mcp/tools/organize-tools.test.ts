@@ -152,13 +152,12 @@ describe("registerOrganizeTools", () => {
   });
 
   it("keeps a split's name and match mode when only its conditions change", async () => {
-    const updatedAt = new Date("2026-12-17T10:00:00.000Z");
-    prisma.mailSplit.findFirst.mockResolvedValue({
+    const existing = {
       name: "Finance",
       matchAll: false,
-      updatedAt,
       filters: [{ kind: "FROM", value: "@bank.com" }],
-    } as never);
+    };
+    prisma.mailSplit.findFirst.mockResolvedValue(existing as never);
 
     await call("update_split", {
       id: "split-1",
@@ -179,7 +178,7 @@ describe("registerOrganizeTools", () => {
           expect.objectContaining({ kind: "FROM", value: "@stripe.com" }),
         ],
         // The kept values come from that read, so a change since must fail.
-        expectedUpdatedAt: updatedAt,
+        expected: existing,
       }),
     );
   });
