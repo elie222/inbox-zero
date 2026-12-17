@@ -378,6 +378,7 @@ describe("createAiDraftForMcp", () => {
       to: "ann@example.com",
       sent: false,
     });
+    expect(result).not.toHaveProperty("note");
   });
 
   it("returns the saved draft's ID when reading the draft back fails", async () => {
@@ -405,7 +406,9 @@ describe("createAiDraftForMcp", () => {
       replyToMessageId: "latest",
       to: "ann@example.com",
       sent: false,
+      note: expect.stringContaining("cc and bcc are unknown"),
     });
+    expect(result).not.toHaveProperty("cc");
   });
 
   it("replies to the message the text was written for, not an earlier read", async () => {

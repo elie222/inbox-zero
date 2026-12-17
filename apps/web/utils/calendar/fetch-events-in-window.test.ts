@@ -349,6 +349,11 @@ describe("fetchEnabledCalendarEventsInWindow", () => {
     expect(createCalendarEventProvidersFromConnections).toHaveBeenCalledTimes(
       1,
     );
+    expect(createCalendarEventProvidersFromConnections).toHaveBeenCalledWith(
+      expect.objectContaining({
+        connections: [expect.objectContaining({ id: "connection-0" })],
+      }),
+    );
     expect(result.events.map((event) => event.id)).toEqual(["review"]);
     expect(result.complete).toBe(false);
     expect(result.calendarsEnabled).toBe(true);

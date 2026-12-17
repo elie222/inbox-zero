@@ -117,6 +117,18 @@ describe("saveDigestSchedule digest count", () => {
     await save({ intervalDays: 7, daysOfWeek: null, occurrences: 7 });
     expect(prisma.schedule.upsert).toHaveBeenCalledOnce();
   });
+
+  it("refuses digests that would not be evenly spaced in whole days", async () => {
+    // The scheduler would send these every 3 days, not twice a week.
+    await expect(
+      save({ intervalDays: 7, daysOfWeek: null, occurrences: 2 }),
+    ).rejects.toThrow("occurrences must divide intervalDays");
+    expect(prisma.schedule.upsert).not.toHaveBeenCalled();
+
+    await save({ intervalDays: 6, daysOfWeek: null, occurrences: 2 });
+    await save({ intervalDays: 7, daysOfWeek: null, occurrences: 1 });
+    expect(prisma.schedule.upsert).toHaveBeenCalledTimes(2);
+  });
 });
 
 describe("saveDigestSchedule on a digest that must still be on", () => {
@@ -236,24 +248,33 @@ describe("toggleDigest", () => {
     vi.clearAllMocks();
   });
 
-  function transactionClient() {
-    const tx = {
-      schedule: {
-        upsert: vi.fn(async () => ({ nextOccurrenceAt: null })),
-      },
-      rule: {
-        findFirst: vi.fn(async () => ({ id: "newsletter", actions: [] })),
-      },
-      action: { create: vi.fn(async () => ({})) },
-    };
+  // Each write returns its own pending operation, so the test can tell which
+  // ones were handed to the transaction rather than awaited on their own.
+  function batchWrites({ newsletterActions = [] as { type: string }[] } = {}) {
+    const upsert = Promise.resolve({ nextOccurrenceAt: null });
+    const create = Promise.resolve({});
+    prisma.schedule.upsert.mockReturnValue(upsert as never);
+    prisma.action.create.mockReturnValue(create as never);
+    prisma.rule.findFirst.mockResolvedValue({
+      id: "newsletter",
+      actions: newsletterActions,
+    } as never);
     prisma.$transaction.mockImplementation((async (
-      run: (client: typeof tx) => Promise<unknown>,
-    ) => run(tx)) as never);
-    return tx;
+      operations: Promise<unknown>[],
+    ) => Promise.all(operations)) as never);
+    return { upsert, create };
+  }
+
+  function transactionOperations() {
+    expect(prisma.$transaction).toHaveBeenCalledOnce();
+    const [operations] = prisma.$transaction.mock.calls[0] as unknown as [
+      unknown[],
+    ];
+    return operations;
   }
 
   it("saves the schedule and the newsletter rule's digest action in one transaction", async () => {
-    const tx = transactionClient();
+    const { upsert, create } = batchWrites();
     const schedule = {
       intervalDays: 7,
       daysOfWeek: 32,
@@ -268,7 +289,7 @@ describe("toggleDigest", () => {
       schedule,
     });
 
-    expect(tx.schedule.upsert).toHaveBeenCalledWith(
+    expect(prisma.schedule.upsert).toHaveBeenCalledWith(
       expect.objectContaining({
         create: expect.objectContaining({
           emailAccountId: "acc-1",
@@ -277,15 +298,15 @@ describe("toggleDigest", () => {
         update: expect.objectContaining(schedule),
       }),
     );
-    expect(tx.action.create).toHaveBeenCalledWith({
+    expect(prisma.action.create).toHaveBeenCalledWith({
       data: expect.objectContaining({ ruleId: "newsletter", type: "DIGEST" }),
     });
-    expect(prisma.schedule.upsert).not.toHaveBeenCalled();
-    expect(prisma.action.create).not.toHaveBeenCalled();
+    // A batch transaction commits both writes or neither.
+    expect(transactionOperations()).toEqual([upsert, create]);
   });
 
   it("keeps the schedule of a digest already on when none is given", async () => {
-    const tx = transactionClient();
+    const { upsert } = batchWrites({ newsletterActions: [{ type: "DIGEST" }] });
 
     await toggleDigest({
       emailAccountId: "acc-1",
@@ -293,17 +314,22 @@ describe("toggleDigest", () => {
       enabled: true,
     });
 
-    expect(tx.schedule.upsert).toHaveBeenCalledWith(
+    expect(prisma.schedule.upsert).toHaveBeenCalledWith(
       expect.objectContaining({
         create: expect.objectContaining({ intervalDays: 1, daysOfWeek: 127 }),
         update: {},
       }),
     );
+    // The newsletter rule already feeds the digest: no second action.
+    expect(prisma.action.create).not.toHaveBeenCalled();
+    expect(transactionOperations()).toEqual([upsert]);
   });
 
   it("fails as a whole when the newsletter rule's action cannot be saved", async () => {
-    const tx = transactionClient();
-    tx.action.create.mockRejectedValue(new Error("write failed"));
+    const { upsert } = batchWrites();
+    const failed = Promise.reject(new Error("write failed"));
+    failed.catch(() => {});
+    prisma.action.create.mockReturnValue(failed as never);
 
     await expect(
       toggleDigest({
@@ -312,9 +338,9 @@ describe("toggleDigest", () => {
         enabled: true,
       }),
     ).rejects.toThrow("write failed");
-    // Both writes ran in the transaction, so the schedule is rolled back too.
-    expect(tx.schedule.upsert).toHaveBeenCalledOnce();
-    expect(prisma.schedule.upsert).not.toHaveBeenCalled();
+    // The schedule write was not awaited on its own: it is part of the
+    // transaction that failed, so the database rolls it back.
+    expect(transactionOperations()).toEqual([upsert, failed]);
   });
 });
 
@@ -372,5 +398,34 @@ describe("updateDigestItems", () => {
         }),
       );
     }
+  });
+
+  it("reports a rule whose change failed and keeps the others", async () => {
+    prisma.rule.findUnique.mockImplementation((async ({
+      where,
+    }: {
+      where: { id: string };
+    }) => ({ id: where.id, actions: [], organizationRuleId: null })) as never);
+    // A rule deleted after its lookup fails the insert.
+    prisma.action.create.mockImplementation((async ({
+      data,
+    }: {
+      data: { ruleId: string };
+    }) => {
+      if (data.ruleId === "gone") throw new Error("Foreign key violation");
+      return {};
+    }) as never);
+
+    const result = await updateDigestItems({
+      emailAccountId: "acc-1",
+      userId: "user-1",
+      logger: createTestLogger(),
+      ruleDigestPreferences: { gone: true, kept: true },
+    });
+
+    expect(result.rules).toEqual([
+      { ruleId: "gone", outcome: "failed" },
+      { ruleId: "kept", outcome: "added" },
+    ]);
   });
 });

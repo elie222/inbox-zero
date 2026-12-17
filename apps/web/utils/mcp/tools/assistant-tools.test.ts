@@ -247,6 +247,9 @@ describe("assistant tools", () => {
 
       const result = await call("list_upcoming_events");
 
+      // Which connections get a provider is covered by the shared fetch's
+      // own tests (fetch-events-in-window.test.ts).
+      expect(fetchEnabledCalendarEventsInWindow).toHaveBeenCalledTimes(1);
       expect(result.failedCalendars).toEqual([
         { calendarId: "cal-old", name: "Old", disconnected: true },
       ]);
@@ -272,6 +275,13 @@ describe("assistant tools", () => {
         call("list_upcoming_events", {
           timeMin: "2026-12-17T00:00:00.000Z",
           timeMax: "2026-12-10T00:00:00.000Z",
+        }),
+      ).rejects.toThrow("timeMax must be later than timeMin.");
+      // Google drops milliseconds, so this window would start and end at once.
+      await expect(
+        call("list_upcoming_events", {
+          timeMin: "2026-12-17T10:00:00.100Z",
+          timeMax: "2026-12-17T10:00:00.200Z",
         }),
       ).rejects.toThrow("timeMax must be later than timeMin.");
       expect(fetchEnabledCalendarEventsInWindow).not.toHaveBeenCalled();
@@ -430,6 +440,23 @@ describe("assistant tools", () => {
       );
       expect(saveDigestSchedule).not.toHaveBeenCalled();
       expect(updateDigestItems).not.toHaveBeenCalled();
+    });
+
+    it("turns the digest on at 09:00 in the account's timezone by default", async () => {
+      prisma.schedule.findUnique.mockResolvedValue(null);
+      prisma.emailAccount.findUnique.mockResolvedValue({
+        timezone: "Asia/Kolkata",
+      } as never);
+      vi.mocked(toggleDigest).mockResolvedValue({
+        success: true,
+        nextOccurrenceAt: null,
+      });
+      const { call } = setup();
+      await call("update_digest_settings", { enabled: true });
+      const options = vi.mocked(toggleDigest).mock.calls[0][0];
+      // 09:00 in Kolkata (UTC+5:30), not 09:00 on the server's clock.
+      expect(options.timeOfDay?.toISOString()).toBe("1970-01-01T03:30:00.000Z");
+      expect(options.schedule).toBeUndefined();
     });
 
     it("keeps a digest's rules when it is already on", async () => {

@@ -176,16 +176,24 @@ export const updateDigestItemsAction = actionClient
   .metadata({ name: "updateDigestItems" })
   .inputSchema(updateDigestItemsBody)
   .action(
-    ({
+    async ({
       ctx: { emailAccountId, userId, logger },
       parsedInput: { ruleDigestPreferences },
-    }) =>
-      updateDigestItems({
+    }) => {
+      const result = await updateDigestItems({
         emailAccountId,
         userId,
         logger,
         ruleDigestPreferences,
-      }),
+      });
+      // The page shows one message, so a rule that could not be changed
+      // fails the save as it did before outcomes were reported per rule.
+      if (result.rules.some(({ outcome }) => outcome === "failed"))
+        throw new SafeError(
+          "Some rules could not be updated. Reload the page and try again.",
+        );
+      return result;
+    },
   );
 
 export const toggleDigestAction = actionClient

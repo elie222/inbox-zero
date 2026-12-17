@@ -63,6 +63,7 @@ export const assistantToolsInstructions =
 const MAX_UPCOMING_EVENTS = 20;
 // Outlook's calendar view needs an end, so every calendar gets the same one.
 const DEFAULT_EVENT_WINDOW_DAYS = 30;
+const DEFAULT_DIGEST_TIME = "09:00";
 const MAX_CHAT_MESSAGES = 50;
 const TIME_OF_DAY = /^([01]\d|2[0-3]):([0-5]\d)$/;
 
@@ -181,14 +182,14 @@ const updateDigestSettingsShape = {
   occurrences: saveDigestScheduleBody.shape.occurrences
     .optional()
     .describe(
-      "Schedule: digests per interval, usually 1. At most one a day, so at most intervalDays, and 1 for a weekday schedule.",
+      "Schedule: digests per interval, usually 1. At most one a day on evenly spaced days, so it must divide intervalDays, and 1 for a weekday schedule.",
     ),
   rules: z
     .array(z.object({ ruleId: z.string().min(1), digest: z.boolean() }))
     .max(MAX_DIGEST_RULES)
     .optional()
     .describe(
-      "Rules whose matching mail goes into the digest (digest: true) or not. The result says per rule whether it was added, removed, unchanged or skipped (not this mailbox's, or managed by its organization).",
+      "Rules whose matching mail goes into the digest (digest: true) or not. The result says per rule whether it was added, removed, unchanged, skipped (not this mailbox's, or managed by its organization) or failed (not saved; the other changes in the request are kept, so retry only that rule).",
     ),
 };
 
@@ -419,11 +420,14 @@ export function registerAssistantTools({
       if (!current) {
         // Only a digest being switched on gets the default newsletter rule;
         // the schedule and that rule are saved together.
+        // The default time is the account's 09:00, like an explicit time.
         if (input.enabled === true)
           schedule = await toggleDigest({
             ...scope,
             enabled: true,
-            timeOfDay: scheduleInput ? undefined : timeOfDay,
+            timeOfDay: scheduleInput
+              ? undefined
+              : (timeOfDay ?? parseTimeOfDay(DEFAULT_DIGEST_TIME, timezone)),
             schedule: scheduleInput,
           });
       } else if (scheduleInput) {
@@ -590,8 +594,12 @@ export function registerAssistantTools({
               timeMin.getTime() + DEFAULT_EVENT_WINDOW_DAYS * 24 * 60 * 60_000,
             );
         // Providers refuse such a window, which would read as a calendar
-        // that needs reconnecting.
-        if (timeMax <= timeMin)
+        // that needs reconnecting. Google drops milliseconds, so the window
+        // must hold a whole second.
+        if (
+          Math.floor(timeMax.getTime() / 1000) <=
+          Math.floor(timeMin.getTime() / 1000)
+        )
           throw new Error("timeMax must be later than timeMin.");
         // Each calendar is read on its own: one that cannot be read is named
         // in failedCalendars and hides none of the others.
@@ -818,7 +826,7 @@ export function registerAssistantTools({
     {
       title: "Create booking link",
       description:
-        "Create the mailbox's public booking page, where others book time on its calendar. One link per mailbox; needs a connected calendar. Uses the default availability.",
+        "Create the mailbox's public booking page, live at once, where anyone with the link books time on its calendar; each booking adds an event that invites the guest from that calendar. Create one only when the user asked for it. One link per mailbox; needs a connected calendar. Uses the default availability.",
       inputSchema: {
         ...mcpAccountSelectorShape,
         title: z.string().describe("Page title, e.g. 30 minute call."),
@@ -864,7 +872,7 @@ export function registerAssistantTools({
     {
       title: "Update booking link",
       description:
-        "Change a booking link from list_booking_links: title, slug, description, active, duration, location, notice, days ahead, destination calendar. Fields left out stay.",
+        "Change a booking link from list_booking_links: title, slug, description, active (true puts its public page live again), duration, location, notice, days ahead, destination calendar. Fields left out stay.",
       inputSchema: {
         ...mcpAccountSelectorShape,
         id: z.string().describe("Booking link id."),

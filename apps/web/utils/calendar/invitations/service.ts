@@ -137,8 +137,13 @@ export async function respondToCalendarInvitation({
     { emailAccountId, messageId, response },
     logger,
   );
-  if (!claim.claimed)
+  if (claim.status === "sent")
     return { response, calendarSynced: false, alreadySent: true };
+  // Only a finished send counts as sent: the one under way may still fail.
+  if (claim.status === "pending")
+    throw new SafeError(
+      "This answer is being emailed to the organiser by another request. Try again in a few minutes.",
+    );
   try {
     await emailProvider.sendEmail({
       to: invitation.organizer,
@@ -156,6 +161,7 @@ export async function respondToCalendarInvitation({
     await claim.release();
     throw error;
   }
+  await claim.markSent();
   return { response, calendarSynced: false };
 }
 

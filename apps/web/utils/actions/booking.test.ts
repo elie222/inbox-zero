@@ -459,6 +459,9 @@ describe("booking actions", () => {
       id: "booking-link-id",
       availabilityScheduleId: "availability-schedule-id",
     } as any);
+    // Distinct pending writes, so an awaited write cannot pass for the
+    // operation handed to the transaction.
+    prisma.availabilitySchedule.update.mockResolvedValue({} as any);
     prisma.bookingLink.update.mockResolvedValue({} as any);
 
     const windows = [

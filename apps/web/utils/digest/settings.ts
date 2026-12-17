@@ -132,14 +132,17 @@ function assertDeliverableSchedule({
     );
   // The scheduler places each digest of an interval on its own day at the
   // same time, and a weekday pattern sends once per chosen day, so more would
-  // fall on the same moment and arrive as one.
+  // fall on the same moment and arrive as one. It also rounds the spacing down
+  // to whole days, so 2 per 7 days would arrive every 3 days.
   if (
     occurrences &&
     occurrences > 1 &&
-    (!intervalDays || occurrences > intervalDays)
+    (!intervalDays ||
+      occurrences > intervalDays ||
+      intervalDays % occurrences !== 0)
   )
     throw new SafeError(
-      "A digest is sent at most once a day: occurrences can be at most intervalDays, and must be 1 for a weekday schedule.",
+      "A digest is sent at most once a day, on evenly spaced days: occurrences must divide intervalDays, and must be 1 for a weekday schedule.",
     );
 }
 
@@ -174,52 +177,19 @@ export async function updateDigestItems({
 
   const promises = Object.entries(ruleDigestPreferences).map(
     async ([ruleId, enabled]): Promise<DigestRuleOutcome> => {
-      // Verify the rule belongs to this email account
-      const rule = await prisma.rule.findUnique({
-        where: {
-          id: ruleId,
+      try {
+        return await updateDigestRule({
+          ruleId,
+          enabled,
           emailAccountId,
-        },
-        select: { id: true, actions: true, organizationRuleId: true },
-      });
-
-      // One outcome for both, so a caller learns nothing about rules of
-      // other mailboxes.
-      if (!rule) {
-        logger.error("Rule not found", { ruleId });
-        return { ruleId, outcome: "skipped" };
-      }
-
-      if (rule.organizationRuleId) return { ruleId, outcome: "skipped" };
-
-      const hasDigestAction = rule.actions.some(
-        (action) => action.type === ActionType.DIGEST,
-      );
-
-      if (enabled && !hasDigestAction) {
-        // Add DIGEST action
-        await prisma.action.create({
-          data: addActionOwnershipToInput(
-            {
-              ruleId: rule.id,
-              type: ActionType.DIGEST,
-            },
-            emailAccountId,
-          ),
+          logger,
         });
-        return { ruleId, outcome: "added" };
+      } catch (error) {
+        // The other rules' changes are kept, so the caller learns which one
+        // to retry instead of one error for the whole request.
+        logger.error("Failed to update digest rule", { ruleId, error });
+        return { ruleId, outcome: "failed" };
       }
-      if (!enabled && hasDigestAction) {
-        // Remove DIGEST action
-        await prisma.action.deleteMany({
-          where: {
-            ruleId: rule.id,
-            type: ActionType.DIGEST,
-          },
-        });
-        return { ruleId, outcome: "removed" };
-      }
-      return { ruleId, outcome: "unchanged" };
     },
   );
 
@@ -228,8 +198,10 @@ export async function updateDigestItems({
 
 type DigestRuleOutcome = {
   ruleId: string;
-  /** skipped: not a rule of this mailbox, or one its organization manages. */
-  outcome: "added" | "removed" | "unchanged" | "skipped";
+  /** skipped: not a rule of this mailbox, or one its organization manages.
+   * failed: the change could not be saved, for example because the rule was
+   * deleted meanwhile. */
+  outcome: "added" | "removed" | "unchanged" | "skipped" | "failed";
 };
 
 export async function toggleDigest({
@@ -256,38 +228,38 @@ export async function toggleDigest({
     assertDeliverableSchedule(input);
     const data = scheduleData(input);
 
+    const newsletterRule = await prisma.rule.findFirst({
+      where: { emailAccountId, systemType: SystemType.NEWSLETTER },
+      select: { id: true, actions: { select: { type: true } } },
+    });
+    const addNewsletterDigest =
+      newsletterRule &&
+      !newsletterRule.actions.some((a) => a.type === ActionType.DIGEST);
+
     // The schedule and the newsletter rule's digest action are saved
     // together: a schedule saved alone would read as a digest that is on, and
     // turning it on again would then skip the newsletter rule.
-    const saved = await prisma.$transaction(async (tx) => {
-      const saved = await tx.schedule.upsert({
+    const [saved] = await prisma.$transaction([
+      prisma.schedule.upsert({
         where: { emailAccountId },
         create: { emailAccountId, ...data },
         // A digest already on keeps its schedule unless one is given.
         update: schedule ? data : {},
-      });
-
-      const newsletterRule = await tx.rule.findFirst({
-        where: { emailAccountId, systemType: SystemType.NEWSLETTER },
-        include: { actions: true },
-      });
-
-      if (
-        newsletterRule &&
-        !newsletterRule.actions.some((a) => a.type === ActionType.DIGEST)
-      ) {
-        await tx.action.create({
-          data: addActionOwnershipToInput(
-            {
-              ruleId: newsletterRule.id,
-              type: ActionType.DIGEST,
-            },
-            emailAccountId,
-          ),
-        });
-      }
-      return saved;
-    });
+      }),
+      ...(addNewsletterDigest
+        ? [
+            prisma.action.create({
+              data: addActionOwnershipToInput(
+                {
+                  ruleId: newsletterRule.id,
+                  type: ActionType.DIGEST,
+                },
+                emailAccountId,
+              ),
+            }),
+          ]
+        : []),
+    ]);
 
     return {
       success: true,
@@ -300,4 +272,63 @@ export async function toggleDigest({
   });
 
   return { success: true };
+}
+
+async function updateDigestRule({
+  ruleId,
+  enabled,
+  emailAccountId,
+  logger,
+}: {
+  ruleId: string;
+  enabled: boolean;
+  emailAccountId: string;
+  logger: Logger;
+}): Promise<DigestRuleOutcome> {
+  // Verify the rule belongs to this email account
+  const rule = await prisma.rule.findUnique({
+    where: {
+      id: ruleId,
+      emailAccountId,
+    },
+    select: { id: true, actions: true, organizationRuleId: true },
+  });
+
+  // One outcome for both, so a caller learns nothing about rules of
+  // other mailboxes.
+  if (!rule) {
+    logger.error("Rule not found", { ruleId });
+    return { ruleId, outcome: "skipped" };
+  }
+
+  if (rule.organizationRuleId) return { ruleId, outcome: "skipped" };
+
+  const hasDigestAction = rule.actions.some(
+    (action) => action.type === ActionType.DIGEST,
+  );
+
+  if (enabled && !hasDigestAction) {
+    // Add DIGEST action
+    await prisma.action.create({
+      data: addActionOwnershipToInput(
+        {
+          ruleId: rule.id,
+          type: ActionType.DIGEST,
+        },
+        emailAccountId,
+      ),
+    });
+    return { ruleId, outcome: "added" };
+  }
+  if (!enabled && hasDigestAction) {
+    // Remove DIGEST action
+    await prisma.action.deleteMany({
+      where: {
+        ruleId: rule.id,
+        type: ActionType.DIGEST,
+      },
+    });
+    return { ruleId, outcome: "removed" };
+  }
+  return { ruleId, outcome: "unchanged" };
 }

@@ -546,5 +546,9 @@ export async function createAiDraftForMcp({
     subject: saved?.headers.subject ?? null,
     body: result.draft,
     sent: false,
+    // Without the saved draft, a missing cc would read as a draft with none.
+    ...(!saved && {
+      note: "The draft was saved, but reading it back failed: to is taken from the message replied to, and cc and bcc are unknown. Check its recipients with list_drafts before sending.",
+    }),
   };
 }
