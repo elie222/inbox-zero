@@ -32,6 +32,7 @@ import {
   excludeAssistantMessages,
 } from "@/utils/reply-tracker/thread-status-context";
 import { isFilebotConversationMessage } from "@/utils/filebot/is-filebot-email";
+import { hasExternalRecipient } from "@/utils/follow-up/auto-reminders";
 
 export async function handleOutboundReply({
   emailAccount,
@@ -57,10 +58,17 @@ export async function handleOutboundReply({
     return;
   }
 
+  // Auto Reminders on "all external recipients" watch every such sent
+  // conversation without asking the AI.
+  const tracksAsExternal = await shouldTrackAsExternalReminder({
+    emailAccountId: emailAccount.id,
+    ownerEmail: emailAccount.email,
+    message,
+  });
   const enabledStatusRules = await getEnabledStatusRules({
     emailAccountId: emailAccount.id,
   });
-  if (!enabledStatusRules.length) {
+  if (!enabledStatusRules.length && !tracksAsExternal) {
     logger.info("Outbound reply tracking disabled, skipping.");
     return;
   }
@@ -81,7 +89,52 @@ export async function handleOutboundReply({
 
   let processedSuccessfully = false;
 
+  async function applyOutboundStatus(status: ConversationStatus) {
+    await Promise.all([
+      applyThreadStatusLabel({
+        emailAccountId: emailAccount.id,
+        threadId: message.threadId,
+        messageId: message.id,
+        systemType: status,
+        provider,
+        logger,
+      }),
+      updateThreadTrackers({
+        emailAccountId: emailAccount.id,
+        threadId: message.threadId,
+        messageId: message.id,
+        sentAt: internalDateToDate(message.internalDate),
+        status,
+      }),
+    ]);
+  }
+
   try {
+    if (tracksAsExternal) {
+      // A late or catch-up webhook for an older sent message must not mark a
+      // conversation the other side has since answered.
+      const threadMessages = await provider.getThreadMessages(message.threadId);
+      const { isLatest, sortedMessages } = isMessageLatestInThread(
+        message,
+        excludeAssistantMessages({
+          messages: threadMessages ?? [],
+          userEmail: emailAccount.email,
+        }),
+      );
+      if (sortedMessages.length && !isLatest) {
+        logger.info(
+          "Not tracking for Auto Reminders: a later message is in the thread",
+          { actualLatestMessageId: sortedMessages.at(-1)?.id },
+        );
+        processedSuccessfully = true;
+        return;
+      }
+      logger.info("Tracking external conversation for Auto Reminders");
+      await applyOutboundStatus("AWAITING_REPLY");
+      processedSuccessfully = true;
+      return;
+    }
+
     logger.info("Determining thread status for outbound message");
 
     const threadMessages = await provider.getThreadMessages(message.threadId);
@@ -174,23 +227,7 @@ export async function handleOutboundReply({
       return;
     }
 
-    await Promise.all([
-      applyThreadStatusLabel({
-        emailAccountId: emailAccount.id,
-        threadId: message.threadId,
-        messageId: message.id,
-        systemType: aiResult.status,
-        provider,
-        logger,
-      }),
-      updateThreadTrackers({
-        emailAccountId: emailAccount.id,
-        threadId: message.threadId,
-        messageId: message.id,
-        sentAt: internalDateToDate(message.internalDate),
-        status: aiResult.status,
-      }),
-    ]);
+    await applyOutboundStatus(aiResult.status);
 
     processedSuccessfully = true;
   } finally {
@@ -224,6 +261,26 @@ export async function handleOutboundReply({
       }
     }
   }
+}
+
+async function shouldTrackAsExternalReminder({
+  emailAccountId,
+  ownerEmail,
+  message,
+}: {
+  emailAccountId: string;
+  ownerEmail: string;
+  message: ParsedMessage;
+}) {
+  const settings = await prisma.emailAccount.findUnique({
+    where: { id: emailAccountId },
+    select: { followUpReminderMode: true, followUpAwaitingReplyDays: true },
+  });
+  return (
+    settings?.followUpReminderMode === "EXTERNAL" &&
+    settings.followUpAwaitingReplyDays !== null &&
+    hasExternalRecipient(message.headers, ownerEmail)
+  );
 }
 
 type StatusRule = StatusRuleConditions & { systemType: ConversationStatus };

@@ -1,5 +1,13 @@
 import chunk from "lodash/chunk";
 import type { ProviderMailboxSearch } from "@/utils/email/types";
+import {
+  type InboxMessageRefsPage,
+  type InboxMessageRefsQuery,
+  MAX_MESSAGE_REFS_PAGE_SIZE,
+  outlookInboxRefsRequest,
+  outlookRefsPath,
+  senderDomain,
+} from "@/utils/bulk-actions/message-refs";
 import type { LocalMailSyncRequest } from "@/utils/actions/local-mail-sync.validation";
 import type { LocalMailSyncResponse } from "@/utils/email/local-mail-sync-types";
 import {
@@ -9,7 +17,10 @@ import {
   getOutlookLocalMailMessage,
   resolveOutlookLocalMailFolderIds,
 } from "@/utils/outlook/local-mail-sync";
-import { matchesSenderFilter } from "@/utils/split-inbox/sender-filter";
+import {
+  matchesSenderFilter,
+  matchesSubjectFilter,
+} from "@/utils/split-inbox/sender-filter";
 import { DraftNotFoundError, isOutlookItemNotFoundError } from "@/utils/error";
 import type { Message } from "@microsoft/microsoft-graph-types";
 import type { OutlookClient } from "@/utils/outlook/client";
@@ -57,10 +68,12 @@ import {
   markReadThread,
   markStarredMessage,
   removeThreadLabel,
+  returnSentConversationToInbox,
   unarchiveThread,
   untrashThread,
   updateMessageCategories,
 } from "@/utils/outlook/label";
+import { getOutlookMessageTimesFromSender } from "@/utils/outlook/message-times";
 import { trashThread } from "@/utils/outlook/trash";
 import { listThreadMessages } from "@/utils/outlook/thread-helpers";
 import { markNotSpam, markSpam } from "@/utils/outlook/spam";
@@ -85,6 +98,8 @@ import {
   createFilter,
   deleteFilter,
   createAutoArchiveFilter,
+  createBlockFilter,
+  hasFilter,
 } from "@/utils/outlook/filter";
 import { queryMessagesWithFilters } from "@/utils/outlook/message";
 import {
@@ -599,6 +614,22 @@ export class OutlookProvider implements EmailProvider {
       archiveFolderId: options?.archiveFolderId,
       logger: this.logger,
     });
+  }
+
+  async returnSentConversationToInbox(threadId: string) {
+    return returnSentConversationToInbox({
+      client: this.client,
+      threadId,
+      logger: this.logger,
+    });
+  }
+
+  async getMessageTimesFromSender(options: {
+    senderEmail: string;
+    maxResults: number;
+    after?: Date;
+  }) {
+    return getOutlookMessageTimesFromSender(this.client, options, this.logger);
   }
 
   async untrashThread(threadId: string): Promise<void> {
@@ -1311,6 +1342,7 @@ export class OutlookProvider implements EmailProvider {
       const mappedFilters = (response.value || []).map((filter) => {
         const mappedFilter = {
           id: filter.id || "",
+          name: filter.displayName || undefined,
           criteria: {
             from: filter.conditions?.senderContains?.[0] || undefined,
           },
@@ -1352,8 +1384,20 @@ export class OutlookProvider implements EmailProvider {
     });
   }
 
+  async createBlockFilter(options: { from: string }) {
+    return createBlockFilter({
+      client: this.client,
+      from: options.from,
+      logger: this.logger,
+    });
+  }
+
   async deleteFilter(id: string) {
     return deleteFilter({ client: this.client, id, logger: this.logger });
+  }
+
+  async hasFilter(id: string) {
+    return hasFilter({ client: this.client, id });
   }
 
   async getMessagesWithPagination(options: {
@@ -2019,6 +2063,10 @@ export class OutlookProvider implements EmailProvider {
     const domainFilter = senderFilter?.startsWith("@") ? senderFilter : null;
     // Graph can't reliably filter on recipients, so pages are scanned here.
     const recipientFilter = options.query?.toEmail?.trim() || null;
+    // Graph's $filter has no "contains" on subject or a Cc match, so both are
+    // scanned here like the recipient filter.
+    const ccFilter = options.query?.ccEmail?.trim() || null;
+    const subjectFilter = options.query?.subject?.trim() || null;
 
     const {
       fromEmail,
@@ -2088,7 +2136,11 @@ export class OutlookProvider implements EmailProvider {
           )
         : new Set<string>();
     const filtersPagesLocally = Boolean(
-      domainFilter || recipientFilter || excludedFolderIds.size,
+      domainFilter ||
+        recipientFilter ||
+        ccFilter ||
+        subjectFilter ||
+        excludedFolderIds.size,
     );
     const maxResults = options.maxResults || 50;
 
@@ -2216,6 +2268,21 @@ export class OutlookProvider implements EmailProvider {
               recipientFilter,
             ),
           ),
+        );
+      }
+      if (ccFilter) {
+        response.value = response.value.filter((message: Message) =>
+          (message.ccRecipients ?? []).some((recipient) =>
+            matchesSenderFilter(
+              recipient.emailAddress?.address ?? "",
+              ccFilter,
+            ),
+          ),
+        );
+      }
+      if (subjectFilter) {
+        response.value = response.value.filter((message: Message) =>
+          matchesSubjectFilter(message.subject, subjectFilter),
         );
       }
       if (excludedFolderIds.size) {
@@ -2641,6 +2708,116 @@ export class OutlookProvider implements EmailProvider {
 
   async trashMessages(messageIds: string[]): Promise<void> {
     await this.moveMessageSnapshots(messageIds, "deleteditems");
+  }
+
+  async listInboxMessageRefs(
+    options: InboxMessageRefsQuery & {
+      pageToken?: string;
+      maxResults?: number;
+    },
+  ): Promise<InboxMessageRefsPage> {
+    const { pageToken, maxResults, ...query } = options;
+    const nextLink = resolveMicrosoftGraphNextLink(pageToken);
+    const response: {
+      value?: Array<{ id?: string | null; conversationId?: string | null }>;
+      "@odata.nextLink"?: string;
+    } = await withMicrosoftGraphRetry(() => {
+      if (nextLink) return this.client.getClient().api(nextLink).get();
+      const { filter, search } = outlookInboxRefsRequest(query);
+      let request = this.client
+        .getClient()
+        .api(outlookRefsPath(query))
+        .select("id,conversationId")
+        .top(
+          Math.min(
+            maxResults ?? MAX_MESSAGE_REFS_PAGE_SIZE,
+            MAX_MESSAGE_REFS_PAGE_SIZE,
+          ),
+        );
+      if (filter) request = request.filter(encodeODataFilter(filter));
+      if (search) request = request.search(search);
+      return request.get();
+    }, this.logger);
+
+    return {
+      messages: (response.value ?? []).flatMap((message) =>
+        message.id && message.conversationId
+          ? [{ id: message.id, threadId: message.conversationId }]
+          : [],
+      ),
+      nextPageToken: response["@odata.nextLink"],
+    };
+  }
+
+  // Focused is Outlook's Important; Other keeps its name.
+  async setMessagesImportance(
+    messageIds: string[],
+    important: boolean,
+  ): Promise<void> {
+    const inferenceClassification = important ? "focused" : "other";
+    await mapWithConcurrency([...new Set(messageIds)], 4, async (messageId) => {
+      try {
+        await withMicrosoftGraphWriteRetry(
+          () =>
+            this.client
+              .getClient()
+              .api(`/me/messages/${messageId}`)
+              .patch({ inferenceClassification }),
+          this.logger,
+        );
+      } catch (error) {
+        if (extractErrorInfo(error).status !== 404) throw error;
+      }
+    });
+  }
+
+  // Outlook keeps one Focused or Other override per sender address.
+  async setSenderImportance({
+    from,
+    important,
+  }: {
+    from: string;
+    important: boolean;
+  }): Promise<void> {
+    if (senderDomain(from))
+      throw new Error(
+        "Outlook sorts Focused and Other by sender address, so a whole domain can't be moved.",
+      );
+    const address = from.trim().toLowerCase();
+    const classifyAs = important ? "focused" : "other";
+    const overrides: {
+      value?: Array<{
+        id?: string;
+        senderEmailAddress?: { address?: string | null } | null;
+      }>;
+    } = await withMicrosoftGraphRetry(
+      () =>
+        this.client
+          .getClient()
+          .api("/me/inferenceClassification/overrides")
+          .get(),
+      this.logger,
+    );
+    const existing = overrides.value?.find(
+      (override) =>
+        override.senderEmailAddress?.address?.toLowerCase() === address,
+    );
+    await withMicrosoftGraphWriteRetry(
+      () =>
+        existing?.id
+          ? this.client
+              .getClient()
+              .api(`/me/inferenceClassification/overrides/${existing.id}`)
+              .patch({ classifyAs })
+          : this.client
+              .getClient()
+              .api("/me/inferenceClassification/overrides")
+              .post({
+                classifyAs,
+                senderEmailAddress: { address },
+              }),
+      this.logger,
+    );
   }
 
   async untrashMessages(messageIds: string[]): Promise<void> {

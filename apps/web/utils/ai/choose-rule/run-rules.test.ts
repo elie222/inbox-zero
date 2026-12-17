@@ -58,6 +58,12 @@ vi.mock("@/utils/rule/learned-patterns", () => ({
   saveLearnedPatterns: vi.fn(),
   hasIncludePatternOnAnotherRule: vi.fn().mockResolvedValue(false),
 }));
+// Runs in the background after a rule matches; left real, it fails without a
+// queue and logs after the file's tests end, which Vitest reports as an
+// unhandled teardown error.
+vi.mock("@/utils/ai/choose-rule/analyze-sender-pattern", () => ({
+  analyzeSenderPattern: vi.fn().mockResolvedValue(undefined),
+}));
 vi.mock("@/utils/rule/ai-sender-pattern-learning", () => ({
   shouldLearnAiSenderPatterns: vi.fn(() => true),
 }));

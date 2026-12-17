@@ -37,3 +37,38 @@ describe("snoozeThreadsBody", () => {
     expect(result.success).toBe(false);
   });
 });
+
+describe("snoozeThreadsBody modes", () => {
+  it("defaults to no mode, which the server reads as regardless", () => {
+    const result = snoozeThreadsBody.safeParse({
+      threadIds: ["thread"],
+      snoozedUntil: new Date(Date.now() + 120_000),
+    });
+    expect(result.success && result.data.mode).toBeUndefined();
+  });
+
+  it("accepts Someday without a time", () => {
+    expect(
+      snoozeThreadsBody.safeParse({ threadIds: ["thread"], mode: "someday" })
+        .success,
+    ).toBe(true);
+  });
+
+  it("requires a time for dated modes", () => {
+    for (const mode of [undefined, "regardless", "if_no_reply"]) {
+      expect(
+        snoozeThreadsBody.safeParse({ threadIds: ["thread"], mode }).success,
+      ).toBe(false);
+    }
+  });
+
+  it("rejects unknown modes", () => {
+    expect(
+      snoozeThreadsBody.safeParse({
+        threadIds: ["thread"],
+        snoozedUntil: new Date(Date.now() + 120_000),
+        mode: "later",
+      }).success,
+    ).toBe(false);
+  });
+});

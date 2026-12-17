@@ -103,8 +103,10 @@ vi.mock("@/utils/webhook/google/process-label-removed-event", () => ({
 }));
 
 describe("processHistoryItem", () => {
-  beforeEach(() => {
+  beforeEach(async () => {
     vi.clearAllMocks();
+    const { default: prisma } = await import("@/utils/prisma");
+    vi.mocked(prisma.mutedThread.findMany).mockResolvedValue([]);
     const locks = new Map<string, unknown>();
     vi.mocked(redis.set).mockImplementation(async (key, value) => {
       if (locks.has(key)) return null;
@@ -300,6 +302,27 @@ describe("processHistoryItem", () => {
       provider: mockProvider,
       logger: expect.anything(),
     });
+  });
+
+  it("skips label events for an account watched only for notifications", async () => {
+    for (const type of [
+      HistoryEventType.LABEL_REMOVED,
+      HistoryEventType.LABEL_ADDED,
+    ]) {
+      await processHistoryItem(
+        createHistoryItem("123", "thread-123", type, [GmailLabel.SENT]),
+        {
+          ...defaultOptions,
+          notifyOnly: true,
+          emailAccount: getDefaultEmailAccount(),
+        },
+        logger,
+      );
+    }
+
+    expect(createEmailProvider).not.toHaveBeenCalled();
+    expect(handleLabelRemovedEvent).not.toHaveBeenCalled();
+    expect(handleOutboundMessage).not.toHaveBeenCalled();
   });
 
   it("passes bulk-removal context to label-removal learning", async () => {

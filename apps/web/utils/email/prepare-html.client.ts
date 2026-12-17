@@ -1,6 +1,7 @@
 import { sanitizeMailHtml } from "@inboxzero/mail-ui/sanitize-html";
 import { env } from "@/env";
 import { getImageProxyBaseUrl } from "@/utils/email/image-proxy-config";
+import type { RemoteImagePolicy } from "@/utils/email/remote-images";
 import { stripSentMessageOpenPixels } from "@/utils/email/sent-message-open/sent-message-open";
 
 export const IMAGE_PROXY_BASE_URL = getImageProxyBaseUrl({
@@ -86,10 +87,18 @@ export function prepareSanitizedEmailHtml(input: {
 export function prepareEmailImages({
   messageId,
   sourceHtml,
+  policy = "load",
 }: {
   messageId: string;
   sourceHtml: string;
+  /**
+   * The account's image setting for this message. "block" keeps every remote
+   * image back and never contacts the proxy, even without one configured.
+   */
+  policy?: RemoteImagePolicy;
 }): Promise<PreparedEmailImages> {
+  if (policy === "block")
+    return Promise.resolve({ html: sourceHtml, remoteImagesAllowed: false });
   if (!IMAGE_PROXY_BASE_URL)
     return Promise.resolve({ html: sourceHtml, remoteImagesAllowed: true });
   if (!hasRemoteAssets(sourceHtml))
@@ -135,6 +144,11 @@ export function prepareEmailImages({
 }
 
 type PreparedEmailImages = { html: string; remoteImagesAllowed: boolean };
+
+/** Whether the html would load anything remote, which the "Load images" bar offers. */
+export function hasRemoteImages(sanitizedHtml: string) {
+  return hasRemoteAssets(sanitizedHtml);
+}
 
 async function rewriteHtmlWithProxy(html: string) {
   const response = await fetch(IMAGE_PROXY_RENDER_ROUTE, {

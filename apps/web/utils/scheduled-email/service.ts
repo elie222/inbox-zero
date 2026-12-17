@@ -1,7 +1,8 @@
 import { createHash } from "node:crypto";
 import { mapWithConcurrency } from "@/utils/async";
 import type { z } from "zod";
-import type { ScheduledEmail } from "@/generated/prisma/client";
+import { Prisma, type ScheduledEmail } from "@/generated/prisma/client";
+import type { ScheduledEmailStatus } from "@/generated/prisma/enums";
 import prisma from "@/utils/prisma";
 import { isDuplicateError } from "@/utils/prisma-helpers";
 import { SafeError } from "@/utils/error";
@@ -12,10 +13,83 @@ import type { EmailProvider } from "@/utils/email/types";
 import type { Logger } from "@/utils/logger";
 import { isSameEmailAddress } from "@/utils/email";
 import { getMessageTimestamp } from "@/utils/email/message-timestamp";
+import { classifyEmailAccountProviderIssue } from "@/utils/email/provider-health";
+import { isThreadNotFoundError } from "@/utils/email/thread-not-found";
 import { publishToQstashAt } from "@/utils/upstash";
+import {
+  findRecipientReply,
+  getScheduledRecipients,
+  markCancelledByReply,
+} from "@/utils/scheduled-email/cancel-on-reply";
 
 const LEASE_MS = 5 * 60 * 1000;
 const HELD_EMAIL_EXECUTE_PATH = "/api/scheduled-emails/execute";
+/**
+ * How long past its send time a cancel-on-reply email keeps waiting for the
+ * reply check to succeed before it fails and asks the user to retry.
+ */
+export const REPLY_CHECK_RETRY_WINDOW_MS = 30 * 60 * 1000;
+/** How long a send cancelled by a reply stays in the Scheduled list. */
+export const CANCELLED_BY_REPLY_VISIBLE_MS = 7 * 24 * 60 * 60 * 1000;
+
+const UPCOMING_STATUSES: ScheduledEmailStatus[] = [
+  "PENDING",
+  "PROCESSING",
+  "BLOCKED_AUTH",
+  "FAILED",
+  "UNCERTAIN",
+];
+
+type UpcomingScheduledEmail = {
+  id: string;
+  status: ScheduledEmailStatus;
+  sendAt: Date;
+  threadId: string | null;
+  error: string | null;
+  to: string | null;
+  subject: string | null;
+  draftMessageIds: string[];
+  cancelOnReply: boolean;
+  cancelledByReplyAt: Date | null;
+};
+
+/**
+ * Reads recipient and subject out of the payload JSON instead of selecting it:
+ * a scheduled send carries its body, and older ones their attachments, which
+ * run to megabytes. Sends a recipient's reply cancelled stay listed for a week
+ * so the user sees why they did not go out.
+ */
+export async function listUpcomingScheduledEmails(
+  emailAccountId: string,
+  now = new Date(),
+) {
+  const cancelledSince = new Date(
+    now.getTime() - CANCELLED_BY_REPLY_VISIBLE_MS,
+  );
+  const scheduledEmails = await prisma.$queryRaw<UpcomingScheduledEmail[]>`
+    SELECT
+      "id",
+      "status",
+      "sendAt",
+      "threadId",
+      "error",
+      "payload" -> 'email' ->> 'to' AS "to",
+      "payload" -> 'email' ->> 'subject' AS "subject",
+      "draftMessageIds",
+      "cancelOnReply",
+      "cancelledByReplyAt"
+    FROM "ScheduledEmail"
+    WHERE "emailAccountId" = ${emailAccountId}
+      AND NOT "heldForUndo"
+      AND (
+        "status"::text IN (${Prisma.join(UPCOMING_STATUSES)})
+        OR ("status" = 'CANCELLED' AND "cancelledByReplyAt" >= ${cancelledSince})
+      )
+    ORDER BY "sendAt" ASC
+    LIMIT 200
+  `;
+  return { scheduledEmails };
+}
 
 export async function scheduleEmail(
   emailAccountId: string,
@@ -42,6 +116,14 @@ export async function scheduleEmail(
     input.email.replyToEmail.threadId !== input.threadId
   )
     throw new SafeError("The reply belongs to a different conversation.");
+  if (input.cancelOnReply && !input.threadId)
+    throw new SafeError(
+      "Cancel if they reply first works on replies only: a new email has no conversation to watch.",
+    );
+  if (input.cancelOnReply && !input.sendAt)
+    throw new SafeError(
+      "Cancel if they reply first needs a send time in the future.",
+    );
   try {
     return await prisma.scheduledEmail.create({
       data: {
@@ -54,6 +136,7 @@ export async function scheduleEmail(
         sendAt,
         remindAt,
         reminderStatus: remindAt ? "PENDING" : "NONE",
+        cancelOnReply: Boolean(input.cancelOnReply),
       },
     });
   } catch (error) {
@@ -326,17 +409,39 @@ export async function processScheduledEmail(
       where: { id: row.emailAccountId },
       include: { account: true },
     });
+    const getEmailProvider = () =>
+      createEmailProvider({
+        emailAccountId: row.emailAccountId,
+        provider: account.account.provider,
+        logger,
+      });
+    if (row.cancelOnReply && row.threadId) {
+      // The reply check is for an email that has not gone out. Every send
+      // records its operation before it reaches the provider, so once one
+      // exists (a row reclaimed after a delayed or interrupted send) a reply
+      // may answer the email that went out: the durable send below reconciles
+      // the operation instead of cancelling.
+      if (await findSendOperation(row)) {
+        logger.info("Skipping the reply check: this send already started");
+      } else {
+        const replied = await checkReplyBeforeSend({
+          row,
+          ownerEmail: account.email,
+          providerName: account.account.provider,
+          getEmailProvider,
+          claimedWhere,
+          logger,
+          now,
+        });
+        if (replied !== "send") return;
+      }
+    }
     const outcome = await executeDurableEmailSend({
       heldForUndo: row.heldForUndo,
       logger,
       emailAccountId: row.emailAccountId,
       provider: account.account.provider,
-      getEmailProvider: () =>
-        createEmailProvider({
-          emailAccountId: row.emailAccountId,
-          provider: account.account.provider,
-          logger,
-        }),
+      getEmailProvider,
       input: {
         mutationId: row.clientMutationId,
         threadId: row.threadId,
@@ -368,17 +473,8 @@ export async function processScheduledEmail(
         },
       });
     } else if (outcome.status === "retry") {
-      const operation = await prisma.emailSendOperation.findUnique({
-        where: {
-          emailAccountId_clientMutationId: {
-            emailAccountId: row.emailAccountId,
-            clientMutationId: row.clientMutationId,
-          },
-        },
-        select: { id: true },
-      });
       // A durable worker may still be sending. Only absent operations are known unsent.
-      if (operation) return;
+      if (await findSendOperation(row)) return;
       await prisma.scheduledEmail.updateMany({
         where: claimedWhere,
         data: {
@@ -414,6 +510,124 @@ export async function processScheduledEmail(
       scheduledEmailId: id,
     });
   }
+}
+
+function findSendOperation(
+  row: Pick<ScheduledEmail, "emailAccountId" | "clientMutationId">,
+) {
+  return prisma.emailSendOperation.findUnique({
+    where: {
+      emailAccountId_clientMutationId: {
+        emailAccountId: row.emailAccountId,
+        clientMutationId: row.clientMutationId,
+      },
+    },
+    select: { id: true },
+  });
+}
+
+/**
+ * What a failed reply check does to the row. A lost connection blocks it
+ * until the user reconnects, and a deleted conversation fails it. Anything
+ * else is retried on the next run without moving the user's send time, until
+ * REPLY_CHECK_RETRY_WINDOW_MS past it, when it fails with a Retry option.
+ */
+export function classifyReplyCheckFailure({
+  error,
+  providerName,
+  sendAt,
+  now,
+}: {
+  error: unknown;
+  providerName: string;
+  sendAt: Date;
+  now: Date;
+}): {
+  status: "PENDING" | "BLOCKED_AUTH" | "FAILED";
+  error: string;
+} {
+  if (
+    (providerName === "google" || providerName === "microsoft") &&
+    classifyEmailAccountProviderIssue({ error, provider: providerName })
+  )
+    return {
+      status: "BLOCKED_AUTH",
+      error: "Reconnect your email account to send this reply.",
+    };
+  if (isThreadNotFoundError(error))
+    return {
+      status: "FAILED",
+      error: "The conversation no longer exists, so this reply was not sent.",
+    };
+  if (now.getTime() - sendAt.getTime() > REPLY_CHECK_RETRY_WINDOW_MS)
+    return {
+      status: "FAILED",
+      error:
+        "Could not check the conversation for a reply, so this reply was not sent. Retry to send it.",
+    };
+  return {
+    status: "PENDING",
+    error: "Checking for a reply before sending. Retrying shortly.",
+  };
+}
+
+/**
+ * The webhook cancels a send as soon as a recipient replies, but it can lag
+ * behind the send time. Once the job holds the row, it reads the thread one
+ * last time. If that read fails, the send does not go out unchecked:
+ * classifyReplyCheckFailure decides whether it waits, blocks or fails.
+ */
+async function checkReplyBeforeSend({
+  row,
+  ownerEmail,
+  providerName,
+  getEmailProvider,
+  claimedWhere,
+  logger,
+  now,
+}: {
+  row: ScheduledEmail;
+  ownerEmail: string;
+  providerName: string;
+  getEmailProvider: () => Promise<EmailProvider>;
+  claimedWhere: {
+    id: string;
+    status: "PROCESSING";
+    processingStartedAt: Date;
+  };
+  logger: Logger;
+  now: Date;
+}): Promise<"send" | "cancelled" | "retry"> {
+  let messages: Awaited<ReturnType<EmailProvider["getThreadMessages"]>>;
+  try {
+    const provider = await getEmailProvider();
+    messages = await provider.getThreadMessages(row.threadId ?? "");
+  } catch (error) {
+    const failure = classifyReplyCheckFailure({
+      error,
+      providerName,
+      sendAt: row.sendAt,
+      now,
+    });
+    logger.warn("Could not check for a reply before sending", {
+      error,
+      status: failure.status,
+    });
+    await prisma.scheduledEmail.updateMany({
+      where: claimedWhere,
+      data: failure,
+    });
+    return "retry";
+  }
+  const reply = findRecipientReply(messages, {
+    recipients: getScheduledRecipients(row.payload),
+    ownerEmail,
+    scheduledAt: row.createdAt,
+  });
+  if (!reply) return "send";
+  await markCancelledByReply({ where: claimedWhere, now });
+  logger.info("Scheduled send cancelled because a recipient replied first");
+  return "cancelled";
 }
 
 export function hasReplySince(

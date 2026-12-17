@@ -81,6 +81,7 @@ export async function processHistoryForUser(
     emailAccount: validatedEmailAccount,
     hasAutomationRules,
     hasAiAccess: userHasAiAccess,
+    notifyOnly,
   } = validation.data;
 
   // biome-ignore lint/style/noParameterAssign: allowed for logging
@@ -215,6 +216,7 @@ export async function processHistoryForUser(
               accessToken: accountAccessToken,
               hasAutomationRules,
               hasAiAccess: userHasAiAccess,
+              notifyOnly,
               rules: validatedEmailAccount.rules,
               emailAccount: {
                 ...validatedEmailAccount,

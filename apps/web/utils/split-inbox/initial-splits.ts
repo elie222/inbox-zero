@@ -19,6 +19,8 @@ export function ensureAllMailSplit(
     order: number;
     bundleInInbox: boolean;
     hideFromAll: boolean;
+    hideWhenEmpty: boolean;
+    notify: boolean;
   })[],
 ) {
   if (splits.some((split) => split.filters.length === 0)) return splits;
@@ -32,6 +34,8 @@ export function ensureAllMailSplit(
       matchAll: true,
       bundleInInbox: false,
       hideFromAll: false,
+      hideWhenEmpty: false,
+      notify: false,
       filters: [],
     },
     ...splits,

@@ -68,6 +68,7 @@ export const mailPredicateSchema: z.ZodType<MailPredicate> = z.lazy(() =>
       beforeMs: z.number().int().nullable(),
     }),
     z.object({ kind: z.literal("has_attachment"), value: z.boolean() }),
+    z.object({ kind: z.literal("awaiting_reply") }),
     z.object({
       kind: z.literal("message"),
       ids: z.array(z.string().min(1).max(512)).max(MAX_MESSAGE_PREDICATE_IDS),
@@ -105,6 +106,12 @@ export type MailPredicate =
     }
   | { kind: "received"; afterMs: number | null; beforeMs: number | null }
   | { kind: "has_attachment"; value: boolean }
+  /**
+   * The conversation's newest message, leaving out drafts, Trash and Spam, is
+   * one the account sent: nobody has answered it yet. Holds for every message
+   * of such a conversation, so it can be combined with per-message clauses.
+   */
+  | { kind: "awaiting_reply" }
   | { kind: "message"; ids: string[] }
   | {
       kind: "text";

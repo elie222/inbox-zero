@@ -50,7 +50,12 @@ describe("mail v1 split routes", () => {
           { id: "receipt-1", name: "Receipt", type: "user" },
         ]),
     } as never);
-    prisma.$transaction.mockResolvedValue([[], { count: 1 }] as never);
+    // Lock, the write, then the Split-mode notification fallback.
+    prisma.$transaction.mockResolvedValue([
+      [],
+      { count: 1 },
+      { count: 0 },
+    ] as never);
   });
 
   it.each(

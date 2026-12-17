@@ -63,6 +63,21 @@ describe("GoogleCalendarEventProvider", () => {
     );
   });
 
+  it("reads the primary calendar unless a calendar id is given", async () => {
+    calendarMocks.list.mockResolvedValue({ data: { items: [] } });
+    const provider = createProvider();
+
+    await provider.fetchEvents({ timeMin: new Date("2026-05-04T00:00:00Z") });
+    await provider.fetchEvents({
+      calendarId: "team@group.calendar.google.com",
+      timeMin: new Date("2026-05-04T00:00:00Z"),
+    });
+
+    expect(
+      calendarMocks.list.mock.calls.map(([args]) => args.calendarId),
+    ).toEqual(["primary", "team@group.calendar.google.com"]);
+  });
+
   it("marks all-day events, which Google sends with a date and no time", async () => {
     calendarMocks.list.mockResolvedValue({
       data: {

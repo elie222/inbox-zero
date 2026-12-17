@@ -167,6 +167,17 @@ describe("process-label-added-event", () => {
       expect(saveClassificationFeedback).not.toHaveBeenCalled();
     });
 
+    it("never fetches the message for a label no rule applies, such as Muted", async () => {
+      await handleLabelAddedEvent(
+        createLabelAddedItem("123", "thread-123", ["Label_muted"]),
+        defaultOptions,
+        logger,
+      );
+
+      expect(fetchSenderFromMessage).not.toHaveBeenCalled();
+      expect(saveClassificationFeedback).not.toHaveBeenCalled();
+    });
+
     it("should skip when added label is a Gmail category label", async () => {
       await handleLabelAddedEvent(
         createLabelAddedItem("123", "thread-123", ["CATEGORY_PROMOTIONS"]),

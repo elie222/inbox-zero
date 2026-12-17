@@ -178,6 +178,58 @@ describe("setSenderStatusWithAutoArchive", () => {
     expect(emailProvider.deleteFilter).toHaveBeenCalledWith("filter-1");
   });
 
+  it("keeps a recorded block's filter when the status is cleared", async () => {
+    const blockFilter = {
+      id: "block-filter-1",
+      criteria: { from: "news@example.com" },
+      action: { addLabelIds: ["TRASH"], removeLabelIds: ["INBOX"] },
+    };
+    prisma.blockedSender.findMany.mockResolvedValue([
+      {
+        kind: "ADDRESS",
+        value: "news@example.com",
+        providerFilterId: "block-filter-1",
+      },
+    ] as never);
+
+    const { emailProvider, result } = await setStatus({
+      status: null,
+      filters: [blockFilter, autoArchiveFilter],
+    });
+
+    expect(prisma.blockedSender.findMany).toHaveBeenCalledWith(
+      expect.objectContaining({ where: { emailAccountId: "email-account-1" } }),
+    );
+    expect(emailProvider.deleteFilter).toHaveBeenCalledTimes(1);
+    expect(emailProvider.deleteFilter).toHaveBeenCalledWith("filter-1");
+    expect(result.autoArchived).toBe(false);
+  });
+
+  it("doesn't count a block's filter as auto archive, even without a stored ID", async () => {
+    prisma.blockedSender.findMany.mockResolvedValue([
+      { kind: "ADDRESS", value: "news@example.com", providerFilterId: null },
+    ] as never);
+
+    const blockShaped = {
+      id: "block-without-stored-id",
+      criteria: { from: "news@example.com" },
+      action: { addLabelIds: ["TRASH"], removeLabelIds: ["INBOX"] },
+    };
+    const blocked = await setStatus({
+      status: NewsletterStatus.UNSUBSCRIBED,
+      filters: [blockShaped],
+    });
+    expect(blocked.result.autoArchived).toBe(false);
+
+    // The user's own archive filter for the same sender still counts.
+    const archived = await setStatus({
+      status: NewsletterStatus.UNSUBSCRIBED,
+      filters: [blockShaped, autoArchiveFilter],
+    });
+    expect(archived.result.autoArchived).toBe(true);
+    expect(archived.emailProvider.deleteFilter).not.toHaveBeenCalled();
+  });
+
   it("removes every filter for the sender, not just the first", async () => {
     // Re-applying auto archive with a label leaves both an unlabelled and a
     // labelled rule. Missing one keeps the sender archived after approval.

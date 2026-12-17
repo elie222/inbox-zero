@@ -1,5 +1,5 @@
 import { mailHealthLogger } from "@/utils/email/mail-health";
-import { describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
   compactMailboxSyncMessage,
   decodeMailboxSyncCursor,
@@ -13,6 +13,165 @@ import type { EmailProvider } from "@/utils/email/types";
 import type { ParsedMessage } from "@/utils/types";
 
 vi.mock("server-only", () => ({}));
+vi.mock("@/utils/prisma", () => ({
+  default: {
+    mutedThread: {
+      findMany: vi.fn().mockResolvedValue([]),
+      deleteMany: vi.fn().mockResolvedValue({ count: 0 }),
+    },
+  },
+}));
+
+beforeEach(async () => {
+  const { default: prisma } = await import("@/utils/prisma");
+  vi.mocked(prisma.mutedThread.findMany).mockResolvedValue([]);
+});
+
+describe("muted conversations in the mail sync", () => {
+  it("files a reply to a muted conversation away before it reaches the app", async () => {
+    const { default: prisma } = await import("@/utils/prisma");
+    vi.mocked(prisma.mutedThread.findMany).mockResolvedValue([
+      { threadId: "thread-muted", mutedAt: new Date(Date.now() - 10_000) },
+    ] as never);
+    const reply = {
+      id: "reply-1",
+      threadId: "thread-muted",
+      labelIds: ["INBOX", "UNREAD"],
+      internalDate: String(Date.now() - 1000),
+      subject: "Re: plans",
+      date: new Date().toISOString(),
+      snippet: "",
+      historyId: "h1",
+      inline: [],
+      headers: {
+        from: "a@example.com",
+        to: "b@example.com",
+        subject: "Re: plans",
+        date: new Date().toISOString(),
+      },
+    } as ParsedMessage;
+    const other = { ...reply, id: "other-1", threadId: "thread-other" };
+    const archiveMessages = vi.fn(async () => {});
+    const markMessagesReadState = vi.fn(async () => {});
+    const labelMessage = vi.fn(async () => ({}));
+    const source = createEmailProviderMailboxSource({
+      accountId: "acc-1",
+      provider: {
+        name: "google",
+        localMailSyncStrategy: "history",
+        async getMailboxSyncPage() {
+          return {
+            cursor: "c2",
+            upsertedMessages: [reply, other],
+            deletedMessageIds: [],
+            hasMore: false,
+          };
+        },
+        getLabelByName: vi.fn(async () => ({ id: "Label_m", name: "Muted" })),
+        getThreadMessages: vi.fn(async () => [
+          { ...reply, id: "first", labelIds: ["Label_m"] },
+        ]),
+        labelMessage,
+        archiveMessages,
+        markMessagesReadState,
+        getMessage: vi.fn(async () => ({
+          ...reply,
+          labelIds: ["Label_m"],
+        })),
+      } as unknown as EmailProvider,
+    });
+    const result = await source.readChanges({
+      session: { accountId: "acc-1", generation: "g1" },
+      requestId: "r1",
+      position: { streamId: "primary", generation: "g1", checkpoint: "c1" },
+      pageSize: 20,
+      signal: new AbortController().signal,
+    });
+    expect(archiveMessages).toHaveBeenCalledWith(["reply-1"]);
+    expect(markMessagesReadState).toHaveBeenCalledWith(["reply-1"], true);
+    expect(labelMessage).toHaveBeenCalledWith({
+      messageId: "reply-1",
+      labelId: "Label_m",
+      labelName: "Muted",
+    });
+    if (result.status !== "page") throw new Error("expected a page");
+    const fields = new Map(
+      result.page.changes.flatMap((change) =>
+        change.kind === "message_patch"
+          ? [[change.key.messageId, change.fields] as const]
+          : [],
+      ),
+    );
+    expect(fields.get("reply-1")?.roles).not.toContain("inbox");
+    expect(fields.get("reply-1")?.read).toBe(true);
+    expect(fields.get("other-1")?.roles).toContain("inbox");
+  });
+
+  it("leaves a filed reply the user marked unread and moved back", async () => {
+    const { default: prisma } = await import("@/utils/prisma");
+    vi.mocked(prisma.mutedThread.findMany).mockResolvedValue([
+      { threadId: "thread-muted", mutedAt: new Date(Date.now() - 10_000) },
+    ] as never);
+    const putBack = {
+      id: "reply-1",
+      threadId: "thread-muted",
+      labelIds: ["INBOX", "UNREAD", "Label_m"],
+      internalDate: String(Date.now() - 1000),
+      subject: "Re: plans",
+      date: new Date().toISOString(),
+      snippet: "",
+      historyId: "h2",
+      inline: [],
+      headers: {
+        from: "a@example.com",
+        to: "b@example.com",
+        subject: "Re: plans",
+        date: new Date().toISOString(),
+      },
+    } as ParsedMessage;
+    const provider = {
+      name: "google",
+      localMailSyncStrategy: "history",
+      async getMailboxSyncPage() {
+        return {
+          cursor: "c3",
+          upsertedMessages: [putBack],
+          deletedMessageIds: [],
+          hasMore: false,
+        };
+      },
+      getLabelByName: vi.fn(async () => ({ id: "Label_m", name: "Muted" })),
+      getThreadMessages: vi.fn(),
+      labelMessage: vi.fn(),
+      archiveMessages: vi.fn(),
+      markMessagesReadState: vi.fn(),
+      getMessage: vi.fn(),
+    };
+    const source = createEmailProviderMailboxSource({
+      accountId: "acc-1",
+      provider: provider as unknown as EmailProvider,
+    });
+    const result = await source.readChanges({
+      session: { accountId: "acc-1", generation: "g1" },
+      requestId: "r2",
+      position: { streamId: "primary", generation: "g1", checkpoint: "c2" },
+      pageSize: 20,
+      signal: new AbortController().signal,
+    });
+    expect(provider.archiveMessages).not.toHaveBeenCalled();
+    expect(provider.markMessagesReadState).not.toHaveBeenCalled();
+    expect(provider.labelMessage).not.toHaveBeenCalled();
+    expect(provider.getMessage).not.toHaveBeenCalled();
+    if (result.status !== "page") throw new Error("expected a page");
+    const patch = result.page.changes.find(
+      (change) =>
+        change.kind === "message_patch" && change.key.messageId === "reply-1",
+    );
+    if (patch?.kind !== "message_patch") throw new Error("expected a patch");
+    expect(patch.fields.roles).toContain("inbox");
+    expect(patch.fields.read).toBe(false);
+  });
+});
 
 describe("createEmailProviderMailboxSource", () => {
   it("continues provider search after the first page", async () => {

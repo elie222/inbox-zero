@@ -1,13 +1,19 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import prisma from "@/utils/__mocks__/prisma";
 import { createTestLogger } from "@/__tests__/helpers";
 import {
   createCalendarEventProvidersFromConnections,
   getConnectedCalendarConnections,
 } from "@/utils/calendar/event-provider";
 import type { CalendarEvent } from "@/utils/calendar/event-types";
-import { fetchCalendarEventsInWindow } from "@/utils/calendar/fetch-events-in-window";
+import {
+  fetchCalendarEventsInWindow,
+  fetchEnabledCalendarEventsInWindow,
+} from "@/utils/calendar/fetch-events-in-window";
 
+vi.mock("@/utils/prisma");
 vi.mock("@/utils/calendar/event-provider", () => ({
+  calendarConnectionProviderSelect: { id: true },
   createCalendarEventProvidersFromConnections: vi.fn(),
   getConnectedCalendarConnections: vi.fn(),
 }));
@@ -103,6 +109,169 @@ describe("fetchCalendarEventsInWindow", () => {
   });
 });
 
+describe("fetchEnabledCalendarEventsInWindow", () => {
+  const params = {
+    emailAccountId: "account-1",
+    timeMin: new Date("2026-07-29T00:00:00.000Z"),
+    timeMax: new Date("2026-07-30T00:00:00.000Z"),
+    maxResultsPerCalendar: 50,
+    logger,
+  };
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+
+  it("reads every enabled calendar of each connection and names it", async () => {
+    const provider = {
+      fetchEvents: vi.fn(async ({ calendarId }: { calendarId: string }) =>
+        calendarId === "primary-ext"
+          ? [makeEvent("standup", "2026-07-29T09:00:00.000Z")]
+          : [makeEvent("rota", "2026-07-29T08:00:00.000Z")],
+      ),
+    };
+    prisma.calendarConnection.findMany.mockResolvedValue([
+      {
+        ...connections(1)[0],
+        calendars: [
+          { id: "cal-1", calendarId: "primary-ext", name: "Work" },
+          { id: "cal-2", calendarId: "team-ext", name: "Team" },
+        ],
+      },
+    ] as never);
+    vi.mocked(createCalendarEventProvidersFromConnections).mockReturnValue([
+      provider as never,
+    ]);
+
+    const result = await fetchEnabledCalendarEventsInWindow(params);
+
+    expect(prisma.calendarConnection.findMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: { emailAccountId: "account-1", isConnected: true },
+      }),
+    );
+    expect(provider.fetchEvents).toHaveBeenCalledWith(
+      expect.objectContaining({ calendarId: "team-ext", maxResults: 50 }),
+    );
+    expect(
+      result.events.map((event) => [event.id, event.calendarName]),
+    ).toEqual([
+      ["rota", "Team"],
+      ["standup", "Work"],
+    ]);
+    expect(result.complete).toBe(true);
+    expect(result.calendarsEnabled).toBe(true);
+  });
+
+  it("keeps a meeting on two calendars once and skips renamed cancellations", async () => {
+    const provider = {
+      fetchEvents: vi.fn(async () => [
+        makeEvent("shared", "2026-07-29T09:00:00.000Z"),
+        {
+          ...makeEvent("gone", "2026-07-29T10:00:00.000Z"),
+          title: "Cancelled: Review",
+        },
+      ]),
+    };
+    prisma.calendarConnection.findMany.mockResolvedValue([
+      {
+        ...connections(1)[0],
+        calendars: [
+          { id: "cal-1", calendarId: "a", name: "A" },
+          { id: "cal-2", calendarId: "b", name: "B" },
+        ],
+      },
+    ] as never);
+    vi.mocked(createCalendarEventProvidersFromConnections).mockReturnValue([
+      provider as never,
+    ]);
+
+    const result = await fetchEnabledCalendarEventsInWindow(params);
+
+    expect(result.events.map((event) => event.calendarId)).toEqual(["cal-1"]);
+  });
+
+  it("reports incomplete when a calendar fails or its connection cannot be read", async () => {
+    prisma.calendarConnection.findMany.mockResolvedValue([
+      {
+        ...connections(1)[0],
+        calendars: [{ id: "cal-1", calendarId: "a", name: "A" }],
+      },
+      {
+        ...connections(2)[1],
+        calendars: [{ id: "cal-2", calendarId: "b", name: "B" }],
+      },
+    ] as never);
+    vi.mocked(createCalendarEventProvidersFromConnections)
+      .mockReturnValueOnce([
+        {
+          fetchEvents: vi.fn().mockRejectedValue(new Error("down")),
+        } as never,
+      ])
+      .mockReturnValueOnce([]);
+
+    const result = await fetchEnabledCalendarEventsInWindow(params);
+
+    expect(result).toEqual({
+      events: [],
+      complete: false,
+      calendarsEnabled: true,
+    });
+  });
+
+  it("says no calendar is switched on, without calling the list incomplete", async () => {
+    prisma.calendarConnection.findMany.mockResolvedValue([
+      { ...connections(1)[0], calendars: [] },
+    ] as never);
+
+    const result = await fetchEnabledCalendarEventsInWindow(params);
+
+    expect(result).toEqual({
+      events: [],
+      complete: true,
+      calendarsEnabled: false,
+    });
+    expect(createCalendarEventProvidersFromConnections).not.toHaveBeenCalled();
+  });
+
+  it("says no calendar is switched on when nothing is connected", async () => {
+    prisma.calendarConnection.findMany.mockResolvedValue([] as never);
+
+    const result = await fetchEnabledCalendarEventsInWindow(params);
+
+    expect(result).toEqual({
+      events: [],
+      complete: true,
+      calendarsEnabled: false,
+    });
+  });
+
+  it("reports incomplete when a calendar hits the result cap", async () => {
+    prisma.calendarConnection.findMany.mockResolvedValue([
+      {
+        ...connections(1)[0],
+        calendars: [{ id: "cal-1", calendarId: "a", name: "A" }],
+      },
+    ] as never);
+    vi.mocked(createCalendarEventProvidersFromConnections).mockReturnValue([
+      {
+        fetchEvents: vi.fn(async () => [
+          makeEvent("one", "2026-07-29T09:00:00.000Z"),
+          makeEvent("two", "2026-07-29T10:00:00.000Z"),
+        ]),
+      } as never,
+    ]);
+
+    const result = await fetchEnabledCalendarEventsInWindow({
+      ...params,
+      maxResultsPerCalendar: 2,
+    });
+
+    expect(result.complete).toBe(false);
+    expect(result.calendarsEnabled).toBe(true);
+  });
+});
+
 function connections(count: number) {
   return Array.from({ length: count }, (_, index) => ({
     id: `connection-${index}`,
@@ -113,11 +282,14 @@ function connections(count: number) {
   }));
 }
 
-function makeEvent(id: string): CalendarEvent {
+function makeEvent(
+  id: string,
+  start = "2026-07-29T10:30:00.000Z",
+): CalendarEvent {
   return {
     id,
     title: `Meeting ${id}`,
-    startTime: new Date("2026-07-29T10:30:00.000Z"),
+    startTime: new Date(start),
     endTime: new Date("2026-07-29T10:55:00.000Z"),
     attendees: [],
   } as unknown as CalendarEvent;

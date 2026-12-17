@@ -9,7 +9,7 @@ describe("split conjunction validation", () => {
     createMailSplitBody,
     updateMailSplitBody,
   ])("rejects conditions that a flat provider query would silently overwrite", (schema) => {
-    for (const kind of ["FROM", "TO"]) {
+    for (const kind of ["FROM", "TO", "CC"]) {
       const input = {
         id: "split",
         name: "Addresses",
@@ -58,4 +58,68 @@ it("accepts a recipient address or @domain and rejects a bare domain", () => {
   expect(createMailSplitBody.safeParse(split("rakazo.com")).success).toBe(
     false,
   );
+});
+
+it("keeps two subjects to match any, since one query holds one subject", () => {
+  const input = {
+    name: "Billing",
+    matchAll: true,
+    filters: [
+      { kind: "SUBJECT", value: "invoice" },
+      { kind: "SUBJECT", value: "receipt" },
+    ],
+  };
+  expect(createMailSplitBody.safeParse(input).success).toBe(false);
+  expect(
+    createMailSplitBody.safeParse({ ...input, matchAll: false }).success,
+  ).toBe(true);
+});
+
+it("accepts subject text and rejects quotes, which would end the phrase", () => {
+  const split = (value: string) => ({
+    name: "Billing",
+    filters: [{ kind: "SUBJECT", value }],
+  });
+  expect(createMailSplitBody.safeParse(split("Your invoice")).success).toBe(
+    true,
+  );
+  expect(createMailSplitBody.safeParse(split('say "hi"')).success).toBe(false);
+  expect(createMailSplitBody.safeParse(split("x".repeat(201))).success).toBe(
+    false,
+  );
+});
+
+it("accepts a Cc address or @domain and rejects a bare domain", () => {
+  const split = (value: string) => ({
+    name: "Copied",
+    filters: [{ kind: "CC", value }],
+  });
+  expect(createMailSplitBody.safeParse(split("@example.org")).success).toBe(
+    true,
+  );
+  expect(createMailSplitBody.safeParse(split("example.org")).success).toBe(
+    false,
+  );
+});
+
+it("defaults Hide when empty off on create and leaves it unchanged on update", () => {
+  const created = createMailSplitBody.parse({
+    name: "Billing",
+    filters: [{ kind: "UNREAD" }],
+  });
+  expect(created.hideWhenEmpty).toBe(false);
+  const updated = updateMailSplitBody.parse({
+    id: "split",
+    name: "Billing",
+    filters: [{ kind: "UNREAD" }],
+  });
+  expect(updated.hideWhenEmpty).toBeUndefined();
+  expect(
+    updateMailSplitBody.parse({
+      id: "split",
+      name: "Billing",
+      filters: [{ kind: "UNREAD" }],
+      hideWhenEmpty: true,
+    }).hideWhenEmpty,
+  ).toBe(true);
 });

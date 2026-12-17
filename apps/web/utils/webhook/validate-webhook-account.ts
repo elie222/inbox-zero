@@ -8,6 +8,7 @@ import {
 } from "@/utils/premium";
 import { unwatchEmails } from "@/utils/email/watch-manager";
 import { createEmailProvider } from "@/utils/email/provider";
+import { hasThreadSplitOverrides } from "@/utils/split-inbox/thread-overrides";
 import {
   getGmailClientForEmail,
   getOutlookClientForEmail,
@@ -18,6 +19,7 @@ import prisma from "@/utils/prisma";
 import type { Logger } from "@/utils/logger";
 import { logErrorWithDedupe } from "@/utils/log-error-with-dedupe";
 import type { Prisma } from "@/generated/prisma/client";
+import { pushNotifiesWithoutRules } from "@/utils/notifications/new-mail-notification";
 import {
   isGoogleProvider,
   isMicrosoftProvider,
@@ -38,6 +40,7 @@ const webhookEmailAccountSelect = {
   filingEnabled: true,
   filingPrompt: true,
   filingConfirmationSendEmail: true,
+  mailNotificationMode: true,
   watchEmailsSubscriptionId: true,
   watchEmailsSubscriptionHistory: true,
   account: {
@@ -149,6 +152,12 @@ export type ValidatedWebhookAccount = {
   emailAccount: NonNullable<ValidatedWebhookAccountData>;
   hasAutomationRules: boolean;
   hasAiAccess: boolean;
+  /**
+   * The account is processed only because its notification mode (All, Split)
+   * notifies about new mail without rules or AI: no rules, learning, filing
+   * or reply tracking run, only the new-mail notification.
+   */
+  notifyOnly: boolean;
 };
 
 type ValidationResult =
@@ -167,7 +176,11 @@ export async function cleanupWebhookAccountOnRateLimitSkip(
     !!emailAccount.user.aiApiKey,
   );
   const shouldUnwatch =
-    !!emailAccount.account?.disconnectedAt || !premium || !userHasAiAccess;
+    !!emailAccount.account?.disconnectedAt ||
+    !premium ||
+    (!userHasAiAccess &&
+      !pushNotifiesWithoutRules(emailAccount.mailNotificationMode) &&
+      !(await hasPendingReplyHandling(emailAccount.id)));
 
   if (!shouldUnwatch) return;
 
@@ -249,8 +262,25 @@ export async function validateWebhookAccount(
 
   const tier = getUserTier(premium);
   const userHasAiAccess = hasAiAccess(tier, !!emailAccount.user.aiApiKey);
+  // All and Split notify about new mail with no rules or AI involved, so the
+  // mailbox stays watched for them.
+  const notifiesWithoutRules = pushNotifiesWithoutRules(
+    emailAccount.mailNotificationMode,
+  );
 
-  if (!userHasAiAccess) {
+  // Muted conversations, "only if no reply" reminders and "Cancel if they
+  // reply first" sends act on replies as they arrive, with no AI involved.
+  let pendingReplyHandling: boolean | undefined;
+  const needsReplyHandling = async () => {
+    pendingReplyHandling ??= await hasPendingReplyHandling(emailAccount.id);
+    return pendingReplyHandling;
+  };
+
+  if (
+    !userHasAiAccess &&
+    !notifiesWithoutRules &&
+    !(await needsReplyHandling())
+  ) {
     logger.info("Does not have ai access - unwatching", {
       tier,
       hasApiKey: !!emailAccount.user.aiApiKey,
@@ -273,7 +303,15 @@ export async function validateWebhookAccount(
   const hasFilingEnabled =
     emailAccount.filingEnabled && !!emailAccount.filingPrompt;
 
-  if (!hasAutomationRules && !hasFilingEnabled) {
+  // Conversations moved to Important or Other need their new mail sorted
+  // the same way (see thread-overrides.ts), even without any rules.
+  if (
+    !hasAutomationRules &&
+    !hasFilingEnabled &&
+    !notifiesWithoutRules &&
+    !(await hasThreadSplitOverrides(emailAccount.id)) &&
+    !(await needsReplyHandling())
+  ) {
     logger.info("Has no rules enabled and filing not configured");
     return { success: false, response: NextResponse.json({ ok: true }) };
   }
@@ -292,8 +330,37 @@ export async function validateWebhookAccount(
       emailAccount,
       hasAutomationRules,
       hasAiAccess: userHasAiAccess,
+      notifyOnly:
+        !userHasAiAccess || (!hasAutomationRules && !hasFilingEnabled),
     },
   };
+}
+
+/**
+ * Whether the account has something that must act when a reply arrives:
+ * a muted conversation (the reply is filed away), a pending "only if no
+ * reply" reminder or a pending "Cancel if they reply first" send. Such an
+ * account stays watched and is processed for notifications only, so its
+ * rules still do not run.
+ */
+export async function hasPendingReplyHandling(
+  emailAccountId: string,
+): Promise<boolean> {
+  const [muted, reminder, scheduledSend] = await Promise.all([
+    prisma.mutedThread.findFirst({
+      where: { emailAccountId },
+      select: { id: true },
+    }),
+    prisma.snoozedThread.findFirst({
+      where: { emailAccountId, status: "PENDING", mode: "IF_NO_REPLY" },
+      select: { id: true },
+    }),
+    prisma.scheduledEmail.findFirst({
+      where: { emailAccountId, status: "PENDING", cancelOnReply: true },
+      select: { id: true },
+    }),
+  ]);
+  return Boolean(muted || reminder || scheduledSend);
 }
 
 function getWebhookAccountPremium(

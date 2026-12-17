@@ -27,6 +27,7 @@ import {
 import { findLabelByName } from "@/utils/label/find-label-by-name";
 import { getFolderIds } from "@/utils/outlook/message";
 import type { OutlookCategory } from "@microsoft/microsoft-graph-types";
+import type { ReturnSentConversationResult } from "@/utils/email/types";
 import {
   getDefaultOutlookCategoryColor,
   OUTLOOK_CATEGORY_COLOR_IDS,
@@ -573,6 +574,122 @@ export async function unarchiveThread({
     fallbackSourceFolderId: archiveFolderId,
     logger,
   });
+}
+
+type ReminderThreadMessage = {
+  id: string;
+  parentFolderId?: string | null;
+  isDraft?: boolean | null;
+  sentDateTime?: string | null;
+};
+
+/**
+ * Brings a conversation the user sent back to the Inbox, unread, as a
+ * returned reminder. Archived messages move back. A conversation that never
+ * reached the Inbox (the user wrote first and nobody answered) lives only in
+ * Sent Items, so an unread copy of the user's last sent message goes to the
+ * Inbox: moving the original would take it out of Sent Items.
+ */
+export async function returnSentConversationToInbox({
+  client,
+  threadId,
+  logger,
+}: {
+  client: OutlookClient;
+  threadId: string;
+  logger: Logger;
+}): Promise<ReturnSentConversationResult> {
+  const folderIds = await getFolderIds(client, logger, {
+    includeDrafts: false,
+  });
+  const inboxId = folderIds[WELL_KNOWN_FOLDERS.inbox];
+  const archiveId = folderIds[WELL_KNOWN_FOLDERS.archive];
+  const sentId = folderIds[WELL_KNOWN_FOLDERS.sentitems];
+
+  const messages = await listThreadMessages<ReminderThreadMessage>({
+    client,
+    threadId,
+    select: "id,parentFolderId,isDraft,sentDateTime",
+    logger,
+  });
+
+  const markUnread = (messageId: string) =>
+    // Idempotent absolute write: safe to retry.
+    withMicrosoftGraphRetry(
+      () =>
+        client
+          .getClient()
+          .api(`/me/messages/${messageId}`)
+          .patch({ isRead: false }),
+      logger,
+    );
+
+  const archived = archiveId
+    ? messages.filter((message) => message.parentFolderId === archiveId)
+    : [];
+  if (archived.length) {
+    const movedIds: string[] = [];
+    await runThreadMessageMutation({
+      messageIds: archived.map((message) => message.id),
+      threadId,
+      logger,
+      messageHandler: async (messageId) => {
+        const moved: { id?: string } = await withMicrosoftGraphWriteRetry(
+          () =>
+            client
+              .getClient()
+              .api(`/me/messages/${messageId}/move`)
+              .post({ destinationId: WELL_KNOWN_FOLDERS.inbox }),
+          logger,
+        );
+        // A move gives the message a new id.
+        movedIds.push(moved?.id || messageId);
+      },
+      failureMessage: "Failed to move reminder message back to inbox",
+    });
+    const latestMoved = movedIds.at(-1);
+    if (latestMoved) await markUnread(latestMoved);
+    return { surfaced: true, method: "moved" };
+  }
+
+  const inInbox = inboxId
+    ? sortBySentDate(
+        messages.filter((message) => message.parentFolderId === inboxId),
+      )
+    : [];
+  const latestInInbox = inInbox.at(-1);
+  if (latestInInbox) {
+    await markUnread(latestInInbox.id);
+    return { surfaced: true, method: "already_in_inbox" };
+  }
+
+  // Without the Sent Items id, the user's own message can't be told apart.
+  if (!sentId) {
+    logger.warn("Sent Items folder not found, cannot return reminder");
+    return { surfaced: false, method: "none" };
+  }
+  const lastSent = sortBySentDate(
+    messages.filter(
+      (message) => message.parentFolderId === sentId && !message.isDraft,
+    ),
+  ).at(-1);
+  if (!lastSent) return { surfaced: false, method: "none" };
+
+  // Not retried: a copy that timed out may still have been made.
+  const copy: { id?: string } = await client
+    .getClient()
+    .api(`/me/messages/${lastSent.id}/copy`)
+    .post({ destinationId: WELL_KNOWN_FOLDERS.inbox });
+  if (copy?.id) await markUnread(copy.id);
+  return { surfaced: true, method: "copied" };
+}
+
+function sortBySentDate(messages: ReminderThreadMessage[]) {
+  return [...messages].sort(
+    (a, b) =>
+      new Date(a.sentDateTime ?? 0).getTime() -
+      new Date(b.sentDateTime ?? 0).getTime(),
+  );
 }
 
 /**

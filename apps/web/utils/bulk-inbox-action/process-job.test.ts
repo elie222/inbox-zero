@@ -171,6 +171,25 @@ describe("processBulkInboxActionJobChunk", () => {
     expect(archived).toBeLessThanOrEqual(5);
     expect(mailbox.inboxThreadIds().length).toBeGreaterThanOrEqual(20);
     expect(job.actedCount).toBe(archived);
+    // Its own lease goes with it, so an undo started straight after the stop
+    // doesn't have to wait for the lease to run out.
+    expect(job.leaseExpiresAt).toBeNull();
+  });
+
+  it("keeps a lease that a later chunk took over", async () => {
+    mailbox = createMailbox(25);
+    const laterLease = new Date(Date.now() + 60 * 60 * 1000);
+    useMailbox(mailbox, {
+      archiveThread: async (threadId) => {
+        mailbox.archive(threadId);
+        job.status = "CANCELLED";
+        job.leaseExpiresAt = laterLease;
+      },
+    });
+
+    await runChunk();
+
+    expect(job.leaseExpiresAt).toBe(laterLease);
   });
 
   it("keeps a stop that lands after the last page instead of marking it completed", async () => {
@@ -400,6 +419,11 @@ function mockJobStore(getJob: () => Record<string, any>) {
     if (where.id && where.id !== job.id) return false;
     if (where.status && where.status !== job.status) return false;
     if (where.chunkToken && where.chunkToken !== job.chunkToken) return false;
+    if (
+      where.leaseExpiresAt instanceof Date &&
+      job.leaseExpiresAt?.getTime() !== where.leaseExpiresAt.getTime()
+    )
+      return false;
     if (where.OR) {
       const leaseFree =
         !job.leaseExpiresAt || job.leaseExpiresAt.getTime() < Date.now();

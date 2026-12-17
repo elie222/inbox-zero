@@ -1,10 +1,17 @@
 import { z } from "zod";
 import { MAX_MAIL_SPLITS } from "@/utils/split-inbox/split-constants";
-import { MailLayout, MailSetupState } from "@/generated/prisma/enums";
+import {
+  MailLayout,
+  MailRemoteImages,
+  MailSetupState,
+} from "@/generated/prisma/enums";
 import {
   mailSplitFiltersSchema,
   mailSplitNameSchema,
 } from "@/utils/split-inbox/split-filters";
+
+const CONJUNCTION_MESSAGE =
+  "Use match any for multiple senders, recipients, subjects or inbox sections";
 
 export const createMailSplitBody = z
   .object({
@@ -12,9 +19,11 @@ export const createMailSplitBody = z
     filters: mailSplitFiltersSchema,
     /** False shows mail matching any one condition instead of all of them. */
     matchAll: z.boolean().default(true),
+    /** Leaves the tab off the strip while nothing is in it. */
+    hideWhenEmpty: z.boolean().default(false),
   })
   .refine(validConjunction, {
-    message: "Use match any for multiple senders, recipients or inbox sections",
+    message: CONJUNCTION_MESSAGE,
     path: ["filters"],
   });
 export type CreateMailSplitBody = z.infer<typeof createMailSplitBody>;
@@ -25,9 +34,11 @@ export const updateMailSplitBody = z
     name: mailSplitNameSchema,
     filters: mailSplitFiltersSchema,
     matchAll: z.boolean().default(true),
+    /** Left out keeps the split's current setting. */
+    hideWhenEmpty: z.boolean().optional(),
   })
   .refine(validConjunction, {
-    message: "Use match any for multiple senders, recipients or inbox sections",
+    message: CONJUNCTION_MESSAGE,
     path: ["filters"],
   });
 export type UpdateMailSplitBody = z.infer<typeof updateMailSplitBody>;
@@ -92,9 +103,13 @@ export const updateMailPreferencesBody = z
     expandedPreview: z.boolean().optional(),
     bundleInbox: z.boolean().optional(),
     groupBySender: z.boolean().optional(),
+    autoSummarize: z.boolean().optional(),
+    instantReply: z.boolean().optional(),
     /** Null goes back to opening on the first tab. */
     defaultSplitId: z.string().min(1).nullable().optional(),
     setup: z.enum(MailSetupState).optional(),
+    /** Superhuman's Image Settings: always load, ask, or never load. */
+    remoteImages: z.enum(MailRemoteImages).optional(),
   })
   // Every field is optional so a caller can update one preference without
   // restating the others, which would otherwise also accept an empty update.
@@ -125,7 +140,13 @@ function validConjunction(split: {
       )
       .map((filter) => filter.value),
   );
+  // The provider query holds one value per field, so a second sender,
+  // recipient or subject under "match all" could only match nothing.
   return (
-    addressCount("FROM") <= 1 && addressCount("TO") <= 1 && sections.size <= 1
+    addressCount("FROM") <= 1 &&
+    addressCount("TO") <= 1 &&
+    addressCount("CC") <= 1 &&
+    addressCount("SUBJECT") <= 1 &&
+    sections.size <= 1
   );
 }

@@ -15,6 +15,7 @@ import prisma from "@/utils/prisma";
 import { lockMailSplits } from "@/utils/split-inbox/split-lock";
 import { MAX_MAIL_SPLITS } from "@/utils/split-inbox/split-constants";
 import { addSendersToSplitFilters } from "@/utils/split-inbox/split-senders";
+import { fallBackWhenNoNotifySplits } from "@/utils/notifications/notification-settings";
 
 type CreateMailSplitResult =
   | ({ status: "created" } & MailSplit)
@@ -25,11 +26,13 @@ export async function createMailSplit({
   name,
   matchAll,
   filters,
+  hideWhenEmpty = false,
 }: {
   emailAccountId: string;
   name: string;
   matchAll: boolean;
   filters: MailSplitFilterDraft[];
+  hideWhenEmpty?: boolean;
 }) {
   // The id is chosen up front so the split and its conditions can be written in
   // one transaction without a round trip in between.
@@ -58,6 +61,7 @@ export async function createMailSplit({
           "updatedAt",
           "name",
           "matchAll",
+          "hideWhenEmpty",
           "order",
           "emailAccountId"
         )
@@ -67,6 +71,7 @@ export async function createMailSplit({
           CURRENT_TIMESTAMP,
           ${name},
           ${matchAll},
+          ${hideWhenEmpty},
           split_state.next_order,
           ${emailAccountId}
         FROM split_state
@@ -146,6 +151,7 @@ export async function removeLabelFromMailSplits({
         mailSplit: { emailAccountId },
       },
     }),
+    fallBackWhenNoNotifySplits(emailAccountId),
   ]);
 }
 
@@ -187,11 +193,13 @@ export async function createMailSplitOrThrow({
   name,
   matchAll,
   filters,
+  hideWhenEmpty,
 }: {
   emailAccountId: string;
   name: string;
   matchAll: boolean;
   filters: MailSplitFilterDraft[];
+  hideWhenEmpty?: boolean;
 }): Promise<MailSplit> {
   try {
     const result = await createMailSplit({
@@ -199,6 +207,7 @@ export async function createMailSplitOrThrow({
       name,
       matchAll,
       filters,
+      hideWhenEmpty,
     });
 
     if (!result) {
@@ -349,6 +358,7 @@ export async function updateMailSplit({
   name,
   filters,
   matchAll,
+  hideWhenEmpty,
 }: UpdateMailSplitBody & { emailAccountId: string }) {
   try {
     // One transaction so a split can never end up renamed but still
@@ -359,7 +369,11 @@ export async function updateMailSplit({
       lockMailSplits(emailAccountId),
       prisma.mailSplit.updateMany({
         where: { id, emailAccountId },
-        data: { name, matchAll },
+        data: {
+          name,
+          matchAll,
+          ...(hideWhenEmpty === undefined ? {} : { hideWhenEmpty }),
+        },
       }),
       // Scoped through the split's owner, so another account's id can't
       // reach these rows even though `id` is caller-supplied.
@@ -381,6 +395,8 @@ export async function updateMailSplit({
               WHERE "id" = ${id} AND "emailAccountId" = ${emailAccountId}
             )
           `,
+      // A split left with no conditions is All, which cannot notify.
+      fallBackWhenNoNotifySplits(emailAccountId),
     ]);
     if (!count) throw new SafeError("Split not found");
   } catch (error) {
@@ -396,13 +412,16 @@ export async function deleteMailSplit({
   id,
 }: DeleteMailSplitBody & { emailAccountId: string }) {
   // deleteMany rather than delete so another account's id can never be removed
-  const [, { count }] = await prisma.$transaction([
+  const [, { count }, reset] = await prisma.$transaction([
     lockMailSplits(emailAccountId),
     prisma.mailSplit.deleteMany({
       where: { id, emailAccountId, filters: { some: {} } },
     }),
+    fallBackWhenNoNotifySplits(emailAccountId),
   ]);
   if (!count) throw new SafeError("Split not found or cannot be removed");
+  /** True when this was the last split notifying in Split mode. */
+  return { notificationsReset: reset.count > 0 };
 }
 
 export async function setMailSplitHideFromAll({

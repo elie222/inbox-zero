@@ -78,6 +78,8 @@ export function messageMatchesPredicate(
       return true;
     case "has_attachment":
       return message.hasAttachments === predicate.value;
+    case "awaiting_reply":
+      return conversationAwaitsReply(conversation ?? [message]);
     case "message":
       return predicate.ids.includes(message.messageId);
     case "text":
@@ -115,6 +117,31 @@ export function conversationIsUnread(
       messageMatchesPredicate(message, predicate, messages) &&
       message.read === false,
   );
+}
+
+/**
+ * True when the newest message that counts, leaving out drafts and anything in
+ * Trash or Spam, was sent by the account. Ties go to the higher message id,
+ * the same order the local store uses.
+ */
+export function conversationAwaitsReply(messages: EffectiveMessage[]): boolean {
+  let latest: EffectiveMessage | undefined;
+  for (const message of messages) {
+    if (
+      message.roles.includes("draft") ||
+      message.roles.includes("trash") ||
+      message.roles.includes("spam")
+    )
+      continue;
+    if (
+      !latest ||
+      message.receivedAtMs > latest.receivedAtMs ||
+      (message.receivedAtMs === latest.receivedAtMs &&
+        message.messageId > latest.messageId)
+    )
+      latest = message;
+  }
+  return Boolean(latest?.roles.includes("sent"));
 }
 
 export function extractTextPredicates(

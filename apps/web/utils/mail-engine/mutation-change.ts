@@ -1,4 +1,8 @@
-import type { MetadataChange } from "@inboxzero/mail-core/commands";
+import {
+  type MetadataChange,
+  SOMEDAY_UNTIL_MS,
+  type SnoozeMode,
+} from "@inboxzero/mail-core/commands";
 
 export type ThreadMutationPayload =
   | { kind: "archive"; labelId?: string }
@@ -8,7 +12,7 @@ export type ThreadMutationPayload =
   | { kind: "spam" }
   | { kind: "set_read_state"; read: boolean }
   | { kind: "set_starred_state"; starred: boolean }
-  | { kind: "snooze"; scheduledFor: string };
+  | { kind: "snooze"; scheduledFor: string; mode?: SnoozeMode };
 
 export function mutationPayloadToChange(
   payload: ThreadMutationPayload,
@@ -29,9 +33,12 @@ export function mutationPayloadToChange(
     case "set_starred_state":
       return { kind: "set_starred", starred: payload.starred };
     case "snooze":
+      if (payload.mode === "someday")
+        return { kind: "snooze", untilMs: SOMEDAY_UNTIL_MS, mode: "someday" };
       return {
         kind: "snooze",
         untilMs: Date.parse(payload.scheduledFor),
+        ...(payload.mode && { mode: payload.mode }),
       };
     default:
       return null;

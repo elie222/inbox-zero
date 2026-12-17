@@ -24,6 +24,8 @@ export type ProcessHistoryOptions = {
   rules: RuleWithActions[];
   hasAutomationRules: boolean;
   hasAiAccess: boolean;
+  /** Only the new-mail notification runs (see ValidatedWebhookAccount). */
+  notifyOnly?: boolean;
   emailAccount: Pick<
     EmailAccount,
     | "autoCategorizeSenders"

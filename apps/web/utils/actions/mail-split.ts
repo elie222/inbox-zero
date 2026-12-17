@@ -25,6 +25,7 @@ import {
   setMailSplitHideFromAll,
 } from "@/utils/split-inbox/splits.server";
 import { seedDefaultInboxBundles } from "@/utils/split-inbox/inbox-bundles.server";
+import { deleteThreadSummaries } from "@/utils/thread-summary/retention";
 
 export const createMailSplitAction = actionClient
   .metadata({ name: "createMailSplit" })
@@ -32,13 +33,14 @@ export const createMailSplitAction = actionClient
   .action(
     async ({
       ctx: { emailAccountId },
-      parsedInput: { name, filters, matchAll },
+      parsedInput: { name, filters, matchAll, hideWhenEmpty },
     }) => {
       const split = await createMailSplitOrThrow({
         emailAccountId,
         name,
         matchAll,
         filters,
+        hideWhenEmpty,
       });
       return { split };
     },
@@ -50,9 +52,16 @@ export const updateMailSplitAction = actionClient
   .action(
     async ({
       ctx: { emailAccountId },
-      parsedInput: { id, name, filters, matchAll },
+      parsedInput: { id, name, filters, matchAll, hideWhenEmpty },
     }) => {
-      await updateMailSplit({ emailAccountId, id, name, filters, matchAll });
+      await updateMailSplit({
+        emailAccountId,
+        id,
+        name,
+        filters,
+        matchAll,
+        hideWhenEmpty,
+      });
     },
   );
 
@@ -102,9 +111,9 @@ export const buildMailSplitFromPromptAction = actionClient
 export const deleteMailSplitAction = actionClient
   .metadata({ name: "deleteMailSplit" })
   .inputSchema(deleteMailSplitBody)
-  .action(async ({ ctx: { emailAccountId }, parsedInput: { id } }) => {
-    await deleteMailSplit({ emailAccountId, id });
-  });
+  .action(async ({ ctx: { emailAccountId }, parsedInput: { id } }) =>
+    deleteMailSplit({ emailAccountId, id }),
+  );
 
 export const reorderMailSplitsAction = actionClient
   .metadata({ name: "reorderMailSplits" })
@@ -124,8 +133,11 @@ export const updateMailPreferencesAction = actionClient
         expandedPreview,
         bundleInbox,
         groupBySender,
+        autoSummarize,
+        instantReply,
         defaultSplitId,
         setup,
+        remoteImages,
       },
     }) => {
       if (bundleInbox) await seedDefaultInboxBundles(emailAccountId);
@@ -142,12 +154,22 @@ export const updateMailPreferencesAction = actionClient
           ...(groupBySender === undefined
             ? {}
             : { mailGroupBySender: groupBySender }),
+          ...(autoSummarize === undefined
+            ? {}
+            : { mailAutoSummarize: autoSummarize }),
+          ...(instantReply === undefined
+            ? {}
+            : { mailInstantReply: instantReply }),
           ...(defaultSplitId === undefined
             ? {}
             : { mailDefaultSplitId: defaultSplitId }),
           ...(setup === undefined ? {} : { mailSetup: setup }),
+          ...(remoteImages === undefined
+            ? {}
+            : { mailRemoteImages: remoteImages }),
         },
       });
+      if (autoSummarize === false) await deleteThreadSummaries(emailAccountId);
     },
   );
 

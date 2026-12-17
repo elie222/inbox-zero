@@ -17,6 +17,25 @@ export function hasDesktopMailEngineIpc() {
   );
 }
 
+/**
+ * Older desktop builds run a mail engine that rejects the awaiting-reply
+ * filter, so the No Reply filter is offered only where the engine has it.
+ */
+export function mailEngineSupportsAwaitingReply() {
+  if (!hasDesktopMailEngineIpc()) return true;
+  return Boolean(getInboxZeroDesktopApp()?.supportsAwaitingReply);
+}
+
+/**
+ * Older desktop builds run a mail engine whose snooze command drops the mode,
+ * so "only if no reply" and Someday would arrive as plain timed reminders.
+ * They are offered only where the engine passes the mode on.
+ */
+export function mailEngineSupportsSnoozeModes() {
+  if (!hasDesktopMailEngineIpc()) return true;
+  return Boolean(getInboxZeroDesktopApp()?.supportsSnoozeModes);
+}
+
 export function createDesktopIpcMailClient(input?: {
   provider?: "google" | "microsoft";
 }) {

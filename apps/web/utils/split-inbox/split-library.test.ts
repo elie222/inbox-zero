@@ -1,7 +1,10 @@
 import { describe, expect, it } from "vitest";
 import { MailSplitFilterKind, SystemType } from "@/generated/prisma/enums";
+import { REMINDER_LABEL } from "@/utils/label";
 import {
   availableLibraryFilters,
+  createdLabelFilters,
+  findLibrarySplit,
   resolveLibraryEntry,
   SPLIT_LIBRARY,
 } from "@/utils/split-inbox/split-library";
@@ -50,5 +53,60 @@ describe("availableLibraryFilters", () => {
         categoriesByName: new Map(),
       }),
     ).toEqual([{ kind: MailSplitFilterKind.LABEL, value: "otp-label-id" }]);
+  });
+});
+
+describe("Reminders split", () => {
+  const remindersEntry = SPLIT_LIBRARY.find(
+    (entry) => entry.name === "Reminders",
+  );
+  const noLabels = {
+    labelsByName: new Map<string, string>(),
+    categoriesByName: new Map<string, string>(),
+  };
+
+  it("is in the library and filters on the Reminder label", () => {
+    expect(remindersEntry).toMatchObject({
+      category: "General",
+      createsLabel: REMINDER_LABEL,
+      conditions: [{ kind: "LABEL", labelName: REMINDER_LABEL }],
+    });
+  });
+
+  it("is offered before any reminder has returned, so the label can be created", () => {
+    expect(resolveLibraryEntry(remindersEntry!, noLabels)).toBeNull();
+    expect(availableLibraryFilters(remindersEntry!, noLabels)).toEqual([]);
+  });
+
+  it("filters on the app's label once it exists", () => {
+    expect(
+      availableLibraryFilters(remindersEntry!, {
+        ...noLabels,
+        labelsByName: new Map([
+          [REMINDER_LABEL.toLowerCase(), "label-reminder"],
+        ]),
+      }),
+    ).toEqual([{ kind: MailSplitFilterKind.LABEL, value: "label-reminder" }]);
+  });
+
+  it("never takes the user's own label called Reminder for it", () => {
+    expect(
+      availableLibraryFilters(remindersEntry!, {
+        ...noLabels,
+        labelsByName: new Map([["reminder", "label-own"]]),
+      }),
+    ).toEqual([]);
+  });
+
+  it("builds the split's filter from the newly created label", () => {
+    const filters = createdLabelFilters(remindersEntry!, "label-new");
+    expect(filters).toEqual([
+      { kind: MailSplitFilterKind.LABEL, value: "label-new" },
+    ]);
+    expect(
+      findLibrarySplit(remindersEntry!, filters, [
+        { id: "split", name: "Reminders", matchAll: true, filters },
+      ])?.id,
+    ).toBe("split");
   });
 });

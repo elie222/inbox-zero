@@ -59,7 +59,23 @@ export async function handleLabelAddedEvent(
   // and the answer is the same for all of them, so only the first event does the work.
   const shouldLearnSpam = hasSpam && !spamLearnedThreadIds.has(threadId);
 
-  if (!shouldLearnSpam && classifiableLabelIds.length === 0) {
+  // Only labels a rule applies teach anything. Looking the rules up first
+  // keeps labels no rule uses (the app's own Muted and Reminder labels, put
+  // on every message of a conversation) from costing a message fetch each.
+  const classifiableRules = (
+    await Promise.all(
+      classifiableLabelIds.map(async (labelId) => ({
+        labelId,
+        rule: await findRuleByLabelId({ labelId, emailAccountId }),
+      })),
+    )
+  ).flatMap(({ labelId, rule }) =>
+    rule && isEligibleForClassificationFeedback(rule.systemType)
+      ? [{ labelId, rule }]
+      : [],
+  );
+
+  if (!shouldLearnSpam && classifiableRules.length === 0) {
     logger.trace("No actionable labels added, skipping", {
       messageId,
       addedLabelIds,
@@ -85,9 +101,10 @@ export async function handleLabelAddedEvent(
   }
 
   await Promise.all(
-    classifiableLabelIds.map((labelId) =>
+    classifiableRules.map(({ labelId, rule }) =>
       recordClassificationFromLabelAdd({
         labelId,
+        rule,
         sender,
         messageId,
         threadId,
@@ -218,6 +235,7 @@ async function learnColdEmailFromSpam({
 
 async function recordClassificationFromLabelAdd({
   labelId,
+  rule,
   sender,
   messageId,
   threadId,
@@ -225,18 +243,13 @@ async function recordClassificationFromLabelAdd({
   logger,
 }: {
   labelId: string;
+  rule: { id: string };
   sender: string;
   messageId: string;
   threadId: string;
   emailAccountId: string;
   logger: Logger;
 }) {
-  const rule = await findRuleByLabelId({ labelId, emailAccountId });
-
-  if (!rule) return;
-
-  if (!isEligibleForClassificationFeedback(rule.systemType)) return;
-
   // Self-labeling filter: skip if Inbox Zero already applied this label
   const systemApplied = await wasLabelAppliedBySystem({
     messageId,

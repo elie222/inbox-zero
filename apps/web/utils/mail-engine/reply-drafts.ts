@@ -40,6 +40,8 @@ export type ReplyDraftContent = {
   attachments: ComposeAttachmentReference[];
   sendAt?: string;
   remindAt?: string;
+  /** Send later's "Cancel if they reply first". */
+  cancelOnReply?: boolean;
 };
 
 export type StoredReplyDraft = {

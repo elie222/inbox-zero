@@ -67,6 +67,34 @@ export async function handleLabelRemovedEvent(
     });
   }
 
+  // Only labels a rule applied to this message teach anything. Looking the
+  // rules up first keeps labels no rule uses (the app's own Muted and
+  // Reminder labels) from costing a message fetch each.
+  const labelRules: { labelId: string; rules: AppliedLabelRule[] }[] = [];
+  for (const labelId of removedLabelIds) {
+    try {
+      const rules = await findRulesThatAppliedLabel({
+        labelId,
+        messageId,
+        emailAccountId,
+      });
+      // A label the user added themselves, or one another rule shares, says
+      // nothing about whether this rule was wrong for this message.
+      if (rules.length) labelRules.push({ labelId, rules });
+    } catch (error) {
+      logger.error("Error learning from label removal", {
+        error,
+        labelId,
+        removedLabelIds,
+      });
+    }
+  }
+
+  if (!hasSpamRemoval && labelRules.length === 0) {
+    logger.info("No rule applied the removed labels to this message");
+    return;
+  }
+
   // Fetch sender once for both spam undo and label-removal learning
   const sender = await fetchSenderFromMessage(messageId, provider, logger);
   if (!sender) return;
@@ -78,10 +106,11 @@ export async function handleLabelRemovedEvent(
     await undoSpamLearning({ sender, emailAccountId, logger });
   }
 
-  for (const labelId of removedLabelIds) {
+  for (const { labelId, rules } of labelRules) {
     try {
       await learnFromRemovedLabel({
         labelId,
+        rules,
         sender,
         messageId,
         threadId,
@@ -101,6 +130,7 @@ export async function handleLabelRemovedEvent(
 
 async function learnFromRemovedLabel({
   labelId,
+  rules,
   sender,
   messageId,
   threadId,
@@ -109,6 +139,7 @@ async function learnFromRemovedLabel({
   logger,
 }: {
   labelId: string;
+  rules: AppliedLabelRule[];
   sender: string | null;
   messageId: string;
   threadId: string;
@@ -117,19 +148,6 @@ async function learnFromRemovedLabel({
   logger: Logger;
 }) {
   logger = logger.with({ labelId });
-
-  const rules = await findRulesThatAppliedLabel({
-    labelId,
-    messageId,
-    emailAccountId,
-  });
-
-  // A label the user added themselves, or one another rule shares, says
-  // nothing about whether this rule was wrong for this message.
-  if (rules.length === 0) {
-    logger.info("No rule applied the removed label to this message");
-    return;
-  }
 
   for (const rule of rules) {
     try {
@@ -151,6 +169,10 @@ async function learnFromRemovedLabel({
     }
   }
 }
+
+type AppliedLabelRule = Awaited<
+  ReturnType<typeof findRulesThatAppliedLabel>
+>[number];
 
 async function findRulesThatAppliedLabel({
   labelId,

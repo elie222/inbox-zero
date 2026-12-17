@@ -1,10 +1,15 @@
 import {
   type CalendarConnectionForProvider,
+  calendarConnectionProviderSelect,
   createCalendarEventProvidersFromConnections,
   getConnectedCalendarConnections,
 } from "@/utils/calendar/event-provider";
-import type { CalendarEvent } from "@/utils/calendar/event-types";
+import type {
+  CalendarEvent,
+  CalendarEventProvider,
+} from "@/utils/calendar/event-types";
 import type { Logger } from "@/utils/logger";
+import prisma from "@/utils/prisma";
 
 export interface CalendarEventsInWindow {
   /**
@@ -142,6 +147,125 @@ export async function fetchCalendarEventsInWindow({
   });
 
   return { events: filteredEvents, complete };
+}
+
+export type CalendarEventWithCalendar = CalendarEvent & {
+  /** Inbox Zero's id for the calendar, as list_calendars and the settings use. */
+  calendarId: string;
+  calendarName: string;
+};
+
+export interface EnabledCalendarEventsInWindow {
+  /**
+   * False when no calendar is switched on in the calendar settings (or no
+   * connection has calendars yet), so an empty list says nothing about the
+   * user's time.
+   */
+  calendarsEnabled: boolean;
+  /**
+   * False only when something was missed: a connection that cannot be read,
+   * a calendar fetch that failed, or a calendar that hit the result cap.
+   */
+  complete: boolean;
+  events: CalendarEventWithCalendar[];
+}
+
+/**
+ * Fetches events from every calendar the user switched on in the calendar
+ * settings, not only each connection's primary calendar, merged and sorted by
+ * start time. Each event names the calendar it came from. A calendar that
+ * fails is skipped and marks the result incomplete.
+ */
+export async function fetchEnabledCalendarEventsInWindow({
+  emailAccountId,
+  timeMin,
+  timeMax,
+  maxResultsPerCalendar,
+  logger,
+}: {
+  emailAccountId: string;
+  timeMin: Date;
+  timeMax?: Date;
+  maxResultsPerCalendar: number;
+  logger: Logger;
+}): Promise<EnabledCalendarEventsInWindow> {
+  const connections = await prisma.calendarConnection.findMany({
+    where: { emailAccountId, isConnected: true },
+    select: {
+      ...calendarConnectionProviderSelect,
+      calendars: {
+        where: { isEnabled: true },
+        orderBy: [{ primary: "desc" }, { name: "asc" }],
+        select: { id: true, calendarId: true, name: true },
+      },
+    },
+  });
+
+  type Target = {
+    provider: CalendarEventProvider | null;
+    calendar: { id: string; calendarId: string; name: string } | null;
+  };
+  const targets = connections.flatMap((connection): Target[] => {
+    if (connection.calendars.length === 0) return [];
+    const [provider] = createCalendarEventProvidersFromConnections({
+      connections: [connection],
+      emailAccountId,
+      logger,
+    });
+    // A connection that cannot be read still counts against completeness.
+    if (!provider) return [{ provider: null, calendar: null }];
+    return connection.calendars.map((calendar) => ({ provider, calendar }));
+  });
+
+  const calendarsEnabled = targets.length > 0;
+  let complete = true;
+  const results = await Promise.all(
+    targets.map(
+      async ({ provider, calendar }): Promise<CalendarEventWithCalendar[]> => {
+        if (!provider || !calendar) {
+          complete = false;
+          return [];
+        }
+        try {
+          const events = await provider.fetchEvents({
+            calendarId: calendar.calendarId,
+            timeMin,
+            timeMax,
+            maxResults: maxResultsPerCalendar,
+          });
+          if (events.length >= maxResultsPerCalendar) complete = false;
+          return events.map((event) => ({
+            ...event,
+            calendarId: calendar.id,
+            calendarName: calendar.name,
+          }));
+        } catch (error) {
+          complete = false;
+          logger.warn("Failed calendar event fetch", {
+            calendarId: calendar.id,
+            error,
+          });
+          return [];
+        }
+      },
+    ),
+  );
+
+  // A meeting shared between two of the user's calendars comes back from
+  // both; the first calendar (primary first) keeps it.
+  const seen = new Set<string>();
+  const events = results
+    .flat()
+    .filter((event) => !isCancelledEventTitle(event.title))
+    .filter((event) => {
+      const key = `${event.id}:${event.startTime.getTime()}`;
+      if (seen.has(key)) return false;
+      seen.add(key);
+      return true;
+    })
+    .sort((a, b) => a.startTime.getTime() - b.startTime.getTime());
+
+  return { events, complete, calendarsEnabled };
 }
 
 // Some clients keep a cancelled event on the calendar with a renamed title

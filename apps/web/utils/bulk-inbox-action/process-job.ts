@@ -10,9 +10,13 @@ import {
   bulkInboxActionSearchSchema,
 } from "@/utils/bulk-inbox-action/validation";
 import { searchBulkInboxActionPage } from "@/utils/bulk-inbox-action/search";
+import { runMailboxRunChunk } from "@/utils/bulk-actions/process-run";
+import {
+  getRateLimitedUntil,
+  isRateLimitError,
+} from "@/utils/bulk-inbox-action/rate-limit";
 import { createEmailProvider } from "@/utils/email/provider";
 import { isEmailProviderRateLimitError } from "@/utils/email/is-provider-rate-limit-error";
-import { getProviderRateLimitRetryAfterSeconds } from "@/utils/email/rate-limit";
 import type { EmailProvider } from "@/utils/email/types";
 import { applyLabelToThread } from "@/utils/label/apply-label-to-thread";
 import type { EmailAccountWithAI } from "@/utils/llms/types";
@@ -27,14 +31,13 @@ const SEARCH_PAGE_SIZE = 50;
 const FILTER_BATCH_SIZE = 25;
 const ACTION_CONCURRENCY = 3;
 const WRITE_GROUP_SIZE = 5;
-const DEFAULT_RATE_LIMIT_DELAY_MS = 30_000;
 // Longer than the route's maxDuration, so a live chunk never loses its lease.
 const LEASE_MS = 330_000;
 // Leaves two minutes of the route's 300s maxDuration for the page that is
 // in flight when the budget runs out, so its progress is always saved.
 export const BULK_INBOX_ACTION_CHUNK_BUDGET_MS = 3 * 60 * 1000;
 
-type ChunkOutcome =
+export type ChunkOutcome =
   | { status: "completed" | "stopped" | "stale" | "busy" }
   | { status: "continue"; nextChunkToken: string };
 
@@ -61,6 +64,7 @@ export async function processBulkInboxActionJobChunk({
   const startedAt = Date.now();
   const deadline = startedAt + budgetMs;
 
+  const lease = new Date(startedAt + LEASE_MS);
   const claimed = await prisma.bulkInboxActionJob.updateMany({
     where: {
       id: jobId,
@@ -71,7 +75,7 @@ export async function processBulkInboxActionJobChunk({
         { leaseExpiresAt: { lt: new Date(startedAt) } },
       ],
     },
-    data: { leaseExpiresAt: new Date(startedAt + LEASE_MS) },
+    data: { leaseExpiresAt: lease },
   });
   if (claimed.count === 0) {
     const job = await prisma.bulkInboxActionJob.findUnique({
@@ -106,6 +110,7 @@ export async function processBulkInboxActionJobChunk({
   const handedOff = await releaseLease({
     jobId,
     chunkToken,
+    lease,
     nextChunkToken:
       outcome.status === "continue" ? outcome.nextChunkToken : undefined,
     logger,
@@ -136,6 +141,9 @@ async function runChunk({
     where: { id: jobId },
   });
   if (!job) return { status: "stopped" };
+  // Get Me To Zero and whole-view actions from the mail screen share this
+  // job's queue, lease and recovery, and run their own pages.
+  if (job.mailboxRun) return runMailboxRunChunk({ job, deadline, logger });
 
   const emailAccount = await getEmailAccountWithAi({
     emailAccountId: job.emailAccountId,
@@ -491,11 +499,13 @@ async function getHandledThreadIds(jobId: string, threadIds: string[]) {
 async function releaseLease({
   jobId,
   chunkToken,
+  lease,
   nextChunkToken,
   logger,
 }: {
   jobId: string;
   chunkToken: string;
+  lease: Date;
   nextChunkToken?: string;
   logger: Logger;
 }) {
@@ -507,7 +517,16 @@ async function releaseLease({
         ...(nextChunkToken && { chunkToken: nextChunkToken }),
       },
     });
-    return released.count === 1;
+    if (released.count === 1) return true;
+    // The job was stopped or handed a new token meanwhile (an undo after a
+    // stop keeps this chunk's lease so it can't start alongside it). The
+    // lease this chunk set is still its own, so it lets go of it now rather
+    // than making the next chunk wait for it to run out.
+    await prisma.bulkInboxActionJob.updateMany({
+      where: { id: jobId, leaseExpiresAt: lease },
+      data: { leaseExpiresAt: null },
+    });
+    return false;
   } catch (error) {
     logger.error("Failed to release bulk inbox action lease", { error });
     return false;
@@ -548,26 +567,6 @@ async function failJob(jobId: string, error: string) {
       leaseExpiresAt: null,
     },
   });
-}
-
-function isRateLimitError(error: unknown, provider: string) {
-  return (
-    isEmailProviderRateLimitError({ error, provider }) ||
-    (error instanceof Error &&
-      isEmailProviderRateLimitError({ error: error.cause, provider }))
-  );
-}
-
-function getRateLimitedUntil(error: unknown, provider: string) {
-  const providerError =
-    error instanceof Error && error.cause ? error.cause : error;
-  const retryAfterSeconds =
-    getProviderRateLimitRetryAfterSeconds({ error, provider }) ??
-    getProviderRateLimitRetryAfterSeconds({ error: providerError, provider });
-  const delayMs = retryAfterSeconds
-    ? retryAfterSeconds * 1000
-    : DEFAULT_RATE_LIMIT_DELAY_MS;
-  return Date.now() + delayMs;
 }
 
 function getLatestMessagePerThread(messages: ParsedMessage[]) {

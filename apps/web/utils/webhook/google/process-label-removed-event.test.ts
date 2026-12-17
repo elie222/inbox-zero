@@ -188,6 +188,18 @@ describe("process-label-removed-event", () => {
       expect(saveLearnedPattern).not.toHaveBeenCalled();
     });
 
+    it("never fetches the message for a removed label no rule applied, such as Reminder", async () => {
+      mockRulesThatAppliedLabel([]);
+      const historyItem = createLabelRemovedHistoryItem("123", "thread-123", [
+        "Label_reminder",
+      ]);
+
+      await handleLabelRemovedEvent(historyItem.item, defaultOptions, logger);
+
+      expect(mockProvider.getMessage).not.toHaveBeenCalled();
+      expect(saveClassificationFeedback).not.toHaveBeenCalled();
+    });
+
     it("should skip processing when DRAFT label is removed (prevents 404 errors)", async () => {
       const historyItem = {
         message: { id: "draft-123", threadId: "thread-123" },

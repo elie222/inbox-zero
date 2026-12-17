@@ -163,6 +163,9 @@ model EmailAccount {
   about                          String?
   writingStyle                   String?
   signature                      String? // User's email signature from provider or manually set
+  // Instant Intro (Cmd+Shift+I) line put above the reply when the introducer
+  // moves to Bcc. Null uses the default, "Thanks {first_name} (moved to bcc)".
+  instantIntroText               String?
   sentSignatureScan              Json? // signatures found in recent sent mail, see utils/email/signature-suggestions.ts
   sentSignatureScannedAt         DateTime?
   includeReferralSignature       Boolean   @default(false)
@@ -196,15 +199,28 @@ model EmailAccount {
   allowHiddenAiDraftLinks   Boolean              @default(false)
   rulesRevision             Int                  @default(0)
 
-  mailLayout          MailLayout     @default(LIST)
-  mailExpandedPreview Boolean        @default(false)
+  mailLayout           MailLayout            @default(LIST)
+  mailExpandedPreview  Boolean               @default(false)
   /// Collapses threads from bundled splits into one row each in the inbox.
   /// Null until first turned on, which is when default bundles are chosen.
-  mailBundleInbox     Boolean?
+  mailBundleInbox      Boolean?
   /// Collapses the inbox's other mail from one sender into one row.
-  mailGroupBySender   Boolean        @default(true)
-  mailDefaultSplitId  String?
-  mailSetup           MailSetupState @default(PENDING)
+  mailGroupBySender    Boolean               @default(true)
+  /// Instant Reply: three short suggested replies under an open conversation.
+  mailInstantReply     Boolean               @default(true)
+  mailDefaultSplitId   String?
+  mailSetup            MailSetupState        @default(PENDING)
+  /// Which new mail sends a notification (Superhuman's Notifications command).
+  /// SPLITS notifies for the splits whose `notify` is on. Null until the user
+  /// picks one: the phone then keeps To Reply alerts and the desktop app keeps
+  /// showing all new mail, as before modes existed.
+  mailNotificationMode MailNotificationMode?
+  /// Shows an AI one-line summary at the top of long conversations (Auto Summarize).
+  mailAutoSummarize    Boolean               @default(true)
+
+  /// Superhuman's Image Settings: whether the reader loads remote images.
+  /// Tracking pixels are stripped whatever this says.
+  mailRemoteImages MailRemoteImages @default(ALWAYS)
 
   includeInAllAccounts Boolean @default(true)
 
@@ -223,7 +239,10 @@ model EmailAccount {
 
   followUpAwaitingReplyDays Float?
   followUpNeedsReplyDays    Float?
-  followUpAutoDraftEnabled  Boolean @default(false)
+  followUpAutoDraftEnabled  Boolean              @default(false)
+  /// Superhuman's Auto Reminders: which sent conversations return to the
+  /// inbox once followUpAwaitingReplyDays weekdays pass without a reply.
+  followUpReminderMode      FollowUpReminderMode @default(OFF)
 
   digestSendEmail     Boolean   @default(true)
   digestSchedule      Schedule?
@@ -244,6 +263,7 @@ model EmailAccount {
   threadTrackers      ThreadTracker[]
   cleanupJobs         CleanupJob[]
   bulkInboxActionJobs BulkInboxActionJob[]
+  splitOverrides      SplitThreadOverride[]
   cleanupThreads      CleanupThread[]
   emailMessages       EmailMessage[]
   emailTokens         EmailToken[]
@@ -256,6 +276,9 @@ model EmailAccount {
   digests             Digest[]
   scheduledActions    ScheduledAction[]
   snoozedThreads      SnoozedThread[]
+  mutedThreads        MutedThread[]
+  blockedSenders      BlockedSender[]
+  threadSummaries     ThreadSummary[]
   emailSendOperations EmailSendOperation[]
   sentMessageOpens    SentMessageOpen[]
   scheduledEmails     ScheduledEmail[]
@@ -304,6 +327,10 @@ model MailSplit {
   /// Shown as one collapsed row in the inbox when the account bundles its inbox.
   bundleInInbox Boolean  @default(false)
   hideFromAll   Boolean  @default(false)
+  /// Leaves the tab off the strip while nothing is in it.
+  hideWhenEmpty Boolean  @default(false)
+  /// New mail in this split notifies when the account's notification mode is SPLITS.
+  notify        Boolean  @default(false)
 
   emailAccountId String
   emailAccount   EmailAccount      @relation(fields: [emailAccountId], references: [id], onDelete: Cascade)
@@ -961,20 +988,51 @@ model ScheduledAction {
   @@index([emailAccountId, messageId])
 }
 
+/// Auto Summarize's cached one-line summary of a conversation. It stays valid
+/// until a newer message arrives, so the same thread is never sent to the model
+/// twice for the same latest message. Rows are removed after 90 days without
+/// change, and for an account when it turns Auto Summarize off.
+model ThreadSummary {
+  id            String   @id @default(cuid())
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+  threadId      String
+  lastMessageId String
+  /// Null when the conversation was too short to summarize on open.
+  summary       String?
+
+  emailAccountId String
+  emailAccount   EmailAccount @relation(fields: [emailAccountId], references: [id], onDelete: Cascade)
+
+  @@unique([emailAccountId, threadId])
+  @@index([updatedAt])
+}
+
 model SnoozedThread {
-  id                        String              @id @default(cuid())
-  updatedAt                 DateTime            @updatedAt
-  threadId                  String
-  scheduledFor              DateTime
-  status                    SnoozedThreadStatus @default(PENDING)
-  clientMutationId          String?
-  clientMutationPayloadHash String?
-  archiveStarted            Boolean             @default(false)
-  archiveClaimedAt          DateTime?
-  pendingArchiveMessageId   String?
+  id                         String              @id @default(cuid())
+  createdAt                  DateTime            @default(now())
+  updatedAt                  DateTime            @updatedAt
+  threadId                   String
+  /// Null only for SOMEDAY reminders, which never return by themselves.
+  scheduledFor               DateTime?
+  status                     SnoozedThreadStatus @default(PENDING)
+  mode                       SnoozeMode          @default(REGARDLESS)
+  /// The message that carries the Reminder label after the thread returned.
+  /// Nulled once the user replies after the return.
+  reminderLabelMessageId     String?
+  /// When the reminder returned the thread; only replies sent later clear it.
+  reminderReturnedAt         DateTime?
+  /// Set when the thread was archived or trashed. Undoing that soon after
+  /// (unarchive or restore from trash) puts the mark back.
+  reminderClearedAt          DateTime?
+  clientMutationId           String?
+  clientMutationPayloadHash  String?
+  archiveStarted             Boolean             @default(false)
+  archiveClaimedAt           DateTime?
+  pendingArchiveMessageId    String?
   pendingArchiveDispatchedAt DateTime?
-  archiveFolderId           String?
-  inboxFolderId             String?
+  archiveFolderId            String?
+  inboxFolderId              String?
   restoreMessageIds          String[]            @default([])
   targetOutcomes             Json?
   pendingRollbackMessageIds  String[]            @default([])
@@ -987,6 +1045,25 @@ model SnoozedThread {
   @@unique([emailAccountId, clientMutationId])
   @@index([status, scheduledFor])
   @@index([emailAccountId, threadId, status])
+  @@index([emailAccountId, reminderLabelMessageId])
+}
+
+/// A conversation the user muted: new replies skip the inbox. The provider
+/// label "Muted" mirrors it so the conversation shows as muted in the mail
+/// app too; this row is what incoming-mail processing looks up.
+model MutedThread {
+  id        String   @id @default(cuid())
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  /// When the conversation was last muted. Only replies received after it are muted.
+  mutedAt   DateTime @default(now())
+  threadId  String
+
+  emailAccountId String
+  emailAccount   EmailAccount @relation(fields: [emailAccountId], references: [id], onDelete: Cascade)
+
+  @@unique([emailAccountId, threadId])
+  @@index([emailAccountId, mutedAt])
 }
 
 model ScheduledEmail {
@@ -1012,6 +1089,10 @@ model ScheduledEmail {
   heldForUndo         Boolean              @default(false)
   // The mailbox draft's saved copies, which the thread hides while the send is pending.
   draftMessageIds     String[]             @default([])
+  // Superhuman's "Cancel if they reply first": a recipient's message in the
+  // thread before sendAt cancels the send, and cancelledByReplyAt records it.
+  cancelOnReply       Boolean              @default(false)
+  cancelledByReplyAt  DateTime?
 
   @@unique([emailAccountId, clientMutationId])
   @@index([status, sendAt])
@@ -1019,6 +1100,14 @@ model ScheduledEmail {
   @@index([reminderStatus, remindAt])
   @@index([reminderStatus, reminderStartedAt])
   @@index([emailAccountId, threadId])
+}
+
+enum FollowUpReminderMode {
+  OFF
+  /// Conversations the AI judged to be awaiting a reply.
+  AI
+  /// Every sent conversation with a recipient outside the user's domain.
+  EXTERNAL
 }
 
 enum ScheduledEmailStatus {
@@ -1074,8 +1163,14 @@ model SentMessageOpen {
   lastOpenedAt  DateTime?
   openCount     Int       @default(0)
 
+  /// Who the message went to and its subject, for the Recent Opens feed.
+  /// One pixel serves every recipient, so an open cannot name which one.
+  subject    String?
+  recipients String?
+
   @@unique([emailAccountId, messageId])
   @@index([emailAccountId, threadId])
+  @@index([emailAccountId, lastOpenedAt])
 }
 
 // Notes:
@@ -1182,6 +1277,25 @@ model Newsletter {
   @@index([categoryId])
 }
 
+// A sender or domain the user blocked. The provider filter (a Gmail filter or
+// an Outlook inbox rule) does the blocking; this row lists it and holds the
+// filter's ID so Unblock can remove it.
+model BlockedSender {
+  id               String            @id @default(cuid())
+  createdAt        DateTime          @default(now())
+  kind             BlockedSenderKind
+  // Lowercase address, or lowercase domain without the @.
+  value            String
+  // Gmail filter ID or Outlook message rule ID. Null when the provider did not
+  // return one; Unblock then looks the filter up by its criteria.
+  providerFilterId String?
+
+  emailAccountId String
+  emailAccount   EmailAccount @relation(fields: [emailAccountId], references: [id], onDelete: Cascade)
+
+  @@unique([emailAccountId, value])
+}
+
 // @deprecated - ColdEmail data is being migrated to GroupItem (learned patterns).
 // This model is kept for backward compatibility during the migration period.
 // Once all users have run the migration, this model can be deleted.
@@ -1264,6 +1378,10 @@ model ThreadTracker {
   followUpDraftContent   String?
   followUpDraftCreatedAt DateTime?
   followUpNotifications  Json?
+  /// Auto Reminders: when the conversation was put back in the inbox, and
+  /// how many runs tried. A failed return is retried on later runs.
+  reminderReturnedAt     DateTime?
+  reminderReturnAttempts Int       @default(0)
 
   emailAccountId String
   emailAccount   EmailAccount @relation(fields: [emailAccountId], references: [id], onDelete: Cascade)
@@ -1323,7 +1441,8 @@ model BulkInboxActionJob {
   status    BulkInboxActionJobStatus @default(RUNNING)
 
   // Provider-specific search filters, with the same meaning as searchInbox.
-  search      Json
+  // Empty for mail-screen runs, which use `mailboxRun` instead.
+  search      Json?
   action      String
   labelId     String?
   labelName   String?
@@ -1361,8 +1480,18 @@ model BulkInboxActionJob {
   emailAccountId String
   emailAccount   EmailAccount @relation(fields: [emailAccountId], references: [id], onDelete: Cascade)
 
+  // Bulk actions started from the mail screen or MCP (Get Me To Zero, and an
+  // action on every conversation of a view): what the run matches. They are
+  // listed under Bulk Actions and can be undone for 7 days.
+  mailboxRun      Json?
+  description     String?
+  undoRequestedAt DateTime?
+  undoneAt        DateTime?
+  restoredCount   Int       @default(0)
+
   @@unique([emailAccountId, confirmationKey])
   @@index([chatId, updatedAt])
+  @@index([emailAccountId, createdAt])
 }
 
 // Threads a bulk job already handled, so a thread whose messages appear on
@@ -1372,7 +1501,34 @@ model BulkInboxActionThread {
   threadId String
   job      BulkInboxActionJob @relation(fields: [jobId], references: [id], onDelete: Cascade)
 
+  // Mail-screen runs record what they changed, so undo restores exactly
+  // these messages: `acted` threads were changed, the others only skipped.
+  acted           Boolean   @default(false)
+  messageIds      String[]  @default([])
+  restoredAt      DateTime?
+  // Undo couldn't put this thread back. Asking for undo again retries it.
+  restoreFailedAt DateTime?
+
   @@id([jobId, threadId])
+  @@index([jobId, acted, restoredAt])
+}
+
+// Superhuman's Move to Important / Move to Other for one conversation. The
+// move sets the mailbox's own importance marker (Gmail's IMPORTANT label,
+// Outlook's Focused and Other) on the messages it has. New mail in the
+// conversation is sorted the same way as it arrives, so the provider's own
+// classifier can't send the conversation back to the other split.
+model SplitThreadOverride {
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  threadId  String
+  important Boolean
+
+  emailAccountId String
+  emailAccount   EmailAccount @relation(fields: [emailAccountId], references: [id], onDelete: Cascade)
+
+  @@id([emailAccountId, threadId])
 }
 
 model Knowledge {
@@ -1394,12 +1550,34 @@ model Snippet {
   updatedAt DateTime @updatedAt
   shortcut  String
   content   String
+  // Defaults the snippet brings into the draft: recipients are added to
+  // the fields, the subject fills an empty one.
+  subject   String?
+  to        String?
+  cc        String?
+  bcc       String?
 
   emailAccountId String
-  emailAccount   EmailAccount @relation(fields: [emailAccountId], references: [id], onDelete: Cascade)
+  emailAccount   EmailAccount        @relation(fields: [emailAccountId], references: [id], onDelete: Cascade)
+  attachments    SnippetAttachment[]
 
   @@unique([emailAccountId, shortcut])
   @@index([emailAccountId])
+}
+
+// Files a snippet attaches to the draft it is inserted into.
+model SnippetAttachment {
+  id        String   @id @default(cuid())
+  createdAt DateTime @default(now())
+  filename  String
+  mimeType  String
+  size      Int
+  content   Bytes
+
+  snippetId String
+  snippet   Snippet @relation(fields: [snippetId], references: [id], onDelete: Cascade)
+
+  @@index([snippetId])
 }
 
 // Signatures to choose from in compose besides the account's default `EmailAccount.signature`.
@@ -2340,6 +2518,13 @@ enum MailSetupState {
   DONE
 }
 
+enum MailRemoteImages {
+  ALWAYS
+  /// Held back until the user loads them for one message.
+  ASK
+  NEVER
+}
+
 enum MailSplitFilterKind {
   UNREAD
   STARRED
@@ -2349,6 +2534,17 @@ enum MailSplitFilterKind {
   OLDER_THAN
   /// Mail addressed to an address or @domain, in To or Cc.
   TO
+  /// Mail whose subject contains the value, case-insensitively.
+  SUBJECT
+  /// Mail with an address or @domain in Cc.
+  CC
+}
+
+enum MailNotificationMode {
+  ALL
+  HIGH_PRIORITY
+  SPLITS
+  OFF
 }
 
 enum DraftReplyConfidence {
@@ -2378,6 +2574,11 @@ enum ReplyMemoryScopeType {
   SENDER
   DOMAIN
   TOPIC
+}
+
+enum BlockedSenderKind {
+  ADDRESS
+  DOMAIN
 }
 
 enum NewsletterStatus {
@@ -2526,6 +2727,14 @@ enum SnoozedThreadStatus {
   EXECUTING
   COMPLETED
   CANCELLED
+}
+
+/// When a reminder returns: REGARDLESS always, IF_NO_REPLY only if nobody else
+/// replied first, SOMEDAY never by itself (no date).
+enum SnoozeMode {
+  REGARDLESS
+  IF_NO_REPLY
+  SOMEDAY
 }
 
 enum EmailSendOperationStatus {

@@ -6,6 +6,8 @@ import type {
 import { getInboxZeroDesktopApp } from "@/utils/desktop-app";
 import {
   createDesktopIpcMailClient,
+  mailEngineSupportsAwaitingReply,
+  mailEngineSupportsSnoozeModes,
   startDesktopIpcMailClient,
 } from "./desktop-ipc";
 
@@ -165,5 +167,47 @@ describe("desktop IPC startup", () => {
     ).rejects.toBe(error);
     expect(invoke).not.toHaveBeenCalled();
     expect(onSyncError).not.toHaveBeenCalled();
+  });
+});
+
+describe("mailEngineSupportsSnoozeModes", () => {
+  it("offers reminder modes in a browser tab", () => {
+    vi.mocked(getInboxZeroDesktopApp).mockReturnValue(undefined);
+    expect(mailEngineSupportsSnoozeModes()).toBe(true);
+  });
+
+  it("holds them back from a desktop build whose engine drops the mode", () => {
+    expect(mailEngineSupportsSnoozeModes()).toBe(false);
+  });
+
+  it("offers them once the desktop engine passes the mode on", () => {
+    const desktop = getInboxZeroDesktopApp();
+    if (!desktop) throw new Error("Expected desktop bridge");
+    vi.mocked(getInboxZeroDesktopApp).mockReturnValue({
+      ...desktop,
+      supportsSnoozeModes: true,
+    });
+    expect(mailEngineSupportsSnoozeModes()).toBe(true);
+  });
+});
+
+describe("mailEngineSupportsAwaitingReply", () => {
+  it("offers the filter in a browser tab, where the page runs its own engine", () => {
+    vi.mocked(getInboxZeroDesktopApp).mockReturnValue(undefined);
+    expect(mailEngineSupportsAwaitingReply()).toBe(true);
+  });
+
+  it("holds it back from a desktop build whose engine predates it", () => {
+    expect(mailEngineSupportsAwaitingReply()).toBe(false);
+  });
+
+  it("offers it once the desktop engine says it can filter", () => {
+    const desktop = getInboxZeroDesktopApp();
+    if (!desktop) throw new Error("Expected desktop bridge");
+    vi.mocked(getInboxZeroDesktopApp).mockReturnValue({
+      ...desktop,
+      supportsAwaitingReply: true,
+    });
+    expect(mailEngineSupportsAwaitingReply()).toBe(true);
   });
 });

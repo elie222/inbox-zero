@@ -16,6 +16,7 @@ import {
   isMicrosoftProvider,
 } from "@/utils/email/provider-types";
 import { logErrorWithDedupe } from "@/utils/log-error-with-dedupe";
+import { pushNotifiesWithoutRules } from "@/utils/notifications/new-mail-notification";
 import {
   clearWatchErrorsIfResolved,
   mailboxFullErrorKey,
@@ -77,6 +78,7 @@ async function getEmailAccountsToWatch(userIds: string[] | null) {
       email: true,
       watchEmailsExpirationDate: true,
       watchEmailsSubscriptionId: true,
+      mailNotificationMode: true,
       userId: true,
       accountId: true,
       account: {
@@ -171,7 +173,12 @@ async function watchEmailAccount(
     !!user.aiApiKey,
   );
 
-  if (!userHasAiAccess) {
+  // All and Split notify about new mail without AI, so those accounts stay
+  // watched.
+  if (
+    !userHasAiAccess &&
+    !pushNotifiesWithoutRules(emailAccount.mailNotificationMode)
+  ) {
     logger.info("User does not have access to AI or cold email");
 
     if (
