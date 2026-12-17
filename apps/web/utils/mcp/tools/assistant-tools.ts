@@ -170,7 +170,7 @@ const updateDigestSettingsShape = {
   occurrences: saveDigestScheduleBody.shape.occurrences
     .optional()
     .describe(
-      "Schedule: digests per interval, usually 1. At most one a day, so at most intervalDays, and 1 for a weekday schedule.",
+      "Schedule: digests per interval, usually 1. At most one a day on evenly spaced days, so it must divide intervalDays, and 1 for a weekday schedule.",
     ),
   rules: z
     .array(z.object({ ruleId: z.string().min(1), digest: z.boolean() }))

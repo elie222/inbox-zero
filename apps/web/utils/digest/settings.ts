@@ -132,14 +132,17 @@ function assertDeliverableSchedule({
     );
   // The scheduler places each digest of an interval on its own day at the
   // same time, and a weekday pattern sends once per chosen day, so more would
-  // fall on the same moment and arrive as one.
+  // fall on the same moment and arrive as one. It also rounds the spacing down
+  // to whole days, so 2 per 7 days would arrive every 3 days.
   if (
     occurrences &&
     occurrences > 1 &&
-    (!intervalDays || occurrences > intervalDays)
+    (!intervalDays ||
+      occurrences > intervalDays ||
+      intervalDays % occurrences !== 0)
   )
     throw new SafeError(
-      "A digest is sent at most once a day: occurrences can be at most intervalDays, and must be 1 for a weekday schedule.",
+      "A digest is sent at most once a day, on evenly spaced days: occurrences must divide intervalDays, and must be 1 for a weekday schedule.",
     );
 }
 

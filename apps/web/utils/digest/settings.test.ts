@@ -117,6 +117,18 @@ describe("saveDigestSchedule digest count", () => {
     await save({ intervalDays: 7, daysOfWeek: null, occurrences: 7 });
     expect(prisma.schedule.upsert).toHaveBeenCalledOnce();
   });
+
+  it("refuses digests that would not be evenly spaced in whole days", async () => {
+    // The scheduler would send these every 3 days, not twice a week.
+    await expect(
+      save({ intervalDays: 7, daysOfWeek: null, occurrences: 2 }),
+    ).rejects.toThrow("occurrences must divide intervalDays");
+    expect(prisma.schedule.upsert).not.toHaveBeenCalled();
+
+    await save({ intervalDays: 6, daysOfWeek: null, occurrences: 2 });
+    await save({ intervalDays: 7, daysOfWeek: null, occurrences: 1 });
+    expect(prisma.schedule.upsert).toHaveBeenCalledTimes(2);
+  });
 });
 
 describe("saveDigestSchedule on a digest that must still be on", () => {
