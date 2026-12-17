@@ -399,4 +399,33 @@ describe("updateDigestItems", () => {
       );
     }
   });
+
+  it("reports a rule whose change failed and keeps the others", async () => {
+    prisma.rule.findUnique.mockImplementation((async ({
+      where,
+    }: {
+      where: { id: string };
+    }) => ({ id: where.id, actions: [], organizationRuleId: null })) as never);
+    // A rule deleted after its lookup fails the insert.
+    prisma.action.create.mockImplementation((async ({
+      data,
+    }: {
+      data: { ruleId: string };
+    }) => {
+      if (data.ruleId === "gone") throw new Error("Foreign key violation");
+      return {};
+    }) as never);
+
+    const result = await updateDigestItems({
+      emailAccountId: "acc-1",
+      userId: "user-1",
+      logger: createTestLogger(),
+      ruleDigestPreferences: { gone: true, kept: true },
+    });
+
+    expect(result.rules).toEqual([
+      { ruleId: "gone", outcome: "failed" },
+      { ruleId: "kept", outcome: "added" },
+    ]);
+  });
 });

@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import prisma from "@/utils/__mocks__/prisma";
 import {
+  updateDigestItemsAction,
   updateSensitiveDataPolicyAction,
   updateAiSettingsAction,
 } from "./settings";
@@ -239,6 +240,36 @@ describe("updateSensitiveDataPolicyAction", () => {
       "Sensitive data protection is managed by the deployment.",
     );
     expect(prisma.emailAccount.update).not.toHaveBeenCalled();
+  });
+});
+
+describe("updateDigestItemsAction", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    prisma.emailAccount.findUnique.mockResolvedValue({
+      email: "user@example.com",
+      account: {
+        userId: "user-1",
+        provider: "google",
+      },
+    } as Awaited<ReturnType<typeof prisma.emailAccount.findUnique>>);
+  });
+
+  it("fails the save when a rule's change could not be written", async () => {
+    prisma.rule.findUnique.mockResolvedValue({
+      id: "rule-1",
+      actions: [{ type: "DIGEST" }],
+      organizationRuleId: null,
+    } as never);
+    prisma.action.deleteMany.mockRejectedValue(new Error("write failed"));
+
+    const result = await updateDigestItemsAction("email-account-1", {
+      ruleDigestPreferences: { "rule-1": false },
+    });
+
+    expect(result?.serverError).toBe(
+      "Some rules could not be updated. Reload the page and try again.",
+    );
   });
 });
 

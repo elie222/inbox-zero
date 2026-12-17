@@ -177,7 +177,7 @@ const updateDigestSettingsShape = {
     .max(MAX_DIGEST_RULES)
     .optional()
     .describe(
-      "Rules whose matching mail goes into the digest (digest: true) or not. The result says per rule whether it was added, removed, unchanged or skipped (not this mailbox's, or managed by its organization).",
+      "Rules whose matching mail goes into the digest (digest: true) or not. The result says per rule whether it was added, removed, unchanged, skipped (not this mailbox's, or managed by its organization) or failed (not saved; the other changes in the request are kept, so retry only that rule).",
     ),
 };
 

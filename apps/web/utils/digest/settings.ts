@@ -177,52 +177,19 @@ export async function updateDigestItems({
 
   const promises = Object.entries(ruleDigestPreferences).map(
     async ([ruleId, enabled]): Promise<DigestRuleOutcome> => {
-      // Verify the rule belongs to this email account
-      const rule = await prisma.rule.findUnique({
-        where: {
-          id: ruleId,
+      try {
+        return await updateDigestRule({
+          ruleId,
+          enabled,
           emailAccountId,
-        },
-        select: { id: true, actions: true, organizationRuleId: true },
-      });
-
-      // One outcome for both, so a caller learns nothing about rules of
-      // other mailboxes.
-      if (!rule) {
-        logger.error("Rule not found", { ruleId });
-        return { ruleId, outcome: "skipped" };
-      }
-
-      if (rule.organizationRuleId) return { ruleId, outcome: "skipped" };
-
-      const hasDigestAction = rule.actions.some(
-        (action) => action.type === ActionType.DIGEST,
-      );
-
-      if (enabled && !hasDigestAction) {
-        // Add DIGEST action
-        await prisma.action.create({
-          data: addActionOwnershipToInput(
-            {
-              ruleId: rule.id,
-              type: ActionType.DIGEST,
-            },
-            emailAccountId,
-          ),
+          logger,
         });
-        return { ruleId, outcome: "added" };
+      } catch (error) {
+        // The other rules' changes are kept, so the caller learns which one
+        // to retry instead of one error for the whole request.
+        logger.error("Failed to update digest rule", { ruleId, error });
+        return { ruleId, outcome: "failed" };
       }
-      if (!enabled && hasDigestAction) {
-        // Remove DIGEST action
-        await prisma.action.deleteMany({
-          where: {
-            ruleId: rule.id,
-            type: ActionType.DIGEST,
-          },
-        });
-        return { ruleId, outcome: "removed" };
-      }
-      return { ruleId, outcome: "unchanged" };
     },
   );
 
@@ -231,8 +198,10 @@ export async function updateDigestItems({
 
 type DigestRuleOutcome = {
   ruleId: string;
-  /** skipped: not a rule of this mailbox, or one its organization manages. */
-  outcome: "added" | "removed" | "unchanged" | "skipped";
+  /** skipped: not a rule of this mailbox, or one its organization manages.
+   * failed: the change could not be saved, for example because the rule was
+   * deleted meanwhile. */
+  outcome: "added" | "removed" | "unchanged" | "skipped" | "failed";
 };
 
 export async function toggleDigest({
@@ -303,4 +272,63 @@ export async function toggleDigest({
   });
 
   return { success: true };
+}
+
+async function updateDigestRule({
+  ruleId,
+  enabled,
+  emailAccountId,
+  logger,
+}: {
+  ruleId: string;
+  enabled: boolean;
+  emailAccountId: string;
+  logger: Logger;
+}): Promise<DigestRuleOutcome> {
+  // Verify the rule belongs to this email account
+  const rule = await prisma.rule.findUnique({
+    where: {
+      id: ruleId,
+      emailAccountId,
+    },
+    select: { id: true, actions: true, organizationRuleId: true },
+  });
+
+  // One outcome for both, so a caller learns nothing about rules of
+  // other mailboxes.
+  if (!rule) {
+    logger.error("Rule not found", { ruleId });
+    return { ruleId, outcome: "skipped" };
+  }
+
+  if (rule.organizationRuleId) return { ruleId, outcome: "skipped" };
+
+  const hasDigestAction = rule.actions.some(
+    (action) => action.type === ActionType.DIGEST,
+  );
+
+  if (enabled && !hasDigestAction) {
+    // Add DIGEST action
+    await prisma.action.create({
+      data: addActionOwnershipToInput(
+        {
+          ruleId: rule.id,
+          type: ActionType.DIGEST,
+        },
+        emailAccountId,
+      ),
+    });
+    return { ruleId, outcome: "added" };
+  }
+  if (!enabled && hasDigestAction) {
+    // Remove DIGEST action
+    await prisma.action.deleteMany({
+      where: {
+        ruleId: rule.id,
+        type: ActionType.DIGEST,
+      },
+    });
+    return { ruleId, outcome: "removed" };
+  }
+  return { ruleId, outcome: "unchanged" };
 }
