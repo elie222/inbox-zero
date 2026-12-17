@@ -16,11 +16,15 @@ vi.mock("@/utils/snooze/mutation-lease", () => ({
 
 describe("unsnoozeThreads", () => {
   const provider = { unarchiveThread: vi.fn() };
+  const lease = { renew: vi.fn() };
 
   beforeEach(() => {
     vi.clearAllMocks();
     provider.unarchiveThread.mockResolvedValue(undefined);
-    vi.mocked(withSnoozeMutationLease).mockImplementation((_, run) => run());
+    lease.renew.mockResolvedValue(true);
+    vi.mocked(withSnoozeMutationLease).mockImplementation((_, run) =>
+      run(lease),
+    );
   });
 
   afterEach(() => {
@@ -97,7 +101,7 @@ describe("unsnoozeThreads", () => {
     vi.useFakeTimers();
     vi.mocked(withSnoozeMutationLease)
       .mockResolvedValueOnce(null)
-      .mockImplementation((_, run) => run());
+      .mockImplementation((_, run) => run(lease));
     prisma.snoozedThread.findMany.mockResolvedValue([
       { id: "s1", threadId: "t1" },
     ] as never);
@@ -146,11 +150,38 @@ describe("unsnoozeThreads", () => {
     expect(cancelSnoozedThreads).not.toHaveBeenCalled();
   });
 
+  it("stops restoring once a batch has lost the lease to a snooze", async () => {
+    prisma.snoozedThread.findMany.mockResolvedValue([
+      { id: "s1", threadId: "t1" },
+      { id: "s2", threadId: "t2" },
+      { id: "s3", threadId: "t3" },
+    ] as never);
+    lease.renew.mockResolvedValueOnce(true).mockResolvedValue(false);
+
+    const result = await unsnoozeThreads({
+      emailAccountId: "account-1",
+      logger: createTestLogger(),
+      provider: provider as unknown as EmailProvider,
+      threadIds: ["t1", "t2", "t3"],
+    });
+
+    expect(result).toEqual({
+      unsnoozedThreadIds: ["t1"],
+      failedThreadIds: ["t2", "t3"],
+    });
+    expect(provider.unarchiveThread).toHaveBeenCalledExactlyOnceWith("t1");
+    expect(cancelSnoozedThreads).toHaveBeenCalledExactlyOnceWith({
+      emailAccountId: "account-1",
+      threadIds: ["t1"],
+      ids: ["s1", "s2", "s3"],
+    });
+  });
+
   it("looks up and restores inside the mailbox's snooze lease", async () => {
     const order: string[] = [];
     vi.mocked(withSnoozeMutationLease).mockImplementation(async (_, run) => {
       order.push("lease");
-      const value = await run();
+      const value = await run(lease);
       order.push("release");
       return value;
     });
