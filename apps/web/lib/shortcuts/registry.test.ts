@@ -260,6 +260,31 @@ describe("createSequencePrefixTracker", () => {
     expect(tracker.pendingPrefix()).toBeNull();
   });
 
+  it("lets go of the stored context once the prefix expires", () => {
+    let now = 0;
+    const tracker = createSequencePrefixTracker<{ target: object }>(() => now);
+
+    tracker.start("g", { target: {} });
+    expect(tracker.pendingContext()).not.toBeNull();
+    now = SEQUENCE_TIMEOUT_MS;
+
+    expect(tracker.pendingContext()).toBeNull();
+    now = 0;
+    expect(tracker.pendingContext()).toBeNull();
+  });
+
+  it("drops the stored context with an abandoned or restarted prefix", () => {
+    const tracker = createSequencePrefixTracker<string>();
+
+    tracker.start("g", "first");
+    tracker.clear();
+    expect(tracker.pendingContext()).toBeNull();
+
+    tracker.start("g", "second");
+    tracker.start("g");
+    expect(tracker.pendingContext()).toBeNull();
+  });
+
   it("drops the prefix when the sequence is abandoned", () => {
     const tracker = createSequencePrefixTracker();
 
