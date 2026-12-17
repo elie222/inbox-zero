@@ -60,17 +60,18 @@ export function conversationSummaryToListThread(
 
 // Sender headers can influence display names, never message counts or actions.
 export function getListParticipantMessages(
-  thread: Pick<ListThread, "messages" | "participantMessages">,
+  thread: Pick<ListThread, "messages" | "participantMessages" | "hasDraft">,
 ) {
   const messages: ParticipantMessage[] = [
     ...(thread.participantMessages ?? []),
     ...thread.messages,
   ];
-  const participants = messages.filter(
-    (message) =>
-      message.labelIds?.includes(ROLE_LABEL.draft) ||
-      (message.headers.from.trim() && !isIgnoredSender(message.headers.from)),
-  );
+  const participants = messages.filter(({ headers, labelIds }) => {
+    if (labelIds?.includes(ROLE_LABEL.draft)) return true;
+    // A blank sender can carry the only known recipient in an older snapshot.
+    if (!headers.from.trim()) return Boolean(thread.hasDraft && headers.to);
+    return !isIgnoredSender(headers.from);
+  });
   return participants.length ? participants : messages;
 }
 

@@ -139,11 +139,14 @@ describe("conversationSummaryToListThread", () => {
     ).toBe(false);
   });
 
-  it("restores a blank latest sender and only assigns its known recipients on older snapshots", () => {
+  it.each([
+    ["me@example.com", "Jordan"],
+    ["Ada <ada@example.com>", "Ada"],
+  ])("keeps the only known recipient as a fallback after %s on older snapshots", (from, name) => {
     const thread = conversationSummaryToListThread(
       summary({
         messageParticipants: undefined,
-        senders: ["Ada <ada@example.com>"],
+        senders: [from],
         from: "",
         to: "Jordan <jordan@example.com>",
         roles: ["inbox", "draft"],
@@ -152,9 +155,16 @@ describe("conversationSummaryToListThread", () => {
     expect(
       thread.messages.map(({ headers: { from, to } }) => ({ from, to })),
     ).toEqual([
-      { from: "Ada <ada@example.com>", to: "" },
+      { from, to: "" },
       { from: "", to: "Jordan <jordan@example.com>" },
     ]);
+    expect(
+      getThreadParticipantNames(
+        getListParticipantMessages(thread),
+        "me@example.com",
+        "me",
+      ),
+    ).toEqual([name]);
   });
 
   it("reads a snapshot from an engine without per-message participants", () => {
