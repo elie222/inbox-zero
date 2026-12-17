@@ -15,19 +15,26 @@ export async function unsnoozeThreads({
   logger,
   provider,
   threadIds,
+  snoozedThreadIds,
 }: {
   emailAccountId: string;
   logger: Logger;
   provider: EmailProvider;
   threadIds: string[];
+  /**
+   * The reminders the caller saw. A reminder that replaced one of them since
+   * is left alone, so a stale removal cannot cancel the newer schedule.
+   */
+  snoozedThreadIds?: string[];
 }) {
   const active = await prisma.snoozedThread.findMany({
     where: {
       emailAccountId,
       threadId: { in: threadIds },
+      ...(snoozedThreadIds && { id: { in: snoozedThreadIds } }),
       status: { in: ACTIVE_SNOOZE_STATUSES },
     },
-    select: { threadId: true },
+    select: { id: true, threadId: true },
   });
   const uniqueThreadIds = [...new Set(active.map((row) => row.threadId))];
   const unsnoozedThreadIds: string[] = [];
@@ -42,9 +49,12 @@ export async function unsnoozeThreads({
   }
 
   if (unsnoozedThreadIds.length > 0) {
+    // Only the rows found above: one created while the mailbox was being
+    // restored is a new reminder, not the one being removed.
     await cancelSnoozedThreads({
       emailAccountId,
       threadIds: unsnoozedThreadIds,
+      ids: active.map((row) => row.id),
     });
   }
 

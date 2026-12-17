@@ -1,9 +1,17 @@
 "use client";
 
-import useSWR from "swr";
+import useSWRInfinite from "swr/infinite";
 import { AlarmClockIcon } from "lucide-react";
 import { Trans, useLingui } from "@lingui/react/macro";
-import type { SnoozedThreadsResponse } from "@/app/api/user/snoozed-threads/route";
+import {
+  nextDueRefreshMs,
+  uniqueReminders,
+} from "@/app/(app)/[emailAccountId]/mail/reminders-refresh";
+import type {
+  SnoozedThreadsResponse,
+  UnsnoozeThreadsResponse,
+} from "@/app/api/user/snoozed-threads/route";
+import { Button } from "@/components/ui/button";
 import { getEmailMessageCellActions } from "@/components/EmailMessageCellActions";
 import { InlineActionButton } from "@/components/InlineActionButton";
 import { LoadingContent } from "@/components/LoadingContent";
@@ -14,10 +22,6 @@ import { extractNameFromEmail } from "@/utils/email";
 import { fetchWithAccount } from "@/utils/fetch";
 
 type SnoozedThread = SnoozedThreadsResponse["threads"][number];
-
-/** Refresh shortly after the next reminder is due, so it leaves the list. */
-const DUE_REFRESH_DELAY_MS = 5000;
-const MIN_REFRESH_MS = 15_000;
 
 /**
  * Snoozes live in our database rather than in the mailbox, and the local mail
@@ -30,13 +34,20 @@ export function RemindersList({
 }) {
   const { t } = useLingui();
   const { emailAccountId, provider, userEmail } = useAccount();
-  const { data, isLoading, error, mutate } = useSWR<SnoozedThreadsResponse>(
-    ["/api/user/snoozed-threads", emailAccountId],
-    { refreshInterval: nextDueRefreshMs },
-  );
-  const rows = data?.threads ?? [];
+  // Each row costs the server a mailbox lookup, so reminders come in pages.
+  const { data, isLoading, error, mutate, size, setSize, isValidating } =
+    useSWRInfinite<SnoozedThreadsResponse>(
+      (pageIndex, previousPage: SnoozedThreadsResponse | null) => {
+        if (previousPage && previousPage.nextOffset === null) return null;
+        const offset = pageIndex === 0 ? 0 : previousPage?.nextOffset;
+        return [`/api/user/snoozed-threads?offset=${offset}`, emailAccountId];
+      },
+      { refreshInterval: nextDueRefreshMs, revalidateFirstPage: false },
+    );
+  const rows = uniqueReminders(data);
+  const hasMore = data?.at(-1)?.nextOffset != null;
 
-  const removeReminder = async (threadId: string) => {
+  const removeReminder = async (row: SnoozedThread) => {
     try {
       const response = await fetchWithAccount({
         url: "/api/user/snoozed-threads",
@@ -44,10 +55,15 @@ export function RemindersList({
         init: {
           method: "DELETE",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ threadIds: [threadId] }),
+          // The reminder's own id, so a newer one set meanwhile is kept.
+          body: JSON.stringify({ threadIds: [row.threadId], ids: [row.id] }),
         },
       });
       if (!response.ok) throw new Error(response.statusText);
+      // The server answers 200 even when the mailbox refused the restore.
+      const result: UnsnoozeThreadsResponse = await response.json();
+      if (!result.unsnoozedThreadIds.includes(row.threadId))
+        throw new Error("Reminder not removed");
     } catch {
       toastError({ description: t`Couldn't remove the reminder` });
     }
@@ -79,6 +95,18 @@ export function RemindersList({
               ))}
             </ul>
           )}
+          {hasMore ? (
+            <div className="flex justify-center px-4 py-3">
+              <Button
+                variant="outline"
+                size="sm"
+                loading={isValidating && size > (data?.length ?? 0)}
+                onClick={() => setSize(size + 1)}
+              >
+                <Trans>Load more</Trans>
+              </Button>
+            </div>
+          ) : null}
         </LoadingContent>
       </div>
     </div>
@@ -96,7 +124,7 @@ function ReminderRow({
   provider: string | undefined;
   userEmail: string | undefined;
   onOpen: (threadId: string) => void;
-  onRemove: (threadId: string) => void;
+  onRemove: (row: SnoozedThread) => void;
 }) {
   const { t, i18n } = useLingui();
   // The server reads subject and sender from the mailbox; the local store is
@@ -111,6 +139,7 @@ function ReminderRow({
   const externalUrl =
     !latest && row.messageId && provider
       ? getEmailMessageCellActions({
+          externalUrl: row.externalUrl,
           messageId: row.messageId,
           provider,
           threadId: row.threadId,
@@ -150,18 +179,9 @@ function ReminderRow({
           <Trans>Open in email provider</Trans>
         </InlineActionButton>
       )}
-      <InlineActionButton onClick={() => onRemove(row.threadId)}>
+      <InlineActionButton onClick={() => onRemove(row)}>
         <Trans>Remove reminder</Trans>
       </InlineActionButton>
     </li>
   );
-}
-
-function nextDueRefreshMs(data: SnoozedThreadsResponse | undefined) {
-  const next = data?.threads
-    .map((thread) => new Date(thread.scheduledFor).getTime())
-    .filter((time) => Number.isFinite(time))
-    .sort((a, b) => a - b)[0];
-  if (next === undefined) return 0;
-  return Math.max(next - Date.now() + DUE_REFRESH_DELAY_MS, MIN_REFRESH_MS);
 }
