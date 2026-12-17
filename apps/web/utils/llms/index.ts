@@ -380,6 +380,8 @@ export function createGenerateText({
           }),
           providerOptions,
           model: bridged.model,
+          // withLLMRetry owns retries; the SDK default would stack on top.
+          maxRetries: 0,
         },
         ...restArgs,
       );
@@ -593,6 +595,8 @@ export function createGenerateObject({
         providerOptions,
         model: candidate.model,
         ...(cacheOverrides ?? {}),
+        // withLLMRetry owns retries; the SDK default would stack on top.
+        maxRetries: 0,
       } as unknown as Parameters<
         typeof generateObject<SCHEMA, OUTPUT, RESULT>
       >[0];

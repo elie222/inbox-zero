@@ -172,6 +172,65 @@ describe("extractLLMErrorInfo", () => {
       expect(result.retryAfterMs).toBe(60_000);
     });
 
+    it.each([
+      ["120ms", 120],
+      ["20ms", 20],
+      ["1s", 1000],
+      ["6m0s", 360_000],
+      ["1m30s", 90_000],
+    ])("parses x-ratelimit-reset-requests duration %s as %ims", (header, expectedMs) => {
+      const error = {
+        status: 429,
+        cause: {
+          response: {
+            headers: { "x-ratelimit-reset-requests": header },
+          },
+        },
+      };
+      const result = extractLLMErrorInfo(error);
+
+      // Waits are capped, so long durations report the cap.
+      expect(result.retryAfterMs).toBe(Math.min(expectedMs, 60_000));
+    });
+
+    it("caps a large retry-after header", () => {
+      const error = {
+        status: 429,
+        cause: {
+          response: {
+            headers: { "retry-after": "3600" },
+          },
+        },
+      };
+      const result = extractLLMErrorInfo(error);
+
+      expect(result.retryAfterMs).toBe(60_000);
+    });
+
+    it("does not retry insufficient_quota", () => {
+      const error = {
+        status: 429,
+        code: "insufficient_quota",
+        message: "You exceeded your current quota",
+      };
+      const result = extractLLMErrorInfo(error);
+
+      expect(result.retryable).toBe(false);
+    });
+
+    it("does not retry insufficient_quota in the response body", () => {
+      const error = {
+        statusCode: 429,
+        message: "You exceeded your current quota",
+        responseBody: JSON.stringify({
+          error: { type: "insufficient_quota", code: "insufficient_quota" },
+        }),
+      };
+      const result = extractLLMErrorInfo(error);
+
+      expect(result.retryable).toBe(false);
+    });
+
     it("extracts retry time from error message", () => {
       const error = {
         status: 429,
@@ -267,6 +326,31 @@ describe("withLLMRetry", () => {
     ).rejects.toThrow("Rate limited");
 
     expect(fn).toHaveBeenCalledTimes(2);
+  });
+
+  it("does not retry insufficient_quota errors", async () => {
+    const quotaError = createError("You exceeded your current quota", {
+      status: 429,
+      code: "insufficient_quota",
+    });
+    const fn = vi.fn().mockRejectedValue(quotaError);
+
+    await expect(withLLMRetry(fn, { label: "test" })).rejects.toBe(quotaError);
+    expect(fn).toHaveBeenCalledTimes(1);
+  });
+
+  it("does not sleep after the final attempt", async () => {
+    const { sleep } = await import("@/utils/sleep");
+    const rateLimitError = createError("Rate limited", { status: 429 });
+    const fn = vi.fn().mockRejectedValue(rateLimitError);
+
+    await expect(
+      withLLMRetry(fn, { label: "test", maxRetries: 2 }),
+    ).rejects.toThrow("Rate limited");
+
+    expect(fn).toHaveBeenCalledTimes(3);
+    // One sleep before each retry, none after the last failure.
+    expect(sleep).toHaveBeenCalledTimes(2);
   });
 
   it("calls sleep with delay on retry", async () => {
