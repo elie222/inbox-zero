@@ -1,6 +1,6 @@
 import prisma from "@/utils/prisma";
 
-// Retry complete batches from earlier conversations without merging their histories.
+// Detached conversations cannot accumulate more messages to complete a batch.
 export async function getPendingTeamsMemoryChatId({
   emailAccountId,
   memoryScope,
@@ -21,7 +21,7 @@ export async function getPendingTeamsMemoryChatId({
       AND c."emailAccountId" = ${emailAccountId}
       AND c."deletedAt" IS NULL
     GROUP BY m."chatId"
-    HAVING COUNT(*) >= ${batchSize}
+    HAVING COUNT(*) >= ${batchSize} OR BOOL_AND(c."teamsThreadId" IS NULL)
     ORDER BY MIN(m."createdAt"), m."chatId"
     LIMIT 1
   `;

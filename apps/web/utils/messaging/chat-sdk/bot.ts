@@ -915,11 +915,14 @@ async function handlePendingEmailConfirmAction({
 
   const parsedAction = parsePendingEmailActionValue(event.value);
   const teamId = getTeamIdFromActionEvent({ provider, event });
+  const providerUserId =
+    provider === "teams" ? event.user.userId.trim() : event.user.userId;
   const threadKey =
     provider === "teams"
       ? teamId &&
         thread.isDM &&
-        getTeamsThreadId(thread.id, teamId, event.user.userId)
+        providerUserId &&
+        getTeamsThreadId(thread.id, teamId, providerUserId)
       : getMessagingChatIdForThread({ provider, thread });
   if (!threadKey) {
     await postPendingEmailActionFeedback({
@@ -972,7 +975,7 @@ async function handlePendingEmailConfirmAction({
     where: {
       provider: toMessagingProvider(provider),
       emailAccountId: chat.emailAccountId,
-      providerUserId: event.user.userId,
+      providerUserId,
       isConnected: true,
       ...(teamId ? { teamId } : {}),
     },
@@ -2033,7 +2036,7 @@ async function handleAccountCommand({
   if (disconnect) {
     if (!disconnect[1]) {
       await thread.post(
-        "This will unlink all your Inbox Zero accounts in this Teams organization, stop their notifications and reset the assistant conversation. Send disconnect confirm to continue. To keep your accounts connected, take no action.",
+        "This will unlink all your Inbox Zero accounts in this Teams organization, stop new notifications and reset the assistant conversation. Notifications already in transit may still arrive. Send disconnect confirm to continue. To keep your accounts connected, take no action.",
       );
       return true;
     }
@@ -3369,7 +3372,11 @@ async function rememberMessagingPreferences({
       take: batchSize,
       select: { id: true, parts: true },
     });
-    if (messages.length < batchSize) return;
+    if (
+      !messages.length ||
+      (messages.length < batchSize && chatId === currentChatId)
+    )
+      return;
     const textMessages = messages
       .map((message) => ({
         role: "user" as const,

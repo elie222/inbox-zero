@@ -52,6 +52,13 @@ describe.skipIf(!process.env.RUN_DB_TESTS)("Teams disconnect", () => {
         },
       },
     });
+    expect(
+      await getPendingTeamsMemoryChatId({
+        emailAccountId: previousEmailAccountId,
+        memoryScope,
+        batchSize: 6,
+      }),
+    ).toBeUndefined();
     await changeTeamsChatAccount({
       teamsThreadId,
       previousEmailAccountId,
@@ -65,14 +72,14 @@ describe.skipIf(!process.env.RUN_DB_TESTS)("Teams disconnect", () => {
       await getPendingTeamsMemoryChatId({
         emailAccountId: previousEmailAccountId,
         memoryScope,
-        batchSize: 1,
+        batchSize: 6,
       }),
     ).toBe(sourceChat.id);
     expect(
       await getPendingTeamsMemoryChatId({
         emailAccountId,
         memoryScope,
-        batchSize: 1,
+        batchSize: 6,
       }),
     ).toBeUndefined();
     const chats = await prisma.chat.findMany({

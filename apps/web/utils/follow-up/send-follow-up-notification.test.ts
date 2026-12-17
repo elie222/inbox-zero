@@ -5,6 +5,7 @@ import {
   MessagingRouteTargetType,
   ThreadTrackerType,
 } from "@/generated/prisma/enums";
+import prisma from "@/utils/__mocks__/prisma";
 import { createTestLogger } from "@/__tests__/helpers";
 import {
   sendFollowUpNotification,
@@ -21,7 +22,7 @@ import { sendAutomationMessage } from "@/utils/automation-jobs/messaging";
 const mockTelegramOpenDm = vi.fn();
 const mockTelegramPostMessage = vi.fn();
 
-vi.mock("@/utils/prisma", () => ({ default: {} }));
+vi.mock("@/utils/prisma");
 vi.mock("@/utils/messaging/providers/slack/send", () => ({
   resolveSlackRouteDestination: vi.fn(),
   sendFollowUpReminderToSlack: vi.fn(),
@@ -105,6 +106,9 @@ const telegramChannel: FollowUpNotificationChannel = {
 describe("sendFollowUpNotification", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    prisma.messagingChannel.findFirst.mockResolvedValue({
+      id: teamsChannel.id,
+    } as never);
     (resolveSlackRouteDestination as any).mockResolvedValue("C1");
     (sendFollowUpReminderToSlack as any).mockResolvedValue("1700000000.000100");
     (sendAutomationMessage as any).mockResolvedValue({
@@ -124,6 +128,14 @@ describe("sendFollowUpNotification", () => {
   it("delivers to Slack channels", async () => {
     await sendFollowUpNotification({ channels: [slackChannel], ...baseArgs });
     expect(sendFollowUpReminderToSlack).toHaveBeenCalledTimes(1);
+  });
+
+  it("drops a Teams reminder if the destination was removed during processing", async () => {
+    prisma.messagingChannel.findFirst.mockResolvedValueOnce(null);
+    expect(
+      await sendFollowUpNotification({ channels: [teamsChannel], ...baseArgs }),
+    ).toEqual([]);
+    expect(sendAutomationMessage).not.toHaveBeenCalled();
   });
 
   it("delivers to Teams via automation adapter", async () => {
