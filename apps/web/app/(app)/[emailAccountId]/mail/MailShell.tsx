@@ -78,6 +78,7 @@ import {
   getPreviousThreadAfterRemoval,
   getRemovedOpenThreadKey,
   resolveThreadActionTargets,
+  shouldMoveToPreviousAfterRemoval,
 } from "@/app/(app)/[emailAccountId]/mail/thread-list-behavior";
 import {
   getListThreadKey,
@@ -1167,7 +1168,7 @@ export function MailShell() {
       target?:
         | { source: "reader"; key: string }
         | { source: "selection"; keys: string[] },
-    ) => {
+    ): Promise<RunOnResult | undefined> => {
       const ids =
         target?.source === "reader"
           ? [target.key]
@@ -1200,11 +1201,20 @@ export function MailShell() {
           ? getOpenThreadKey() === advancedTo.openedKey
           : getOpenThreadKey() === null &&
             getFocusedIndex() === advancedTo.bundleIndex);
+      // Whether the user opened another conversation while the action ran.
+      // The focused row is left out: the list re-anchors it as rows leave.
+      let userMovedOn: boolean;
+      if (removedOpenThreadKey && autoAdvanceReader)
+        userMovedOn = advancedTo
+          ? !stayedWhereAdvanced
+          : getOpenThreadKey() !== null;
+      else userMovedOn = getOpenThreadKey() !== openThreadKey;
+      const result: RunOnResult = { queuedThreadKeys, userMovedOn };
       if (removedOpenThreadKey && !queuedOpenThread && stayedWhereAdvanced) {
         setFocusedIndex(focusedIndex);
         setOpenThread(openThreadSelection, { history: "replace" });
       }
-      if (!queuedThreadKeys.length && !hadSelection) return;
+      if (!queuedThreadKeys.length && !hadSelection) return result;
       if (
         queuedOpenThread &&
         !autoAdvanceReader &&
@@ -1213,7 +1223,7 @@ export function MailShell() {
         setOpenThread(null, { history: "replace" });
       }
       // The list drops removed rows itself. Reader actions leave other checks intact.
-      if (target?.source === "reader") return;
+      if (target?.source === "reader") return result;
       selection.clear();
       if (hadSelection && queuedThreadKeys.length < ids.length) {
         const queued = new Set(queuedThreadKeys);
@@ -1223,6 +1233,7 @@ export function MailShell() {
           if (index >= 0) selection.toggle(index);
         }
       }
+      return result;
     },
   );
 
@@ -1910,10 +1921,19 @@ export function MailShell() {
               openThreadKey,
               removedThreadIds,
             });
-            await removeLabelsFromTargets([viewedLabelId], true);
-            if (!previous) return;
-            // A removal that failed reopens the conversation; stay with it.
-            if (removedOpenKey && getOpenThreadKey() === removedOpenKey) return;
+            const removal = await removeLabelsFromTargets(
+              [viewedLabelId],
+              true,
+            );
+            if (
+              !previous ||
+              !removal ||
+              !shouldMoveToPreviousAfterRemoval({
+                ...removal,
+                removedOpenThreadKey: removedOpenKey,
+              })
+            )
+              return;
             const previousRow = threads.find(
               (thread) => getListThreadKey(thread) === previous.id,
             );
@@ -3072,6 +3092,9 @@ function isPendingSwitch(handled: boolean | "current" | "reused") {
 
 const LIST_FILTERS = ["unread", "starred", "important"] as const;
 type ListFilter = (typeof LIST_FILTERS)[number];
+
+/** What an action on the list removed, and whether the user moved on meanwhile. */
+type RunOnResult = { queuedThreadKeys: string[]; userMovedOn: boolean };
 
 const LIST_FILTER_LABELS: Record<ListFilter, MessageDescriptor> = {
   unread: msg`Unread`,
