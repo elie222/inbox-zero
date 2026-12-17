@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { env } from "@/env";
 import { DraftReplyConfidence } from "@/generated/prisma/enums";
 import {
   createSignatureBody,
@@ -40,18 +41,23 @@ import { getEmailAccountWithAi } from "@/utils/user/get";
 // Compose helpers for MCP clients: snippets, signatures, an AI-written reply
 // draft and the addresses a draft can be sent from. Nothing here sends.
 
-export const composeToolsInstructions =
-  "create_ai_draft has the assistant write a reply draft into a thread; snippet and signature tools manage composer text.";
+export const composeToolsInstructions = env.NEXT_PUBLIC_AUTO_DRAFT_DISABLED
+  ? "Snippet and signature tools manage composer text."
+  : "create_ai_draft has the assistant write a reply draft into a thread; snippet and signature tools manage composer text.";
+
+// The same limits as the shared validator, which drops leading slashes and
+// lowercases before it checks the length.
+const snippetShortcutPattern = new RegExp(
+  `^/*[A-Za-z][A-Za-z0-9-]{0,${SNIPPET_SHORTCUT_MAX_LENGTH - 1}}$`,
+);
 
 const snippetFields = {
   shortcut: z
     .string()
     .trim()
-    .min(1)
-    .max(SNIPPET_SHORTCUT_MAX_LENGTH)
-    .regex(/^\/?[A-Za-z][A-Za-z0-9-]*$/)
+    .regex(snippetShortcutPattern)
     .describe(
-      `Name typed after / in the composer, at most ${SNIPPET_SHORTCUT_MAX_LENGTH} characters: a letter, then letters, numbers and hyphens. Stored in lowercase.`,
+      `Name typed after / in the composer: a letter, then letters, numbers and hyphens, at most ${SNIPPET_SHORTCUT_MAX_LENGTH} characters. A leading / is optional and not counted. Stored in lowercase.`,
     ),
   content: z
     .string()
@@ -302,31 +308,34 @@ export function registerComposeTools({
     }),
   );
 
-  server.registerTool(
-    "create_ai_draft",
-    {
-      title: "Create AI draft",
-      description:
-        "Have Inbox Zero's AI write a reply to the latest message in a thread, using the user's writing style, knowledge base and past mail, and save it as a mailbox draft in that thread. Never sends. When the latest message needs no answer from the user (for example they sent it), no draft is made and drafted is false. Returns draftId, messageId, threadId, the recipients and the text, so it can be checked, changed with update_draft or sent with send_email (draftId) once the user confirms.",
-      inputSchema: {
-        ...mcpAccountSelectorShape,
-        threadId: z
-          .string()
-          .trim()
-          .min(1)
-          .describe("Thread ID from search_inbox or read_thread."),
+  // A deployment that switches AI drafting off gets no AI draft tool, as the
+  // in-app assistant then offers no draft replies either.
+  if (!env.NEXT_PUBLIC_AUTO_DRAFT_DISABLED)
+    server.registerTool(
+      "create_ai_draft",
+      {
+        title: "Create AI draft",
+        description:
+          "Have Inbox Zero's AI write a reply to the latest message in a thread, using the user's writing style, knowledge base and past mail, and save it as a mailbox draft in that thread. Never sends. When the latest message needs no answer from the user (for example they sent it), no draft is made and drafted is false. Returns draftId, messageId, threadId, the recipients and the text, so it can be checked, changed with update_draft or sent with send_email (draftId) once the user confirms.",
+        inputSchema: {
+          ...mcpAccountSelectorShape,
+          threadId: z
+            .string()
+            .trim()
+            .min(1)
+            .describe("Thread ID from search_inbox or read_thread."),
+        },
+        annotations: { ...mailboxWriteAnnotations, title: "Create AI draft" },
       },
-      annotations: { ...mailboxWriteAnnotations, title: "Create AI draft" },
-    },
-    runTool("create_ai_draft", "mcp:write", async (args) =>
-      createAiDraftForMcp({
-        userId,
-        threadId: String(args.threadId),
-        ...accountSelector(args),
-        logger,
-      }),
-    ),
-  );
+      runTool("create_ai_draft", "mcp:write", async (args) =>
+        createAiDraftForMcp({
+          userId,
+          threadId: String(args.threadId),
+          ...accountSelector(args),
+          logger,
+        }),
+      ),
+    );
 
   server.registerTool(
     "list_send_as_addresses",
@@ -395,8 +404,11 @@ export async function createAiDraftForMcp({
     };
   }
 
+  // Reply to the message the text was written for: a message that arrived
+  // after the first read must not get a draft meant for the one before it.
+  const replyTo = result.replyTo ?? latest;
   const { draftId } = await provider.draftEmail(
-    latest,
+    replyTo,
     { content: result.draft },
     emailAccount.email,
   );
@@ -410,8 +422,9 @@ export async function createAiDraftForMcp({
     draftId,
     messageId: saved?.id ?? null,
     threadId: saved?.threadId ?? threadId,
-    replyToMessageId: latest.id,
-    to: saved?.headers.to ?? latest.headers["reply-to"] ?? latest.headers.from,
+    replyToMessageId: replyTo.id,
+    to:
+      saved?.headers.to ?? replyTo.headers["reply-to"] ?? replyTo.headers.from,
     ...(saved?.headers.cc && { cc: saved.headers.cc }),
     ...(saved?.headers.bcc && { bcc: saved.headers.bcc }),
     subject: saved?.headers.subject ?? null,

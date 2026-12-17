@@ -165,6 +165,14 @@ const createMockClient = (): EmailProvider =>
     getSendAsAddresses: vi.fn().mockResolvedValue([]),
   }) as EmailProvider;
 
+// A real run reads the thread from the mailbox; only a preview passes one
+// test message.
+const createThreadClient = (): EmailProvider => {
+  const client = createMockClient();
+  vi.mocked(client.getThreadMessages).mockResolvedValue([createMockMessage()]);
+  return client;
+};
+
 const createMockEmailAccountSettings = (
   overrides: Partial<EmailAccountSignatureSettings> = {},
 ): EmailAccountSignatureSettings => ({
@@ -849,6 +857,7 @@ describe("fetchMessagesAndGenerateDraftWithConfidenceThreshold", () => {
       draftContextMetadata: expect.objectContaining({
         draft: { confidence: DraftReplyConfidence.STANDARD },
       }),
+      replyTo: expect.objectContaining({ id: "msg-1" }),
     });
     expect(aiDraftReplyWithConfidence).not.toHaveBeenCalled();
   });
@@ -885,8 +894,8 @@ describe("fetchMessagesAndGenerateDraftWithConfidenceThreshold", () => {
     const result = await fetchMessagesAndGenerateDraftWithConfidenceThreshold(
       createMockEmailAccount(),
       "thread-1",
-      createMockClient(),
-      createMockMessage(),
+      createThreadClient(),
+      undefined,
       logger,
       DraftReplyConfidence.STANDARD,
     );
@@ -943,8 +952,8 @@ describe("fetchMessagesAndGenerateDraftWithConfidenceThreshold", () => {
     const result = await fetchMessagesAndGenerateDraftWithConfidenceThreshold(
       createMockEmailAccount(),
       "thread-1",
-      createMockClient(),
-      createMockMessage(),
+      createThreadClient(),
+      undefined,
       logger,
       DraftReplyConfidence.STANDARD,
     );
@@ -1005,8 +1014,8 @@ describe("fetchMessagesAndGenerateDraftWithConfidenceThreshold", () => {
     const result = await fetchMessagesAndGenerateDraftWithConfidenceThreshold(
       createMockEmailAccount(),
       "thread-1",
-      createMockClient(),
-      createMockMessage(),
+      createThreadClient(),
+      undefined,
       logger,
       DraftReplyConfidence.STANDARD,
     );
@@ -1061,8 +1070,8 @@ reason: Matched the requested property packet
     const result = await fetchMessagesAndGenerateDraftWithConfidenceThreshold(
       createMockEmailAccount(),
       "thread-1",
-      createMockClient(),
-      createMockMessage(),
+      createThreadClient(),
+      undefined,
       logger,
       DraftReplyConfidence.ALL_EMAILS,
       "rule-1",
@@ -1113,6 +1122,54 @@ reason: Matched the requested property packet
         },
       }),
     );
+  });
+});
+
+describe("fetchMessagesAndGenerateDraftWithConfidenceThreshold - previews", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    vi.mocked(getReplyWithConfidence).mockResolvedValue(null);
+    vi.mocked(selectDraftAttachmentsForRule).mockResolvedValue({
+      selectedAttachments: [],
+      attachmentContext: null,
+    });
+    vi.mocked(aiDraftReplyWithConfidence).mockResolvedValue({
+      reply: "Preview draft",
+      confidence: DraftReplyConfidence.HIGH_CONFIDENCE,
+      attribution: null,
+    });
+    vi.mocked(prisma.emailAccount.findUnique).mockResolvedValue(
+      createMockEmailAccountSettings(),
+    );
+  });
+
+  it("keeps a preview's draft out of the reply cache a real run reuses", async () => {
+    const result = await fetchMessagesAndGenerateDraftWithConfidenceThreshold(
+      createMockEmailAccount(),
+      "thread-1",
+      createMockClient(),
+      createMockMessage(),
+      logger,
+      DraftReplyConfidence.ALL_EMAILS,
+      "rule-1",
+    );
+
+    expect(result.draft).toBeTruthy();
+    expect(saveReply).not.toHaveBeenCalled();
+  });
+
+  it("returns the message the draft answers from the thread it read", async () => {
+    const result = await fetchMessagesAndGenerateDraftWithConfidenceThreshold(
+      createMockEmailAccount(),
+      "thread-1",
+      createThreadClient(),
+      undefined,
+      logger,
+      DraftReplyConfidence.ALL_EMAILS,
+    );
+
+    expect(result.replyTo?.id).toBe("msg-1");
+    expect(saveReply).toHaveBeenCalledOnce();
   });
 });
 
