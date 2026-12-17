@@ -71,7 +71,7 @@ const splitFilterShape = z.object({
       MailSplitFilterKind.OLDER_THAN,
     ])
     .describe(
-      "FROM and TO take an address or @domain.com; LABEL a label name or ID from list_labels; CATEGORY a Gmail category (CATEGORY_PERSONAL, CATEGORY_SOCIAL, CATEGORY_UPDATES, CATEGORY_FORUMS, CATEGORY_PROMOTIONS) or an Outlook inbox section (focused, other); OLDER_THAN one of 3d, 1w, 1m; UNREAD and STARRED take no value.",
+      "FROM and TO take an address or @domain.com; LABEL a label name or ID from list_labels (an ID only, taken as given, when the server has the mailbox tools off); CATEGORY a Gmail category (CATEGORY_PERSONAL, CATEGORY_SOCIAL, CATEGORY_UPDATES, CATEGORY_FORUMS, CATEGORY_PROMOTIONS) or an Outlook inbox section (focused, other); OLDER_THAN one of 3d, 1w, 1m; UNREAD and STARRED take no value.",
     ),
   value: z.string().trim().min(1).max(320).optional(),
 });
@@ -994,12 +994,15 @@ function serializeRunResult(result: {
 }
 
 // Split conditions store a label's ID, which a client may only know by name,
-// so LABEL values are looked up in the mailbox's labels before saving.
+// so LABEL values are looked up in the mailbox's labels before saving. With
+// the mailbox tools off, the split tools must not reach the mailbox, so a
+// LABEL value is kept as the label ID it was given.
 async function withLabelIds(
   emailAccount: { id: string; provider: string },
   filters: z.infer<typeof splitFiltersShape>,
   logger: Logger,
 ) {
+  if (!env.MCP_MAILBOX_TOOLS_ENABLED) return filters;
   if (!filters.some((filter) => filter.kind === MailSplitFilterKind.LABEL))
     return filters;
   const provider = await createEmailProvider({
@@ -1011,14 +1014,26 @@ async function withLabelIds(
   return filters.map((filter) => {
     if (filter.kind !== MailSplitFilterKind.LABEL) return filter;
     const ref = String(filter.value ?? "");
-    const wanted = ref.trim().toLowerCase();
-    const label = labels.find(
-      (item) => item.id === ref || item.name.toLowerCase() === wanted,
-    );
+    const label = findLabel(labels, ref);
     if (!label)
       throw new SafeError(
         `Unknown label "${ref}". Give a label name or ID from list_labels.`,
       );
     return { ...filter, value: label.id };
   });
+}
+
+// An exact ID or name wins over a case-insensitive name, which counts only
+// when one label has it, so labels that differ only in case are not confused.
+// The split assistant matches the same way.
+function findLabel(labels: { id: string; name: string }[], ref: string) {
+  const exact = labels.find((label) => label.id === ref || label.name === ref);
+  if (exact) return exact;
+  const wanted = ref.trim().toLowerCase();
+  const loose = labels.filter((label) => label.name.toLowerCase() === wanted);
+  if (loose.length > 1)
+    throw new SafeError(
+      `Several labels match "${ref}" when case is ignored. Give the exact name or ID from list_labels.`,
+    );
+  return loose[0];
 }

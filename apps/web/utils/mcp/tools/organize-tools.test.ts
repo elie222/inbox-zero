@@ -219,6 +219,76 @@ describe("registerOrganizeTools", () => {
     ).rejects.toThrow('Unknown label "Nope"');
   });
 
+  it("prefers the label with the exact name over one differing only in case", async () => {
+    provider.getLabels.mockResolvedValue([
+      { id: "Label_lower", name: "receipts" },
+      { id: "Label_upper", name: "Receipts" },
+    ]);
+    vi.mocked(createMailSplitOrThrow).mockResolvedValue({
+      id: "split-2",
+      name: "Receipts",
+    } as never);
+
+    await call("create_split", {
+      name: "Receipts",
+      filters: [{ kind: "LABEL", value: "Receipts" }],
+    });
+
+    expect(createMailSplitOrThrow).toHaveBeenCalledWith(
+      expect.objectContaining({
+        filters: [
+          expect.objectContaining({ kind: "LABEL", value: "Label_upper" }),
+        ],
+      }),
+    );
+    // Neither name matches exactly, so the case-insensitive match is unclear.
+    await expect(
+      call("create_split", {
+        name: "Receipts",
+        filters: [{ kind: "LABEL", value: "RECEIPTS" }],
+      }),
+    ).rejects.toThrow('Several labels match "RECEIPTS"');
+  });
+
+  it("keeps split label values as given, without the mailbox, when the mailbox tools are off", async () => {
+    setMailboxTools(false);
+    vi.mocked(createMailSplitOrThrow).mockResolvedValue({
+      id: "split-2",
+      name: "Receipts",
+    } as never);
+    prisma.mailSplit.findFirst.mockResolvedValue({
+      name: "Receipts",
+      matchAll: true,
+      filters: [{ kind: "FROM", value: "@shop.com" }],
+    } as never);
+
+    await call("create_split", {
+      name: "Receipts",
+      filters: [{ kind: "LABEL", value: "Label_123" }],
+    });
+    await call("update_split", {
+      id: "split-2",
+      filters: [{ kind: "LABEL", value: "Label_123" }],
+    });
+
+    expect(createEmailProvider).not.toHaveBeenCalled();
+    expect(provider.getLabels).not.toHaveBeenCalled();
+    expect(createMailSplitOrThrow).toHaveBeenCalledWith(
+      expect.objectContaining({
+        filters: [
+          expect.objectContaining({ kind: "LABEL", value: "Label_123" }),
+        ],
+      }),
+    );
+    expect(updateMailSplit).toHaveBeenCalledWith(
+      expect.objectContaining({
+        filters: [
+          expect.objectContaining({ kind: "LABEL", value: "Label_123" }),
+        ],
+      }),
+    );
+  });
+
   it("lists cold emails with the status values the tool takes", async () => {
     vi.mocked(getColdEmails).mockResolvedValue({
       coldEmails: [
