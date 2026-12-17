@@ -380,6 +380,34 @@ describe("createAiDraftForMcp", () => {
     });
   });
 
+  it("returns the saved draft's ID when reading the draft back fails", async () => {
+    vi.mocked(
+      fetchMessagesAndGenerateDraftWithConfidenceThreshold,
+    ).mockResolvedValue({
+      draft: "Thanks, Thursday works.",
+      confidence: null,
+      attribution: null,
+    });
+    provider.draftEmail.mockResolvedValue({ draftId: "d11" });
+    provider.getDraft.mockRejectedValue(new Error("Rate limited"));
+
+    const result = await createAiDraftForMcp({
+      userId: "u1",
+      threadId: "thread-1",
+      logger,
+    });
+
+    expect(result).toMatchObject({
+      drafted: true,
+      draftId: "d11",
+      messageId: null,
+      threadId: "thread-1",
+      replyToMessageId: "latest",
+      to: "ann@example.com",
+      sent: false,
+    });
+  });
+
   it("replies to the message the text was written for, not an earlier read", async () => {
     vi.mocked(
       fetchMessagesAndGenerateDraftWithConfidenceThreshold,

@@ -78,7 +78,7 @@ const splitFilterShape = z.object({
       MailSplitFilterKind.OLDER_THAN,
     ])
     .describe(
-      "FROM, TO (To or Cc) and CC (Cc only) take an address or @domain.com; SUBJECT text the subject contains, without quotes; LABEL a label name or ID from list_labels; CATEGORY a Gmail category (CATEGORY_PERSONAL, CATEGORY_SOCIAL, CATEGORY_UPDATES, CATEGORY_FORUMS, CATEGORY_PROMOTIONS) or an Outlook inbox section (focused, other); OLDER_THAN one of 3d, 1w, 1m; UNREAD and STARRED take no value.",
+      "FROM, TO (To or Cc) and CC (Cc only) take an address or @domain.com; SUBJECT text the subject contains, without quotes; LABEL a label name or ID from list_labels (an ID only, taken as given, when the server has the mailbox tools off); CATEGORY a Gmail category (CATEGORY_PERSONAL, CATEGORY_SOCIAL, CATEGORY_UPDATES, CATEGORY_FORUMS, CATEGORY_PROMOTIONS) or an Outlook inbox section (focused, other); OLDER_THAN one of 3d, 1w, 1m; UNREAD and STARRED take no value.",
     ),
   value: z.string().trim().min(1).max(320).optional(),
 });
@@ -187,7 +187,7 @@ export function registerOrganizeTools({
     {
       title: "Update split",
       description:
-        "Rename a split, replace its conditions or change Hide when empty. Fields left out stay as they are; filters, when given, replace every condition. A split changed by someone else while this runs is left alone and reported, so read it again and retry.",
+        "Rename a split, replace its conditions or change Hide when empty. Fields left out stay as they are; filters, when given, replace every condition. A split changed by someone else while this runs is left alone and reported, so read it again and retry. The split without conditions (the plain inbox) cannot be changed.",
       inputSchema: {
         ...mcpAccountSelectorShape,
         id: z.string().describe("Split ID from list_splits."),
@@ -205,14 +205,16 @@ export function registerOrganizeTools({
         select: {
           name: true,
           matchAll: true,
-          updatedAt: true,
           filters: {
             orderBy: { order: "asc" },
             select: { kind: true, value: true },
           },
         },
       });
-      if (!existing) throw new SafeError("Split not found");
+      // The split without conditions is the plain inbox (All); conditions
+      // would turn it into a filtered tab. The split assistant refuses it too.
+      if (!existing?.filters.length)
+        throw new SafeError("Split not found or cannot be changed.");
       const input = updateMailSplitBody.parse({
         id: String(args.id),
         name: args.name ?? existing.name,
@@ -227,12 +229,12 @@ export function registerOrganizeTools({
         matchAll: args.matchAll ?? existing.matchAll,
         hideWhenEmpty: args.hideWhenEmpty,
       });
-      // The values left out come from the read above; the version check makes
+      // The values left out come from the read above; passing that read makes
       // the save fail rather than write them over a change made since.
       await updateMailSplit({
         emailAccountId: emailAccount.id,
         ...input,
-        expectedUpdatedAt: existing.updatedAt,
+        expected: existing,
       });
       return { emailAccount, updated: true, id: input.id };
     }),
@@ -1070,12 +1072,15 @@ function serializeRunResult(result: {
 }
 
 // Split conditions store a label's ID, which a client may only know by name,
-// so LABEL values are looked up in the mailbox's labels before saving.
+// so LABEL values are looked up in the mailbox's labels before saving. With
+// the mailbox tools off, the split tools must not reach the mailbox, so a
+// LABEL value is kept as the label ID it was given.
 async function withLabelIds(
   emailAccount: { id: string; provider: string },
   filters: z.infer<typeof splitFiltersShape>,
   logger: Logger,
 ) {
+  if (!env.MCP_MAILBOX_TOOLS_ENABLED) return filters;
   if (!filters.some((filter) => filter.kind === MailSplitFilterKind.LABEL))
     return filters;
   const provider = await createEmailProvider({
@@ -1087,14 +1092,28 @@ async function withLabelIds(
   return filters.map((filter) => {
     if (filter.kind !== MailSplitFilterKind.LABEL) return filter;
     const ref = String(filter.value ?? "");
-    const wanted = ref.trim().toLowerCase();
-    const label = labels.find(
-      (item) => item.id === ref || item.name.toLowerCase() === wanted,
-    );
+    const label = findLabel(labels, ref);
     if (!label)
       throw new SafeError(
         `Unknown label "${ref}". Give a label name or ID from list_labels.`,
       );
     return { ...filter, value: label.id };
   });
+}
+
+// An exact ID wins, then an exact name, then a case-insensitive name, which
+// counts only when one label has it. IDs are checked across every label
+// first, because one label's name can be another label's ID.
+function findLabel(labels: { id: string; name: string }[], ref: string) {
+  const exact =
+    labels.find((label) => label.id === ref) ??
+    labels.find((label) => label.name === ref);
+  if (exact) return exact;
+  const wanted = ref.trim().toLowerCase();
+  const loose = labels.filter((label) => label.name.toLowerCase() === wanted);
+  if (loose.length > 1)
+    throw new SafeError(
+      `Several labels match "${ref}" when case is ignored. Give the exact name or ID from list_labels.`,
+    );
+  return loose[0];
 }

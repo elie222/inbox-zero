@@ -147,7 +147,7 @@ describe("fetchEnabledCalendarEventsInWindow", () => {
 
     expect(prisma.calendarConnection.findMany).toHaveBeenCalledWith(
       expect.objectContaining({
-        where: { emailAccountId: "account-1", isConnected: true },
+        where: { emailAccountId: "account-1" },
       }),
     );
     expect(provider.fetchEvents).toHaveBeenCalledWith(
@@ -317,6 +317,47 @@ describe("fetchEnabledCalendarEventsInWindow", () => {
       { calendarId: "cal-3", name: "Family" },
     ]);
   });
+
+  it("names the calendars of a lost connection as disconnected, without reading them", async () => {
+    prisma.calendarConnection.findMany.mockResolvedValue([
+      {
+        ...connections(1)[0],
+        calendars: [{ id: "cal-1", calendarId: "a", name: "Work" }],
+      },
+      {
+        ...connections(2)[1],
+        isConnected: false,
+        calendars: [{ id: "cal-2", calendarId: "b", name: "Home" }],
+      },
+      {
+        ...connections(3)[2],
+        refreshToken: null,
+        calendars: [{ id: "cal-3", calendarId: "c", name: "Family" }],
+      },
+    ] as never);
+    vi.mocked(createCalendarEventProvidersFromConnections).mockReturnValue([
+      {
+        fetchEvents: vi.fn(async () => [
+          makeEvent("review", "2026-07-29T09:00:00.000Z"),
+        ]),
+      } as never,
+    ]);
+
+    const result = await fetchEnabledCalendarEventsInWindow(params);
+
+    // Only the live connection is asked for events.
+    expect(createCalendarEventProvidersFromConnections).toHaveBeenCalledTimes(
+      1,
+    );
+    expect(result.events.map((event) => event.id)).toEqual(["review"]);
+    expect(result.complete).toBe(false);
+    expect(result.calendarsEnabled).toBe(true);
+    expect(result.calendarCount).toBe(3);
+    expect(result.failedCalendars).toEqual([
+      { calendarId: "cal-2", name: "Home", disconnected: true },
+      { calendarId: "cal-3", name: "Family", disconnected: true },
+    ]);
+  });
 });
 
 function connections(count: number) {
@@ -326,6 +367,7 @@ function connections(count: number) {
     accessToken: "access-token",
     refreshToken: "refresh-token",
     expiresAt: null,
+    isConnected: true,
   }));
 }
 

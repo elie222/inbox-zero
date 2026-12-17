@@ -23,9 +23,10 @@ import type { EmailProvider } from "@/utils/email/types";
 import type { Logger } from "@/utils/logger";
 import { SafeError } from "@/utils/error";
 import {
-  markInvitationReplySent,
-  wasInvitationReplySent,
+  claimInvitationReply,
+  recordInvitationReply,
 } from "@/utils/redis/calendar-invitation-reply";
+import { extractEmailAddress } from "@/utils/email";
 
 type InvitationContext = {
   emailAccountId: string;
@@ -78,7 +79,15 @@ export async function respondToCalendarInvitation({
   messageId,
   response,
   logger,
-}: InvitationContext & { response: InvitationResponse }) {
+  confirmOrganizer,
+}: InvitationContext & {
+  response: InvitationResponse;
+  /** When set, an emailed reply to an organiser other than the email's
+   * sender is refused until that organiser's address is given here. The
+   * app shows the organiser before its button is pressed; an MCP client may
+   * act on an invitation the owner never saw. */
+  confirmOrganizer?: { organizer?: string };
+}) {
   const parsed = await getInvitationFromMessage(
     emailProvider,
     messageId,
@@ -88,7 +97,7 @@ export async function respondToCalendarInvitation({
     throw new SafeError(
       "This email does not contain an invitation you can respond to.",
     );
-  const { invitation, calendarEventId } = parsed;
+  const { invitation, calendarEventId, headers } = parsed;
   const match = await findInvitationEvent({
     emailAccountId,
     invitation,
@@ -101,26 +110,52 @@ export async function respondToCalendarInvitation({
       invitation,
       response,
     );
+    // The calendar told the organiser, so an answer emailed before must not
+    // count as the latest if the calendar is later disconnected.
+    await recordInvitationReply(
+      { emailAccountId, messageId, response },
+      logger,
+    );
     return { response, calendarSynced: true };
   }
+  // The invitation names its own organiser, so anyone who can mail the owner
+  // can pick where the reply goes. One that differs from the sender needs the
+  // address confirmed before the mailbox emails it.
+  if (confirmOrganizer) {
+    const sender = extractEmailAddress(headers.from).toLowerCase();
+    if (
+      sender !== invitation.organizer &&
+      confirmOrganizer.organizer?.trim().toLowerCase() !== invitation.organizer
+    )
+      throw new SafeError(
+        `The invitation names ${invitation.organizer} as organiser, but the email came from ${sender || "an unknown sender"}. The reply would be emailed to ${invitation.organizer}. Confirm that address with the user, then call again with organizer set to it.`,
+      );
+  }
   // The emailed reply records nothing in the mailbox, so a retried call would
-  // send the organiser the same answer twice without this marker.
-  const reply = { emailAccountId, messageId, response };
-  if (await wasInvitationReplySent(reply, logger))
+  // send the organiser the same answer twice without this claim.
+  const claim = await claimInvitationReply(
+    { emailAccountId, messageId, response },
+    logger,
+  );
+  if (!claim.claimed)
     return { response, calendarSynced: false, alreadySent: true };
-  await emailProvider.sendEmail({
-    to: invitation.organizer,
-    subject: `Re: ${invitation.title}`,
-    messageText: `Invitation response: ${response}.`,
-    attachments: [
-      {
-        filename: "reply.ics",
-        content: createCalendarReply(invitation, response),
-        contentType: "text/calendar; method=REPLY; charset=UTF-8",
-      },
-    ],
-  });
-  await markInvitationReplySent(reply, logger);
+  try {
+    await emailProvider.sendEmail({
+      to: invitation.organizer,
+      subject: `Re: ${invitation.title}`,
+      messageText: `Invitation response: ${response}.`,
+      attachments: [
+        {
+          filename: "reply.ics",
+          content: createCalendarReply(invitation, response),
+          contentType: "text/calendar; method=REPLY; charset=UTF-8",
+        },
+      ],
+    });
+  } catch (error) {
+    await claim.release();
+    throw error;
+  }
   return { response, calendarSynced: false };
 }
 
@@ -167,7 +202,11 @@ async function getInvitationFromMessage(
     email,
   );
   return invitation
-    ? { invitation, calendarEventId: message.calendarEventId }
+    ? {
+        invitation,
+        calendarEventId: message.calendarEventId,
+        headers: message.headers,
+      }
     : null;
 }
 

@@ -251,11 +251,13 @@ describe("translateThreadForMcp", () => {
     vi.mocked(translateThreadMessages).mockImplementation(
       async ({ messageIds, subject }) => ({
         subject: `de:${subject}`,
-        messages: messageIds.map((id) => ({
-          id,
-          text: `de:${id}`,
-          sourceLanguage: "en",
-        })),
+        // Like the helper, a message the mailbox did not return comes back
+        // blank.
+        messages: messageIds.map((id) =>
+          id === "m3"
+            ? { id, text: "", sourceLanguage: null }
+            : { id, text: `de:${id}`, sourceLanguage: "en" },
+        ),
         missingIds: messageIds.filter((id) => id === "m3"),
       }),
     );
@@ -281,8 +283,16 @@ describe("translateThreadForMcp", () => {
       ids.slice(19),
     ]);
     expect(calls[0][0].subject).toBe("Original");
+    // A message deleted since the read may leave a batch empty.
+    expect(calls.every(([call]) => call.allowNoneFound === true)).toBe(true);
     expect(result.subject).toBe("de:Original");
     expect(result.messages).toHaveLength(21);
+    expect(result.messages.find((message) => message.id === "m3")).toEqual(
+      expect.objectContaining({ text: "", sourceLanguage: null }),
+    );
+    expect(result.messages.find((message) => message.id === "m4")).toEqual(
+      expect.objectContaining({ text: "de:m4", sourceLanguage: "en" }),
+    );
     expect(result.note).toBe(
       "1 of them could not be read from the mailbox, so they are untranslated: m3.",
     );

@@ -27,6 +27,7 @@ import {
 import { fetchEnabledCalendarEventsInWindow } from "@/utils/calendar/fetch-events-in-window";
 import { respondToCalendarInvitation } from "@/utils/calendar/invitations/service";
 import {
+  moveDigestTimeOfDay,
   saveDigestSchedule,
   toggleDigest,
   updateDigestItems,
@@ -179,7 +180,9 @@ const updateDigestSettingsShape = {
     ),
   occurrences: saveDigestScheduleBody.shape.occurrences
     .optional()
-    .describe("Schedule: digests per interval, usually 1, at most 24."),
+    .describe(
+      "Schedule: digests per interval, usually 1. At most one a day, so at most intervalDays, and 1 for a weekday schedule.",
+    ),
   rules: z
     .array(z.object({ ruleId: z.string().min(1), digest: z.boolean() }))
     .max(MAX_DIGEST_RULES)
@@ -387,7 +390,7 @@ export function registerAssistantTools({
       const [current, timezone] = await Promise.all([
         prisma.schedule.findUnique({
           where: { emailAccountId: emailAccount.id },
-          select: { intervalDays: true, daysOfWeek: true, occurrences: true },
+          select: { id: true },
         }),
         accountTimezone(emailAccount.id),
       ]);
@@ -402,32 +405,43 @@ export function registerAssistantTools({
       const timeOfDay = input.timeOfDay
         ? parseTimeOfDay(input.timeOfDay, timezone)
         : undefined;
-      const scheduleInput = hasSchedule
-        ? {
-            intervalDays: input.intervalDays ?? null,
-            daysOfWeek: input.daysOfWeek ?? null,
-            occurrences: input.occurrences ?? null,
-          }
-        : // A time alone moves a digest that is on, keeping its pattern.
-          current && timeOfDay
-          ? current
+      const scheduleInput =
+        hasSchedule && timeOfDay
+          ? {
+              intervalDays: input.intervalDays ?? null,
+              daysOfWeek: input.daysOfWeek ?? null,
+              occurrences: input.occurrences ?? null,
+              timeOfDay,
+            }
           : undefined;
 
-      const schedule =
-        scheduleInput && timeOfDay
-          ? await saveDigestSchedule({
-              ...scope,
-              input: { ...scheduleInput, timeOfDay },
-            })
-          : undefined;
-      // Only a digest being switched on gets the default newsletter rule;
-      // one already on keeps the rules its owner chose.
-      if (input.enabled === true && !current)
-        await toggleDigest({
+      let schedule: { nextOccurrenceAt?: string | null } | undefined;
+      if (!current) {
+        // Only a digest being switched on gets the default newsletter rule;
+        // the schedule and that rule are saved together.
+        if (input.enabled === true)
+          schedule = await toggleDigest({
+            ...scope,
+            enabled: true,
+            timeOfDay: scheduleInput ? undefined : timeOfDay,
+            schedule: scheduleInput,
+          });
+      } else if (scheduleInput) {
+        // Only an explicit enabled true may bring back a digest turned off
+        // since the read above.
+        schedule = await saveDigestSchedule({
           ...scope,
-          enabled: true,
-          timeOfDay: schedule ? undefined : timeOfDay,
+          input: scheduleInput,
+          ...(input.enabled !== true && { expectedScheduleId: current.id }),
         });
+      } else if (timeOfDay) {
+        // A time alone keeps the pattern and the day of the next digest.
+        schedule = await moveDigestTimeOfDay({
+          ...scope,
+          timeOfDay,
+          expectedScheduleId: current.id,
+        });
+      }
       const rules = input.rules?.length
         ? await updateDigestItems({
             ...scope,
@@ -533,7 +547,7 @@ export function registerAssistantTools({
       "list_upcoming_events",
       {
         title: "List upcoming events",
-        description: `List upcoming events, soonest first, from every calendar switched on in Inbox Zero (list_calendars), between timeMin (default now) and timeMax (default ${DEFAULT_EVENT_WINDOW_DAYS} days after timeMin). Each event names its calendar; calendars that could not be read are listed in failedCalendars. complete is false when a calendar could not be read or hit maxResults. calendarsEnabled is false when no calendar is switched on, so an empty list says nothing about the user's time.`,
+        description: `List upcoming events, soonest first, from every calendar switched on in Inbox Zero (list_calendars), between timeMin (default now) and timeMax (default ${DEFAULT_EVENT_WINDOW_DAYS} days after timeMin). Each event names its calendar; calendars that could not be read are listed in failedCalendars, with disconnected true for one whose connection was lost. complete is false when a calendar could not be read or hit maxResults. calendarsEnabled is false when no calendar is switched on, so an empty list says nothing about the user's time.`,
         inputSchema: {
           ...mcpAccountSelectorShape,
           timeMin: z
@@ -575,6 +589,10 @@ export function registerAssistantTools({
           : new Date(
               timeMin.getTime() + DEFAULT_EVENT_WINDOW_DAYS * 24 * 60 * 60_000,
             );
+        // Providers refuse such a window, which would read as a calendar
+        // that needs reconnecting.
+        if (timeMax <= timeMin)
+          throw new Error("timeMax must be later than timeMin.");
         // Each calendar is read on its own: one that cannot be read is named
         // in failedCalendars and hides none of the others.
         const {
@@ -616,7 +634,7 @@ export function registerAssistantTools({
       {
         title: "Respond to calendar invitation",
         description:
-          "Accept, decline or mark tentative a calendar invitation received by email. Updates the connected calendar when the event is there, otherwise emails a calendar reply to the organiser at once, so it needs the mcp:send permission. The organiser sees the answer, so use it only when the user asked to answer this invitation.",
+          "Accept, decline or mark tentative a calendar invitation received by email. Updates the connected calendar when the event is there, otherwise emails a calendar reply to the organiser at once, so it needs the mcp:send permission. The organiser sees the answer, so use it only when the user asked to answer this invitation. When the invitation names an organiser other than the email's sender, the call is refused with that address until the user confirms it and it is passed as organizer.",
         inputSchema: {
           ...mcpAccountSelectorShape,
           messageId: z
@@ -624,6 +642,14 @@ export function registerAssistantTools({
             .min(1)
             .describe("Message ID of the invitation email, from search_inbox."),
           response: z.enum(["accepted", "declined", "tentative"]),
+          organizer: z
+            .string()
+            .trim()
+            .email()
+            .optional()
+            .describe(
+              "The organiser's address, confirmed by the user. Needed only when an earlier call was refused because the organiser differs from the sender.",
+            ),
         },
         annotations: {
           ...mailboxDestructiveAnnotations,
@@ -647,6 +673,7 @@ export function registerAssistantTools({
           messageId: String(args.messageId),
           response,
           logger,
+          confirmOrganizer: { organizer: optionalString(args.organizer) },
         });
         return { emailAccount, ...result };
       }),

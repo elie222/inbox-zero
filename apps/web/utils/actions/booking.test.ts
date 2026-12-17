@@ -489,7 +489,16 @@ describe("booking actions", () => {
     });
     // Both writes commit together, or neither does.
     expect(prisma.$transaction).toHaveBeenCalledOnce();
-    expect(prisma.$transaction.mock.calls[0][0]).toHaveLength(2);
+    const [operations] = prisma.$transaction.mock.calls[0] as unknown as [
+      unknown[],
+    ];
+    expect(operations).toHaveLength(2);
+    expect(operations[0]).toBe(
+      prisma.availabilitySchedule.update.mock.results[0]?.value,
+    );
+    expect(operations[1]).toBe(
+      prisma.bookingLink.update.mock.results[0]?.value,
+    );
   });
 
   it("rejects availability updates when the link is not owned", async () => {

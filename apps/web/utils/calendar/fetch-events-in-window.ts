@@ -170,15 +170,25 @@ export interface EnabledCalendarEventsInWindow {
    */
   complete: boolean;
   events: CalendarEventWithCalendar[];
-  /** Switched-on calendars that could not be read, by Inbox Zero's id. */
-  failedCalendars: { calendarId: string; name: string }[];
+  /**
+   * Switched-on calendars that could not be read, by Inbox Zero's id.
+   * disconnected is true for one whose connection was lost or has no
+   * refresh token, which only reconnecting it fixes.
+   */
+  failedCalendars: {
+    calendarId: string;
+    name: string;
+    disconnected?: true;
+  }[];
 }
 
 /**
  * Fetches events from every calendar the user switched on in the calendar
  * settings, not only each connection's primary calendar, merged and sorted by
  * start time. Each event names the calendar it came from. A calendar that
- * fails is skipped and marks the result incomplete.
+ * fails is skipped and marks the result incomplete. A calendar whose
+ * connection was lost stays switched on, so it is reported as failed rather
+ * than left out without a word.
  */
 export async function fetchEnabledCalendarEventsInWindow({
   emailAccountId,
@@ -194,9 +204,10 @@ export async function fetchEnabledCalendarEventsInWindow({
   logger: Logger;
 }): Promise<EnabledCalendarEventsInWindow> {
   const connections = await prisma.calendarConnection.findMany({
-    where: { emailAccountId, isConnected: true },
+    where: { emailAccountId },
     select: {
       ...calendarConnectionProviderSelect,
+      isConnected: true,
       calendars: {
         where: { isEnabled: true },
         orderBy: [{ primary: "desc" }, { name: "asc" }],
@@ -207,19 +218,25 @@ export async function fetchEnabledCalendarEventsInWindow({
 
   type Target = {
     provider: CalendarEventProvider | null;
+    disconnected: boolean;
     calendar: { id: string; calendarId: string; name: string };
   };
   const targets = connections.flatMap((connection): Target[] => {
     if (connection.calendars.length === 0) return [];
-    const [provider] = createCalendarEventProvidersFromConnections({
-      connections: [connection],
-      emailAccountId,
-      logger,
-    });
+    // A lost connection is never asked for events; its calendars are named.
+    const disconnected = !connection.isConnected || !connection.refreshToken;
+    const [provider] = disconnected
+      ? []
+      : createCalendarEventProvidersFromConnections({
+          connections: [connection],
+          emailAccountId,
+          logger,
+        });
     // A connection that cannot be read still counts against completeness,
     // and each of its calendars is reported as unread.
     return connection.calendars.map((calendar) => ({
       provider: provider ?? null,
+      disconnected,
       calendar,
     }));
   });
@@ -285,9 +302,10 @@ export async function fetchEnabledCalendarEventsInWindow({
     calendarCount: targets.length,
     failedCalendars: targets
       .filter(({ calendar }) => failedIds.has(calendar.id))
-      .map(({ calendar }) => ({
+      .map(({ calendar, disconnected }) => ({
         calendarId: calendar.id,
         name: calendar.name,
+        ...(disconnected ? { disconnected: true as const } : {}),
       })),
   };
 }

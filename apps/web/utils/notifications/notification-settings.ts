@@ -1,4 +1,5 @@
 import { z } from "zod";
+import type { Prisma } from "@/generated/prisma/client";
 import { MailNotificationMode } from "@/generated/prisma/enums";
 import { SafeError } from "@/utils/error";
 import prisma from "@/utils/prisma";
@@ -145,8 +146,11 @@ export async function getNotificationDecisionSettings(emailAccountId: string) {
  * the last one (a split deleted or emptied, a label split removed), this moves
  * the account back to High priority. Its count is 1 when it did.
  */
-export function fallBackWhenNoNotifySplits(emailAccountId: string) {
-  return prisma.emailAccount.updateMany({
+export function fallBackWhenNoNotifySplits(
+  emailAccountId: string,
+  client: Pick<Prisma.TransactionClient, "emailAccount"> = prisma,
+) {
+  return client.emailAccount.updateMany({
     where: {
       id: emailAccountId,
       mailNotificationMode: MailNotificationMode.SPLITS,

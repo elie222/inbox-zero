@@ -15,6 +15,7 @@ export async function translateThreadMessages({
   messageIds,
   targetLanguage,
   subject: conversationSubject,
+  allowNoneFound = false,
 }: {
   emailAccountId: string;
   // A factory, so a user without AI access is refused before any mailbox
@@ -25,6 +26,10 @@ export async function translateThreadMessages({
   /** The conversation's subject when the caller already knows it; otherwise
    * the subject is taken from the oldest of these messages. */
   subject?: string;
+  /** Return every message as untranslated when the mailbox returned none of
+   * them, instead of failing. For callers that translate a conversation in
+   * batches and report the missing messages. */
+  allowNoneFound?: boolean;
 }) {
   const emailAccount = await getEmailAccountWithAi({ emailAccountId });
   if (!emailAccount) throw new SafeError("Email account not found");
@@ -36,7 +41,8 @@ export async function translateThreadMessages({
 
   const emailProvider = await getEmailProvider();
   const messages = await emailProvider.getMessagesBatch(messageIds);
-  if (!messages.length) throw new SafeError("Email not found");
+  if (!messages.length && !allowNoneFound)
+    throw new SafeError("Email not found");
 
   const subject =
     conversationSubject ??

@@ -11,6 +11,116 @@ vi.mock("@/utils/prisma");
 
 const FALLBACK = "fallback-to-high-priority";
 
+const read = {
+  name: "Finance",
+  matchAll: false,
+  filters: [{ kind: "FROM" as const, value: "@bank.com" }],
+};
+
+function update() {
+  return updateMailSplit({
+    emailAccountId: "acc-1",
+    id: "split-1",
+    name: "Money",
+    matchAll: false,
+    filters: [{ kind: "FROM", value: "@bank.com" }],
+    expected: read,
+  });
+}
+
+// updateMailSplit reads and writes inside one interactive transaction.
+function runInteractiveTransactions() {
+  prisma.$transaction.mockImplementation(((
+    run: (tx: typeof prisma) => unknown,
+  ) => run(prisma)) as never);
+}
+
+describe("updateMailSplit", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    runInteractiveTransactions();
+    prisma.mailSplit.updateMany.mockResolvedValue({ count: 1 });
+  });
+
+  it("saves when the split still matches what the caller read", async () => {
+    prisma.mailSplit.findFirst.mockResolvedValue(read as never);
+
+    await update();
+
+    expect(prisma.$queryRaw).toHaveBeenCalled();
+    expect(prisma.mailSplit.findFirst).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: { id: "split-1", emailAccountId: "acc-1" },
+      }),
+    );
+    expect(prisma.mailSplit.updateMany).toHaveBeenCalledWith({
+      where: { id: "split-1", emailAccountId: "acc-1" },
+      data: { name: "Money", matchAll: false },
+    });
+    expect(prisma.$executeRaw).toHaveBeenCalled();
+  });
+
+  it("refuses a split whose conditions changed since the read, whatever its updatedAt", async () => {
+    // A sender added in between leaves updatedAt alone, and two edits can
+    // share a millisecond, so the conditions themselves are compared.
+    prisma.mailSplit.findFirst.mockResolvedValue({
+      ...read,
+      filters: [...read.filters, { kind: "FROM", value: "@stripe.com" }],
+    } as never);
+
+    await expect(update()).rejects.toThrow("changed while this update ran");
+    expect(prisma.mailSplit.updateMany).not.toHaveBeenCalled();
+    expect(prisma.mailSplitFilter.deleteMany).not.toHaveBeenCalled();
+    expect(prisma.$executeRaw).not.toHaveBeenCalled();
+    expect(prisma.emailAccount.updateMany).not.toHaveBeenCalled();
+  });
+
+  it("refuses a split renamed since the read", async () => {
+    prisma.mailSplit.findFirst.mockResolvedValue({
+      ...read,
+      name: "Bills",
+    } as never);
+
+    await expect(update()).rejects.toThrow("changed while this update ran");
+    expect(prisma.mailSplit.updateMany).not.toHaveBeenCalled();
+  });
+
+  it("refuses a split of another mailbox without touching its conditions", async () => {
+    prisma.mailSplit.updateMany.mockResolvedValue({ count: 0 });
+
+    await expect(
+      updateMailSplit({
+        emailAccountId: "acc-1",
+        id: "foreign",
+        name: "Mine",
+        matchAll: true,
+        filters: [{ kind: "FROM", value: "@bank.com" }],
+      }),
+    ).rejects.toThrow("Split not found");
+    expect(prisma.mailSplitFilter.deleteMany).not.toHaveBeenCalled();
+    expect(prisma.$executeRaw).not.toHaveBeenCalled();
+  });
+
+  it("saves Hide when empty with the split", async () => {
+    prisma.mailSplit.findFirst.mockResolvedValue(read as never);
+
+    await updateMailSplit({
+      emailAccountId: "acc-1",
+      id: "split-1",
+      name: "Finance",
+      matchAll: false,
+      hideWhenEmpty: true,
+      filters: read.filters,
+      expected: read,
+    });
+
+    expect(prisma.mailSplit.updateMany).toHaveBeenCalledWith({
+      where: { id: "split-1", emailAccountId: "acc-1" },
+      data: { name: "Finance", matchAll: false, hideWhenEmpty: true },
+    });
+  });
+});
+
 describe("split changes keep Split notifications from going silent", () => {
   beforeEach(() => {
     vi.clearAllMocks();
@@ -55,14 +165,17 @@ describe("split changes keep Split notifications from going silent", () => {
   });
 
   it("checks after a split's conditions are replaced, which can empty it", async () => {
-    // Lock, filter delete, filter insert, split update, fallback.
-    prisma.$transaction.mockResolvedValue([
-      [{ locked: true }],
-      { count: 0 },
-      0,
-      { count: 1 },
-      { count: 0 },
-    ] as never);
+    runInteractiveTransactions();
+    prisma.mailSplit.updateMany.mockResolvedValue({ count: 1 });
+    const order: string[] = [];
+    prisma.$executeRaw.mockImplementation((() => {
+      order.push("insert conditions");
+      return Promise.resolve(0);
+    }) as never);
+    prisma.emailAccount.updateMany.mockImplementation((() => {
+      order.push("fall back");
+      return Promise.resolve({ count: 0 });
+    }) as never);
 
     await updateMailSplit({
       emailAccountId: "acc-1",
@@ -72,36 +185,12 @@ describe("split changes keep Split notifications from going silent", () => {
       filters: [],
     });
 
-    expect(batched().at(-1)).toBe(FALLBACK);
-  });
-
-  it("saves Hide when empty under the version check and refuses a split changed since", async () => {
-    const updatedAt = new Date("2026-12-17T10:00:00.000Z");
-    prisma.$transaction.mockResolvedValue([
-      [{ locked: true }],
-      { count: 1 },
-      1,
-      { count: 0 },
-      { count: 0 },
-    ] as never);
-
-    await expect(
-      updateMailSplit({
-        emailAccountId: "acc-1",
-        id: "split-1",
-        name: "Billing",
-        matchAll: true,
-        hideWhenEmpty: true,
-        filters: [{ kind: "FROM", value: "@billing.example.com" }],
-        expectedUpdatedAt: updatedAt,
+    expect(order).toEqual(["insert conditions", "fall back"]);
+    expect(prisma.emailAccount.updateMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: expect.objectContaining({ id: "acc-1" }),
       }),
-    ).rejects.toThrow("it changed while this update ran");
-
-    expect(prisma.mailSplit.updateMany).toHaveBeenCalledWith({
-      where: { id: "split-1", emailAccountId: "acc-1", updatedAt },
-      data: { name: "Billing", matchAll: true, hideWhenEmpty: true },
-    });
-    expect(batched().at(-1)).toBe(FALLBACK);
+    );
   });
 
   it("checks after a deleted label takes its splits with it", async () => {

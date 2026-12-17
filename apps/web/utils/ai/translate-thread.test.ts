@@ -43,7 +43,12 @@ describe("translateThreadMessages", () => {
 
   it("uses the subject the caller gives and names messages the mailbox did not return", async () => {
     getMessagesBatch.mockResolvedValue([
-      getMockMessage({ id: "m2", subject: "Re: Revised", textPlain: "Hi" }),
+      getMockMessage({
+        id: "m2",
+        subject: "Re: Revised",
+        textPlain: "Hi",
+        textHtml: "<p>Hi</p>",
+      }),
     ]);
 
     const result = await translateThreadMessages({
@@ -59,6 +64,41 @@ describe("translateThreadMessages", () => {
     );
     expect(result.subject).toBe("de:Original");
     expect(result.missingIds).toEqual(["m1"]);
-    expect(result.messages.map((message) => message.id)).toEqual(["m1", "m2"]);
+    expect(result.messages).toEqual([
+      { id: "m1", text: "", sourceLanguage: null },
+      { id: "m2", text: "de:Hi", sourceLanguage: "en" },
+    ]);
+  });
+
+  it("refuses when the mailbox returned none of the messages", async () => {
+    getMessagesBatch.mockResolvedValue([]);
+
+    await expect(
+      translateThreadMessages({
+        emailAccountId: "acc-1",
+        getEmailProvider,
+        messageIds: ["m1"],
+        targetLanguage: "de",
+      }),
+    ).rejects.toThrow("Email not found");
+  });
+
+  it("returns every message as missing when allowed to find none", async () => {
+    getMessagesBatch.mockResolvedValue([]);
+
+    const result = await translateThreadMessages({
+      emailAccountId: "acc-1",
+      getEmailProvider,
+      messageIds: ["m20"],
+      targetLanguage: "de",
+      subject: "Original",
+      allowNoneFound: true,
+    });
+
+    expect(result).toEqual({
+      subject: "de:Original",
+      messages: [{ id: "m20", text: "", sourceLanguage: null }],
+      missingIds: ["m20"],
+    });
   });
 });
