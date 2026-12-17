@@ -12,15 +12,17 @@ type InvitationReply = {
   response: string;
 };
 
-/** Whether this response to this invitation email was already emailed to the
- * organiser. Without Redis, or when it fails, nothing is known. */
+/** Whether the last response emailed to the organiser for this invitation
+ * email is this one. A changed answer (accept, decline, accept) is sent again.
+ * Without Redis, or when it fails, nothing is known. */
 export async function wasInvitationReplySent(
   reply: InvitationReply,
   logger: Logger,
 ) {
   if (!isRedisConfigured()) return false;
   try {
-    return Boolean(await redis.get(getKey(reply)));
+    const lastSent = await redis.get<string>(getKey(reply));
+    return lastSent === reply.response;
   } catch (error) {
     logger.warn("Failed to read calendar invitation reply marker", { error });
     return false;
@@ -33,14 +35,20 @@ export async function markInvitationReplySent(
 ) {
   if (!isRedisConfigured()) return;
   try {
-    await redis.set(getKey(reply), "1", { ex: REPLY_SENT_TTL_SECONDS });
+    // Overwrites the earlier answer, so only the last one sent is remembered.
+    await redis.set(getKey(reply), reply.response, {
+      ex: REPLY_SENT_TTL_SECONDS,
+    });
   } catch (error) {
     logger.warn("Failed to store calendar invitation reply marker", { error });
   }
 }
 
-function getKey({ emailAccountId, messageId, response }: InvitationReply) {
-  return `calendar-invitation-reply:${emailAccountId}:${messageId}:${response}`;
+function getKey({
+  emailAccountId,
+  messageId,
+}: Pick<InvitationReply, "emailAccountId" | "messageId">) {
+  return `calendar-invitation-reply:${emailAccountId}:${messageId}`;
 }
 
 function isRedisConfigured() {

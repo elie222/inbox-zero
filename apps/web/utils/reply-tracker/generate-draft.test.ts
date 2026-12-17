@@ -1139,7 +1139,7 @@ describe("fetchMessagesAndGenerateDraftWithConfidenceThreshold - previews", () =
       attribution: null,
     });
     vi.mocked(prisma.emailAccount.findUnique).mockResolvedValue(
-      createMockEmailAccountSettings(),
+      createMockEmailAccountSettings() as never,
     );
   });
 

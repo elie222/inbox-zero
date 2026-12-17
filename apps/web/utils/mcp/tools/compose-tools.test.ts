@@ -26,6 +26,8 @@ vi.mock("@/env", async (importActual) => {
   return { env: { ...actual.env } };
 });
 
+// The real env object is read-only; the mock above is a plain copy tests flip.
+const mutableEnv = env as { NEXT_PUBLIC_AUTO_DRAFT_DISABLED?: boolean };
 const logger = createTestLogger();
 const emailAccount = {
   id: "acc-1",
@@ -68,11 +70,11 @@ describe("registerComposeTools", () => {
 
   describe("when the deployment switches AI drafting off", () => {
     afterEach(() => {
-      env.NEXT_PUBLIC_AUTO_DRAFT_DISABLED = false;
+      mutableEnv.NEXT_PUBLIC_AUTO_DRAFT_DISABLED = false;
     });
 
     it("offers no AI draft tool", () => {
-      env.NEXT_PUBLIC_AUTO_DRAFT_DISABLED = true;
+      mutableEnv.NEXT_PUBLIC_AUTO_DRAFT_DISABLED = true;
       const { scopes } = registerWithFakeServer();
       expect(scopes).not.toHaveProperty("create_ai_draft");
       expect(scopes).toHaveProperty("create_snippet");
