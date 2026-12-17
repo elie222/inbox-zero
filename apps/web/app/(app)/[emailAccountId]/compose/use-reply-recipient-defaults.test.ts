@@ -81,7 +81,62 @@ describe("useReplyRecipientDefaults", () => {
     rerender({ cc: "" });
     rerender({ cc: "ben@example.com" });
 
+    // Added by hand, so the user's own entry stays rather than the default's.
+    expect(values.cc).toBe("Ben <ben@example.com>");
+  });
+
+  it("keeps a person the user added by hand when Reply all is toggled on and off", () => {
+    const values: Record<"to" | "cc", string> = {
+      to: "anna@example.com",
+      cc: "",
+    };
+    const form = {
+      getValues: (field: "to" | "cc") => values[field],
+      setValue: (field: "to" | "cc", value: string) => {
+        values[field] = value;
+      },
+    };
+    const { rerender } = renderHook(
+      ({ cc }: { cc: string }) =>
+        useReplyRecipientDefaults({ to: "anna@example.com", cc, ...form }),
+      { initialProps: { cc: "" } },
+    );
+    values.cc = "ben@example.com";
+
+    rerender({ cc: "ben@example.com,carl@example.com" });
+    expect(values.cc).toBe("ben@example.com,carl@example.com");
+    rerender({ cc: "" });
     expect(values.cc).toBe("ben@example.com");
+    rerender({ cc: "ben@example.com,carl@example.com" });
+    rerender({ cc: "" });
+
+    expect(values.cc).toBe("ben@example.com");
+  });
+
+  it("drops a hand-added person once the user removes them again", () => {
+    const values: Record<"to" | "cc", string> = {
+      to: "anna@example.com",
+      cc: "",
+    };
+    const form = {
+      getValues: (field: "to" | "cc") => values[field],
+      setValue: (field: "to" | "cc", value: string) => {
+        values[field] = value;
+      },
+    };
+    const { rerender } = renderHook(
+      ({ cc }: { cc: string }) =>
+        useReplyRecipientDefaults({ to: "anna@example.com", cc, ...form }),
+      { initialProps: { cc: "" } },
+    );
+    values.cc = "ben@example.com";
+    rerender({ cc: "ben@example.com" });
+
+    values.cc = "";
+    rerender({ cc: "" });
+    rerender({ cc: "ben@example.com" });
+
+    expect(values.cc).toBe("");
   });
 
   it("leaves the form alone while the defaults stay the same", () => {

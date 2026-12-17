@@ -9,6 +9,7 @@ import {
   planThreadCommand,
   getPreviousThreadAfterRemoval,
   getRemovedOpenThreadKey,
+  shouldMoveToPreviousAfterRemoval,
   resolveThreadActionTargets,
   scrollElementIntoContainer,
   shouldPrefetchMoreThreads,
@@ -623,5 +624,54 @@ describe("getRemovedOpenThreadKey", () => {
     expect(
       getRemovedOpenThreadKey({ openThreadKey: null, removedThreadIds: ["a"] }),
     ).toBeNull();
+  });
+});
+
+describe("shouldMoveToPreviousAfterRemoval", () => {
+  it("moves on once the removal went through and the user stayed put", () => {
+    expect(
+      shouldMoveToPreviousAfterRemoval({
+        queuedThreadKeys: ["b"],
+        removedOpenThreadKey: "b",
+        userMovedOn: false,
+      }),
+    ).toBe(true);
+    expect(
+      shouldMoveToPreviousAfterRemoval({
+        queuedThreadKeys: ["b"],
+        removedOpenThreadKey: null,
+        userMovedOn: false,
+      }),
+    ).toBe(true);
+  });
+
+  it("keeps a closed list's focus when the removal is rejected", () => {
+    expect(
+      shouldMoveToPreviousAfterRemoval({
+        queuedThreadKeys: [],
+        removedOpenThreadKey: null,
+        userMovedOn: false,
+      }),
+    ).toBe(false);
+  });
+
+  it("stays with an open conversation whose removal failed", () => {
+    expect(
+      shouldMoveToPreviousAfterRemoval({
+        queuedThreadKeys: ["a"],
+        removedOpenThreadKey: "b",
+        userMovedOn: false,
+      }),
+    ).toBe(false);
+  });
+
+  it("leaves a conversation the user opened while the removal was pending", () => {
+    expect(
+      shouldMoveToPreviousAfterRemoval({
+        queuedThreadKeys: ["b"],
+        removedOpenThreadKey: "b",
+        userMovedOn: true,
+      }),
+    ).toBe(false);
   });
 });

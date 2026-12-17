@@ -233,6 +233,8 @@ export function EmailThread({
     messageId: string;
     mode: ReplyDraftMode;
     version: number;
+    /** The reply request current when it was recovered; a later one wins. */
+    replyRequestId: number | undefined;
   }>();
   useEffect(() => {
     const messageId = autoOpenForwardForMessageId ?? autoOpenReplyForMessageId;
@@ -523,7 +525,8 @@ export function EmailThread({
             else if (autoOpenReplyForMessageId === message.id)
               autoOpenMode = "reply";
             const recoveredMode =
-              recoveredReply?.messageId === message.id
+              recoveredReply?.messageId === message.id &&
+              recoveredReply.replyRequestId === autoOpenReplyRequestId
                 ? recoveredReply.mode
                 : undefined;
             const defaultComposeMode =
@@ -660,6 +663,7 @@ export function EmailThread({
                 messageId,
                 mode,
                 version: (previous?.version ?? 0) + 1,
+                replyRequestId: autoOpenReplyRequestId,
               }));
             }}
           />

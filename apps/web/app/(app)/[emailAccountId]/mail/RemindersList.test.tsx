@@ -256,6 +256,36 @@ describe("RemindersList", () => {
       await waitFor(() => expect(screen.queryByText("Second page")).toBeNull());
     });
 
+    it("keeps refreshing after an empty list, so a reminder that appears later still leaves once due", async () => {
+      vi.useFakeTimers({ shouldAdvanceTime: true });
+      const due = { ...reminder, scheduledFor: inSeconds(10) };
+      let response: { threads: (typeof reminder)[]; nextCursor: null } = {
+        threads: [],
+        nextCursor: null,
+      };
+      const fetcher = vi.fn(async () => response);
+      renderWithFetcher(fetcher);
+      await waitFor(() => expect(fetcher).toHaveBeenCalled());
+      // After an empty first load, 20 s pass with no timed refresh.
+      await act(() => vi.advanceTimersByTimeAsync(20_000));
+      const emptyRefreshes = fetcher.mock.calls.length;
+
+      // Set in another tab, and picked up when this one regains focus.
+      response = { threads: [due], nextCursor: null };
+      await act(async () => {
+        window.dispatchEvent(new Event("focus"));
+      });
+      await screen.findByText("Quarterly numbers");
+      expect(fetcher.mock.calls.length).toBeGreaterThan(emptyRefreshes);
+
+      response = { threads: [], nextCursor: null };
+      await act(() => vi.advanceTimersByTimeAsync(60_000));
+
+      await waitFor(() =>
+        expect(screen.queryByText("Quarterly numbers")).toBeNull(),
+      );
+    });
+
     it("refreshes when the window regains focus", async () => {
       vi.useFakeTimers({ shouldAdvanceTime: true });
       const later = { ...reminder, scheduledFor: inSeconds(86_400) };

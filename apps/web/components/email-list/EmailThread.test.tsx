@@ -76,8 +76,26 @@ vi.mock("@/components/email-list/EmailAttachments", () => ({
 vi.mock("@/components/email-list/EmailDetails", () => ({
   EmailDetails: () => null,
 }));
+const { deliveryStatus } = vi.hoisted(() => ({
+  deliveryStatus: { canRecover: false },
+}));
 vi.mock("@/components/email-list/ThreadDeliveryStatus", () => ({
-  ThreadDeliveryStatus: () => null,
+  // Stands in for a queued reply's "Edit reply", which recovers it.
+  ThreadDeliveryStatus: ({
+    messageIds,
+    onEditReply,
+  }: {
+    messageIds: string[];
+    onEditReply: (messageId: string, mode: "reply" | "forward") => void;
+  }) =>
+    deliveryStatus.canRecover ? (
+      <button
+        onClick={() => onEditReply(messageIds.at(-1) ?? "", "reply")}
+        type="button"
+      >
+        Recover queued reply
+      </button>
+    ) : null,
 }));
 vi.mock("@/components/email-list/OpenedConversationAttachments", () => ({
   OpenedConversationAttachments: ({
@@ -418,6 +436,40 @@ describe("EmailThread reply composer", () => {
       screen.getAllByRole("textbox", { name: "Email message" })[1].dataset
         .draftSessionId,
     ).toBe("parent:forward");
+  });
+});
+
+describe("EmailThread recovered replies", () => {
+  afterEach(() => {
+    cleanup();
+    deliveryStatus.canRecover = false;
+  });
+
+  it("opens a reply the user asks for after closing a recovered one", () => {
+    deliveryStatus.canRecover = true;
+    const message = createReaderMessage("parent", "1000");
+    const view = render(
+      <EmailThread messages={[message]} refetch={vi.fn()} showReplyButton />,
+    );
+    fireEvent.click(
+      screen.getByRole("button", { name: "Recover queued reply" }),
+    );
+    expect(screen.getByRole("textbox", { name: "Email message" })).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Send" }));
+    expect(screen.queryByRole("textbox", { name: "Email message" })).toBeNull();
+
+    // R in the reader: a new request to reply to the latest message.
+    view.rerender(
+      <EmailThread
+        messages={[message]}
+        refetch={vi.fn()}
+        showReplyButton
+        autoOpenReplyForMessageId="parent"
+        autoOpenReplyRequestId={1}
+      />,
+    );
+
+    expect(screen.getByRole("textbox", { name: "Email message" })).toBeTruthy();
   });
 });
 

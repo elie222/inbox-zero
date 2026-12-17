@@ -36,8 +36,8 @@ describe("nextDueRefreshMs", () => {
     );
   });
 
-  it("does not poll for Someday reminders, which have no date", () => {
-    expect(nextDueRefreshMs([page(null, null)], NOW)).toBe(0);
+  it("only polls slowly for Someday reminders, which have no date", () => {
+    expect(nextDueRefreshMs([page(null, null)], NOW)).toBe(60_000);
   });
 
   it("times the refresh by the dated reminder next to Someday ones", () => {
@@ -46,8 +46,8 @@ describe("nextDueRefreshMs", () => {
     );
   });
 
-  it("stops polling once the list is empty", () => {
-    expect(nextDueRefreshMs([page()], NOW)).toBe(0);
+  it("keeps polling an empty list, so a reminder set elsewhere shows up", () => {
+    expect(nextDueRefreshMs([page()], NOW)).toBe(60_000);
   });
 });
 

@@ -72,17 +72,21 @@ export function recipientAddress(recipient: string) {
  * and anyone the user added or removed by hand stays as they left it.
  * removedByUser holds the addresses the user took out under an earlier
  * default, so switching back and forth does not bring them back.
+ * addedByUser holds the ones the user added while a default left them out,
+ * so a later default that drops them does not take them away.
  */
 export function rebaseRecipients({
   current,
   previousDefault,
   nextDefault,
   removedByUser,
+  addedByUser,
 }: {
   current: string | undefined;
   previousDefault: string | undefined;
   nextDefault: string | undefined;
   removedByUser?: ReadonlySet<string>;
+  addedByUser?: ReadonlySet<string>;
 }) {
   const addressOf = recipientAddress;
   const previous = new Set(
@@ -92,7 +96,11 @@ export function rebaseRecipients({
   const nextAddresses = new Set(next.map(addressOf));
   const kept = splitRecipientList(current ?? "").filter((recipient) => {
     const address = addressOf(recipient);
-    return !previous.has(address) || nextAddresses.has(address);
+    return (
+      !previous.has(address) ||
+      nextAddresses.has(address) ||
+      Boolean(addedByUser?.has(address))
+    );
   });
   const keptAddresses = new Set(kept.map(addressOf));
   const added = next.filter((recipient) => {

@@ -110,6 +110,7 @@ import {
   getPreviousThreadAfterRemoval,
   getRemovedOpenThreadKey,
   resolveThreadActionTargets,
+  shouldMoveToPreviousAfterRemoval,
 } from "@/app/(app)/[emailAccountId]/mail/thread-list-behavior";
 import {
   getListThreadKey,
@@ -1375,16 +1376,17 @@ export function MailShell() {
     });
     return true;
   });
-  const runOn = useStableCallback(
+  const runOnDetailed = useStableCallback(
     async (
       action: (ids: string[]) => Promise<string[]>,
       removeFromList: boolean,
       autoAdvanceReader = false,
-      target?:
-        | { source: "reader"; key: string }
-        | { source: "selection"; keys: string[] }
-        | { source: "only"; keys: readonly string[] },
-    ) => {
+      target?: RunOnTarget,
+    ): Promise<RunOnResult> => {
+      const nothingQueued: RunOnResult = {
+        queuedThreadKeys: [],
+        userMovedOn: false,
+      };
       // The reader's conversation, or a list given, runs on exactly those
       // threads and leaves the ticked rows alone.
       const only =
@@ -1396,7 +1398,7 @@ export function MailShell() {
       // Nothing queued, so no follow-up (such as the block offer) opens. An
       // explicit list leaves the selection alone, so a whole-view selection
       // does not refuse it.
-      if (!only && refuseWholeViewSelection()) return [];
+      if (!only && refuseWholeViewSelection()) return nothingQueued;
       const { ids, usesSelection: hadSelection } = planThreadCommand({
         actionTargetKeys:
           target?.source === "selection"
@@ -1405,7 +1407,7 @@ export function MailShell() {
         hasSelection: selection.hasSelection,
         only,
       });
-      if (!ids.length) return [];
+      if (!ids.length) return nothingQueued;
       const removedOpenThreadKey =
         removeFromList && openThreadKey && ids.includes(openThreadKey)
           ? openThreadKey
@@ -1432,11 +1434,20 @@ export function MailShell() {
           ? getOpenThreadKey() === advancedTo.openedKey
           : getOpenThreadKey() === null &&
             getFocusedIndex() === advancedTo.bundleIndex);
+      // Whether the user opened another conversation while the action ran.
+      // The focused row is left out: the list re-anchors it as rows leave.
+      let userMovedOn: boolean;
+      if (removedOpenThreadKey && autoAdvanceReader)
+        userMovedOn = advancedTo
+          ? !stayedWhereAdvanced
+          : getOpenThreadKey() !== null;
+      else userMovedOn = getOpenThreadKey() !== openThreadKey;
+      const result: RunOnResult = { queuedThreadKeys, userMovedOn };
       if (removedOpenThreadKey && !queuedOpenThread && stayedWhereAdvanced) {
         setFocusedIndex(focusedIndex);
         setOpenThread(openThreadSelection, { history: "replace" });
       }
-      if (!queuedThreadKeys.length && !hadSelection) return queuedThreadKeys;
+      if (!queuedThreadKeys.length && !hadSelection) return result;
       if (
         queuedOpenThread &&
         !autoAdvanceReader &&
@@ -1446,7 +1457,7 @@ export function MailShell() {
       }
       // The list drops removed rows itself. Explicit threads leave the
       // ticked rows for the user's next command.
-      if (only) return queuedThreadKeys;
+      if (only) return result;
       selection.clear();
       if (hadSelection && queuedThreadKeys.length < ids.length) {
         const queued = new Set(queuedThreadKeys);
@@ -1456,8 +1467,19 @@ export function MailShell() {
           if (index >= 0) selection.toggle(index);
         }
       }
-      return queuedThreadKeys;
+      return result;
     },
+  );
+  // Most callers need only the conversations the action queued.
+  const runOn = useStableCallback(
+    async (
+      action: (ids: string[]) => Promise<string[]>,
+      removeFromList: boolean,
+      autoAdvanceReader = false,
+      target?: RunOnTarget,
+    ): Promise<string[]> =>
+      (await runOnDetailed(action, removeFromList, autoAdvanceReader, target))
+        .queuedThreadKeys,
   );
 
   const openAt = useStableCallback((index: number) => {
@@ -1804,7 +1826,7 @@ export function MailShell() {
   ]);
   const removeLabelsFromTargets = useStableCallback(
     (labelIds: string[], removesFromView: boolean) =>
-      runOn(
+      runOnDetailed(
         (ids) =>
           removeLabels(ids, labelIds, {
             removesFromView,
@@ -2572,10 +2594,18 @@ export function MailShell() {
               openThreadKey,
               removedThreadIds,
             });
-            await removeLabelsFromTargets([viewedLabelId], true);
-            if (!previous) return;
-            // A removal that failed reopens the conversation; stay with it.
-            if (removedOpenKey && getOpenThreadKey() === removedOpenKey) return;
+            const removal = await removeLabelsFromTargets(
+              [viewedLabelId],
+              true,
+            );
+            if (
+              !previous ||
+              !shouldMoveToPreviousAfterRemoval({
+                ...removal,
+                removedOpenThreadKey: removedOpenKey,
+              })
+            )
+              return;
             const previousRow = threads.find(
               (thread) => getListThreadKey(thread) === previous.id,
             );
@@ -3904,6 +3934,14 @@ function switchDesktopInbox(
 function isPendingSwitch(handled: boolean | "current" | "reused") {
   return handled === true && Boolean(getInboxZeroDesktopApp()?.onInboxShown);
 }
+
+type RunOnTarget =
+  | { source: "reader"; key: string }
+  | { source: "selection"; keys: string[] }
+  | { source: "only"; keys: readonly string[] };
+
+/** What an action on the list removed, and whether the user moved on meanwhile. */
+type RunOnResult = { queuedThreadKeys: string[]; userMovedOn: boolean };
 
 // A message row handles its own Enter and Space (open, collapse).
 function isOnThreadMessage(event?: KeyboardEvent) {

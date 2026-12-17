@@ -198,6 +198,27 @@ export function getRemovedOpenThreadKey({
     : null;
 }
 
+/**
+ * Whether "Remove label, previous" goes on to the previous conversation once
+ * the removal has settled. It stays put when nothing was removed, when the
+ * open conversation's removal failed, or when the user went somewhere else
+ * while the removal was pending.
+ */
+export function shouldMoveToPreviousAfterRemoval({
+  queuedThreadKeys,
+  removedOpenThreadKey,
+  userMovedOn,
+}: {
+  queuedThreadKeys: string[];
+  removedOpenThreadKey: string | null;
+  userMovedOn: boolean;
+}): boolean {
+  if (userMovedOn || queuedThreadKeys.length === 0) return false;
+  return (
+    !removedOpenThreadKey || queuedThreadKeys.includes(removedOpenThreadKey)
+  );
+}
+
 export function shouldPrefetchMoreThreads({
   hasMore,
   isLoadingMore,

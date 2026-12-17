@@ -28,6 +28,12 @@ export function useReplyRecipientDefaults({
     to: new Set<string>(),
     cc: new Set<string>(),
   });
+  // People the user added while a default left them out. They stay when a
+  // later default that includes them is switched off again.
+  const addedByUser = useRef({
+    to: new Set<string>(),
+    cc: new Set<string>(),
+  });
   useEffect(() => {
     const previous = previousDefaults.current;
     const next = { to, cc };
@@ -38,12 +44,21 @@ export function useReplyRecipientDefaults({
       const currentAddresses = new Set(
         splitRecipientList(current ?? "").map(recipientAddress),
       );
+      const previousAddresses = new Set(
+        splitRecipientList(previous[field] ?? "").map(recipientAddress),
+      );
       const removed = removedByUser.current[field];
-      for (const recipient of splitRecipientList(previous[field] ?? "")) {
-        const address = recipientAddress(recipient);
+      const added = addedByUser.current[field];
+      for (const address of previousAddresses) {
         if (!currentAddresses.has(address)) removed.add(address);
       }
-      for (const address of currentAddresses) removed.delete(address);
+      for (const address of added) {
+        if (!currentAddresses.has(address)) added.delete(address);
+      }
+      for (const address of currentAddresses) {
+        removed.delete(address);
+        if (!previousAddresses.has(address)) added.add(address);
+      }
       setValue(
         field,
         rebaseRecipients({
@@ -51,6 +66,7 @@ export function useReplyRecipientDefaults({
           previousDefault: previous[field],
           nextDefault: next[field],
           removedByUser: removed,
+          addedByUser: added,
         }),
         { shouldDirty: true },
       );
