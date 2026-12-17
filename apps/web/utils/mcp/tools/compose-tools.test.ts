@@ -219,6 +219,32 @@ describe("createAiDraftForMcp", () => {
     expect(result).not.toHaveProperty("cc");
   });
 
+  it("warns that the draft may be gone when the mailbox returns no draft", async () => {
+    vi.mocked(
+      fetchMessagesAndGenerateDraftWithConfidenceThreshold,
+    ).mockResolvedValue({
+      draft: "Thanks, Thursday works.",
+      confidence: null,
+      attribution: null,
+    });
+    provider.draftEmail.mockResolvedValue({ draftId: "d12" });
+    provider.getDraft.mockResolvedValue(null);
+
+    const result = await createAiDraftForMcp({
+      userId: "u1",
+      threadId: "thread-1",
+      logger,
+    });
+
+    expect(result).toMatchObject({
+      drafted: true,
+      draftId: "d12",
+      note: expect.stringContaining("deleted or sent since"),
+    });
+    expect(result.note).toContain("still exists");
+    expect(result.note).not.toContain("The draft was saved");
+  });
+
   it("replies to the message the text was written for, not an earlier read", async () => {
     vi.mocked(
       fetchMessagesAndGenerateDraftWithConfidenceThreshold,

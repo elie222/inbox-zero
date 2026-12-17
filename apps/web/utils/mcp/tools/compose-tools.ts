@@ -443,8 +443,9 @@ export async function createAiDraftForMcp({
     body: result.draft,
     sent: false,
     // Without the saved draft, a missing cc would read as a draft with none.
+    // getDraft also returns nothing for a draft deleted or sent since.
     ...(!saved && {
-      note: "The draft was saved, but reading it back failed: to is taken from the message replied to, and cc and bcc are unknown. Check its recipients with list_drafts before sending.",
+      note: "The mailbox did not return the new draft: reading it failed, or it was deleted or sent since. to is taken from the message replied to, and cc and bcc are unknown. Check with list_drafts that the draft still exists, and its recipients, before sending.",
     }),
   };
 }
