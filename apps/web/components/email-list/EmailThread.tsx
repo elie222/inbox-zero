@@ -15,6 +15,7 @@ import { ChevronsDownUpIcon, ChevronsUpDownIcon } from "lucide-react";
 import { Tooltip } from "@/components/Tooltip";
 import type { ThreadMessage } from "@/components/email-list/types";
 import { EmailMessage } from "@/components/email-list/EmailMessage";
+import { LinksAndAttachmentsDialog } from "@/components/email-list/LinksAndAttachmentsDialog";
 import { useAccount } from "@/providers/EmailAccountProvider";
 import { useReplyDrafts } from "@/hooks/useReplyDrafts";
 import { ThreadDeliveryStatus } from "@/components/email-list/ThreadDeliveryStatus";
@@ -34,6 +35,11 @@ import { internalDateToDate } from "@/utils/date";
 import { GmailLabel } from "@/utils/gmail/label";
 import { useSentMessageOpens } from "@/hooks/useSentMessageOpens";
 import type { OutgoingThreadMessage } from "@/utils/mail-engine/conversation-thread";
+import {
+  InstantReplyBar,
+  type InstantReplyMode,
+} from "@/components/email-list/InstantReplyBar";
+import { extractEmailAddress } from "@/utils/email";
 
 const NO_OUTGOING: OutgoingThreadMessage[] = [];
 // A send that never reaches the thread, or a body that never measures, must not
@@ -59,6 +65,7 @@ export function EmailThread({
   renderToolbar,
   renderMessageMenu,
   enableMessageNavigation = false,
+  instantReply,
 }: {
   messages: ThreadMessage[];
   missingBodyIds?: Set<string>;
@@ -84,6 +91,11 @@ export function EmailThread({
   withHeader?: boolean;
   enableMessageNavigation?: boolean;
   renderMessageMenu?: (message: ThreadMessage) => ReactNode;
+  /** Instant Reply's suggestions under a conversation that waits for the user. */
+  instantReply?: {
+    enabled: boolean;
+    onUse: (text: string, mode: InstantReplyMode) => void;
+  };
   renderToolbar?: (controls: {
     allExpanded: boolean;
     canExpand: boolean;
@@ -354,6 +366,10 @@ export function EmailThread({
     ? selectedMessageId
     : lastMessageId;
   const threadRef = useRef<HTMLDivElement>(null);
+  const [linksMessageId, setLinksMessageId] = useState<string>();
+  const linksMessage = organizedMessages.find(
+    ({ message }) => message.id === linksMessageId,
+  )?.message;
   const selectRelativeMessage = (direction: -1 | 1, fromId = selectedId) => {
     const currentIndex = organizedMessages.findIndex(
       ({ message }) => message.id === fromId,
@@ -377,6 +393,8 @@ export function EmailThread({
     if (command === "nextMessage") selectRelativeMessage(1);
     else if (command === "previousMessage") selectRelativeMessage(-1);
     else if (command === "expandAllMessages") toggleAll();
+    else if (command === "openLinksAndAttachments")
+      setLinksMessageId(selectedId);
     else if (selectedId && organizedMessages.length > 1)
       setExpansionOverrides((previous) =>
         new Map(previous).set(
@@ -404,6 +422,32 @@ export function EmailThread({
             ),
           )),
     },
+  );
+
+  // Offered only while nothing is being written in the conversation and its
+  // newest message is someone else's.
+  const latestEntry = organizedMessages.at(-1);
+  const latestReceived =
+    latestEntry &&
+    !latestEntry.outgoing &&
+    latestEntry.draftMessages.length === 0 &&
+    !isDraftMessage(latestEntry.message) &&
+    !latestEntry.message.labelIds?.includes(GmailLabel.SENT) &&
+    // Newsletters never get suggestions, so they are not even asked for.
+    !latestEntry.message.headers["list-unsubscribe"] &&
+    extractEmailAddress(latestEntry.message.headers.from).toLowerCase() !==
+      userEmail?.toLowerCase()
+      ? latestEntry.message
+      : undefined;
+  const showInstantReplies = Boolean(
+    instantReply?.enabled &&
+      threadId &&
+      latestReceived &&
+      !activeComposeMessageId &&
+      !draftsLoading &&
+      !draftSaving &&
+      unsentLocalDrafts.length === 0 &&
+      !organizedMessages.some(({ draftMessages }) => draftMessages.length),
   );
 
   return (
@@ -585,6 +629,14 @@ export function EmailThread({
             );
           })}
         </ul>
+        {showInstantReplies && instantReply && latestReceived && (
+          <InstantReplyBar
+            emailAccountId={emailAccountId}
+            threadId={threadId}
+            messageId={latestReceived.id}
+            onUse={instantReply.onUse}
+          />
+        )}
         {threadId && (
           <ThreadDeliveryStatus
             emailAccountId={emailAccountId}
@@ -603,6 +655,12 @@ export function EmailThread({
                 version: (previous?.version ?? 0) + 1,
               }));
             }}
+          />
+        )}
+        {linksMessage && (
+          <LinksAndAttachmentsDialog
+            message={linksMessage}
+            onClose={() => setLinksMessageId(undefined)}
           />
         )}
       </div>

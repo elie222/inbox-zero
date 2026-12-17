@@ -10,6 +10,7 @@ import {
   AlarmClockIcon,
   ArchiveIcon,
   BellIcon,
+  BellOffIcon,
   ChevronRightIcon,
   Clock3Icon,
   FileIcon,
@@ -121,6 +122,8 @@ type SystemItem = {
 export const MAIL_SCHEDULED_TYPE = "scheduled";
 /** Snoozed conversations, which Superhuman calls reminders. */
 export const MAIL_REMINDERS_TYPE = "snoozed";
+/** Muted conversations: their replies skip the inbox. */
+export const MAIL_MUTED_TYPE = "muted";
 
 /** Everything the inbox isn't. Visited rarely enough to stay behind a toggle. */
 export const MAILBOX_ITEMS: SystemItem[] = [
@@ -165,6 +168,13 @@ export const MAILBOX_ITEMS: SystemItem[] = [
     type: MAIL_SCHEDULED_TYPE,
     countId: null,
     Icon: Clock3Icon,
+  },
+  {
+    name: "Muted",
+    label: msg`Muted`,
+    type: MAIL_MUTED_TYPE,
+    countId: null,
+    Icon: BellOffIcon,
   },
   {
     name: "All Mail",
@@ -345,6 +355,7 @@ export function MailSidebar({
 
   return (
     <aside
+      data-mail-sidebar=""
       className={cn(
         // The padding matches the app sidebar so the shared header lines up.
         "flex w-[256px] shrink-0 flex-col overflow-hidden border-border border-r bg-sidebar px-2 pt-2 pb-2.5",
@@ -379,6 +390,7 @@ export function MailSidebar({
           onClick={onCompose}
           aria-label={t`Compose`}
           aria-keyshortcuts="c"
+          data-shortcut-id="compose"
           // The 9px inset plus the border lines the icon up with the rows below.
           className="mb-3 w-full shrink-0 justify-start gap-2.5 rounded-xl px-[9px]"
         >

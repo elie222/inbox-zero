@@ -6,6 +6,7 @@ import {
   getSearchFocus,
   groupThreadsByDate,
   getNextThreadAfterRemoval,
+  planThreadCommand,
   resolveThreadActionTargets,
   scrollElementIntoContainer,
   shouldPrefetchMoreThreads,
@@ -41,6 +42,29 @@ describe("getActiveThreadIndex", () => {
         openThreadId: "missing",
       }),
     ).toBe(-1);
+  });
+});
+
+describe("planThreadCommand", () => {
+  it("acts on the ticked rows over the open conversation by default", () => {
+    expect(
+      planThreadCommand({
+        actionTargetKeys: ["ticked-1", "ticked-2"],
+        hasSelection: true,
+      }),
+    ).toEqual({ ids: ["ticked-1", "ticked-2"], usesSelection: true });
+  });
+
+  it("acts only on explicit threads and leaves the selection alone", () => {
+    // "Remind me then" on a date inside the open conversation, with rows
+    // ticked in the list beside it.
+    expect(
+      planThreadCommand({
+        actionTargetKeys: ["ticked-1", "ticked-2"],
+        hasSelection: true,
+        only: ["open-thread"],
+      }),
+    ).toEqual({ ids: ["open-thread"], usesSelection: false });
   });
 });
 

@@ -11,13 +11,20 @@ import {
 import { type HotkeyCallback, useHotkeys } from "react-hotkeys-hook";
 import {
   createSequencePrefixTracker,
+  finishesRegistrySequence,
+  isOnShortcutSurface,
+  getShortcutBindings,
   isTypingTarget,
+  matchesTypedKey,
   SEQUENCE_SPLIT_KEY,
+  SHORTCUT_DECLINED,
+  SHORTCUT_ZONE_SELECTORS,
   type ShortcutEntry,
   type ShortcutHandlers,
   type ShortcutId,
   type ShortcutScope,
   SHORTCUTS,
+  sequenceTailKeys,
 } from "@/lib/shortcuts/registry";
 import { trackMailAction } from "@/utils/analytics/mail-usage";
 
@@ -29,9 +36,44 @@ type SequenceTails = Map<string, Set<string>>;
 const HOTKEYS_DELIMITER = "|";
 
 const SPLIT_CYCLE_IDS = ["nextSplit", "previousSplit"];
+// Act on the open conversation even from its inline reply, but not from a
+// field in a dialog, such as the compose window, which is not about it.
+const CONVERSATION_IDS_WHILE_TYPING = ["openLinksAndAttachments", "print"];
+
+/** Tab in an open conversation: Instant Reply, then links and dates. */
+const READER_CYCLE_IDS = [
+  "nextInstantReply",
+  "previousInstantReply",
+  "nextLinkOrDate",
+  "previousLinkOrDate",
+];
 
 /** Marks the mail list and the split tabs, where Tab cycles splits. */
 const SPLIT_CYCLE_ZONE = "[data-split-cycle-zone]";
+
+/** The open conversation, where Tab cycles suggestions, links and dates. */
+const READER_ZONE = "[data-mail-reader]";
+
+/**
+ * A draft's form and the popovers it owns outside it; ⌘J there is the
+ * composer's Write with AI.
+ */
+const COMPOSE_FORM = "[data-compose-form], [data-compose-shortcut-owner]";
+
+/** The message editor, which handles its own formatting keys. */
+const MESSAGE_EDITOR = "[data-email-editor-root]";
+
+/** Controls inside the conversation keep Tab for moving focus. */
+const FOCUS_CONTROLS =
+  "a[href], button, input, select, textarea, summary, [role='button'], [role='menuitem'], [role='tab'], [contenteditable]:not([contenteditable='false'])";
+
+const DIALOG_GUARDED_IDS = [
+  "backToList",
+  "open",
+  "search",
+  ...SPLIT_CYCLE_IDS,
+  ...READER_CYCLE_IDS,
+];
 
 // Several components on one screen call useShortcuts, and a sequence one of
 // them registers (`g` then `h`) can end on a key another binds alone (`h`).
@@ -42,12 +84,18 @@ const mountedSequenceTails = new Map<object, SequenceTails>();
 
 /**
  * What one registered key can do: run its own entry, start a sequence (`g`),
- * and finish sequences whose prefix is pending (`a` after `g`).
+ * and finish sequences whose prefix is pending (`a` after `g`). Entries that
+ * share a key are kept in registry order; the first whose focus guard passes
+ * runs.
  */
 type ShortcutTarget = {
-  entry?: ShortcutEntry;
+  entries?: ShortcutEntry[];
   isPrefix?: boolean;
   sequenceEntries?: Map<string, ShortcutEntry>;
+};
+
+type ResolvedTarget = Omit<ShortcutTarget, "entries"> & {
+  entry?: ShortcutEntry;
 };
 
 type ShortcutBucket = {
@@ -70,6 +118,9 @@ const BUCKET_SPECS = [
   { scope: "mail", allowWhileTyping: false, capture: true },
   { scope: "mail", allowWhileTyping: true, capture: false },
   { scope: "mail", allowWhileTyping: true, capture: true },
+  // The focus scopes only use these combinations so far.
+  { scope: "calendar", allowWhileTyping: false, capture: false },
+  { scope: "compose", allowWhileTyping: true, capture: true },
 ] as const satisfies readonly {
   scope: ShortcutScope;
   allowWhileTyping: boolean;
@@ -114,6 +165,8 @@ export function useShortcuts(
   useShortcutBucket(buckets[5], handlersRef);
   useShortcutBucket(buckets[6], handlersRef);
   useShortcutBucket(buckets[7], handlersRef);
+  useShortcutBucket(buckets[8], handlersRef);
+  useShortcutBucket(buckets[9], handlersRef);
 }
 
 function useShortcutBucket(
@@ -129,13 +182,18 @@ function useShortcutBucket(
       const sequenceEntry = pendingPrefix
         ? target.sequenceEntries?.get(pendingPrefix)
         : undefined;
-      if (
-        pendingPrefix &&
-        !sequenceEntry &&
-        finishesMountedSequence(hotkeysEvent.hotkey, pendingPrefix)
-      )
-        return;
-      // An abandoned prefix must not eat the next key: after `g`, a `j` still
+      if (pendingPrefix && !sequenceEntry) {
+        // Another mounted hook finishes this sequence.
+        if (finishesMountedSequence(hotkeysEvent.hotkey, pendingPrefix)) return;
+        // A sequence this screen leaves unbound (G then # in All accounts)
+        // still never runs the key's single-key action (Trash).
+        if (finishesRegistrySequence(hotkeysEvent.hotkey, pendingPrefix)) {
+          sharedSequence.clear();
+          event.preventDefault();
+          return;
+        }
+      }
+      // An abandoned prefix must not eat the next key: after `g`, a `k` still
       // moves.
       if (pendingPrefix) sharedSequence.clear();
       if (sequenceEntry) {
@@ -152,23 +210,6 @@ function useShortcutBucket(
     [bucket, handlersRef],
   );
 
-  const preventDefault = useCallback(
-    (event: KeyboardEvent, hotkeysEvent: HotkeysEvent) => {
-      const target = resolveTarget(bucket, event, hotkeysEvent);
-      if (!target) return false;
-      const pendingPrefix = sharedSequence.pendingPrefix();
-      if (pendingPrefix && target.sequenceEntries?.has(pendingPrefix))
-        return true;
-      if (
-        pendingPrefix &&
-        finishesMountedSequence(hotkeysEvent.hotkey, pendingPrefix)
-      )
-        return false;
-      return Boolean(target.entry);
-    },
-    [bucket],
-  );
-
   useHotkeys(bucket.keys, onHotkey, {
     enabled: bucket.keys.length > 0,
     scopes: [bucket.scope],
@@ -180,7 +221,11 @@ function useShortcutBucket(
     delimiter: HOTKEYS_DELIMITER,
     eventListenerOptions: bucket.capture ? { capture: true } : undefined,
     ignoreEventWhen: (event: KeyboardEvent) => event.defaultPrevented,
-    preventDefault,
+    // runEntry prevents the default once a handler has taken the press. The
+    // library would prevent it before the handler runs, so a hook whose
+    // handler declines (a composer key pressed in another draft) would still
+    // hide the press from the next hook that binds the key.
+    preventDefault: false,
   });
 }
 
@@ -190,6 +235,8 @@ function activeShortcutIds(
 ): string[] {
   return SHORTCUTS.filter(
     (entry) =>
+      !entry.inEditor &&
+      !entry.displayOnly &&
       (!entry.desktopOnly || isDesktopApp) &&
       (handlers[entry.id as ShortcutId] ?? entry.action),
   ).map((entry) => entry.id);
@@ -215,10 +262,12 @@ function buildBuckets(signature: string): ShortcutBucket[] {
       if (!!entry.allowWhileTyping !== spec.allowWhileTyping) continue;
       if (!!entry.capture !== spec.capture) continue;
 
-      for (const key of entry.keys) {
+      for (const key of getShortcutBindings(entry)) {
         const [prefix, tail] = key.split(SEQUENCE_SPLIT_KEY);
         if (tail === undefined) {
-          targetFor(key).entry = entry;
+          const target = targetFor(key);
+          target.entries ??= [];
+          target.entries.push(entry);
           continue;
         }
         targetFor(prefix).isPrefix = true;
@@ -262,25 +311,21 @@ function cancelAbandonedPrefix(event: KeyboardEvent) {
   if (!prefix || MODIFIER_KEYS.has(event.key)) return;
   const key = event.key.toLowerCase();
   const modified = event.metaKey || event.ctrlKey || event.altKey;
-  if (
+  const finishes = (finishesSequence: typeof finishesMountedSequence) =>
     !modified &&
-    (finishesMountedSequence(key, prefix) ||
-      (event.shiftKey && finishesMountedSequence(`shift+${key}`, prefix)))
-  )
-    return;
+    (finishesSequence(key, prefix) ||
+      (event.shiftKey && finishesSequence(`shift+${key}`, prefix)));
+  if (finishes(finishesMountedSequence)) return;
   sharedSequence.clear();
+  // The tail of a sequence this screen leaves unbound (G then # in All
+  // accounts) must not fall through to its single-key action (Trash).
+  if (finishes(finishesRegistrySequence)) event.preventDefault();
 }
 
 function finishesMountedSequence(key: string, prefix: string) {
   for (const tails of mountedSequenceTails.values())
     if (tails.get(key)?.has(prefix)) return true;
   return false;
-}
-
-// Hotkeys match modifiers exactly, so a symbol typed with shift (`!` on a US
-// layout) is registered both ways, as the single-key `!` and `#` entries are.
-function sequenceTailKeys(tail: string): string[] {
-  return /^[a-z0-9]$/.test(tail) ? [tail] : [tail, `shift+${tail}`];
 }
 
 function runEntry(
@@ -291,7 +336,8 @@ function runEntry(
 ) {
   const handler = handlersRef.current[entry.id as ShortcutId] ?? entry.action;
   if (!handler) return;
-  handler(event);
+  if (handler(event) === SHORTCUT_DECLINED) return;
+  event.preventDefault();
   trackMailAction({
     action: entry.id,
     source: "shortcut",
@@ -303,36 +349,94 @@ function resolveTarget(
   bucket: ShortcutBucket,
   event: KeyboardEvent,
   hotkeysEvent: HotkeysEvent,
-): ShortcutTarget | undefined {
+): ResolvedTarget | undefined {
   if (!bucket.allowWhileTyping && isTypingTarget(event.target)) return;
+  if (!matchesTypedKey(event, hotkeysEvent.hotkey)) return;
+  if (!isInShortcutZone(bucket.scope, event.target)) return;
   const target = bucket.targets.get(hotkeysEvent.hotkey);
+  if (!target) return;
+  const { entries, ...rest } = target;
+  if (!entries?.length) return rest;
+  const entry = entries.find((candidate) =>
+    entryAppliesTo(candidate, event.target, event),
+  );
+  if (entry) return { ...rest, entry };
+  return rest.isPrefix || rest.sequenceEntries ? rest : undefined;
+}
+
+export function entryAppliesTo(
+  entry: ShortcutEntry,
+  target: EventTarget | null,
+  event?: Pick<KeyboardEvent, "code">,
+): boolean {
+  // A composer key pressed outside the composer leaves the press to the
+  // list, which may bind the same key.
+  if (!isOnShortcutSurface(entry, target)) return false;
+  if (!(target instanceof Element)) return true;
   if (
-    target?.entry?.id === "commandPalette" &&
-    event.target instanceof Element &&
-    event.target.closest("[data-email-editor-root]")
-  ) {
-    return;
-  }
+    entry.id === "commandPalette" &&
+    target.closest("[data-email-editor-root]")
+  )
+    return false;
+  // ⌘O in the message editor is the composer's text colour, which the editor
+  // handles itself; open links & attachments stands down there.
+  if (entry.id === "openLinksAndAttachments" && target.closest(MESSAGE_EDITOR))
+    return false;
+  // A German ⌘/ is ⌘⇧7, the editor's numbered list (Superhuman's key, which
+  // the editor matches by position). In the message the list wins; ⌘/ still
+  // pops out from the draft's other fields.
   if (
-    target?.entry &&
-    ["backToList", "open", "search", ...SPLIT_CYCLE_IDS].includes(
-      target.entry.id,
-    ) &&
-    event.target instanceof Element &&
-    event.target.closest('[role="dialog"]')
-  ) {
-    return;
-  }
+    entry.id === "popOutDraftAndSearch" &&
+    event?.code === "Digit7" &&
+    target.closest(MESSAGE_EDITOR)
+  )
+    return false;
+  // ⌘J inside a draft belongs to the composer. Declining here keeps the
+  // event's default unprevented, so the composer's own hook still runs.
+  if (entry.id === "writeWithAiReply" && target.closest(COMPOSE_FORM))
+    return false;
+  if (
+    CONVERSATION_IDS_WHILE_TYPING.includes(entry.id) &&
+    isTypingTarget(target) &&
+    target.closest('[role="dialog"]')
+  )
+    return false;
+  if (
+    DIALOG_GUARDED_IDS.includes(entry.id) &&
+    target.closest('[role="dialog"]')
+  )
+    return false;
+  const onBody = target === target.ownerDocument.body;
   // Tab keeps moving focus between controls (composer, toolbar, sidebar);
-  // it only cycles splits from the list, the tabs, or with nothing focused.
-  if (
-    target?.entry &&
-    SPLIT_CYCLE_IDS.includes(target.entry.id) &&
-    event.target instanceof Element &&
-    event.target !== document.body &&
-    !event.target.closest(SPLIT_CYCLE_ZONE)
-  ) {
-    return;
-  }
-  return target;
+  // it only cycles splits from the list or the tabs, or with nothing focused
+  // while no conversation is open. With one open, nothing focused means the
+  // conversation, so Tab goes to its suggestions or links and dates.
+  if (SPLIT_CYCLE_IDS.includes(entry.id))
+    return (
+      Boolean(target.closest(SPLIT_CYCLE_ZONE)) ||
+      (onBody && !target.ownerDocument.querySelector(READER_ZONE))
+    );
+  // In the conversation it cycles from the messages (their frames forward
+  // keys to the iframe element), the reader itself, or with nothing focused,
+  // and leaves the reader's buttons and links to the browser.
+  if (READER_CYCLE_IDS.includes(entry.id))
+    return (
+      onBody ||
+      (Boolean(target.closest(READER_ZONE)) && !target.closest(FOCUS_CONTROLS))
+    );
+  return true;
+}
+
+const CALENDAR_ZONE = SHORTCUT_ZONE_SELECTORS.calendar ?? "";
+
+/**
+ * Focus scopes fire only inside their zone, and mail keys stand down inside
+ * the calendar so N, P and T move the calendar there.
+ */
+function isInShortcutZone(scope: ShortcutScope, target: EventTarget | null) {
+  const element = target instanceof Element ? target : null;
+  const zone = SHORTCUT_ZONE_SELECTORS[scope];
+  if (zone) return Boolean(element?.closest(zone));
+  if (scope === "mail") return !element?.closest(CALENDAR_ZONE);
+  return true;
 }

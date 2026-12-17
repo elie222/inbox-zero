@@ -1,12 +1,20 @@
 "use client";
 
 import { useLingui } from "@lingui/react/macro";
-import { memo, type ReactNode, useCallback, useMemo, useState } from "react";
+import {
+  memo,
+  type ReactNode,
+  useCallback,
+  useEffect,
+  useMemo,
+  useState,
+} from "react";
 import { toast } from "sonner";
 import { getMailCategories } from "@/app/(app)/[emailAccountId]/mail/MailSidebar";
 import {
   NewSplitDialog,
   type ExistingSplit,
+  type SplitDraft,
 } from "@/app/(app)/[emailAccountId]/mail/NewSplitDialog";
 import {
   SplitTabs,
@@ -26,6 +34,7 @@ import {
   updateMailSplitAction,
 } from "@/utils/actions/mail-split";
 import { toggleRuleAction } from "@/utils/actions/rule";
+import { createLabelAction } from "@/utils/actions/mail";
 import {
   isGoogleProvider,
   isMicrosoftProvider,
@@ -33,6 +42,7 @@ import {
 import { getActionErrorMessage } from "@/utils/error";
 import { GmailLabel } from "@/utils/gmail/label";
 import type { MailSplitFilterDraft } from "@/utils/split-inbox/split-filters";
+import { hiddenEmptySplitIds } from "@/utils/split-inbox/split-visibility";
 import type {
   MailSplit,
   PortableLabelSplit,
@@ -57,6 +67,10 @@ export const MailSplitTabs = memo(function MailSplitTabs({
   labelsByAccount,
   leading,
   showDivider,
+  tabsVisible = true,
+  draft = null,
+  onDraftDone,
+  onHiddenSplitsChange,
 }: {
   splits: (MailSplit & MailSplitTab)[];
   activeSplitId: string | null;
@@ -73,6 +87,14 @@ export const MailSplitTabs = memo(function MailSplitTabs({
   leading?: ReactNode;
   /** Shown once the list scrolls under the tabs. */
   showDivider: boolean;
+  /** False keeps only the builder, for a split made while searching. */
+  tabsVisible?: boolean;
+  /** Opens the builder holding these conditions, e.g. the current search. */
+  draft?: SplitDraft | null;
+  /** The draft's builder closed; `saved` is true when the split was created. */
+  onDraftDone?: (saved: boolean) => void;
+  /** Splits left off the strip because they are empty, for Tab cycling. */
+  onHiddenSplitsChange?: (ids: string[]) => void;
 }) {
   const { t, i18n } = useLingui();
   const { emailAccountId, provider } = useAccount();
@@ -85,10 +107,19 @@ export const MailSplitTabs = memo(function MailSplitTabs({
   const countsById = useSplitCounts({
     accountIds: countAccountIds,
     splits,
-    enabled: true,
+    enabled: tabsVisible,
     portableLabelSplits,
     labelsByAccount,
   });
+
+  const hiddenKey = hiddenEmptySplitIds({
+    splits,
+    countsById,
+    activeSplitId,
+  }).join("\0");
+  useEffect(() => {
+    onHiddenSplitsChange?.(hiddenKey ? hiddenKey.split("\0") : []);
+  }, [hiddenKey, onHiddenSplitsChange]);
 
   const labelChoices = useMemo(
     () => [
@@ -127,6 +158,7 @@ export const MailSplitTabs = memo(function MailSplitTabs({
         id: split.id,
         name: split.name,
         matchAll: split.matchAll,
+        hideWhenEmpty: split.hideWhenEmpty,
         filters: split.filters,
       })),
     [settings?.splits],
@@ -135,32 +167,35 @@ export const MailSplitTabs = memo(function MailSplitTabs({
     savedSplits.find((split) => split.id === editingSplitId) ?? null;
 
   const onCreate = useCallback(
-    async (draft: {
+    async (input: {
       name: string;
       matchAll: boolean;
+      hideWhenEmpty: boolean;
       filters: MailSplitFilterDraft[];
     }) => {
-      const result = await createMailSplitAction(emailAccountId, draft);
+      const result = await createMailSplitAction(emailAccountId, input);
       if (result?.serverError || result?.validationErrors) {
         toast.error(getActionErrorMessage(result));
         return false;
       }
       await mutateSettings();
       const split = result?.data?.split;
+      if (draft) onDraftDone?.(true);
       if (split) onSelectSplit(split.id);
       return true;
     },
-    [emailAccountId, mutateSettings, onSelectSplit],
+    [draft, emailAccountId, mutateSettings, onDraftDone, onSelectSplit],
   );
 
   const onUpdate = useCallback(
-    async (draft: {
+    async (input: {
       id: string;
       name: string;
       matchAll: boolean;
+      hideWhenEmpty: boolean;
       filters: MailSplitFilterDraft[];
     }) => {
-      const result = await updateMailSplitAction(emailAccountId, draft);
+      const result = await updateMailSplitAction(emailAccountId, input);
       if (result?.serverError || result?.validationErrors) {
         toast.error(getActionErrorMessage(result));
         return false;
@@ -232,11 +267,15 @@ export const MailSplitTabs = memo(function MailSplitTabs({
         toast.error(getActionErrorMessage(result));
         return false;
       }
+      if (result?.data?.notificationsReset)
+        toast.info(
+          t`No split is left to notify about, so notifications are back to High priority.`,
+        );
       if (activeSplitId === splitId) onSelectSplit(null);
       await mutateSettings();
       return true;
     },
-    [activeSplitId, emailAccountId, mutateSettings, onSelectSplit],
+    [activeSplitId, emailAccountId, mutateSettings, onSelectSplit, t],
   );
 
   const onToggleBundle = useCallback(
@@ -297,47 +336,64 @@ export const MailSplitTabs = memo(function MailSplitTabs({
     [emailAccountId, mutateLabels, mutateSettings],
   );
 
+  const onCreateLabel = useCallback(
+    async (name: string) => {
+      const result = await createLabelAction(emailAccountId, { name });
+      if (result?.serverError || result?.validationErrors || !result?.data) {
+        toast.error(getActionErrorMessage(result));
+        return null;
+      }
+      await mutateLabels();
+      return result.data.id;
+    },
+    [emailAccountId, mutateLabels],
+  );
+
   return (
     <>
-      <SplitTabs
-        className={showDivider ? "border-border" : undefined}
-        splits={splits}
-        countsById={countsById}
-        leading={leading}
-        activeSplitId={activeSplitId}
-        onSelect={onSelectSplit}
-        allSplitId={allSplitId}
-        onOpenAllSettings={onOpenAllSettings}
-        onDelete={onDelete}
-        onToggleBundle={
-          settings?.bundleInbox && !isAllAccounts ? onToggleBundle : undefined
-        }
-        onReorder={isAllAccounts ? undefined : onReorder}
-        onEdit={
-          isAllAccounts
-            ? undefined
-            : (splitId) => {
-                setEditingSplitId(splitId);
-                setIsDialogOpen(true);
-              }
-        }
-        onNewSplit={() => {
-          setEditingSplitId(null);
-          setIsDialogOpen(true);
-        }}
-        canCreateSplits={!isAllAccounts}
-      />
+      {tabsVisible && (
+        <SplitTabs
+          className={showDivider ? "border-border" : undefined}
+          splits={splits}
+          countsById={countsById}
+          leading={leading}
+          activeSplitId={activeSplitId}
+          onSelect={onSelectSplit}
+          allSplitId={allSplitId}
+          onOpenAllSettings={onOpenAllSettings}
+          onDelete={onDelete}
+          onToggleBundle={
+            settings?.bundleInbox && !isAllAccounts ? onToggleBundle : undefined
+          }
+          onReorder={isAllAccounts ? undefined : onReorder}
+          onEdit={
+            isAllAccounts
+              ? undefined
+              : (splitId) => {
+                  setEditingSplitId(splitId);
+                  setIsDialogOpen(true);
+                }
+          }
+          onNewSplit={() => {
+            setEditingSplitId(null);
+            setIsDialogOpen(true);
+          }}
+          canCreateSplits={!isAllAccounts}
+        />
+      )}
       {!isAllAccounts && (
         <NewSplitDialog
-          open={isDialogOpen}
+          open={isDialogOpen || !!draft}
           onOpenChange={(open) => {
             setIsDialogOpen(open);
             if (!open) setEditingSplitId(null);
+            if (!open && draft) onDraftDone?.(false);
           }}
           labels={labelChoices}
           categories={categoryChoices}
           existingSplits={savedSplits}
-          editing={editingSplit}
+          editing={draft ? null : editingSplit}
+          draft={draft}
           supportsStarred={!isOutlook}
           onCreate={onCreate}
           onUpdate={onUpdate}
@@ -346,6 +402,7 @@ export const MailSplitTabs = memo(function MailSplitTabs({
           onEdit={setEditingSplitId}
           onDescribe={onDescribe}
           onToggleSystemType={onToggleSystemType}
+          onCreateLabel={onCreateLabel}
         />
       )}
     </>

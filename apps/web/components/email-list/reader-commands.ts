@@ -8,7 +8,8 @@ export type ReaderCommand =
   | "expandMessage"
   | "expandAllMessages"
   | "nextMessage"
-  | "previousMessage";
+  | "previousMessage"
+  | "openLinksAndAttachments";
 
 const READER_COMMAND_EVENT = "inboxzero:reader-command";
 

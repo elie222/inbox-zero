@@ -60,7 +60,10 @@ import {
   shouldUseLocalMailRenderer,
 } from "./desktop";
 import { installDesktopWindowFocus } from "./window-focus";
-import { createMailNotifier } from "./mail-notifications";
+import {
+  createMailNotifier,
+  requestMailNotificationDecision,
+} from "./mail-notifications";
 import {
   createMenuBarHandoff,
   isMenuBarSessionCookie,
@@ -176,6 +179,14 @@ const mailNotifier = createMailNotifier({
   createNotification: (options) => new Notification(options),
   openWindow: openAppWindow,
   copyText: (text) => clipboard.writeText(text),
+  // The account's notification mode is decided by the web app's server.
+  decide: (emailAccountId, messageIds) =>
+    requestMailNotificationDecision({
+      origin: appOrigin,
+      emailAccountId,
+      messageIds,
+      fetch: (url, init) => session.fromPartition(PARTITION).fetch(url, init),
+    }),
 });
 type DesktopUpdateStatus =
   | ({ state: "downloading" } & DesktopDownloadProgress)

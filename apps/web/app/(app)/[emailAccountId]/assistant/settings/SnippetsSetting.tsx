@@ -18,7 +18,7 @@ export function SnippetsSetting() {
 
   return (
     <SettingCard
-      description={t`Reuse saved replies in drafts by typing / followed by a shortcut.`}
+      description={t`Reuse saved replies in drafts by typing / or ; followed by a shortcut.`}
       right={
         <Dialog>
           <DialogTrigger asChild>
@@ -32,7 +32,9 @@ export function SnippetsSetting() {
                 <Trans>Snippets</Trans>
               </DialogTitle>
               <DialogDescription>
-                <Trans>Saved replies you can insert from compose with /.</Trans>
+                <Trans>
+                  Saved replies you can insert from compose with / or ;.
+                </Trans>
               </DialogDescription>
             </DialogHeader>
             <SnippetsManager />

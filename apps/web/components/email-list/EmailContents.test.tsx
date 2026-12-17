@@ -537,6 +537,37 @@ describe("HtmlEmail", () => {
     expect(onForwardMessage).toHaveBeenCalledOnce();
   });
 
+  it("hands Enter and F to the screen while it has something highlighted", async () => {
+    const onForwardMessage = vi.fn();
+    const onReplyMessage = vi.fn();
+    const { findByTitle } = render(
+      <div data-reader-claims-keys="">
+        <HtmlEmail
+          html="<p>Message body</p>"
+          messageId="message-claimed"
+          onForwardMessage={onForwardMessage}
+          onReplyMessage={onReplyMessage}
+        />
+      </div>,
+    );
+    const iframe = (await findByTitle(
+      "Email content preview",
+    )) as HTMLIFrameElement;
+    measureEmailFrame(iframe, 40);
+    await waitFor(() => expect(iframe.style.height).toBe("40px"));
+    const forwarded: string[] = [];
+    const onKey = (event: KeyboardEvent) => forwarded.push(event.key);
+    iframe.addEventListener("keydown", onKey);
+
+    fireEvent.keyDown(iframe.contentDocument!.body, { key: "Enter" });
+    fireEvent.keyDown(iframe.contentDocument!.body, { key: "f" });
+
+    iframe.removeEventListener("keydown", onKey);
+    expect(onReplyMessage).not.toHaveBeenCalled();
+    expect(onForwardMessage).not.toHaveBeenCalled();
+    expect(forwarded).toEqual(["Enter", "f"]);
+  });
+
   it("keeps the reply frame mounted while quoted content opens and closes", async () => {
     const { findByTitle, getByRole, getByTitle, getAllByTitle } = render(
       <HtmlEmail

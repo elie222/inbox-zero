@@ -162,6 +162,7 @@ export const InboxBundleRow = memo(function InboxBundleRow({
       snippet={summary.preview}
       strings={{
         selectConversation: (bundleName) => t`Select bundle with ${bundleName}`,
+        unreadConversation: t`Unread conversation`,
       }}
       subject={summary.headline}
     />

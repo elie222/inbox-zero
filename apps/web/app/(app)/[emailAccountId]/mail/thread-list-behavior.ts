@@ -83,6 +83,24 @@ export function resolveThreadActionTargets<T extends { key: string }>({
   return focusedTarget ? [focusedTarget] : [];
 }
 
+/**
+ * The threads a list command acts on, and whether they are the ticked
+ * selection. Explicit `only` threads (a reminder set from a date inside the
+ * open conversation) are acted on alone, and the selection is left as it is.
+ */
+export function planThreadCommand({
+  actionTargetKeys,
+  hasSelection,
+  only,
+}: {
+  actionTargetKeys: string[];
+  hasSelection: boolean;
+  only?: readonly string[];
+}): { ids: string[]; usesSelection: boolean } {
+  if (only) return { ids: [...only], usesSelection: false };
+  return { ids: actionTargetKeys, usesSelection: hasSelection };
+}
+
 export function getNextThreadAfterRemoval({
   threadIds,
   currentThreadId,

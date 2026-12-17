@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { DraftAttachment } from "@/utils/email/types";
 import {
   type ComposeAttachment,
+  findAttachmentSendBlocker,
   mergeDraftAttachments,
   toAttachmentReference,
 } from "./compose-attachments";
@@ -118,6 +119,38 @@ describe("mergeDraftAttachments", () => {
         managed: true,
       }),
     ]);
+  });
+});
+
+describe("findAttachmentSendBlocker", () => {
+  it("waits for snippet files that are still loading", () => {
+    expect(
+      findAttachmentSendBlocker({
+        attachments: [attachment({ status: "uploaded" })],
+        pendingFileLoads: 1,
+      }),
+    ).toEqual({ kind: "loading" });
+  });
+
+  it("names a file that did not reach the draft", () => {
+    expect(
+      findAttachmentSendBlocker({
+        attachments: [
+          attachment({ id: "a", status: "uploaded" }),
+          attachment({ id: "b", filename: "deck.pdf", status: "failed" }),
+        ],
+        pendingFileLoads: 0,
+      }),
+    ).toEqual({ kind: "failed", filename: "deck.pdf" });
+  });
+
+  it("lets the send go once every file is on the draft", () => {
+    expect(
+      findAttachmentSendBlocker({
+        attachments: [attachment({ status: "uploaded" })],
+        pendingFileLoads: 0,
+      }),
+    ).toBeNull();
   });
 });
 

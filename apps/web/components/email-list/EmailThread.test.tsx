@@ -18,6 +18,7 @@ import {
   EmailThread,
   organizeThreadMessages,
 } from "@/components/email-list/EmailThread";
+import { dispatchReaderCommand } from "@/components/email-list/reader-commands";
 import { hideSendingDraftMessages } from "@/hooks/useHiddenDraftMessageIds";
 import { startDraftSave } from "@/hooks/useDraftSaveInFlight";
 
@@ -109,11 +110,100 @@ vi.mock("@/hooks/useSentMessageOpens", () => ({
   useSentMessageOpens: () => ({ data: undefined }),
 }));
 vi.mock("@/components/Toast", () => ({ toastError: vi.fn() }));
+vi.mock("@/components/email-list/LinksAndAttachmentsDialog", () => ({
+  LinksAndAttachmentsDialog: ({ message }: { message: { id: string } }) => (
+    <div data-testid="links-dialog">{message.id}</div>
+  ),
+}));
 vi.mock("@/app/(app)/[emailAccountId]/compose/ComposeEmailFormLazy", () => ({
   ComposeEmailFormLazy: MockComposer,
 }));
 
+vi.mock("@/components/email-list/InstantReplyBar", () => ({
+  InstantReplyBar: ({ messageId }: { messageId: string }) => (
+    <div data-testid="instant-replies" data-message-id={messageId} />
+  ),
+}));
+
 let composerMounts = 0;
+
+describe("EmailThread Instant Reply", () => {
+  afterEach(cleanup);
+  const instantReply = { enabled: true, onUse: vi.fn() };
+
+  it("offers replies under a received message", () => {
+    render(
+      <EmailThread
+        messages={[createReaderMessage("first", "1000")]}
+        refetch={vi.fn()}
+        showReplyButton
+        instantReply={instantReply}
+      />,
+    );
+    expect(screen.getByTestId("instant-replies").dataset.messageId).toBe(
+      "first",
+    );
+  });
+
+  it("stays away when turned off, when the user wrote last, or while replying", () => {
+    const view = render(
+      <EmailThread
+        messages={[createReaderMessage("first", "1000")]}
+        refetch={vi.fn()}
+        showReplyButton
+        instantReply={{ ...instantReply, enabled: false }}
+      />,
+    );
+    expect(screen.queryByTestId("instant-replies")).toBeNull();
+
+    view.rerender(
+      <EmailThread
+        messages={[
+          createReaderMessage("first", "1000"),
+          {
+            ...createReaderMessage("mine", "2000"),
+            labelIds: ["SENT"],
+            headers: {
+              ...createReaderMessage("mine", "2000").headers,
+              from: "user@example.com",
+            },
+          } as ThreadMessage,
+        ]}
+        refetch={vi.fn()}
+        showReplyButton
+        instantReply={instantReply}
+      />,
+    );
+    expect(screen.queryByTestId("instant-replies")).toBeNull();
+
+    view.rerender(
+      <EmailThread
+        messages={[createReaderMessage("first", "1000")]}
+        refetch={vi.fn()}
+        showReplyButton
+        instantReply={instantReply}
+      />,
+    );
+    expect(screen.getByTestId("instant-replies")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Reply" }));
+    expect(screen.queryByTestId("instant-replies")).toBeNull();
+  });
+
+  it("stays away while the conversation has a draft", () => {
+    render(
+      <EmailThread
+        messages={[
+          createReaderMessage("first", "1000"),
+          createReaderDraft("draft", "2000"),
+        ]}
+        refetch={vi.fn()}
+        showReplyButton
+        instantReply={instantReply}
+      />,
+    );
+    expect(screen.queryByTestId("instant-replies")).toBeNull();
+  });
+});
 
 describe("EmailThread reply composer", () => {
   afterEach(cleanup);
@@ -1028,6 +1118,44 @@ describe("EmailThread mailbox copies of local replies", () => {
     fireEvent.click(screen.getByRole("button", { name: "Discard draft" }));
     await act(async () => {});
     expect(screen.queryByRole("textbox", { name: "Email message" })).toBeNull();
+  });
+});
+
+describe("EmailThread Open links & attachments", () => {
+  afterEach(cleanup);
+
+  it("opens the list for the focused message, following N and P", () => {
+    render(
+      <EmailThread
+        enableMessageNavigation
+        messages={[
+          createReaderMessage("first", "1000"),
+          createReaderMessage("second", "2000"),
+        ]}
+        refetch={vi.fn()}
+        showReplyButton
+      />,
+    );
+
+    act(() => dispatchReaderCommand("openLinksAndAttachments"));
+    expect(screen.getByTestId("links-dialog").textContent).toBe("second");
+
+    act(() => dispatchReaderCommand("previousMessage"));
+    act(() => dispatchReaderCommand("openLinksAndAttachments"));
+    expect(screen.getByTestId("links-dialog").textContent).toBe("first");
+  });
+
+  it("ignores the key while message navigation is off", () => {
+    render(
+      <EmailThread
+        messages={[createReaderMessage("first", "1000")]}
+        refetch={vi.fn()}
+        showReplyButton
+      />,
+    );
+
+    act(() => dispatchReaderCommand("openLinksAndAttachments"));
+    expect(screen.queryByTestId("links-dialog")).toBeNull();
   });
 });
 

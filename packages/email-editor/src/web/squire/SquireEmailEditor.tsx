@@ -40,9 +40,15 @@ import {
   type FormatState,
   readFormatState,
   SelectionToolbar,
+  toggleMark,
 } from "./selection-toolbar";
+import { type EmojiEntry, findEmojiByName, searchEmoji } from "./emoji-data";
+import { type EmojiTriggerMatch, findEmojiTrigger } from "./emoji-trigger";
+import { ColorPalette, EmojiPicker, TEXT_COLORS } from "./inline-popups";
 import { placePopover, visibleBounds } from "./placement";
 import { findSlashTrigger, type SlashTriggerMatch } from "./slash-trigger";
+
+type PopupAnchor = { bottom: number; left: number; right: number; top: number };
 
 type SquireEmailEditorProps = {
   appearance: "contained" | "seamless";
@@ -51,6 +57,7 @@ type SquireEmailEditorProps = {
   initialMode: EmailBodyMode;
   placeholder: string;
   preservedBlocks: RenderedPreservedEmailBlock[];
+  onHistoryChange?: (direction: "undo" | "redo") => void;
   onImageFiles?: (files: File[]) => void;
   onSlashKeyDown?: (event: KeyboardEvent) => boolean;
   onSlashTrigger?: (trigger: EmailEditorSlashTrigger | null) => void;
@@ -82,6 +89,15 @@ class EmailSquire extends Squire {
     this.saveUndoState();
   }
 
+  // Applies a change made outside typing as one undo step: undo brings back
+  // the document as it was before, and redo brings the change back.
+  editAsUndoStep(change: () => void) {
+    this.saveEditUndoState();
+    this.modifyDocument(change);
+    // Leaving the "just saved" state makes undo record this version first.
+    this._isInUndoState = false;
+  }
+
   private changeHistory(direction: "undo" | "redo", change: () => Squire) {
     // Undo saves the current state before stepping back, and a collapsed
     // signature can make two snapshots render alike, so check both.
@@ -101,6 +117,22 @@ class EmailSquire extends Squire {
     }
     return this;
   }
+}
+
+function normalizeLineText(text: string | null | undefined) {
+  return (text ?? "").replace(/\u00a0/gu, " ").trim();
+}
+
+// The first top-level node above the signature that holds any text.
+function findLeadingBlock(
+  root: HTMLElement | null,
+  signature: HTMLElement | null,
+): ChildNode | null {
+  for (const node of root?.childNodes ?? []) {
+    if (node === signature) return null;
+    if (normalizeLineText(node.textContent)) return node;
+  }
+  return null;
 }
 
 const MODIFIER_KEY =
@@ -172,6 +204,32 @@ export const SquireEmailEditor = forwardRef<
 
   const slashRef = useRef<SlashTriggerMatch | null>(null);
   const dismissedSlashRef = useRef<{ node: Node; offset: number } | null>(null);
+
+  // ":name" opens an emoji list at the caret.
+  const emojiRef = useRef<EmojiTriggerMatch | null>(null);
+  const dismissedEmojiRef = useRef<{ node: Node; offset: number } | null>(null);
+  const [emojiPicker, setEmojiPickerState] = useState<{
+    anchor: PopupAnchor;
+    emoji: EmojiEntry[];
+    selectedIndex: number;
+  } | null>(null);
+  const emojiPickerRef = useRef(emojiPicker);
+  const setEmojiPicker = useCallback((next: typeof emojiPicker) => {
+    emojiPickerRef.current = next;
+    setEmojiPickerState(next);
+  }, []);
+
+  // ⌘O and the toolbar's colour button open a palette for the selection.
+  const [colorPalette, setColorPaletteState] = useState<{
+    anchor: PopupAnchor;
+    range: Range;
+    selectedIndex: number;
+  } | null>(null);
+  const colorPaletteRef = useRef(colorPalette);
+  const setColorPalette = useCallback((next: typeof colorPalette) => {
+    colorPaletteRef.current = next;
+    setColorPaletteState(next);
+  }, []);
   const imageSourcesRef = useRef(new Map<string, string | null>());
 
   const setSignaturePresent = useCallback((present: boolean) => {
@@ -352,7 +410,11 @@ export const SquireEmailEditor = forwardRef<
     slashRef.current = match;
     onSlashTrigger(
       match
-        ? { query: match.query, rect: match.range.getBoundingClientRect() }
+        ? {
+            character: match.character,
+            query: match.query,
+            rect: match.range.getBoundingClientRect(),
+          }
         : null,
     );
   }, []);
@@ -362,6 +424,116 @@ export const SquireEmailEditor = forwardRef<
     slashRef.current = null;
     propsRef.current.onSlashTrigger?.(null);
   }, []);
+
+  const closeEmojiPicker = useCallback(() => {
+    emojiRef.current = null;
+    if (emojiPickerRef.current) setEmojiPicker(null);
+  }, [setEmojiPicker]);
+
+  const insertEmoji = useCallback(
+    (entry: EmojiEntry, match: EmojiTriggerMatch | null = emojiRef.current) => {
+      const currentEditor = editorRef.current;
+      if (!currentEditor || !match) return false;
+      currentEditor.focus();
+      currentEditor.setSelection(match.range);
+      currentEditor.insertPlainText(entry.char, false);
+      dirtyRef.current = true;
+      closeEmojiPicker();
+      return true;
+    },
+    [closeEmojiPicker],
+  );
+
+  const updateEmojiTrigger = useCallback(() => {
+    const currentEditor = editorRef.current;
+    if (!currentEditor) return;
+    let match = focusedRef.current
+      ? findEmojiTrigger(currentEditor.getSelection())
+      : null;
+    if (!match) dismissedEmojiRef.current = null;
+    const dismissed = dismissedEmojiRef.current;
+    if (
+      match &&
+      dismissed &&
+      dismissed.node === match.range.startContainer &&
+      dismissed.offset === match.range.startOffset
+    ) {
+      match = null;
+    }
+    if (match?.closed) {
+      // ":name:" typed out in full becomes the emoji, as in chat apps.
+      const entry = findEmojiByName(match.query);
+      closeEmojiPicker();
+      if (!entry) return;
+      // Squire may still normalise the text it just inserted, so the match
+      // is looked up again once it has settled.
+      queueMicrotask(() => {
+        const settled = editorRef.current
+          ? findEmojiTrigger(editorRef.current.getSelection())
+          : null;
+        if (settled?.closed && findEmojiByName(settled.query) === entry) {
+          insertEmoji(entry, settled);
+        }
+      });
+      return;
+    }
+    const emoji = match ? searchEmoji(match.query) : [];
+    if (!match || !emoji.length) {
+      closeEmojiPicker();
+      return;
+    }
+    const previous = emojiRef.current;
+    emojiRef.current = match;
+    const rect = match.range.getBoundingClientRect();
+    const keepSelection =
+      previous?.query === match.query && emojiPickerRef.current;
+    setEmojiPicker({
+      anchor: {
+        bottom: rect.bottom,
+        left: rect.left,
+        right: rect.right,
+        top: rect.top,
+      },
+      emoji,
+      selectedIndex: keepSelection
+        ? Math.min(emojiPickerRef.current?.selectedIndex ?? 0, emoji.length - 1)
+        : 0,
+    });
+  }, [closeEmojiPicker, insertEmoji, setEmojiPicker]);
+
+  const openColorPalette = useCallback(() => {
+    const currentEditor = editorRef.current;
+    if (!currentEditor) return;
+    const range = currentEditor.getSelection().cloneRange();
+    const rect = range.collapsed
+      ? currentEditor.getCursorPosition()
+      : range.getBoundingClientRect();
+    setToolbarPosition(null);
+    setColorPalette({
+      anchor: {
+        bottom: rect.bottom,
+        left: rect.left,
+        right: rect.right,
+        top: rect.top,
+      },
+      range,
+      selectedIndex: 0,
+    });
+  }, [setColorPalette]);
+
+  const applyTextColor = useCallback(
+    (color: string | null) => {
+      const currentEditor = editorRef.current;
+      const palette = colorPaletteRef.current;
+      setColorPalette(null);
+      if (!currentEditor || !palette) return;
+      currentEditor.focus();
+      currentEditor.setSelection(palette.range);
+      currentEditor.setTextColor(color);
+      dirtyRef.current = true;
+    },
+    [setColorPalette],
+  );
 
   const updateSelectionUi = useCallback(() => {
     const currentEditor = editorRef.current;
@@ -521,6 +693,28 @@ export const SquireEmailEditor = forwardRef<
       event.preventDefault();
       openLinkPanel();
     });
+    // Superhuman's formatting keys. ⌘⇧8 (bulleted list) and ⌘[ / ⌘] (outdent
+    // and indent) are Squire's own and stay as they are.
+    const strikethrough = (_editor: Squire, event: KeyboardEvent) => {
+      event.preventDefault();
+      toggleMark(squire, "strike");
+    };
+    squire.setKeyHandler(`${MODIFIER_KEY}Shift-x`, strikethrough);
+    squire.setKeyHandler(`${MODIFIER_KEY}Shift-X`, strikethrough);
+    squire.setKeyHandler(`${MODIFIER_KEY}Shift-7`, (_editor, event) => {
+      event.preventDefault();
+      if (readFormatState(squire).orderedList) squire.removeList();
+      else squire.makeOrderedList();
+    });
+    squire.setKeyHandler(`${MODIFIER_KEY}Shift-9`, (_editor, event) => {
+      event.preventDefault();
+      if (readFormatState(squire).blockquote) squire.removeQuote();
+      else squire.increaseQuoteLevel();
+    });
+    squire.setKeyHandler(`${MODIFIER_KEY}o`, (_editor, event) => {
+      event.preventDefault();
+      openColorPalette();
+    });
 
     // Loading body and signature together lets Squire normalise both into
     // valid blocks before the signature is detached. A restored draft already
@@ -574,6 +768,7 @@ export const SquireEmailEditor = forwardRef<
       updateEmptyState();
       updateSelectionUi();
       updateSlashTrigger();
+      updateEmojiTrigger();
       resolveImages();
       emitState();
     };
@@ -582,6 +777,7 @@ export const SquireEmailEditor = forwardRef<
       // Undoing every edit returns to the untouched draft.
       dirtyRef.current = serializeContent() !== baselineRef.current;
       onInput();
+      propsRef.current.onHistoryChange?.(direction);
     };
     const onFocus = () => {
       focusedRef.current = true;
@@ -590,11 +786,15 @@ export const SquireEmailEditor = forwardRef<
       focusedRef.current = false;
       setToolbarPosition(null);
       closeSlashTrigger();
+      closeEmojiPicker();
+      setColorPalette(null);
     };
     const onCursor = () => {
       setToolbarPosition(null);
+      setColorPalette(null);
       setFormatState(readFormatState(squire));
       updateSlashTrigger();
+      updateEmojiTrigger();
     };
     squire.addEventListener("input", onInput);
     squire.addEventListener("focus", onFocus);
@@ -641,8 +841,7 @@ export const SquireEmailEditor = forwardRef<
     };
     root.addEventListener("compositionend", onCompositionEnd);
     const onWindowKeyDown = (event: KeyboardEvent) => {
-      const match = slashRef.current;
-      if (!match || !(event.target instanceof Node)) return;
+      if (!(event.target instanceof Node)) return;
       if (!root.contains(event.target)) return;
       if (
         event.isComposing ||
@@ -651,6 +850,18 @@ export const SquireEmailEditor = forwardRef<
       ) {
         return;
       }
+      if (colorPaletteRef.current && handleColorPaletteKey(event)) {
+        event.preventDefault();
+        event.stopImmediatePropagation();
+        return;
+      }
+      if (emojiRef.current && handleEmojiKey(event)) {
+        event.preventDefault();
+        event.stopImmediatePropagation();
+        return;
+      }
+      const match = slashRef.current;
+      if (!match) return;
       if (event.key === "Escape") {
         event.preventDefault();
         event.stopPropagation();
@@ -665,6 +876,80 @@ export const SquireEmailEditor = forwardRef<
         event.preventDefault();
         event.stopImmediatePropagation();
       }
+    };
+    // Keys for the emoji list: arrows move, Enter or Tab inserts, Escape
+    // leaves the typed text as it is.
+    const handleEmojiKey = (event: KeyboardEvent) => {
+      const picker = emojiPickerRef.current;
+      const match = emojiRef.current;
+      if (!picker || !match) return false;
+      if (event.altKey || event.ctrlKey || event.metaKey) return false;
+      const count = picker.emoji.length;
+      switch (event.key) {
+        case "ArrowDown":
+        case "ArrowUp": {
+          const step = event.key === "ArrowDown" ? 1 : -1;
+          setEmojiPicker({
+            ...picker,
+            selectedIndex: (picker.selectedIndex + step + count) % count,
+          });
+          return true;
+        }
+        case "Enter":
+        case "Tab": {
+          if (event.shiftKey) return false;
+          const entry = picker.emoji[picker.selectedIndex];
+          if (entry) insertEmoji(entry, match);
+          return Boolean(entry);
+        }
+        case "Escape":
+          dismissedEmojiRef.current = {
+            node: match.range.startContainer,
+            offset: match.range.startOffset,
+          };
+          closeEmojiPicker();
+          return true;
+        default:
+          return false;
+      }
+    };
+    // Keys for the colour palette: arrows move, Enter or a number picks,
+    // Escape closes. Any other key closes it and goes on to the editor.
+    const handleColorPaletteKey = (event: KeyboardEvent) => {
+      const palette = colorPaletteRef.current;
+      if (!palette) return false;
+      const count = TEXT_COLORS.length;
+      if (event.key === "ArrowRight" || event.key === "ArrowDown") {
+        setColorPalette({
+          ...palette,
+          selectedIndex: (palette.selectedIndex + 1) % count,
+        });
+        return true;
+      }
+      if (event.key === "ArrowLeft" || event.key === "ArrowUp") {
+        setColorPalette({
+          ...palette,
+          selectedIndex: (palette.selectedIndex - 1 + count) % count,
+        });
+        return true;
+      }
+      if (event.key === "Enter") {
+        applyTextColor(TEXT_COLORS[palette.selectedIndex]?.value ?? null);
+        return true;
+      }
+      const digit = /^[1-9]$/u.test(event.key) ? Number(event.key) : 0;
+      if (digit && digit <= count && !event.metaKey && !event.ctrlKey) {
+        applyTextColor(TEXT_COLORS[digit - 1]?.value ?? null);
+        return true;
+      }
+      if (event.key === "Escape") {
+        setColorPalette(null);
+        squire.focus();
+        squire.setSelection(palette.range);
+        return true;
+      }
+      setColorPalette(null);
+      return false;
     };
     window.addEventListener("keydown", onWindowKeyDown, true);
 
@@ -764,7 +1049,93 @@ export const SquireEmailEditor = forwardRef<
         editorRef.current?.focus();
       },
       getSelectedText: () => editorRef.current?.getSelectedText() ?? "",
+      getBodyText: () => {
+        const root = rootRef.current;
+        if (!root) return "";
+        return fragmentToText(
+          bodyRange(root, signatureRef.current).cloneContents(),
+        );
+      },
+      captureSelection: () => {
+        const currentEditor = editorRef.current;
+        const root = rootRef.current;
+        if (!currentEditor || !root) return null;
+        const range = currentEditor.getSelection();
+        if (range.collapsed || !root.contains(range.commonAncestorContainer))
+          return null;
+        const text = currentEditor.getSelectedText().trim();
+        return text ? { text, range: range.cloneRange() } : null;
+      },
+      replaceSelection: (selection, html) => {
+        const currentEditor = editorRef.current;
+        const root = rootRef.current;
+        const { range } = selection;
+        if (
+          !currentEditor ||
+          !root ||
+          !html ||
+          !root.contains(range.startContainer) ||
+          !root.contains(range.endContainer)
+        )
+          return false;
+        currentEditor.focus();
+        currentEditor.setSelection(range);
+        currentEditor.insertHTML(withoutSignatureMarkers(html));
+        dirtyRef.current = true;
+        return true;
+      },
+      replaceBody: (html) => {
+        const currentEditor = editorRef.current;
+        const root = rootRef.current;
+        if (!currentEditor || !root) return false;
+        currentEditor.focus();
+        const range = bodyRange(root, signatureRef.current);
+        currentEditor.setSelection(range);
+        if (html) {
+          currentEditor.insertHTML(withoutSignatureMarkers(html));
+        } else {
+          currentEditor.saveEditUndoState();
+          currentEditor.modifyDocument(() => {
+            range.deleteContents();
+            ensureBlock(currentEditor, root);
+          });
+          emitState();
+        }
+        dirtyRef.current = true;
+        return true;
+      },
       getValue: readValue,
+      getLeadingHtml: () => {
+        const block = findLeadingBlock(rootRef.current, signatureRef.current);
+        return block instanceof Element
+          ? block.outerHTML
+          : (block?.textContent ?? "");
+      },
+      isChangingHistory: () => Boolean(editorRef.current?.isChangingHistory),
+      removeLeadingLine: (text) => {
+        const currentEditor = editorRef.current;
+        const root = rootRef.current;
+        const line = normalizeLineText(text);
+        if (!currentEditor || !root || !line) return false;
+        const first = findLeadingBlock(root, signatureRef.current);
+        if (!first || normalizeLineText(first.textContent) !== line)
+          return false;
+        const next = first.nextSibling;
+        const blankBelow =
+          next instanceof HTMLElement &&
+          next !== signatureRef.current &&
+          !normalizeLineText(next.textContent) &&
+          !next.querySelector("img");
+        currentEditor.editAsUndoStep(() => {
+          first.remove();
+          if (blankBelow) next.remove();
+          ensureBlock(currentEditor, root);
+        });
+        dirtyRef.current = true;
+        updateEmptyState();
+        emitState();
+        return true;
+      },
       insertHtml: (html) => {
         const currentEditor = editorRef.current;
         if (!currentEditor || !html) return false;
@@ -873,6 +1244,40 @@ export const SquireEmailEditor = forwardRef<
         emitState();
         return true;
       },
+      prependHtml: (html) => {
+        const currentEditor = editorRef.current;
+        const root = rootRef.current;
+        if (!currentEditor || !root || !html) return false;
+        const fragment = sanitizeEmailHtmlToFragment(
+          withoutSignatureMarkers(html),
+        );
+        if (!fragment.childNodes.length) return false;
+        currentEditor.focus();
+        // The caret goes back to where the message starts, below the
+        // inserted lines.
+        const messageStart = root.firstChild;
+        currentEditor.editAsUndoStep(() => {
+          root.insertBefore(fragment, messageStart);
+          ensureBlock(currentEditor, root);
+        });
+        const caret = document.createRange();
+        if (
+          messageStart &&
+          root.contains(messageStart) &&
+          messageStart !== signatureRef.current
+        ) {
+          caret.setStart(messageStart, 0);
+        } else {
+          caret.selectNodeContents(root);
+          caret.collapse(false);
+        }
+        caret.collapse(true);
+        currentEditor.setSelection(caret);
+        dirtyRef.current = true;
+        updateEmptyState();
+        emitState();
+        return true;
+      },
       replaceSlashTrigger: (html) => {
         const currentEditor = editorRef.current;
         if (!currentEditor) return false;
@@ -978,8 +1383,26 @@ export const SquireEmailEditor = forwardRef<
         <SelectionToolbar
           editor={editor}
           onLink={openLinkPanel}
+          onTextColor={openColorPalette}
           position={toolbarPosition}
           state={formatState}
+        />
+      )}
+
+      {editor && emojiPicker && (
+        <EmojiPicker
+          anchor={emojiPicker.anchor}
+          emoji={emojiPicker.emoji}
+          onSelect={(entry) => insertEmoji(entry)}
+          selectedIndex={emojiPicker.selectedIndex}
+        />
+      )}
+
+      {editor && colorPalette && (
+        <ColorPalette
+          anchor={colorPalette.anchor}
+          onSelect={applyTextColor}
+          selectedIndex={colorPalette.selectedIndex}
         />
       )}
 
@@ -1067,6 +1490,37 @@ function attachSignature(
   tail: Node[],
 ) {
   editor.modifyDocument(() => root.append(signature, ...tail));
+}
+
+// The message the user writes: everything above a shown signature. A collapsed
+// signature is already outside the root.
+function bodyRange(root: HTMLElement, signature: HTMLElement | null) {
+  const range = document.createRange();
+  range.selectNodeContents(root);
+  if (signature && signature.parentNode === root) range.setEndBefore(signature);
+  return range;
+}
+
+// Block boundaries and line breaks become newlines, as the user sees them.
+function fragmentToText(fragment: DocumentFragment) {
+  let text = "";
+  const walk = (node: Node) => {
+    if (node.nodeType === Node.TEXT_NODE) {
+      text += node.textContent ?? "";
+      return;
+    }
+    if (node.nodeName === "BR") {
+      text += "\n";
+      return;
+    }
+    for (const child of node.childNodes) walk(child);
+    if (BLOCK_TAGS.has(node.nodeName) && !text.endsWith("\n")) text += "\n";
+  };
+  walk(fragment);
+  return text
+    .replace(/\u00a0/gu, " ")
+    .replace(/\n{3,}/gu, "\n\n")
+    .trim();
 }
 
 function isBlank(node: Node) {

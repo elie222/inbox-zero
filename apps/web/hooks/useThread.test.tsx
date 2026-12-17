@@ -1,10 +1,12 @@
 // @vitest-environment jsdom
 
 import { act, renderHook, waitFor } from "@testing-library/react";
+import type { ReactNode } from "react";
+import { SWRConfig } from "swr";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { ConversationView } from "@inboxzero/mail-core/ports/mail-store";
 import type { QuerySnapshot } from "@inboxzero/mail-core/queries";
-import { useThread } from "./useThread";
+import { isMissingConversation, useThread } from "./useThread";
 
 const mail = vi.hoisted(() => ({
   client: {
@@ -190,6 +192,133 @@ describe("useThread", () => {
 
     renderHook(() => useThread({ id: "c-1" }));
     expect(mockDemand).toHaveBeenCalledWith(true);
+  });
+});
+
+describe("useThread for conversations the local store dropped", () => {
+  const remoteThread = {
+    thread: {
+      id: "c-1",
+      snippet: "From the mailbox",
+      messages: [{ id: "m-remote", threadId: "c-1" }],
+    },
+  };
+
+  function wrapper(fetcher: (key: unknown) => Promise<unknown>) {
+    return ({ children }: { children: ReactNode }) => (
+      <SWRConfig value={{ fetcher, provider: () => new Map() }}>
+        {children}
+      </SWRConfig>
+    );
+  }
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+
+  it("reads the conversation from the mailbox when asked to", async () => {
+    mail.client.observeConversation.mockReturnValue(
+      handle(readySnapshot(view({ messages: [] }))),
+    );
+    const fetcher = vi.fn().mockResolvedValue(remoteThread);
+
+    const { result } = renderHook(
+      () =>
+        useThread(
+          { id: "c-1" },
+          { includeDrafts: true, localMail: true, fetchWhenMissing: true },
+        ),
+      { wrapper: wrapper(fetcher) },
+    );
+
+    await waitFor(() =>
+      expect(result.current.data?.thread.snippet).toBe("From the mailbox"),
+    );
+    expect(fetcher).toHaveBeenCalledWith([
+      "/api/threads/c-1?includeDrafts=true",
+      "account",
+    ]);
+    expect(result.current.isLoading).toBe(false);
+    expect(result.current.localAvailability).toBeUndefined();
+  });
+
+  it("keeps reading locally when the store holds the conversation", async () => {
+    mail.client.observeConversation.mockReturnValue(
+      handle(readySnapshot(view())),
+    );
+    const fetcher = vi.fn().mockResolvedValue(remoteThread);
+
+    const { result } = renderHook(
+      () => useThread({ id: "c-1" }, { fetchWhenMissing: true }),
+      { wrapper: wrapper(fetcher) },
+    );
+
+    await waitFor(() => expect(result.current.data?.thread.id).toBe("c-1"));
+    expect(fetcher).not.toHaveBeenCalled();
+  });
+
+  it("never fetches unless asked", async () => {
+    mail.client.observeConversation.mockReturnValue(
+      handle(readySnapshot(view({ messages: [] }))),
+    );
+    const fetcher = vi.fn().mockResolvedValue(remoteThread);
+
+    renderHook(() => useThread({ id: "c-1" }), {
+      wrapper: wrapper(fetcher),
+    });
+
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(fetcher).not.toHaveBeenCalled();
+  });
+
+  it("reports a failed mailbox read as an error", async () => {
+    mail.client.observeConversation.mockReturnValue(
+      handle(readySnapshot(view({ messages: [] }))),
+    );
+    const fetcher = vi.fn().mockRejectedValue(new Error("offline"));
+
+    const { result } = renderHook(
+      () => useThread({ id: "c-1" }, { fetchWhenMissing: true }),
+      { wrapper: wrapper(fetcher) },
+    );
+
+    await waitFor(() => expect(result.current.error).toBeDefined());
+    expect(result.current.isLoading).toBe(false);
+  });
+});
+
+describe("isMissingConversation", () => {
+  it("is missing when the store answers with no messages", () => {
+    expect(isMissingConversation(readySnapshot(view({ messages: [] })))).toBe(
+      true,
+    );
+  });
+
+  it("is not missing while loading, or with messages or pending sends", () => {
+    expect(
+      isMissingConversation({ status: "loading", data: null, error: null }),
+    ).toBe(false);
+    expect(isMissingConversation(readySnapshot(view()))).toBe(false);
+    expect(
+      isMissingConversation(
+        readySnapshot(
+          view({
+            messages: [],
+            outgoing: [{}] as ConversationView["outgoing"],
+          }),
+        ),
+      ),
+    ).toBe(false);
+  });
+
+  it("is missing when the store reports the conversation not found", () => {
+    expect(
+      isMissingConversation({
+        status: "error",
+        data: null,
+        error: { code: "not_found", retryable: false },
+      }),
+    ).toBe(true);
   });
 });
 

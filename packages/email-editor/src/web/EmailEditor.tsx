@@ -24,13 +24,31 @@ export type EmailEditorPreservedBlock = {
 };
 
 export type EmailEditorSlashTrigger = {
+  /** The character that opened it: "/" or ";". */
+  character?: "/" | ";";
   query: string;
   rect: DOMRect;
+};
+
+/** A selection kept while focus is elsewhere, to be replaced later. */
+export type EmailEditorSelection = {
+  readonly text: string;
+  readonly range: Range;
 };
 
 export type EmailEditorHandle = {
   focus: () => void;
   getSelectedText: () => string;
+  // The message as plain text, without the signature or the quoted reply.
+  getBodyText: () => string;
+  // The current selection inside the message, or null when nothing is
+  // selected.
+  captureSelection: () => EmailEditorSelection | null;
+  // Replaces a captured selection. Sanitized and undoable like typing.
+  replaceSelection: (selection: EmailEditorSelection, html: string) => boolean;
+  // Replaces the message above the signature, keeping the signature and the
+  // quoted reply. Sanitized and undoable like typing.
+  replaceBody: (html: string) => boolean;
   getValue: () => EmailEditorValue;
   insertHtml: (html: string) => boolean;
   insertText: (text: string) => boolean;
@@ -46,7 +64,19 @@ export type EmailEditorHandle = {
   // Swaps the signature for another, adding it if there was none. Empty HTML
   // removes it. The rest of the message is kept as written.
   replaceSignature: (html: string) => boolean;
-  // Replaces the "/query" reported by onSlashTrigger.
+  // Inserts HTML above the message as one undo step, leaving the caret where
+  // the message starts below it.
+  prependHtml: (html: string) => boolean;
+  // Removes the first line of the message as one undo step when its text is
+  // exactly `text`, together with the blank line below it.
+  removeLeadingLine: (text: string) => boolean;
+  // HTML of the first block of the message that holds any text. Cheap enough
+  // to read on every keystroke, unlike getValue().
+  getLeadingHtml: () => string;
+  // True while undo or redo is changing the message, including during the
+  // onStateChange call it causes.
+  isChangingHistory: () => boolean;
+  // Replaces the "/query" or ";query" reported by onSlashTrigger.
   replaceSlashTrigger: (html: string) => boolean;
 };
 
@@ -59,7 +89,9 @@ export type EmailEditorProps = {
   autofocus?: boolean;
   onStateChange?: (state: EmailEditorState) => void;
   onImageFiles?: (files: File[]) => void;
-  // A "/" typed at a line start or after whitespace.
+  // Called after ⌘Z or ⌘⇧Z changed the message.
+  onHistoryChange?: (direction: "undo" | "redo") => void;
+  // A "/" or ";" typed at a line start or after whitespace.
   onSlashTrigger?: (trigger: EmailEditorSlashTrigger | null) => void;
   // Keys typed while a slash trigger is open. Return true when handled.
   onSlashKeyDown?: (event: KeyboardEvent) => boolean;
@@ -98,6 +130,7 @@ export const EmailEditor = forwardRef<EmailEditorHandle, EmailEditorProps>(
       autofocus = true,
       onStateChange,
       onImageFiles,
+      onHistoryChange,
       onSlashKeyDown,
       onSlashTrigger,
       resolveRemoteImages,
@@ -129,6 +162,7 @@ export const EmailEditor = forwardRef<EmailEditorHandle, EmailEditorProps>(
           autofocus={initialState.autofocus}
           initialHtml={initialState.initialHtml}
           initialMode={initialState.mode}
+          onHistoryChange={onHistoryChange}
           onImageFiles={onImageFiles}
           onSlashKeyDown={onSlashKeyDown}
           onSlashTrigger={onSlashTrigger}

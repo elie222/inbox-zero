@@ -26,7 +26,10 @@ import { Button } from "@/components/ui/button";
 import type { ParsedMessage } from "@/utils/types";
 import { forwardEmailHtml, forwardEmailSubject } from "@/utils/gmail/forward";
 import { extractDraftComposerContent } from "@/utils/parse/extract-reply.client";
-import type { ReplyingToEmail } from "@/app/(app)/[emailAccountId]/compose/ComposeEmailForm";
+import type {
+  ComposePopOutOptions,
+  ReplyingToEmail,
+} from "@/app/(app)/[emailAccountId]/compose/ComposeEmailForm";
 import { createReplyContent } from "@/utils/gmail/reply";
 import { cn } from "@/utils";
 import { decodeSnippet } from "@/utils/gmail/decode";
@@ -34,6 +37,7 @@ import { GmailLabel } from "@/utils/gmail/label";
 import type { ThreadMessage } from "@/components/email-list/types";
 import { EmailDetails } from "@/components/email-list/EmailDetails";
 import { HtmlEmail, PlainEmail } from "@/components/email-list/EmailContents";
+import { READER_CLAIMS_KEYS_ATTRIBUTE } from "@inboxzero/mail-ui/MailBody";
 import { EmailAttachments } from "@/components/email-list/EmailAttachments";
 import { useAccount } from "@/providers/EmailAccountProvider";
 import { useComposeModal } from "@/providers/ComposeModalProvider";
@@ -45,6 +49,11 @@ import { toastError } from "@/components/Toast";
 import { LoadingMiniSpinner } from "@/components/Loading";
 import { useOptionalMailClient } from "@inboxzero/mail-react/MailEngineProvider";
 import { discardMailboxDraft } from "@/utils/mail-engine/discard-mailbox-draft";
+import {
+  clearComposerPopOutRequest,
+  requestComposerPopOut,
+  useComposerPopOutRequest,
+} from "@/components/email-list/pop-out-requests";
 import {
   getDraftSessionMessageId,
   getDraftSessionMessageIds,
@@ -228,6 +237,8 @@ export function EmailMessage({
 
   const onReply = useCallback(
     (quote?: string) => {
+      // A plain reply never inherits a pop-out request nobody claimed.
+      clearComposerPopOutRequest();
       onStartCompose?.();
       composeSessionRef.current += 1;
       setReplyAll(false);
@@ -260,6 +271,7 @@ export function EmailMessage({
     [onReply],
   );
   const onForward = useCallback(() => {
+    clearComposerPopOutRequest();
     onStartCompose?.();
     composeSessionRef.current += 1;
     setComposeOverride("forward");
@@ -326,22 +338,34 @@ export function EmailMessage({
         (event.key !== "Enter" && event.key !== " ")
       )
         return;
+      const canReply = expanded && showReplyButton;
+      // Shift+Enter is Enter's pop-out variant: reply all to this message in
+      // its own window. A collapsed row has no reply to pop out.
+      if (event.key === "Enter" && event.shiftKey && !canReply) return;
+      // A highlighted Instant Reply, link or date takes Enter on the screen.
+      if (
+        event.key === "Enter" &&
+        event.currentTarget.closest(`[${READER_CLAIMS_KEYS_ATTRIBUTE}]`)
+      )
+        return;
       event.preventDefault();
       event.stopPropagation();
       // Enter replies to everyone, as in Superhuman; R replies to the sender.
-      if (event.key === "Enter" && expanded && showReplyButton) {
+      if (event.key === "Enter" && canReply) {
         onReplyAll(getSelectedText(event.currentTarget));
+        if (event.shiftKey) requestComposerPopOut(message.id, "reply");
       } else {
         onToggle?.();
       }
     },
-    [expanded, onReplyAll, onToggle, showReplyButton],
+    [expanded, message.id, onReplyAll, onToggle, showReplyButton],
   );
 
   return (
     <li
       ref={messageRef}
       data-thread-message-id={message.id}
+      data-message-date={message.internalDate || message.headers.date}
       data-send-operation-id={sendOperationId}
       data-selected={selected}
       aria-hidden={concealed || undefined}
@@ -821,6 +845,7 @@ function ReplyPanel({
 }) {
   const { emailAccountId, userEmail } = useAccount();
   const { popOutReply } = useComposeModal();
+  const popOutRequestId = useComposerPopOutRequest(message.id, composeMode);
   const [handingOffSend, setHandingOffSend] = useState(false);
   const handoffStarted = useRef(false);
   // Also set on unmount: undo can restore a new composer in this one's place,
@@ -989,7 +1014,7 @@ function ReplyPanel({
           onRestore?.();
         }}
         onDiscard={onDiscard}
-        onPopOut={() => {
+        onPopOut={(options?: ComposePopOutOptions) => {
           popOutReply({
             emailAccountId,
             draftSessionId,
@@ -999,9 +1024,11 @@ function ReplyPanel({
               composeMode === "reply" ? draftMessage?.id : undefined,
             replyingToEmail,
             onReturn: onRestore,
+            focusOnOpen: options?.focus !== false,
           });
           onCloseCompose();
         }}
+        popOutRequestId={popOutRequestId}
         onMarkDone={onMarkDone}
         onSuccess={(messageId: string, threadId: string) => {
           onSendSuccess(messageId, threadId);

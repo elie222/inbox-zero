@@ -2,7 +2,7 @@
 
 import { Trans, useLingui } from "@lingui/react/macro";
 import { useCallback, useState } from "react";
-import { Plus, Trash2 } from "lucide-react";
+import { PaperclipIcon, Plus, Trash2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import {
@@ -110,8 +110,8 @@ export function SnippetsManager() {
                         </EmptyTitle>
                         <EmptyDescription>
                           <Trans>
-                            Save replies you reuse often, then type / in a draft
-                            to insert them.
+                            Save replies you reuse often, then type / or ; in a
+                            draft to insert them.
                           </Trans>
                         </EmptyDescription>
                       </EmptyHeader>
@@ -157,6 +157,17 @@ function SnippetTableRow({
     <TableRow>
       <TableCell className="w-32 font-medium">/{item.shortcut}</TableCell>
       <TableCell className="max-w-0 truncate text-muted-foreground">
+        {item.attachments.length > 0 && (
+          <span
+            className="mr-2 inline-flex items-center gap-0.5"
+            title={item.attachments
+              .map((attachment) => attachment.filename)
+              .join(", ")}
+          >
+            <PaperclipIcon aria-hidden="true" className="size-3.5" />
+            {item.attachments.length}
+          </span>
+        )}
         {snippetPreview(item.content)}
       </TableCell>
       <TableCell className="text-right">

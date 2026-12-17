@@ -44,6 +44,121 @@ describe("buildMailCommandPalette", () => {
     );
   });
 
+  it("offers Mute, or Unmute when every target is muted, on Shift+M", () => {
+    const mute = vi.fn();
+    const unmute = vi.fn();
+    const muteCommands = buildMailCommandPalette({
+      i18n,
+      actions: { ...actions, mute },
+      hasRead: true,
+      hasUnread: false,
+      targetCount: 2,
+    });
+    const muteCommand = muteCommands.find(
+      (command) => command.id === "mail-mute",
+    );
+    expect(muteCommand).toMatchObject({
+      label: "Mute 2 conversations",
+      shortcut: "⇧M",
+    });
+    expect(muteCommands.map((command) => command.id)).not.toContain(
+      "mail-unmute",
+    );
+    muteCommand?.action();
+    expect(mute).toHaveBeenCalledOnce();
+
+    const unmuteCommands = buildMailCommandPalette({
+      i18n,
+      actions: { ...actions, mute, unmute },
+      hasRead: true,
+      hasUnread: false,
+      targetCount: 1,
+    });
+    expect(
+      unmuteCommands.find((command) => command.id === "mail-unmute"),
+    ).toMatchObject({ label: "Unmute", shortcut: "⇧M" });
+    expect(unmuteCommands.map((command) => command.id)).not.toContain(
+      "mail-mute",
+    );
+
+    const neither = buildMailCommandPalette({
+      i18n,
+      actions,
+      hasRead: true,
+      hasUnread: false,
+      targetCount: 1,
+    }).map((command) => command.id);
+    expect(neither).not.toContain("mail-mute");
+    expect(neither).not.toContain("mail-unmute");
+  });
+
+  it("offers print and open links & attachments for the open conversation", () => {
+    const print = vi.fn();
+    const openLinksAndAttachments = vi.fn();
+    const commands = buildMailCommandPalette({
+      i18n,
+      actions: { ...actions, print, openLinksAndAttachments },
+      hasRead: false,
+      hasUnread: true,
+      targetCount: 1,
+    });
+
+    const printCommand = commands.find(
+      (command) => command.id === "mail-print",
+    );
+    const openCommand = commands.find(
+      (command) => command.id === "mail-open-links-and-attachments",
+    );
+    expect(printCommand).toMatchObject({ label: "Print", shortcut: "⌘P" });
+    expect(openCommand).toMatchObject({
+      label: "Open links & attachments",
+      shortcut: "⌘O",
+    });
+    printCommand?.action();
+    openCommand?.action();
+    expect(print).toHaveBeenCalledOnce();
+    expect(openLinksAndAttachments).toHaveBeenCalledOnce();
+  });
+
+  it("leaves print and open links out for a multi-selection", () => {
+    const commands = buildMailCommandPalette({
+      i18n,
+      actions: {
+        ...actions,
+        print: vi.fn(),
+        openLinksAndAttachments: vi.fn(),
+      },
+      hasRead: false,
+      hasUnread: true,
+      targetCount: 3,
+    });
+
+    expect(commands.map((command) => command.id)).not.toContain("mail-print");
+    expect(commands.map((command) => command.id)).not.toContain(
+      "mail-open-links-and-attachments",
+    );
+  });
+
+  it.each([
+    [true, "Turn off Auto Summarize"],
+    [false, "Turn on Auto Summarize"],
+  ])("names the Auto Summarize toggle by its next state (on: %s)", (autoSummarize, label) => {
+    const toggleAutoSummarize = vi.fn();
+    const commands = buildMailCommandPalette({
+      i18n,
+      actions: { ...actions, toggleAutoSummarize },
+      autoSummarize,
+      hasRead: false,
+      hasUnread: true,
+      targetCount: 1,
+    });
+
+    const command = commands.find((item) => item.id === "mail-auto-summarize");
+    expect(command).toMatchObject({ label, shortcut: "I" });
+    command?.action();
+    expect(toggleAutoSummarize).toHaveBeenCalledOnce();
+  });
+
   it("offers moving back to the inbox instead of archiving archived conversations", () => {
     const moveToInbox = vi.fn();
     const commands = buildMailCommandPalette({
@@ -161,6 +276,58 @@ describe("buildMailCommandPalette", () => {
     expect(
       commands.find(({ id }) => id === "mail-open-external"),
     ).toMatchObject({ label: "Open in Gmail", shortcut: "G G" });
+  });
+
+  it("offers Create event for one conversation and the calendar with their keys", () => {
+    const createEvent = vi.fn();
+    const toggleCalendar = vi.fn();
+    const single = buildMailCommandPalette({
+      i18n,
+      actions: { ...actions, createEvent, toggleCalendar },
+      hasRead: true,
+      hasUnread: false,
+      targetCount: 1,
+    });
+
+    expect(
+      single.find((command) => command.id === "mail-create-event"),
+    ).toMatchObject({ label: "Create event", shortcut: "B" });
+    expect(
+      single.find((command) => command.id === "mail-calendar"),
+    ).toMatchObject({ label: "Calendar", shortcut: "0" });
+    single.find((command) => command.id === "mail-create-event")?.action();
+    expect(createEvent).toHaveBeenCalledOnce();
+
+    const several = buildMailCommandPalette({
+      i18n,
+      actions: { ...actions, createEvent, toggleCalendar },
+      hasRead: true,
+      hasUnread: false,
+      targetCount: 3,
+    });
+    expect(several.map((command) => command.id)).not.toContain(
+      "mail-create-event",
+    );
+    expect(several.map((command) => command.id)).toContain("mail-calendar");
+  });
+
+  it("offers Write with AI for one open conversation with its key", () => {
+    const writeWithAi = vi.fn();
+    const build = (targetCount: number) =>
+      buildMailCommandPalette({
+        i18n,
+        actions: { ...actions, writeWithAi },
+        hasRead: true,
+        hasUnread: false,
+        targetCount,
+      });
+
+    const command = build(1).find(({ id }) => id === "mail-write-with-ai");
+    expect(command).toMatchObject({ label: "Write with AI" });
+    expect(command?.shortcut).toMatch(/J$/);
+    command?.action();
+    expect(writeWithAi).toHaveBeenCalledOnce();
+    expect(build(2).some(({ id }) => id === "mail-write-with-ai")).toBe(false);
   });
 
   it("labels the auto-archive action from its current state", () => {

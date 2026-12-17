@@ -47,6 +47,27 @@ describe("ThreadRow", () => {
     expect(onOpen).not.toHaveBeenCalled();
   });
 
+  it("marks a muted conversation with an indicator instead of a label chip", () => {
+    const muted = { id: "Label_m", name: "Muted" };
+    render(
+      row(thread([undefined], "Weekly sync", [muted.id]), {
+        userLabels: { [muted.id]: muted },
+      }),
+    );
+
+    expect(screen.getAllByText("Muted")).toHaveLength(1);
+    expect(
+      screen.getByTitle("Muted: new replies skip your inbox"),
+    ).toBeTruthy();
+  });
+
+  it("shows no muted indicator on other conversations", () => {
+    const muted = { id: "Label_m", name: "Muted" };
+    render(row(thread([undefined]), { userLabels: { [muted.id]: muted } }));
+
+    expect(screen.queryByText("Muted")).toBeNull();
+  });
+
   it("toggles selection instead of opening when the list already has a selection", () => {
     const onOpen = vi.fn();
     const onToggleSelect = vi.fn();
@@ -113,6 +134,24 @@ describe("ThreadRow", () => {
     rerender(row(thread([undefined]), { hasLocalDraft: true }));
 
     expect(screen.getByText("Draft")).toBeTruthy();
+  });
+
+  it("marks an unread conversation with the dot alone, without bold text", () => {
+    render(row(thread([undefined], "Quarterly numbers", ["UNREAD"])));
+
+    const option = screen.getByRole("option");
+    expect(screen.getByText("Unread conversation")).toBeTruthy();
+    expect(option.querySelector("[data-mail-thread-unread-dot]")).toBeTruthy();
+    expect(option.querySelector(".font-semibold")).toBeNull();
+  });
+
+  it("shows no unread dot on a read conversation", () => {
+    render(row(thread([undefined])));
+
+    expect(
+      screen.getByRole("option").querySelector("[data-mail-thread-unread-dot]"),
+    ).toBeNull();
+    expect(screen.queryByText("Unread conversation")).toBeNull();
   });
 
   it("does not offer a code to copy on ordinary mail with numbers", () => {

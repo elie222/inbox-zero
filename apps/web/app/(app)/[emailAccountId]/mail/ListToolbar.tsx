@@ -88,6 +88,12 @@ export type ListToolbarProps = {
   groupBySender: boolean;
   /** Omitted outside the single-account inbox, where grouping never applies. */
   onToggleGroupBySender?: () => void;
+  autoSummarize: boolean;
+  /** Omitted without AI access, where Auto Summarize cannot run. */
+  onToggleAutoSummarize?: () => void;
+  /** Instant Reply's suggested replies under an open conversation. */
+  instantReply?: boolean;
+  onToggleInstantReply?: () => void;
   onToggleAssistant: () => void;
   onOpenAllSettings?: () => void;
   /** Omitted where the setup card can't apply, or while it's open. */
@@ -98,6 +104,10 @@ export type ListToolbarProps = {
   selectAll?: ReactNode;
   selectedCount: number;
   onSnoozeSelected: () => void;
+  /** Superhuman's Select all: every conversation in the view, loaded or not. */
+  isAllInViewSelected?: boolean;
+  /** Offered while only some rows are selected. */
+  onSelectAllInView?: () => void;
   onArchiveSelected: () => void;
   /** Set when every selected conversation is already archived; replaces Archive. */
   onMoveToInboxSelected?: () => void;
@@ -134,6 +144,10 @@ export const ListToolbar = memo(function ListToolbar({
   onToggleBundleInbox,
   groupBySender,
   onToggleGroupBySender,
+  autoSummarize,
+  onToggleAutoSummarize,
+  instantReply = true,
+  onToggleInstantReply,
   onToggleAssistant,
   onOpenAllSettings,
   onOpenSetup,
@@ -141,6 +155,8 @@ export const ListToolbar = memo(function ListToolbar({
   selectAll,
   selectedCount,
   onSnoozeSelected,
+  isAllInViewSelected = false,
+  onSelectAllInView,
   onArchiveSelected,
   onMoveToInboxSelected,
   onDeleteSelected,
@@ -176,13 +192,34 @@ export const ListToolbar = memo(function ListToolbar({
       </button>
       {selectAll}
 
-      {selectedCount > 0 ? (
+      {/* Selection swaps the toolbar's controls in place so the list never
+          shifts down to make room for a new row. */}
+      {selectedCount > 0 || isAllInViewSelected ? (
         <>
           <span
             aria-live="polite"
             className="min-w-16 flex-1 truncate font-medium text-sm"
           >
-            <Plural value={selectedCount} one="# selected" other="# selected" />
+            {isAllInViewSelected ? (
+              <Trans>All conversations in this view</Trans>
+            ) : (
+              <Plural
+                value={selectedCount}
+                one="# selected"
+                other="# selected"
+              />
+            )}
+            {onSelectAllInView && (
+              <Tooltip shortcuts={["selectAll"]}>
+                <button
+                  type="button"
+                  onClick={onSelectAllInView}
+                  className="ml-2 font-normal text-muted-foreground text-xs underline-offset-2 hover:underline"
+                >
+                  <Trans>Select all in view</Trans>
+                </button>
+              </Tooltip>
+            )}
           </span>
 
           {onMoveToInboxSelected ? (
@@ -323,7 +360,7 @@ export const ListToolbar = memo(function ListToolbar({
         />
       )}
 
-      {selectedCount === 0 ? (
+      {selectedCount === 0 && !isAllInViewSelected ? (
         <ViewOptionsMenu
           layout={layout}
           expandedPreview={expandedPreview}
@@ -333,13 +370,17 @@ export const ListToolbar = memo(function ListToolbar({
           onToggleBundleInbox={onToggleBundleInbox}
           groupBySender={groupBySender}
           onToggleGroupBySender={onToggleGroupBySender}
+          autoSummarize={autoSummarize}
+          onToggleAutoSummarize={onToggleAutoSummarize}
+          instantReply={instantReply}
+          onToggleInstantReply={onToggleInstantReply}
           onOpenAllSettings={onOpenAllSettings}
           onOpenSetup={onOpenSetup}
           isSetupSuggested={isSetupSuggested}
         />
       ) : null}
 
-      {selectedCount === 0 ? (
+      {selectedCount === 0 && !isAllInViewSelected ? (
         <Tooltip shortcuts={["toggleAssistant"]}>
           <button
             type="button"
@@ -582,6 +623,10 @@ function ViewOptionsMenu({
   onToggleBundleInbox,
   groupBySender,
   onToggleGroupBySender,
+  autoSummarize,
+  onToggleAutoSummarize,
+  instantReply,
+  onToggleInstantReply,
   onOpenAllSettings,
   onOpenSetup,
   isSetupSuggested,
@@ -595,6 +640,10 @@ function ViewOptionsMenu({
   | "onToggleBundleInbox"
   | "groupBySender"
   | "onToggleGroupBySender"
+  | "autoSummarize"
+  | "onToggleAutoSummarize"
+  | "instantReply"
+  | "onToggleInstantReply"
   | "onOpenAllSettings"
   | "onOpenSetup"
   | "isSetupSuggested"
@@ -636,12 +685,20 @@ function ViewOptionsMenu({
             <Trans>Group by sender</Trans>
           </DropdownMenuCheckboxItem>
         ) : null}
+        {onToggleInstantReply ? (
+          <DropdownMenuCheckboxItem
+            checked={Boolean(instantReply)}
+            onCheckedChange={onToggleInstantReply}
+          >
+            <Trans>Instant Reply</Trans>
+          </DropdownMenuCheckboxItem>
+        ) : null}
         <DropdownMenuCheckboxItem
           checked={expandedPreview}
           onCheckedChange={onTogglePreview}
         >
           <Trans>Expanded preview text</Trans>
-          <DropdownMenuShortcut>
+          <DropdownMenuShortcut data-shortcut-id="togglePreview">
             {getShortcutHint("togglePreview")}
           </DropdownMenuShortcut>
         </DropdownMenuCheckboxItem>
@@ -650,10 +707,21 @@ function ViewOptionsMenu({
           onCheckedChange={onToggleLayout}
         >
           <Trans>Split view</Trans>
-          <DropdownMenuShortcut>
+          <DropdownMenuShortcut data-shortcut-id="toggleLayout">
             {getShortcutHint("toggleLayout")}
           </DropdownMenuShortcut>
         </DropdownMenuCheckboxItem>
+        {onToggleAutoSummarize && (
+          <DropdownMenuCheckboxItem
+            checked={autoSummarize}
+            onCheckedChange={onToggleAutoSummarize}
+          >
+            <Trans>Auto Summarize</Trans>
+            <DropdownMenuShortcut>
+              {getShortcutHint("toggleAutoSummarize")}
+            </DropdownMenuShortcut>
+          </DropdownMenuCheckboxItem>
+        )}
         {(onOpenAllSettings || onOpenSetup) && <DropdownMenuSeparator />}
         {onOpenAllSettings && (
           <DropdownMenuItem onSelect={onOpenAllSettings} inset>

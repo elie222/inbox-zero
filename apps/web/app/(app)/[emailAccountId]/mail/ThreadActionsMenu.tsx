@@ -6,6 +6,8 @@ import {
   ArchiveIcon,
   ArrowBigUpIcon,
   ArchiveRestoreIcon,
+  BellIcon,
+  BellOffIcon,
   ExternalLinkIcon,
   FolderInputIcon,
   LanguagesIcon,
@@ -56,6 +58,9 @@ export type ThreadActionsMenuProps = {
   onDelete: () => void;
   onLabel?: () => void;
   onMove?: () => void;
+  /** Mute, or unmute when `isMuted`. */
+  onToggleMute?: () => void;
+  isMuted?: boolean;
   onTranslate?: () => void;
   onComment?: () => void;
   onPrint?: () => void;
@@ -77,6 +82,8 @@ export function ThreadActionsMenu({
   onDelete,
   onLabel,
   onMove,
+  onToggleMute,
+  isMuted = false,
   onTranslate,
   onComment,
   onPrint,
@@ -164,6 +171,18 @@ export function ThreadActionsMenu({
             {isStarred ? <Trans>Unstar</Trans> : <Trans>Star</Trans>}
             {showActionShortcuts && <MenuShortcut id="star" />}
           </DropdownMenuItem>
+
+          {onToggleMute && (
+            <DropdownMenuItem onSelect={onToggleMute}>
+              {isMuted ? (
+                <BellIcon className="mr-2 size-4" />
+              ) : (
+                <BellOffIcon className="mr-2 size-4" />
+              )}
+              {isMuted ? <Trans>Unmute</Trans> : <Trans>Mute</Trans>}
+              <MenuShortcut id="toggleMute" />
+            </DropdownMenuItem>
+          )}
 
           <DropdownMenuSeparator />
 
@@ -286,7 +305,7 @@ export function ThreadActionsMenu({
 
 function MenuShortcut({ id }: { id: ShortcutId }) {
   return (
-    <span className="ml-auto flex items-center gap-1">
+    <span className="ml-auto flex items-center gap-1" data-shortcut-id={id}>
       <span className="sr-only">{getShortcutHint(id)}</span>
       {getShortcutKeyLabels(id).map((key, index) => (
         <Kbd

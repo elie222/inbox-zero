@@ -18,6 +18,7 @@ export type MailThreadRowProps = {
   labels?: ReactNode[];
   accountAvatar?: ReactNode;
   actions?: ReactNode;
+  /** Shown as the dot alone: unread rows keep the regular weight, as in Superhuman. */
   isUnread: boolean;
   isStarred: boolean;
   isDraft: boolean;
@@ -38,6 +39,7 @@ export type MailThreadRowProps = {
   strings?: Partial<{
     draft: string;
     starredConversation: string;
+    unreadConversation: string;
     selectConversation: (participantSummary: string) => string;
   }>;
 };
@@ -101,12 +103,7 @@ export function MailThreadRow({
     ) : null);
   const participantLine = (
     <>
-      <span
-        className={cx(
-          "min-w-0 truncate text-foreground text-sm",
-          isUnread && "font-semibold",
-        )}
-      >
+      <span className="min-w-0 truncate font-normal text-foreground text-sm">
         {participantSummary}
       </span>
       {draftMarker}
@@ -121,9 +118,7 @@ export function MailThreadRow({
         className={cx(
           "truncate whitespace-nowrap text-sm",
           expandedPreview ? "min-w-0" : "max-w-[46%] shrink-0",
-          isUnread
-            ? "font-semibold text-foreground"
-            : "font-normal text-foreground",
+          "font-normal text-foreground",
         )}
         data-mail-thread-subject
       >
@@ -170,6 +165,11 @@ export function MailThreadRow({
           {strings?.starredConversation ?? "Starred conversation"}
         </span>
       )}
+      {isUnread && (
+        <span className="sr-only">
+          {strings?.unreadConversation ?? "Unread conversation"}
+        </span>
+      )}
       <span
         className={cx(
           "flex h-3.5 shrink-0 items-center gap-1.5",
@@ -190,6 +190,7 @@ export function MailThreadRow({
                 "size-1.5 shrink-0 rounded-full bg-primary",
                 isStarred && "-ml-0.5",
               )}
+              data-mail-thread-unread-dot
             />
           )}
         </span>
@@ -226,12 +227,7 @@ export function MailThreadRow({
             <div className="ml-auto shrink-0">{date}</div>
           </div>
           <div
-            className={cx(
-              "truncate text-sm",
-              isUnread
-                ? "font-semibold text-foreground"
-                : "font-normal text-foreground",
-            )}
+            className="truncate font-normal text-foreground text-sm"
             data-mail-thread-subject
           >
             {subject}

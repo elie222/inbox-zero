@@ -7,6 +7,7 @@ import { DraftReplies } from "@/app/(app)/[emailAccountId]/assistant/settings/Dr
 import { DraftKnowledgeSetting } from "@/app/(app)/[emailAccountId]/assistant/settings/DraftKnowledgeSetting";
 import { FollowUpRemindersSetting } from "@/app/(app)/[emailAccountId]/assistant/settings/FollowUpRemindersSetting";
 import { HiddenAiDraftLinksSetting } from "@/app/(app)/[emailAccountId]/assistant/settings/HiddenAiDraftLinksSetting";
+import { InstantIntroSetting } from "@/app/(app)/[emailAccountId]/assistant/settings/InstantIntroSetting";
 import { ReferralSignatureSetting } from "@/app/(app)/[emailAccountId]/assistant/settings/ReferralSignatureSetting";
 import { LearnedPatternsSetting } from "@/app/(app)/[emailAccountId]/assistant/settings/LearnedPatternsSetting";
 import { PersonalSignatureSetting } from "@/app/(app)/[emailAccountId]/assistant/settings/PersonalSignatureSetting";
@@ -48,6 +49,7 @@ export function SettingsTab() {
         <PersonalSignatureSetting />
         <SignaturesSetting />
         <SnippetsSetting />
+        <InstantIntroSetting />
         <SentWithSignatureSetting />
       </div>
 

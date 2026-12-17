@@ -21,6 +21,8 @@ import {
   ContextMenuTrigger,
 } from "@/components/ui/context-menu";
 import { cn } from "@/utils";
+import { hiddenEmptySplitIds } from "@/utils/split-inbox/split-visibility";
+import { splitCountLabel } from "./split-count-label";
 import { useDragReorder } from "./use-drag-reorder";
 
 export type MailSplitTab = {
@@ -34,6 +36,8 @@ export type MailSplitTab = {
   bundleInInbox?: boolean;
   /** Whether this split can be bundled at all; see `isBundleEligibleSplit`. */
   bundleEligible?: boolean;
+  /** Left off the strip while its count is zero, unless it is open. */
+  hideWhenEmpty?: boolean;
 };
 
 export type SplitTabsProps = {
@@ -94,9 +98,13 @@ export function SplitTabs({
     () => new Map(splits.map((split) => [split.id, split])),
     [splits],
   );
-  const orderedSplits = drag
-    ? drag.order.flatMap((id) => splitsById.get(id) ?? [])
-    : splits;
+  const hiddenIds = useMemo(
+    () => new Set(hiddenEmptySplitIds({ splits, countsById, activeSplitId })),
+    [activeSplitId, countsById, splits],
+  );
+  const orderedSplits = (
+    drag ? drag.order.flatMap((id) => splitsById.get(id) ?? []) : splits
+  ).filter((split) => !hiddenIds.has(split.id));
   // The saved order, so a reorder that moves the active tab keeps it in view.
   const splitOrder = splits.map((split) => split.id).join();
   const draggedSplit = drag ? splitsById.get(drag.id) : undefined;
@@ -458,11 +466,6 @@ function orderForPointer({
     return order.join() === drag.order.join() ? null : order;
   }
   return null;
-}
-
-function splitCountLabel(count: number | undefined): string | null {
-  if (count == null || !Number.isFinite(count) || count <= 0) return null;
-  return count.toLocaleString("en-US");
 }
 
 /** Scrolls only the strip, unlike scrollIntoView, and clears the edge fade. */

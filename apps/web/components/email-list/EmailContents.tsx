@@ -9,9 +9,19 @@ import {
 import { useTheme } from "next-themes";
 import { useLingui } from "@lingui/react/macro";
 import { EllipsisIcon } from "lucide-react";
+import dynamic from "next/dynamic";
+import { useRemoteImagesSetting } from "@/hooks/useRemoteImagesSetting";
+import {
+  type RemoteImagePolicy,
+  rememberRemoteImagesLoaded,
+  remoteImagePolicy,
+  remoteImagesLoadedFor,
+  showsLoadImagesBar,
+} from "@/utils/email/remote-images";
 import { decodeHtmlEntities } from "@/utils/gmail/decode";
 import {
   getPreparedEmailHtml,
+  hasRemoteImages,
   IMAGE_PROXY_BASE_URL,
   IMAGE_PROXY_ORIGIN,
   needsImageProxy,
@@ -38,6 +48,14 @@ import {
   storeLoadedInlineImage,
   withLoadedInlineImages,
 } from "@/utils/email/inline-image-cache";
+
+// Loaded only on a message whose images the "Ask" setting holds back, which
+// keeps the setting's server action out of every reader.
+const LoadImagesBar = dynamic(() =>
+  import("@/components/email-list/LoadImagesBar").then(
+    (module) => module.LoadImagesBar,
+  ),
+);
 
 const NO_INLINE_ATTACHMENTS: ParsedMessage["inline"] = [];
 const INLINE_IMAGE_MAX_BYTES = 25 * 1024 * 1024;
@@ -70,6 +88,18 @@ export function HtmlEmail({
     sendOperationId,
   );
   const sanitizedHtml = useMemo(() => sanitizeEmailHtml(html), [html]);
+  const remoteImagesSetting = useRemoteImagesSetting();
+  // Bumped when the user loads images for this message, to read the
+  // session's record again.
+  const [, setImagesLoadedVersion] = useState(0);
+  const loadedForMessage = remoteImagesLoadedFor(messageId);
+  const policy: RemoteImagePolicy | undefined = remoteImagesSetting
+    ? remoteImagePolicy({ setting: remoteImagesSetting, loadedForMessage })
+    : undefined;
+  const htmlHasRemoteImages = useMemo(
+    () => hasRemoteImages(sanitizedHtml),
+    [sanitizedHtml],
+  );
   // Message objects are rebuilt whenever the conversation republishes, so the
   // effect keys on the attachments' identity rather than the array or its
   // order. Re-running it would mint new object URLs and remount the frame
@@ -80,7 +110,7 @@ export function HtmlEmail({
   );
   const [showReplies, setShowReplies] = useState(false);
   const [rendered, setRendered] = useState(() =>
-    getInitialRender({ messageId, cacheKey, sanitizedHtml }),
+    getInitialRender({ messageId, cacheKey, sanitizedHtml, policy }),
   );
   const renderHtml = rendered.html;
   const { resolvedTheme } = useTheme();
@@ -91,21 +121,34 @@ export function HtmlEmail({
   useEffect(() => {
     let cancelled = false;
     const controller = new AbortController();
-    const initial = getInitialRender({ messageId, cacheKey, sanitizedHtml });
+    const initial = getInitialRender({
+      messageId,
+      cacheKey,
+      sanitizedHtml,
+      policy,
+    });
     // A sent reply keeps its row when it syncs under a new id. Showing that
     // id's html with its images held back would blank them in the message.
     if (initial.images !== "pending") setRendered(initial);
+    // The image setting is still loading: hold remote images back.
+    if (!policy) {
+      setRendered(initial);
+      return;
+    }
     const show = ({ html, remoteImagesAllowed }: PreparedImages) =>
       startTransition(() =>
         setRendered({
           html: withLoadedInlineImages(cacheKey, html),
-          images: remoteImagesAllowed ? "allowed" : "blocked",
+          images: remoteImagesAllowed
+            ? "allowed"
+            : withheldMode(policy, sanitizedHtml),
         }),
       );
 
     const preparedHtml = prepareEmailImages({
       messageId,
       sourceHtml: sanitizedHtml,
+      policy,
     });
     // Inline images download separately so a slow attachment doesn't hold
     // back the body.
@@ -137,7 +180,14 @@ export function HtmlEmail({
       cancelled = true;
       controller.abort();
     };
-  }, [cacheKey, emailAccountId, inlineImageIds, messageId, sanitizedHtml]);
+  }, [
+    cacheKey,
+    emailAccountId,
+    inlineImageIds,
+    messageId,
+    policy,
+    sanitizedHtml,
+  ]);
 
   const { mainContent, quotedContent, hasQuotedContent } = useMemo(
     () => splitEmailContent(renderHtml),
@@ -165,7 +215,7 @@ export function HtmlEmail({
         imageProxyOrigin: IMAGE_PROXY_ORIGIN,
         documentKey,
         allowRemoteImages: rendered.images === "allowed",
-        remoteImagesPending: rendered.images === "pending",
+        remoteImagesPending: hidesRemoteImages(rendered.images),
       }),
     [mainContent, applyDarkTheme, documentKey, rendered.images],
   );
@@ -187,7 +237,7 @@ export function HtmlEmail({
         imageProxyOrigin: IMAGE_PROXY_ORIGIN,
         documentKey: quotedDocumentKey,
         allowRemoteImages: rendered.images === "allowed",
-        remoteImagesPending: rendered.images === "pending",
+        remoteImagesPending: hidesRemoteImages(rendered.images),
       }),
     [quotedContent, applyQuotedDarkTheme, quotedDocumentKey, rendered.images],
   );
@@ -204,6 +254,18 @@ export function HtmlEmail({
 
   return (
     <div className="relative min-w-0 overflow-x-hidden">
+      {showsLoadImagesBar({
+        setting: remoteImagesSetting,
+        hasRemoteImages: htmlHasRemoteImages,
+        loadedForMessage,
+      }) ? (
+        <LoadImagesBar
+          onLoad={() => {
+            rememberRemoteImagesLoaded(messageId);
+            setImagesLoadedVersion((version) => version + 1);
+          }}
+        />
+      ) : null}
       <BufferedMailHtmlFrame
         srcDoc={srcDoc}
         documentKey={documentKey}
@@ -255,11 +317,18 @@ function getInitialRender({
   messageId,
   cacheKey,
   sanitizedHtml,
+  policy,
 }: {
   messageId: string;
   cacheKey: string;
   sanitizedHtml: string;
+  policy: RemoteImagePolicy | undefined;
 }): { html: string; images: RemoteImageMode } {
+  if (policy !== "load")
+    return {
+      html: withLoadedInlineImages(cacheKey, sanitizedHtml),
+      images: withheldMode(policy, sanitizedHtml),
+    };
   // Html that needs no proxy loads remote images only when there is no proxy
   // at all; with one, remote loads stay blocked in case the check missed one.
   const images = IMAGE_PROXY_BASE_URL ? "blocked" : "allowed";
@@ -280,7 +349,24 @@ function getInitialRender({
   };
 }
 
-type RemoteImageMode = "allowed" | "blocked" | "pending";
+/**
+ * `withheld` is held back by the account's image setting (or until it is
+ * known): the images are hidden rather than shown broken.
+ */
+type RemoteImageMode = "allowed" | "blocked" | "pending" | "withheld";
+
+function withheldMode(
+  policy: RemoteImagePolicy | undefined,
+  sanitizedHtml: string,
+): RemoteImageMode {
+  if (policy === "load") return "blocked";
+  return hasRemoteImages(sanitizedHtml) ? "withheld" : "blocked";
+}
+
+function hidesRemoteImages(images: RemoteImageMode) {
+  return images === "pending" || images === "withheld";
+}
+
 type PreparedImages = Awaited<ReturnType<typeof prepareEmailImages>>;
 
 async function loadInlineImageSources({

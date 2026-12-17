@@ -1,6 +1,7 @@
 "use client";
 
 import type { ListThread } from "./types";
+import type { SnoozeMode } from "@inboxzero/mail-core/commands";
 
 import { MailPanelErrorBoundary } from "@/app/(app)/[emailAccountId]/mail/MailPanelErrorBoundary";
 import { isThreadStarred } from "@/app/(app)/[emailAccountId]/mail/star-state";
@@ -22,8 +23,7 @@ import { buildChatMailView } from "@/app/(app)/[emailAccountId]/mail/chat-mail-v
 import type { MailScreenAction } from "@/utils/ai/assistant/mail-screen-action";
 import { parseAsString, useQueryState, useQueryStates } from "nuqs";
 import { Trans, useLingui } from "@lingui/react/macro";
-import type { I18n, MessageDescriptor } from "@lingui/core";
-import { msg } from "@lingui/core/macro";
+import type { I18n } from "@lingui/core";
 import { useRouter } from "next/navigation";
 import { ChevronLeftIcon } from "lucide-react";
 import { toast } from "sonner";
@@ -32,11 +32,27 @@ import { getMailSearchFolders } from "@/app/(app)/[emailAccountId]/mail/outlook-
 import {
   getMailCategories,
   getMailNavPath,
+  MAIL_MUTED_TYPE,
   MAIL_REMINDERS_TYPE,
   MAIL_SCHEDULED_TYPE,
   MAILBOX_ITEMS,
 } from "@/app/(app)/[emailAccountId]/mail/MailSidebar";
+import { MutedEmptyState } from "@/app/(app)/[emailAccountId]/mail/MutedEmptyState";
 import { dispatchReaderCommand } from "@/components/email-list/reader-commands";
+import type { InstantReplyMode } from "@/components/email-list/InstantReplyBar";
+import { requestComposer } from "@/app/(app)/[emailAccountId]/compose/composer-requests";
+import {
+  cycleInstantReply,
+  setInstantReplyHighlight,
+  useInstantReplies,
+} from "@/app/(app)/[emailAccountId]/mail/instant-reply-store";
+import {
+  type CycleItem,
+  ReaderLinkCycle,
+} from "@/app/(app)/[emailAccountId]/mail/reader-link-cycle";
+import { ReaderRemindOffer } from "@/app/(app)/[emailAccountId]/mail/ReaderRemindOffer";
+import { READER_CLAIMS_KEYS_ATTRIBUTE } from "@inboxzero/mail-ui/MailBody";
+import { getSafeEmailLinkUrl } from "@inboxzero/mail-ui/safe-link-url";
 import { useComposeModal } from "@/providers/ComposeModalProvider";
 import { MailShellSidebar } from "@/app/(app)/[emailAccountId]/mail/MailShellSidebar";
 import { MailAccountTabs } from "@/app/(app)/[emailAccountId]/mail/MailAccountTabs";
@@ -60,7 +76,22 @@ import { InboxZeroCelebration } from "@/app/(app)/[emailAccountId]/mail/InboxZer
 import { ThreadList } from "@/app/(app)/[emailAccountId]/mail/ThreadList";
 import { useStableCallback } from "@/app/(app)/[emailAccountId]/mail/use-stable-callback";
 import { useTranslateThread } from "@/app/(app)/[emailAccountId]/mail/use-thread-translation";
+import { useAutoSummarize } from "@/app/(app)/[emailAccountId]/mail/use-auto-summarize";
+import { useInstantReply } from "@/app/(app)/[emailAccountId]/mail/use-instant-reply";
+import { useFoldersKeyboard } from "@/app/(app)/[emailAccountId]/mail/use-folders-keyboard";
+import { CalendarPanel } from "@/app/(app)/[emailAccountId]/mail/CalendarPanel";
+import {
+  CreateEventDialog,
+  type CreateEventRequest,
+} from "@/app/(app)/[emailAccountId]/mail/CreateEventDialog";
+import { useCalendarPanel } from "@/app/(app)/[emailAccountId]/mail/use-calendar-panel";
 import { GmailLabel } from "@/utils/gmail/label";
+import {
+  LIST_FILTER_LABELS,
+  type ListFilter,
+  parseListFilter,
+  withListFilter,
+} from "@/app/(app)/[emailAccountId]/mail/list-filters";
 import { Tooltip } from "@/components/Tooltip";
 import {
   flattenOutlookFolders,
@@ -71,6 +102,7 @@ import {
   getActiveThreadIndex,
   getSearchFocus,
   getNextThreadAfterRemoval,
+  planThreadCommand,
   resolveThreadActionTargets,
 } from "@/app/(app)/[emailAccountId]/mail/thread-list-behavior";
 import {
@@ -88,6 +120,13 @@ import {
   useThreadActions,
 } from "@/app/(app)/[emailAccountId]/mail/use-thread-actions";
 import { useOptimisticArchive } from "@/app/(app)/[emailAccountId]/mail/use-optimistic-archive";
+import {
+  getBlockCandidates,
+  getQueuedBlockCandidates,
+  senderThreadsToTargets,
+} from "@/app/(app)/[emailAccountId]/mail/sender-follow-up";
+import { fetchAllSenderThreads } from "@/store/fetch-sender-threads";
+import { randomUuid } from "@/utils/uuid";
 import { useOptionalMailClient } from "@inboxzero/mail-react/MailEngineProvider";
 import { MailProductFrame } from "@inboxzero/mail-ui/MailProductFrame";
 import { MailEngineConnectionBanner } from "@/utils/mail-engine/MailEngineConnectionBanner";
@@ -122,9 +161,18 @@ import {
   commandPaletteOpenAtom,
   commandPalettePageAtom,
   mailCommandContextAtom,
+  senderBulkActionsAtom,
+  mailScreenCommandsAtom,
   senderCommandContextAtom,
+  senderFollowUpAtom,
   shortcutsDialogOpenAtom,
 } from "@/store/command-palette";
+import type { SplitDraft } from "@/app/(app)/[emailAccountId]/mail/NewSplitDialog";
+import {
+  canOfferSplitFromSearch,
+  searchQueryToSplitDraft,
+} from "@/utils/split-inbox/split-from-search";
+import { nextVisibleSplitId } from "@/utils/split-inbox/split-visibility";
 import {
   EmailAccountScopeProvider,
   useAccount,
@@ -135,7 +183,13 @@ import {
 } from "@/utils/email/provider-types";
 import { getOpenInMailboxLabel } from "@/utils/url";
 import { useEmailLabels } from "@/providers/EmailLabelsProvider";
-import { toastError, toastSuccess, undoLatestToast } from "@/components/Toast";
+import { getMutedViewState } from "./muted-view";
+import {
+  toastError,
+  toastSuccess,
+  toastUndo,
+  undoLatestToast,
+} from "@/components/Toast";
 import { useDisplayedEmail } from "@/hooks/useDisplayedEmail";
 import { useLabels } from "@/hooks/useLabels";
 import { useFolders } from "@/hooks/useFolders";
@@ -146,6 +200,25 @@ import { cn } from "@/utils";
 import { useShortcuts } from "@/lib/shortcuts/useShortcuts";
 import type { ShortcutHandlers } from "@/lib/shortcuts/registry";
 import { updateMailPreferencesAction } from "@/utils/actions/mail-split";
+import {
+  moveToSplitAction,
+  setThreadSplitOverridesAction,
+  startViewBulkActionAction,
+  undoBulkRunAction,
+} from "@/utils/actions/bulk-actions";
+import { createSplitOverrideSync } from "@/app/(app)/[emailAccountId]/mail/split-override-sync";
+import {
+  type ListActionKind,
+  planListAction,
+} from "@/app/(app)/[emailAccountId]/mail/whole-view-actions";
+import type { MailboxRunAction } from "@/utils/bulk-actions/validation";
+import {
+  isImportantSplit,
+  resolveMoveSender,
+  type MoveScope,
+  type SplitTarget,
+} from "@/app/(app)/[emailAccountId]/mail/move-to-split-commands";
+import { getShortcutHint } from "@/lib/shortcuts/registry";
 import type { UpdateMailPreferencesBody } from "@/utils/actions/mail-split.validation";
 import { submitConversationChange } from "@/utils/mail-engine/submit-conversations";
 import { admissionRejectionCopy } from "@/utils/mail-engine/admission-notice";
@@ -162,6 +235,19 @@ import { prefixPath } from "@/utils/path";
 import { getMailAccountUrl } from "@/app/(app)/[emailAccountId]/mail/mail-account-url";
 import { redirectToSafeUrl } from "@/utils/redirect";
 import { getInboxZeroDesktopApp } from "@/utils/desktop-app";
+import { mailEngineSupportsAwaitingReply } from "@/utils/mail-engine/desktop-ipc";
+import { noReplyFilterClauses } from "@/utils/mail-engine/threads-query";
+import { useAwaitingReplyMessages } from "@/hooks/useAwaitingReplyMessages";
+import {
+  clearComposerPopOutRequest,
+  requestComposerPopOut,
+  useMailSearchFocusRequests,
+} from "@/components/email-list/pop-out-requests";
+import {
+  type PopOutMode,
+  resolvePopOutTarget,
+  resolveShiftR,
+} from "@/app/(app)/[emailAccountId]/mail/pop-out-keys";
 import { LoadingMiniSpinner } from "@/components/Loading";
 import { LoadingContent } from "@/components/LoadingContent";
 import { ErrorDisplay } from "@/components/ErrorDisplay";
@@ -178,6 +264,8 @@ import {
   recordAccountSwitchLatency,
 } from "@/utils/analytics/mail-performance";
 import { scheduleAfterPageLoad } from "@/utils/schedule-after-page-load";
+import { setThreadsMutedAction } from "@/utils/actions/mute";
+import { findMutedLabelId, isThreadMuted } from "@/utils/mute/label";
 
 // Module-level so an "empty" reader doesn't hand children a new array each render.
 const NO_MESSAGES: ThreadMessage[] = [];
@@ -197,17 +285,29 @@ export function MailShell() {
   const { data: accountsData } = useAccounts();
   const isGoogle = isGoogleProvider(provider);
   const isOutlook = isMicrosoftProvider(provider);
-  const { userLabels } = useEmailLabels();
-  const { userLabels: allLabels } = useLabels();
+  const { userLabels, labelsIsLoading } = useEmailLabels();
+  const { userLabels: allLabels, mutate: mutateLabels } = useLabels();
+  // Created the first time something is muted, so it can be missing.
+  const mutedLabelId = useMemo(
+    () => findMutedLabelId(userLabels),
+    [userLabels],
+  );
   const { folders } = useFolders(provider);
   const { data: settings, mutate: mutateSettings } = useMailSettings();
-  const { toggleSidebar, state: sidebarState } = useSidebar();
+  const {
+    toggleSidebar,
+    state: sidebarState,
+    setOpen: setOpenSidebars,
+  } = useSidebar();
   const setPalettePage = useSetAtom(commandPalettePageAtom);
   const isPaletteOpen = useAtomValue(commandPaletteOpenAtom);
   const isHelpOpen = useAtomValue(shortcutsDialogOpenAtom);
   const setIsHelpOpen = useSetAtom(shortcutsDialogOpenAtom);
   const senderCommandContext = useAtomValue(senderCommandContextAtom);
   const setMailCommandContext = useSetAtom(mailCommandContextAtom);
+  const setSenderFollowUp = useSetAtom(senderFollowUpAtom);
+  const setSenderBulkActions = useSetAtom(senderBulkActionsAtom);
+  const setMailScreenCommands = useSetAtom(mailScreenCommandsAtom);
   // The side panel viewer owns the triage keys while it's open, so this screen
   // stands down rather than both archiving the same keystroke.
   const { threadId: sidePanelThreadId } = useDisplayedEmail();
@@ -234,10 +334,20 @@ export function MailShell() {
   const [listFilterParam, setListFilter] = useQueryState("filter");
 
   const [focusedIndex, setFocusedIndex] = useState(0);
+  const [splitDraft, setSplitDraft] = useState<SplitDraft | null>(null);
+  const [hiddenSplitIds, setHiddenSplitIds] = useState<ReadonlySet<string>>(
+    () => new Set(),
+  );
+  const onHiddenSplitsChange = useCallback(
+    (ids: string[]) => setHiddenSplitIds(new Set(ids)),
+    [],
+  );
   const [isDesktopApp, setIsDesktopApp] = useState(false);
   // The tab the user just picked, shown as selected while its inbox loads.
   // `null` is All; `undefined` means no switch is in flight.
   const [pendingAccountId, setPendingAccountId] = useState<string | null>();
+  // An older desktop engine rejects the No Reply filter, so it stays off there.
+  const [canFilterNoReply, setCanFilterNoReply] = useState(false);
   const [isMenuOpen, setIsMenuOpen] = useState(false);
   const [isMailNavOpen, setIsMailNavOpen] = useState(false);
   const [isListScrolled, setIsListScrolled] = useState(false);
@@ -263,6 +373,7 @@ export function MailShell() {
 
   useEffect(() => {
     setIsDesktopApp(Boolean(getInboxZeroDesktopApp()));
+    setCanFilterNoReply(mailEngineSupportsAwaitingReply());
   }, []);
 
   const isAllAccounts = accountScope === "all";
@@ -370,16 +481,34 @@ export function MailShell() {
     [groupBySender, updatePreferences],
   );
 
+  // Unknown settings (still loading, or a stored copy from an older build)
+  // count as off, so no AI call starts before the saved setting is known.
+  const { autoSummarize, toggleAutoSummarize } = useAutoSummarize({
+    enabled: settings?.autoSummarize,
+    updatePreferences,
+  });
+  const {
+    instantReply: instantReplyEnabled,
+    instantReplySetting,
+    toggleInstantReply,
+  } = useInstantReply({
+    enabled: settings?.instantReply,
+    updatePreferences,
+  });
+
   // A sidebar selection scopes the whole list, which replaces the split tabs —
   // splits are a way of slicing the inbox, not of slicing an arbitrary view.
   // Resolved once so the tab bar and the fetched rows can't disagree.
   const scopeQuery: ThreadsQuery | null = useMemo(() => {
     if (scopeLabelId) return { labelId: scopeLabelId };
     if (scopeFolderId) return { folderId: scopeFolderId };
+    // The Muted view is the Muted label's conversations.
+    if (scopeType === MAIL_MUTED_TYPE)
+      return mutedLabelId ? { labelId: mutedLabelId } : { type: scopeType };
     if (scopeType && scopeType !== "inbox")
       return mailTypeToThreadsQuery(scopeType);
     return null;
-  }, [scopeFolderId, scopeLabelId, scopeType]);
+  }, [mutedLabelId, scopeFolderId, scopeLabelId, scopeType]);
   const isScoped = !isAllAccounts && scopeQuery !== null;
 
   const searchEditIdentity = JSON.stringify([
@@ -410,6 +539,13 @@ export function MailShell() {
   // Snoozes are kept on the server, so this view also skips the thread list.
   const isRemindersView =
     !isAllAccounts && !searchQuery && scopeType === MAIL_REMINDERS_TYPE;
+  const isMutedView =
+    !isAllAccounts && !searchQuery && scopeType === MAIL_MUTED_TYPE;
+  const {
+    pending: isMutedLabelPending,
+    loading: isMutedLabelLoading,
+    empty: isMutedViewEmpty,
+  } = getMutedViewState({ isMutedView, mutedLabelId, labelsIsLoading });
   const [settledSearch, setSettledSearch] = useState(searchQuery);
   useEffect(() => {
     const timeout = setTimeout(() => setSettledSearch(searchQuery), 250);
@@ -514,7 +650,25 @@ export function MailShell() {
   // there and a stale one in the address is ignored.
   const canFilterList =
     !isAllAccounts && !searchQuery && !isScheduledView && !isRemindersView;
-  const listFilter = canFilterList ? parseListFilter(listFilterParam) : null;
+  const parsedListFilter = canFilterList
+    ? parseListFilter(listFilterParam)
+    : null;
+  const listFilter =
+    parsedListFilter === "noReply" && !canFilterNoReply
+      ? null
+      : parsedListFilter;
+  const { data: awaitingReply } = useAwaitingReplyMessages(
+    emailAccountId,
+    listFilter === "noReply",
+  );
+  // Until the tracker answers (or offline) the local check stands alone.
+  const listFilterClauses = useMemo(
+    () =>
+      listFilter === "noReply"
+        ? noReplyFilterClauses(awaitingReply)
+        : undefined,
+    [listFilter, awaitingReply],
+  );
   const query: ThreadsQuery = useMemo(() => {
     // Search overrides split/scope and covers the whole mailbox, matching
     // what Gmail's and Outlook's own search boxes do by default.
@@ -530,8 +684,13 @@ export function MailShell() {
   const accountThreadState = useMailThreads({
     emailAccountId,
     query,
+    filterClauses: listFilterClauses,
     enabled:
-      !isAllAccounts && searchSettled && !isScheduledView && !isRemindersView,
+      !isAllAccounts &&
+      searchSettled &&
+      !isScheduledView &&
+      !isRemindersView &&
+      !isMutedLabelPending,
   });
   const combinedThreadState = useCombinedMailThreads({
     accounts: combinedAccounts,
@@ -547,6 +706,14 @@ export function MailShell() {
     searchQuery: searchQuery ?? undefined,
   });
   const { labelsByAccount } = combinedThreadState;
+  const mutedLabelIdFor = useCallback(
+    (accountId: string | undefined) => {
+      if (!accountId) return null;
+      if (!isAllAccounts && accountId === emailAccountId) return mutedLabelId;
+      return findMutedLabelId(labelsByAccount[accountId]);
+    },
+    [emailAccountId, isAllAccounts, labelsByAccount, mutedLabelId],
+  );
   const splitCountAccountIds = useMemo(
     () =>
       isAllAccounts
@@ -691,6 +858,8 @@ export function MailShell() {
     );
   } else if (searchQuery) {
     emptyListMessage = t`No emails found`;
+  } else if (isMutedView) {
+    emptyListMessage = <MutedEmptyState />;
   } else if (!scopeQuery) {
     emptyListMessage = (
       <InboxZeroCelebration
@@ -699,7 +868,10 @@ export function MailShell() {
     );
   }
 
-  const selection = useThreadSelection(orderedIds);
+  const selection = useThreadSelection(
+    orderedIds,
+    JSON.stringify([emailAccountId, isAllAccounts, query]),
+  );
 
   const clampIndex = useCallback(
     (index: number) =>
@@ -770,7 +942,9 @@ export function MailShell() {
       id: deferredReaderSelection?.threadId ?? null,
       emailAccountId: deferredReaderSelection?.emailAccountId,
     },
-    { includeDrafts: true, localMail: true },
+    // Reminders lists snoozed conversations the local store has dropped, so
+    // the reader reads those from the mailbox instead.
+    { includeDrafts: true, localMail: true, fetchWhenMissing: isRemindersView },
   );
   // Withheld until the deferred id catches up, so a fast J/K can't pair the new
   // thread's header with the previous thread's body.
@@ -821,6 +995,23 @@ export function MailShell() {
       });
     };
   }, [openMessages, readerEmailAccountId, translateThread]);
+  const [createEventRequest, setCreateEventRequest] =
+    useState<CreateEventRequest | null>(null);
+  // B: the model drafts an event from the open conversation for the user to
+  // check; nothing is saved until they confirm in the dialog.
+  const createEventForOpenThread = useMemo(() => {
+    const messages = openMessages.filter(
+      (message) => !message.labelIds?.includes(GmailLabel.DRAFT),
+    );
+    if (!readerEmailAccountId || !messages.length) return;
+    return () =>
+      setCreateEventRequest({
+        emailAccountId: readerEmailAccountId,
+        messageIds: messages.slice(-20).map((message) => message.id),
+        subject: messages.at(-1)?.headers.subject,
+      });
+  }, [openMessages, readerEmailAccountId]);
+  const calendarPanel = useCalendarPanel();
   const readerEmail = readerEmailAccount?.email;
   const lastReceivedMessage = useMemo(() => {
     if (!readerEmail) return null;
@@ -1009,13 +1200,18 @@ export function MailShell() {
   const {
     applyLabel,
     removeLabels,
+    mute,
+    unmute,
     archive,
     moveToFolder,
     moveToInbox,
     trash,
+    archiveThreadTargets,
+    trashThreadTargets,
     markSpam,
     setReadState,
     setStarredState,
+    setImportance,
     snooze,
     undo,
     waitForPendingUndoable,
@@ -1064,6 +1260,17 @@ export function MailShell() {
       };
     }
   }, [composeTargetMessageId, openReaderThreadKey]);
+
+  // Write with AI (⌘J) on a conversation: a reply to everyone, with the AI
+  // box open in it.
+  const startWriteWithAiReply = useStableCallback(() => {
+    const threadId = openMessages[0]?.threadId ?? openThreadId;
+    if (!threadId) return;
+    requestComposer(threadId, { writeWithAi: true });
+    setInstantReplyHighlight(threadId, null);
+    setReplyAllRequested(true);
+    requestReaderReply();
+  });
 
   useEffect(() => {
     const pendingRequest = pendingComposeRequest.current;
@@ -1139,6 +1346,16 @@ export function MailShell() {
       return nextRow && nextThread ? { bundleIndex: nextThread.index } : null;
     },
   );
+  // With Select all (every conversation in the view, loaded or not), an
+  // action that can't run for the whole view is refused rather than applied
+  // to whichever rows happen to be loaded.
+  const refuseWholeViewSelection = useStableCallback(() => {
+    if (!selection.isAllInView) return false;
+    toastError({
+      description: t`With every conversation in the view selected, only Done, Trash, Mark read and Mark unread apply. Select conversations one by one for anything else.`,
+    });
+    return true;
+  });
   const runOn = useStableCallback(
     async (
       action: (ids: string[]) => Promise<string[]>,
@@ -1146,14 +1363,30 @@ export function MailShell() {
       autoAdvanceReader = false,
       target?:
         | { source: "reader"; key: string }
-        | { source: "selection"; keys: string[] },
+        | { source: "selection"; keys: string[] }
+        | { source: "only"; keys: readonly string[] },
     ) => {
-      const ids =
+      // The reader's conversation, or a list given, runs on exactly those
+      // threads and leaves the ticked rows alone.
+      const only =
         target?.source === "reader"
           ? [target.key]
-          : (target?.keys ?? actionTargets.map((thread) => thread.key));
-      if (!ids.length) return;
-      const hadSelection = selection.hasSelection;
+          : target?.source === "only"
+            ? target.keys
+            : undefined;
+      // Nothing queued, so no follow-up (such as the block offer) opens. An
+      // explicit list leaves the selection alone, so a whole-view selection
+      // does not refuse it.
+      if (!only && refuseWholeViewSelection()) return [];
+      const { ids, usesSelection: hadSelection } = planThreadCommand({
+        actionTargetKeys:
+          target?.source === "selection"
+            ? target.keys
+            : actionTargets.map((thread) => thread.key),
+        hasSelection: selection.hasSelection,
+        only,
+      });
+      if (!ids.length) return [];
       const removedOpenThreadKey =
         removeFromList && openThreadKey && ids.includes(openThreadKey)
           ? openThreadKey
@@ -1184,7 +1417,7 @@ export function MailShell() {
         setFocusedIndex(focusedIndex);
         setOpenThread(openThreadSelection, { history: "replace" });
       }
-      if (!queuedThreadKeys.length && !hadSelection) return;
+      if (!queuedThreadKeys.length && !hadSelection) return queuedThreadKeys;
       if (
         queuedOpenThread &&
         !autoAdvanceReader &&
@@ -1192,8 +1425,9 @@ export function MailShell() {
       ) {
         setOpenThread(null, { history: "replace" });
       }
-      // The list drops removed rows itself. Reader actions leave other checks intact.
-      if (target?.source === "reader") return;
+      // The list drops removed rows itself. Explicit threads leave the
+      // ticked rows for the user's next command.
+      if (only) return queuedThreadKeys;
       selection.clear();
       if (hadSelection && queuedThreadKeys.length < ids.length) {
         const queued = new Set(queuedThreadKeys);
@@ -1203,6 +1437,7 @@ export function MailShell() {
           if (index >= 0) selection.toggle(index);
         }
       }
+      return queuedThreadKeys;
     },
   );
 
@@ -1315,9 +1550,78 @@ export function MailShell() {
     openThreadKey,
     readerSelectionSettled,
   ]);
-  const archiveTargets = useCallback(
+  const archiveLoadedTargets = useCallback(
     () => runOn((ids) => optimisticArchive(ids, archive), true, true),
     [archive, optimisticArchive, runOn],
+  );
+  // Superhuman's Select all (⌘⇧A) covers conversations the list hasn't
+  // loaded, so Done, Trash and Mark read or unread then run on the server for
+  // the whole view as one Bulk Actions run, which Undo and ⌘K Bulk Actions
+  // can put back. Other actions are refused (see refuseWholeViewSelection).
+  const canRunOnWholeView =
+    !isAllAccounts && !isScheduledView && !isRemindersView;
+  const undoWholeViewRun = useStableCallback(async (runId: string) => {
+    const result = await undoBulkRunAction(emailAccountId, { runId });
+    if (result?.serverError || result?.validationErrors) {
+      toastError({ description: getActionErrorMessage(result) });
+      return;
+    }
+    toastSuccess({ description: t`Putting those conversations back` });
+  });
+  const runOnWholeView = useStableCallback(async (action: MailboxRunAction) => {
+    const viewName = searchQuery
+      ? t`the search “${searchQuery}”`
+      : (scopeTitle ?? activeSplit?.name ?? t`Inbox`);
+    const copy = {
+      archive_threads: {
+        description: t`Mark every conversation in ${viewName} done`,
+        running: t`Marking every conversation in ${viewName} done`,
+      },
+      trash_threads: {
+        description: t`Trash every conversation in ${viewName}`,
+        running: t`Moving every conversation in ${viewName} to Trash`,
+      },
+      mark_read_threads: {
+        description: t`Mark every conversation in ${viewName} read`,
+        running: t`Marking every conversation in ${viewName} read`,
+      },
+      mark_unread_threads: {
+        description: t`Mark every conversation in ${viewName} unread`,
+        running: t`Marking every conversation in ${viewName} unread`,
+      },
+    }[action];
+    selection.clear();
+    const result = await startViewBulkActionAction(emailAccountId, {
+      action,
+      query,
+      viewName: copy.description,
+    });
+    const runId = result?.data?.runId;
+    if (!runId) {
+      toastError({
+        description: getActionErrorMessage(result) || t`Couldn't start that`,
+      });
+      return;
+    }
+    toastUndo({
+      message: copy.running,
+      shortcut: getShortcutHint("undo"),
+      onUndo: () => undoWholeViewRun(runId),
+    });
+  });
+  const runListAction = useStableCallback(
+    (kind: ListActionKind, onLoaded: () => unknown) => {
+      const plan = planListAction(kind, {
+        isAllInView: selection.isAllInView,
+        canRunOnWholeView,
+      });
+      if (plan.type === "whole_view") return runOnWholeView(plan.action);
+      if (plan.type === "refuse") return refuseWholeViewSelection();
+      return onLoaded();
+    },
+  );
+  const archiveTargets = useStableCallback(() =>
+    runListAction("done", archiveLoadedTargets),
   );
   // Archiving again would be a no-op, so archived targets offer the way back.
   const moveToInboxTargets = useCallback(
@@ -1327,25 +1631,61 @@ export function MailShell() {
   const targetsArchived =
     actionTargets.length > 0 &&
     actionTargets.every((target) => isThreadArchived(target.messages));
-  const trashTargets = useCallback(
+  const trashLoadedTargets = useCallback(
     () => runOn(trash, true, true),
     [runOn, trash],
   );
-  const markSpamTargets = useCallback(
-    () => runOn(markSpam, true, true),
-    [markSpam, runOn],
+  const trashTargets = useStableCallback(() =>
+    runListAction("trash", trashLoadedTargets),
   );
-  const markReadTargets = useCallback(
-    () => runOn(markRead, false),
-    [markRead, runOn],
+  const getOwnEmail = useCallback(
+    (accountId: string) =>
+      accountId === emailAccountId
+        ? (emailAccount?.email ?? userEmail)
+        : accountsData?.emailAccounts.find(
+            (account) => account.id === accountId,
+          )?.email,
+    [
+      accountsData?.emailAccounts,
+      emailAccount?.email,
+      emailAccountId,
+      userEmail,
+    ],
+  );
+  const blockCandidates = useMemo(
+    () => getBlockCandidates(actionTargets, getOwnEmail),
+    [actionTargets, getOwnEmail],
+  );
+  // Superhuman's ! offers to block the sender once the conversation is spam,
+  // and only for the conversations the spam change actually queued.
+  const markSpamTargets = useStableCallback(async () => {
+    const targets = actionTargets;
+    const queuedKeys = await runOn(markSpam, true, true);
+    const candidates = getQueuedBlockCandidates(
+      targets,
+      queuedKeys,
+      getOwnEmail,
+    );
+    if (candidates) {
+      setSenderFollowUp({
+        kind: "spam",
+        id: randomUuid(),
+        ...candidates,
+      });
+    }
+  });
+  const markReadTargets = useStableCallback(() =>
+    runListAction("mark_read", () => runOn(markRead, false)),
   );
   const markUnreadTargets = useStableCallback(() =>
-    runOn((ids) => {
-      if (openThreadKey && ids.includes(openThreadKey)) {
-        readAttemptedForOpenThread.current = openThreadKey;
-      }
-      return setReadState(ids, false);
-    }, true),
+    runListAction("mark_unread", () =>
+      runOn((ids) => {
+        if (openThreadKey && ids.includes(openThreadKey)) {
+          readAttemptedForOpenThread.current = openThreadKey;
+        }
+        return setReadState(ids, false);
+      }, true),
+    ),
   );
   const allStarred =
     actionTargets.length > 0 &&
@@ -1355,13 +1695,22 @@ export function MailShell() {
     [runOn, setStarredState, allStarred],
   );
   const snoozeTargets = useCallback(
-    (until: Date) =>
-      runOn((ids) => snooze(ids, until), true, true, {
+    (until: Date | null, mode?: SnoozeMode) =>
+      runOn((ids) => snooze(ids, until, mode), true, true, {
         source: "selection",
         keys: actionTargets.map((target) => target.key),
       }),
     [runOn, snooze, actionTargets],
   );
+  // "Remind me then" on a date inside the open conversation is about that
+  // conversation, even with rows ticked in the list beside it.
+  const snoozeOpenThread = useStableCallback((until: Date) => {
+    if (!openThreadKey) return;
+    return runOn((ids) => snooze(ids, until), true, true, {
+      source: "reader",
+      key: openThreadKey,
+    });
+  });
   const readerMessages = openThread?.messages.length
     ? openThread.messages
     : openMessages;
@@ -1406,7 +1755,8 @@ export function MailShell() {
         }, false),
       label: supportsLabels ? () => openPicker("label") : undefined,
       move: supportsLabels ? () => openPicker("move") : undefined,
-      snooze: (until: Date) => run((ids) => snooze(ids, until)),
+      snooze: (until: Date | null, mode?: SnoozeMode) =>
+        run((ids) => snooze(ids, until, mode)),
       openSnooze: () => {
         if (openThreadSelection)
           setPalettePage({
@@ -1436,7 +1786,11 @@ export function MailShell() {
   const removeLabelsFromTargets = useStableCallback(
     (labelIds: string[], removesFromView: boolean) =>
       runOn(
-        (ids) => removeLabels(ids, labelIds, { removesFromView }),
+        (ids) =>
+          removeLabels(ids, labelIds, {
+            removesFromView,
+            mutedLabelId: mutedLabelIdFor(labelAccountId),
+          }),
         removesFromView,
         removesFromView,
       ),
@@ -1469,6 +1823,7 @@ export function MailShell() {
       (target) => target.emailAccountId === labelAccountId,
     );
   const openLabelPicker = useStableCallback(() => {
+    if (refuseWholeViewSelection()) return;
     if (canLabel)
       setLabelPicker({
         source: "context",
@@ -1478,6 +1833,7 @@ export function MailShell() {
       });
   });
   const openMovePicker = useStableCallback(() => {
+    if (refuseWholeViewSelection()) return;
     if (canLabel)
       setLabelPicker({
         source: "context",
@@ -1485,6 +1841,38 @@ export function MailShell() {
         threadKeys: actionTargets.map((target) => target.key),
         targets: currentThreadTargets,
       });
+  });
+  // Superhuman's Shift+M: mute, or unmute when every target is muted.
+  // Mute uses a label, so it is offered where labels are.
+  const targetMutedLabelId = mutedLabelIdFor(labelAccountId);
+  const targetsMuted =
+    canLabel &&
+    actionTargets.every((target) =>
+      isThreadMuted(target.messages, targetMutedLabelId),
+    );
+  const toggleMuteTargets = useStableCallback(() => {
+    if (!canLabel) return;
+    if (targetsMuted) {
+      // Unmuting leaves the conversation where it is, so it only leaves the
+      // Muted view.
+      const removesFromView = isMutedView;
+      return runOn(
+        (ids) => unmute(ids, { removesFromView }),
+        removesFromView,
+        removesFromView,
+      );
+    }
+    const labelKnown = Boolean(targetMutedLabelId);
+    return runOn(
+      async (ids) => {
+        const queued = await optimisticArchive(ids, mute);
+        // A label made by this mute shows up once the label list reloads.
+        if (!labelKnown && queued.length) mutateLabels();
+        return queued;
+      },
+      true,
+      true,
+    );
   });
   const senderSplits = useMemo(
     () => (settings?.splits ?? []).filter((split) => split.filters.length > 0),
@@ -1495,13 +1883,92 @@ export function MailShell() {
     actionTargets.length > 0 &&
     senderSplits.some(canAddSendersToSplit);
   const openSplitPicker = useStableCallback(() => {
+    if (refuseWholeViewSelection()) return;
     if (canAddToSplit)
       setSplitPickerThreads(actionTargets.map((target) => target.messages));
   });
   const singleActionTarget =
     actionTargets.length === 1 ? actionTargets.at(0) : undefined;
+  // Superhuman's Move to Important / Move to Other: Gmail's importance
+  // marker or Outlook's Focused and Other, for conversations, a sender or a
+  // domain. Senders and domains also get a rule for their future mail.
+  const canMoveToSplit =
+    !isAllAccounts && (isGoogle || isOutlook) && actionTargets.length > 0;
+  const moveSender = singleActionTarget
+    ? resolveMoveSender(singleActionTarget.messages, userEmail)
+    : null;
+  const moveTargetsToSplit = useStableCallback(
+    async (target: SplitTarget, scope: MoveScope) => {
+      if (refuseWholeViewSelection()) return;
+      const important = target === "important";
+      // The view the conversations leave, so the reader moves on from them.
+      const leavesView =
+        viewedSplit?.id === OTHER_SPLIT_ID
+          ? important
+          : viewedSplit
+            ? isImportantSplit(viewedSplit) && !important
+            : false;
+      if (scope === "thread" && isGoogle) {
+        // The engine moves the conversations; the server records the move,
+        // so later mail in them is sorted the same way.
+        const sync = createSplitOverrideSync({
+          important,
+          save: async (overrides) =>
+            (
+              await setThreadSplitOverridesAction(emailAccountId, {
+                overrides,
+              })
+            )?.data?.previous,
+        });
+        await runOn(
+          (ids) =>
+            setImportance(ids, important, {
+              removesFromView: leavesView,
+              onApplied: sync.onApplied,
+              onUndone: sync.onUndone,
+            }),
+          leavesView,
+          leavesView,
+        );
+        return;
+      }
+      const threadIds =
+        scope === "thread"
+          ? actionTargets.map((actionTarget) => actionTarget.selection.threadId)
+          : [singleActionTarget?.selection.threadId].filter(
+              (threadId): threadId is string => Boolean(threadId),
+            );
+      if (!threadIds.length) return;
+      const results = await Promise.all(
+        threadIds.map((threadId) =>
+          moveToSplitAction(emailAccountId, { target, scope, threadId }),
+        ),
+      );
+      const failed = results.find(
+        (result) => result?.serverError || result?.validationErrors,
+      );
+      if (failed) {
+        toastError({ description: getActionErrorMessage(failed) });
+        return;
+      }
+      if (scope === "thread") selection.clear();
+      const from = results[0]?.data?.from;
+      toastSuccess({
+        description:
+          scope === "thread"
+            ? important
+              ? t`Moved to Important`
+              : t`Moved to Other`
+            : important
+              ? t`Mail from ${from} now goes to Important`
+              : t`Mail from ${from} now goes to Other`,
+      });
+      refetchThreadList();
+    },
+  );
   const requestForwardTarget = useStableCallback(() => {
     if (!singleActionTarget) return;
+    clearComposerPopOutRequest();
     if (singleActionTarget.key === openThreadKey) {
       requestReaderForward();
       return;
@@ -1554,6 +2021,8 @@ export function MailShell() {
         markSpam: markSpamTargets,
         markUnread: markUnreadTargets,
         move: canLabel ? openMovePicker : undefined,
+        mute: canLabel && !targetsMuted ? toggleMuteTargets : undefined,
+        unmute: canLabel && targetsMuted ? toggleMuteTargets : undefined,
         openExternal:
           isReaderTarget && openExternalUrl
             ? () =>
@@ -1564,11 +2033,30 @@ export function MailShell() {
           ? { targets: [openThreadSelection], run: readerActions.snooze }
           : undefined,
         translate: isReaderTarget ? translateOpenThread : undefined,
+        createEvent: isReaderTarget ? createEventForOpenThread : undefined,
+        toggleCalendar: calendarPanel.toggle,
         copyEmail: isReaderTarget ? copyOpenThread : undefined,
         comment: isReaderTarget ? openTeamComments : undefined,
+        writeWithAi: isReaderTarget ? startWriteWithAiReply : undefined,
         trash: trashTargets,
+        moveToSplit: canMoveToSplit ? moveTargetsToSplit : undefined,
+        print: isReaderTarget ? printOpenThread : undefined,
+        openLinksAndAttachments: isReaderTarget
+          ? () => dispatchReaderCommand("openLinksAndAttachments")
+          : undefined,
+        toggleAutoSummarize,
       },
+      moveSender:
+        canMoveToSplit && moveSender
+          ? {
+              ...moveSender,
+              // Outlook sorts Focused and Other by sender address only.
+              domain: isOutlook ? undefined : moveSender.domain,
+            }
+          : undefined,
       allStarred,
+      blockCandidates,
+      autoSummarize,
       hasRead: actionTargets.some((target) => !isThreadUnread(target.messages)),
       hasUnread: actionTargets.some((target) =>
         isThreadUnread(target.messages),
@@ -1591,6 +2079,7 @@ export function MailShell() {
       moveToInboxTargets,
       targetsArchived,
       actionTargets,
+      blockCandidates,
       canLabel,
       canAddToSplit,
       openSplitPicker,
@@ -1602,9 +2091,12 @@ export function MailShell() {
       markUnreadTargets,
       openLabelPicker,
       openMovePicker,
+      targetsMuted,
+      toggleMuteTargets,
       openExternalUrl,
       readerEmailAccount?.account.provider,
       requestForwardTarget,
+      startWriteWithAiReply,
       singleActionTarget,
       snoozeTargets,
       currentThreadTargets,
@@ -1612,8 +2104,17 @@ export function MailShell() {
       readerActions.snooze,
       copyOpenThread,
       translateOpenThread,
+      createEventForOpenThread,
+      calendarPanel.toggle,
       openTeamComments,
       trashTargets,
+      canMoveToSplit,
+      moveTargetsToSplit,
+      moveSender,
+      isOutlook,
+      printOpenThread,
+      toggleAutoSummarize,
+      autoSummarize,
     ],
   );
 
@@ -1623,6 +2124,78 @@ export function MailShell() {
     );
     return () => setMailCommandContext(null);
   }, [mailCommandContext, setMailCommandContext]);
+
+  // Unsubscribe's follow-up (Mark Done all, Trash all) runs through this
+  // screen's engine actions, so it is optimistic and Z undoes it.
+  const runOnSender = useStableCallback(
+    async (sender: string, accountId: string, kind: "archive" | "trash") => {
+      const toastId = toast.loading(t`Finding conversations from ${sender}`);
+      try {
+        const { threads } = await fetchAllSenderThreads({
+          sender,
+          scope: kind === "archive" ? "inbox" : "all",
+          emailAccountId: accountId,
+        });
+        const targets = senderThreadsToTargets(threads, accountId, {
+          combinedList: isAllAccounts,
+        });
+        if (!targets.length) {
+          toast.success(
+            kind === "archive"
+              ? t`No conversations from ${sender} in the inbox`
+              : t`No conversations from ${sender}`,
+            { id: toastId },
+          );
+          return;
+        }
+        toast.dismiss(toastId);
+        await (kind === "archive"
+          ? archiveThreadTargets(targets)
+          : trashThreadTargets(targets));
+      } catch {
+        toast.error(
+          kind === "archive"
+            ? t`Couldn't mark conversations from ${sender} done`
+            : t`Couldn't trash conversations from ${sender}`,
+          { id: toastId },
+        );
+      }
+    },
+  );
+  useEffect(() => {
+    setSenderBulkActions({
+      markDoneAll: (sender, accountId) =>
+        runOnSender(sender, accountId, "archive"),
+      trashAll: (sender, accountId) => runOnSender(sender, accountId, "trash"),
+    });
+    return () => setSenderBulkActions(null);
+  }, [runOnSender, setSenderBulkActions]);
+
+  // Superhuman's "New Split Inbox from search": the open search becomes the
+  // builder's conditions, reviewed before anything is saved.
+  const openSplitFromSearch = useStableCallback(() => {
+    if (!searchQuery) return;
+    const draft = searchQueryToSplitDraft({
+      query: searchQuery,
+      labels: allLabels,
+      supportsStarred: !isOutlook,
+    });
+    if (!draft.filters.length) {
+      toastError({
+        description: t`This search has nothing a split can hold. Search by sender, recipient, Cc, subject, label or unread.`,
+      });
+      return;
+    }
+    setSplitDraft(draft);
+  });
+  const onSplitDraftDone = useCallback(
+    (saved: boolean) => {
+      setSplitDraft(null);
+      // The new split is selected next; the search would still cover it.
+      if (saved) setSearch("");
+    },
+    [setSearch],
+  );
   const isMailOverlayOpen =
     sidebarState.includes("chat-sidebar") ||
     isHelpOpen ||
@@ -1783,7 +2356,8 @@ export function MailShell() {
     setScopeType(null);
     setActiveSplitId(splitId);
   });
-  const { onOpen: openComposeWindow } = useComposeModal();
+  const { onOpen: openComposeWindow, poppedOutDraftSessionId } =
+    useComposeModal();
 
   const senderCommands =
     senderCommandContext?.emailAccountId ===
@@ -1794,6 +2368,78 @@ export function MailShell() {
   const onToggleAssistant = useStableCallback(() =>
     toggleSidebar(["chat-sidebar"]),
   );
+  const showFolders = useFoldersKeyboard({
+    isRailOpen: sidebarState.includes("left-sidebar"),
+    setOpenSidebars,
+    setPanelOpen: setIsMailNavOpen,
+  });
+
+  // The provider's id for the open conversation, which its reply composer and
+  // Instant Reply are keyed by.
+  const openProviderThreadId = openThreadId
+    ? (openMessages[0]?.threadId ?? openThreadId)
+    : null;
+  const instantReplies = useInstantReplies(openProviderThreadId);
+  const highlightedSuggestion =
+    instantReplies && instantReplies.highlighted !== null
+      ? (instantReplies.suggestions[instantReplies.highlighted] ?? null)
+      : null;
+  const applyInstantReply = useStableCallback(
+    (text: string, mode: InstantReplyMode) => {
+      if (!openProviderThreadId) return;
+      requestComposer(openProviderThreadId, { text });
+      setInstantReplyHighlight(openProviderThreadId, null);
+      if (mode === "forward") {
+        requestReaderForward();
+        return;
+      }
+      setReplyAllRequested(mode === "replyAll");
+      requestReaderReply();
+    },
+  );
+  const readerInstantReply = useMemo(
+    () => ({ enabled: instantReplyEnabled, onUse: applyInstantReply }),
+    [instantReplyEnabled, applyInstantReply],
+  );
+
+  // Tab through the links and dates of the focused message when there are no
+  // suggestions; Enter opens the link or offers a reminder for the date.
+  const [linkCycle] = useState(() => new ReaderLinkCycle());
+  const [cycleItem, setCycleItem] = useState<CycleItem | null>(null);
+  const [remindOffer, setRemindOffer] = useState<{
+    date: Date;
+    text: string;
+  } | null>(null);
+  const clearLinkCycle = useStableCallback(() => {
+    linkCycle.clear();
+    setCycleItem(null);
+    setRemindOffer(null);
+  });
+  // biome-ignore lint/correctness/useExhaustiveDependencies: a different conversation starts with nothing highlighted
+  useEffect(() => {
+    clearLinkCycle();
+  }, [openReaderThreadKey, clearLinkCycle]);
+  const moveLinkCycle = (step: 1 | -1) => {
+    const reader = document.querySelector("[data-mail-reader]");
+    if (!reader) return;
+    setRemindOffer(null);
+    const item = linkCycle.move(reader, step);
+    setCycleItem(item);
+    if (!item) toast(t`No links or dates in this message`);
+  };
+  const activateCycleItem = () => {
+    const item = linkCycle.current();
+    if (!item) return false;
+    if (item.kind === "date") {
+      setRemindOffer({ date: item.date, text: item.text });
+      return true;
+    }
+    const url = getSafeEmailLinkUrl(item.url);
+    if (url) window.open(url, "_blank", "noopener,noreferrer");
+    clearLinkCycle();
+    return true;
+  };
+  const readerClaimsKeys = Boolean(highlightedSuggestion || cycleItem);
   // `useShortcuts` keeps handlers in a ref, so these need no memoization.
   // Opening from the list keeps the list on screen while the reader prepares
   // the email out of sight, so the finished email replaces it in one frame.
@@ -1807,6 +2453,21 @@ export function MailShell() {
   }
   const showList =
     layout === "split" || !openThreadSelection || readerPreparing;
+  // Offered only while the list is on screen: the split builder opens from the
+  // split tabs, which a full-screen email hides.
+  const canSplitFromSearch = canOfferSplitFromSearch({
+    listVisible: showList,
+    isAllAccounts,
+    searchQuery,
+    searchSettled,
+    hasSettings: !!settings,
+  });
+  useEffect(() => {
+    setMailScreenCommands(
+      canSplitFromSearch ? { newSplitFromSearch: openSplitFromSearch } : null,
+    );
+    return () => setMailScreenCommands(null);
+  }, [canSplitFromSearch, openSplitFromSearch, setMailScreenCommands]);
   const closeSetup = () => {
     setSetupParam(null);
     if (!editAllOnly && settings?.setup !== MailSetupState.DONE)
@@ -1822,18 +2483,21 @@ export function MailShell() {
     canEditAll && !isSetupOpen ? openAllSettings : undefined;
   const canCycleSplits = showSplitTabs && showList;
   const cycleSplit = (step: 1 | -1) => {
-    const index = splits.findIndex(
-      (split) => split.id === displayedActiveSplitId,
-    );
-    const target = splits[(index + step + splits.length) % splits.length];
-    if (target) setActiveSplitId(target.id);
+    const target = nextVisibleSplitId({
+      splitIds: splits.map((split) => split.id),
+      activeSplitId: displayedActiveSplitId,
+      step,
+      hiddenIds: hiddenSplitIds,
+    });
+    if (target) setActiveSplitId(target);
   };
   const handlers: ShortcutHandlers = (() => {
     if (
       sidePanelThreadId ||
       previewThreadId ||
       labelPicker ||
-      splitPickerThreads
+      splitPickerThreads ||
+      createEventRequest
     )
       return {};
     let archiveShortcut: ShortcutHandlers["archive"];
@@ -1885,7 +2549,36 @@ export function MailShell() {
       canFilterList && !isMailOverlayOpen
         ? () => setListFilter(listFilter === filter ? null : filter)
         : undefined;
+    // Superhuman's Pop Out Reply, Reply All and Forward: the reply opens as
+    // R, A or F would, and its composer moves to its own window once ready.
+    const startPopOut = openThreadId
+      ? (mode: PopOutMode) => {
+          const target = resolvePopOutTarget({
+            mode,
+            composeTargetMessageId,
+            isMailOverlayOpen,
+            poppedOutDraftSessionId,
+          });
+          if (!target) return;
+          requestComposerPopOut(target.messageId, target.draftMode);
+          if (mode === "forward") {
+            requestReaderForward();
+            return;
+          }
+          setReplyAllRequested(mode === "replyAll");
+          requestReaderReply();
+        }
+      : undefined;
     const startReply = (replyAll: boolean) => {
+      // A plain reply never inherits a pop-out request nobody claimed.
+      clearComposerPopOutRequest();
+      if (highlightedSuggestion) {
+        applyInstantReply(
+          highlightedSuggestion,
+          replyAll ? "replyAll" : "reply",
+        );
+        return;
+      }
       setForwardToMessageId(undefined);
       setReplyAllRequested(replyAll);
       if (!openThreadId && focusedThread) {
@@ -1901,6 +2594,7 @@ export function MailShell() {
       goToDone: go("archive"),
       goToReminders: go(MAIL_REMINDERS_TYPE),
       goToScheduled: go(MAIL_SCHEDULED_TYPE),
+      goToMuted: go(MAIL_MUTED_TYPE),
       goToAllMail: go("all"),
       goToSpam: go("spam"),
       goToTrash: go("trash"),
@@ -1909,7 +2603,8 @@ export function MailShell() {
           ? () => goToSplit(OTHER_SPLIT_ID)
           : undefined,
       goToLabel: canGo
-        ? () => setLabelPicker({
+        ? () =>
+            setLabelPicker({
               mode: "go",
               source: "context",
               threadKeys: [],
@@ -1943,6 +2638,13 @@ export function MailShell() {
       previousMessage: openThreadId
         ? readerCommand("previousMessage")
         : undefined,
+      openLinksAndAttachments:
+        openThreadId && !isMailOverlayOpen
+          ? readerCommand("openLinksAndAttachments")
+          : undefined,
+      print: openThreadId && !isMailOverlayOpen ? printOpenThread : undefined,
+      toggleAutoSummarize: isMailOverlayOpen ? undefined : toggleAutoSummarize,
+      showFolders: isMailOverlayOpen ? undefined : showFolders,
       markNotDone: actionTargets.some((target) =>
         isThreadArchived(target.messages),
       )
@@ -1967,6 +2669,30 @@ export function MailShell() {
       filterUnread: toggleListFilter("unread"),
       filterStarred: isOutlook ? undefined : toggleListFilter("starred"),
       filterImportant: isGoogle ? toggleListFilter("important") : undefined,
+      // One key, two meanings, as in Superhuman: in a conversation it pops
+      // out a reply, in the list it toggles No Reply. The split layout always
+      // shows a conversation, so there the list counts once it has focus.
+      filterNoReplyOrPopOutReply: (event) => {
+        const action = resolveShiftR({
+          hasOpenThread: Boolean(startPopOut),
+          layout,
+          targetInList:
+            event?.target instanceof Element &&
+            Boolean(event.target.closest("[data-split-cycle-zone]")),
+          isMailOverlayOpen,
+          canFilterList,
+          canFilterNoReply,
+        });
+        if (action === "popOut") startPopOut?.("reply");
+        else if (action === "toggleFilter") toggleListFilter("noReply")?.();
+      },
+      // A focused message row pops out its own reply all, as its Enter does.
+      replyAllPopOut: startPopOut
+        ? (event) => {
+            if (!isOnThreadMessage(event)) startPopOut("replyAll");
+          }
+        : undefined,
+      forwardPopOut: startPopOut ? () => startPopOut("forward") : undefined,
       composePopOut: isMailOverlayOpen ? undefined : () => openComposeWindow(),
       switchToDraft: openThreadId
         ? (event) => {
@@ -2003,11 +2729,17 @@ export function MailShell() {
       },
       open: openThreadId
         ? (event) => {
+            if (highlightedSuggestion) {
+              applyInstantReply(highlightedSuggestion, "replyAll");
+              return;
+            }
+            if (activateCycleItem()) return;
             if (
               event?.target instanceof Element &&
               event.target.closest("[data-thread-message-id]")
             )
               return;
+            clearComposerPopOutRequest();
             setReplyAllRequested(true);
             requestReaderReply();
           }
@@ -2015,7 +2747,10 @@ export function MailShell() {
       backToList: isMailOverlayOpen
         ? undefined
         : () => {
-            if (selection.hasSelection) selection.clear();
+            if (highlightedSuggestion && openProviderThreadId)
+              setInstantReplyHighlight(openProviderThreadId, null);
+            else if (cycleItem) clearLinkCycle();
+            else if (selection.hasSelection) selection.clear();
             else if (layout === "list" && openThreadId) closeReader();
             else if (searchValue) setSearch("");
             else if (isScoped) goToInbox();
@@ -2036,15 +2771,42 @@ export function MailShell() {
           selectAccount(account.id);
         }
       },
+      nextInstantReply:
+        openProviderThreadId && instantReplies && !isMailOverlayOpen
+          ? () => {
+              clearLinkCycle();
+              cycleInstantReply(openProviderThreadId, 1);
+            }
+          : undefined,
+      previousInstantReply:
+        openProviderThreadId && instantReplies && !isMailOverlayOpen
+          ? () => {
+              clearLinkCycle();
+              cycleInstantReply(openProviderThreadId, -1);
+            }
+          : undefined,
+      nextLinkOrDate:
+        openThreadId && !instantReplies && !isMailOverlayOpen
+          ? () => moveLinkCycle(1)
+          : undefined,
+      previousLinkOrDate:
+        openThreadId && !instantReplies && !isMailOverlayOpen
+          ? () => moveLinkCycle(-1)
+          : undefined,
       switchAllAccounts: selectAllAccounts,
       select: () => selection.toggle(clampedIndex),
-      selectAll: (event) => {
+      // Superhuman's ⌘A selects from the focused conversation down; in a
+      // focused reader it still selects the email's text.
+      selectAllFromHere: (event) => {
         const reader = openThreadId
           ? findSelectAllReader(event, { readerFillsView: layout === "list" })
           : null;
         if (reader) selectThreadText(reader);
-        else selection.selectAll();
+        else selection.selectFrom(clampedIndex);
       },
+      selectAll: canRunOnWholeView
+        ? selection.selectAllInView
+        : selection.selectAll,
       // The cursor travels with the extension; without that, every repeat
       // re-extends from the same row and the range never grows.
       extendSelectionDown: () => extendSelection(1),
@@ -2052,12 +2814,18 @@ export function MailShell() {
       label: canLabel ? openLabelPicker : undefined,
       move: canLabel ? openMovePicker : undefined,
       archive: archiveShortcut,
+      toggleMute:
+        canLabel && !isMailOverlayOpen ? toggleMuteTargets : undefined,
       star: starTargets,
       markSpam: markSpamTargets,
       delete: trashTargets,
       reply: () => startReply(false),
       replyAll: () => startReply(true),
-      forward: singleActionTarget ? requestForwardTarget : undefined,
+      forward: highlightedSuggestion
+        ? () => applyInstantReply(highlightedSuggestion, "forward")
+        : singleActionTarget
+          ? requestForwardTarget
+          : undefined,
       moreActions: openThreadId
         ? () => setIsMenuOpen((open) => !open)
         : undefined,
@@ -2067,6 +2835,8 @@ export function MailShell() {
           ? () => window.open(openExternalUrl, "_blank", "noopener,noreferrer")
           : undefined,
       translate: isMailOverlayOpen ? undefined : translateOpenThread,
+      createEvent: isMailOverlayOpen ? undefined : createEventForOpenThread,
+      toggleCalendar: isMailOverlayOpen ? undefined : calendarPanel.toggle,
       copyEmail: isMailOverlayOpen ? undefined : copyOpenThread,
       undo: async () => {
         await waitForPendingUndoable();
@@ -2076,6 +2846,13 @@ export function MailShell() {
       toggleLayout,
       togglePreview,
       toggleAssistant: onToggleAssistant,
+      // ⌘J on a conversation starts a reply to everyone and opens Write with
+      // AI in it. Inside a draft the shortcut's focus guard leaves the key to
+      // the composer's own Write with AI.
+      writeWithAiReply:
+        openProviderThreadId && !isMailOverlayOpen
+          ? startWriteWithAiReply
+          : undefined,
       help: () => setIsHelpOpen(true),
       search: isMailOverlayOpen
         ? undefined
@@ -2095,6 +2872,8 @@ export function MailShell() {
   });
 
   useShortcuts(handlers, { isDesktopApp });
+  // Cmd+/ in a draft pops it out and lands here.
+  useMailSearchFocusRequests(() => handlers.search?.());
 
   useEffect(() => {
     document.addEventListener("copy", copySelectedThreadText);
@@ -2179,6 +2958,14 @@ export function MailShell() {
         toast.error(
           admissionRejectionCopy(admission.code) ?? t`Couldn't remove label`,
         );
+      } else if (
+        labelId === mutedLabelIdFor(openThreadSelection.emailAccountId)
+      ) {
+        // Taking the Muted label off unmutes.
+        await setThreadsMutedAction(openThreadSelection.emailAccountId, {
+          threadIds: [openThreadSelection.threadId],
+          muted: false,
+        });
       }
     } catch {
       toast.error(t`Couldn't remove label`);
@@ -2488,7 +3275,12 @@ export function MailShell() {
             const applied =
               target.kind === "folder"
                 ? await moveToFolder(threadKeys, target.id)
-                : await applyLabel(threadKeys, target.id, { archive: isMove });
+                : await applyLabel(threadKeys, target.id, {
+                    archive: isMove,
+                    mutedLabelId: mutedLabelIdFor(
+                      labelPicker.targets[0]?.emailAccountId,
+                    ),
+                  });
             if (isMove && applied.length) {
               // Undo reopens the reader only on a thread it was showing and
               // that this move actually took away.
@@ -2551,6 +3343,10 @@ export function MailShell() {
         <>
           {labelPickerDialog}
           {splitPickerDialog}
+          <CreateEventDialog
+            onClose={() => setCreateEventRequest(null)}
+            request={createEventRequest}
+          />
           {isSetupOpen && (
             <MailSetupPanel
               key={editAllOnly ? "all" : "setup"}
@@ -2617,9 +3413,13 @@ export function MailShell() {
                   viewedSplit ? toggleBundleInbox : undefined
                 }
                 groupBySender={groupBySender}
+                autoSummarize={autoSummarize}
+                onToggleAutoSummarize={toggleAutoSummarize}
                 onToggleGroupBySender={
                   viewedSplit ? toggleGroupBySender : undefined
                 }
+                instantReply={instantReplySetting}
+                onToggleInstantReply={toggleInstantReply}
                 onToggleAssistant={onToggleAssistant}
                 onOpenAllSettings={onOpenAllSettings}
                 onOpenSetup={
@@ -2636,6 +3436,12 @@ export function MailShell() {
                 selectAll={showSplitTabs ? null : selectAllCheckbox}
                 selectedCount={selection.selectedCount}
                 onSnoozeSelected={openSelectionSnooze}
+                isAllInViewSelected={selection.isAllInView}
+                onSelectAllInView={
+                  canRunOnWholeView && !selection.isAllInView
+                    ? selection.selectAllInView
+                    : undefined
+                }
                 onArchiveSelected={archiveTargets}
                 onMoveToInboxSelected={
                   targetsArchived ? moveToInboxTargets : undefined
@@ -2655,8 +3461,12 @@ export function MailShell() {
                 onClearSelection={selection.clear}
               />
               <div data-split-cycle-zone className="contents">
-                {showSplitTabs && (
+                {(showSplitTabs || splitDraft) && (
                   <MailSplitTabs
+                    tabsVisible={showSplitTabs}
+                    draft={splitDraft}
+                    onDraftDone={onSplitDraftDone}
+                    onHiddenSplitsChange={onHiddenSplitsChange}
                     leading={selectAllCheckbox}
                     splits={splitTabs}
                     activeSplitId={displayedActiveSplitId}
@@ -2738,6 +3548,8 @@ export function MailShell() {
                         setOpenThread({ emailAccountId, threadId })
                       }
                     />
+                  ) : isMutedViewEmpty ? (
+                    <MutedEmptyState />
                   ) : (
                     <>
                       {searchQuery && error && threads.length > 0 ? (
@@ -2753,7 +3565,8 @@ export function MailShell() {
                       ) : null}
                       <LoadingContent
                         loading={
-                          !threads.length && (isLoading || !searchSettled)
+                          !threads.length &&
+                          (isLoading || !searchSettled || isMutedLabelLoading)
                         }
                         error={
                           searchQuery && threads.length ? undefined : error
@@ -2832,11 +3645,14 @@ export function MailShell() {
           {showReader ? (
             <div
               className={cn(
-                "flex min-h-0 min-w-0 flex-1 flex-col",
+                "relative flex min-h-0 min-w-0 flex-1 flex-col",
                 readerPreparing && "invisible absolute inset-0",
               )}
               // The chat's email preview covers the reader; keep focus out of it.
               inert={Boolean(previewThreadId)}
+              {...(readerClaimsKeys
+                ? { [READER_CLAIMS_KEYS_ATTRIBUTE]: "" }
+                : undefined)}
             >
               <MailReaderPane
                 showActionShortcuts={isReaderTarget}
@@ -2862,6 +3678,8 @@ export function MailShell() {
                 onDelete={readerActions.trash}
                 onLabel={readerActions.label}
                 onMove={readerActions.move}
+                onToggleMute={canLabel ? toggleMuteTargets : undefined}
+                isMuted={targetsMuted}
                 onTranslate={translateOpenThread}
                 onComment={openTeamComments}
                 onPrint={printOpenThread}
@@ -2898,8 +3716,29 @@ export function MailShell() {
                 autoOpenReplyForMessageId={replyToMessageId}
                 autoOpenReplyAll={replyAllRequested}
                 autoOpenForwardForMessageId={forwardToMessageId}
+                autoSummarize={autoSummarize}
+                onToggleAutoSummarize={toggleAutoSummarize}
+                instantReply={readerInstantReply}
               />
+              {remindOffer ? (
+                <ReaderRemindOffer
+                  date={remindOffer.date}
+                  text={remindOffer.text}
+                  onCancel={() => setRemindOffer(null)}
+                  onConfirm={() => {
+                    snoozeOpenThread(remindOffer.date);
+                    clearLinkCycle();
+                  }}
+                />
+              ) : null}
             </div>
+          ) : null}
+
+          {calendarPanel.isOpen ? (
+            <CalendarPanel
+              emailAccountId={emailAccountId}
+              panel={calendarPanel}
+            />
           ) : null}
 
           {previewThreadId ? (
@@ -3004,36 +3843,6 @@ function switchDesktopInbox(
 // tells this page when the switch settles. Older desktop builds do not.
 function isPendingSwitch(handled: boolean | "current" | "reused") {
   return handled === true && Boolean(getInboxZeroDesktopApp()?.onInboxShown);
-}
-
-const LIST_FILTERS = ["unread", "starred", "important"] as const;
-type ListFilter = (typeof LIST_FILTERS)[number];
-
-const LIST_FILTER_LABELS: Record<ListFilter, MessageDescriptor> = {
-  unread: msg`Unread`,
-  starred: msg`Starred`,
-  important: msg`Important`,
-};
-
-function parseListFilter(value: string | null): ListFilter | null {
-  return LIST_FILTERS.find((filter) => filter === value) ?? null;
-}
-
-function withListFilter(
-  query: ThreadsQuery,
-  filter: ListFilter | null,
-): ThreadsQuery {
-  if (!filter) return query;
-  // A query with no mailbox of its own means the inbox; adding a label to it
-  // would otherwise widen it to the whole mailbox.
-  const scoped: ThreadsQuery =
-    query.type || query.labelId || query.folderId || query.labelIds?.length
-      ? query
-      : { ...query, type: "inbox" };
-  if (filter === "unread") return { ...scoped, isUnread: true };
-  const labelId =
-    filter === "starred" ? GmailLabel.STARRED : GmailLabel.IMPORTANT;
-  return { ...scoped, labelIds: [...(scoped.labelIds ?? []), labelId] };
 }
 
 // A message row handles its own Enter and Space (open, collapse).

@@ -4,6 +4,7 @@ import { z } from "zod";
 import type { MailSettingsResponse } from "@/app/api/mail/settings/route";
 import {
   MailLayout,
+  MailRemoteImages,
   MailSetupState,
   MailSplitFilterKind,
 } from "@/generated/prisma/enums";
@@ -13,8 +14,11 @@ const mailSettingsSchema = z.object({
   expandedPreview: z.boolean(),
   bundleInbox: z.boolean(),
   groupBySender: z.boolean(),
+  autoSummarize: z.boolean(),
+  instantReply: z.boolean(),
   defaultSplitId: z.string().nullable(),
   setup: z.enum(MailSetupState),
+  remoteImages: z.enum(MailRemoteImages),
   splits: z.array(
     z.object({
       id: z.string(),
@@ -23,6 +27,8 @@ const mailSettingsSchema = z.object({
       matchAll: z.boolean(),
       bundleInInbox: z.boolean(),
       hideFromAll: z.boolean(),
+      hideWhenEmpty: z.boolean(),
+      notify: z.boolean(),
       filters: z.array(
         z.object({
           kind: z.enum(MailSplitFilterKind),
@@ -33,8 +39,32 @@ const mailSettingsSchema = z.object({
   ),
 }) satisfies z.ZodType<MailSettingsResponse>;
 
+const MAIL_SETTINGS_URL = "/api/mail/settings";
+
+export function mailSettingsKey(emailAccountId: string) {
+  return [MAIL_SETTINGS_URL, emailAccountId] as const;
+}
+
+/**
+ * One account's mail settings, fetched with that account's header (the
+ * reader of another account in All Accounts gets its own settings). The key
+ * is never restored from local storage, so the data always comes from the
+ * network in this session.
+ */
+export function useAccountMailSettings(emailAccountId: string | null) {
+  const swr = useSWR<MailSettingsResponse>(
+    emailAccountId ? mailSettingsKey(emailAccountId) : null,
+  );
+  const data = useMemo(
+    () =>
+      mailSettingsSchema.safeParse(swr.data).success ? swr.data : undefined,
+    [swr.data],
+  );
+  return { ...swr, data };
+}
+
 export function useMailSettings() {
-  const swr = useSWR<MailSettingsResponse>("/api/mail/settings");
+  const swr = useSWR<MailSettingsResponse>(MAIL_SETTINGS_URL);
   // Persisted responses can predate the current settings format. Wait for
   // revalidation rather than exposing incompatible settings to consumers.
   const data = useMemo(

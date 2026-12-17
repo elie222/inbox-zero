@@ -31,7 +31,10 @@ import {
   validateSendEmailPayloadSize,
 } from "@/utils/types/mail";
 import type { ComposeFormValues, ReplyingToEmail } from "./ComposeEmailForm";
-import { toAttachmentReference } from "./compose-attachments";
+import {
+  findAttachmentSendBlocker,
+  toAttachmentReference,
+} from "./compose-attachments";
 import { buildComposeMessageHtml } from "./compose-message-html";
 import {
   type ComposeRecipientField,
@@ -75,6 +78,7 @@ export function useComposeSend({
   forwardedAttachmentCount,
   sendAt,
   remindAt,
+  cancelOnReply,
   setSubmissionError,
   isInlineReply,
   canScheduleDelivery,
@@ -88,6 +92,7 @@ export function useComposeSend({
   onSubmitting,
   onClose,
   onRestore,
+  pendingFileLoadsRef,
 }: {
   draft: ReturnType<typeof useComposeDraft>;
   initialComposer: ReturnType<typeof createInitialComposeContent>;
@@ -100,6 +105,8 @@ export function useComposeSend({
   forwardedAttachmentCount: number;
   sendAt: string;
   remindAt: string;
+  /** Send later's "Cancel if they reply first"; only kept for a reply. */
+  cancelOnReply: boolean;
   setSubmissionError: (error: string) => void;
   isInlineReply: boolean;
   canScheduleDelivery: boolean;
@@ -114,6 +121,8 @@ export function useComposeSend({
   /** Given the send's operation id when the email was queued to the outbox. */
   onClose?: (queuedOperationId?: string) => void;
   onRestore?: (emailAccountId: string) => void;
+  /** Snippet files still being fetched; a send waits until they are listed. */
+  pendingFileLoadsRef?: RefObject<number>;
 }) {
   const { t, i18n } = useLingui();
   const { emailAccountId } = useAccount();
@@ -172,12 +181,20 @@ export function useComposeSend({
       // for them and never carries their bytes itself.
       if (attachmentsRef.current.length)
         await waitForDraftOperations(draftQueueKey);
-      const failedAttachment = attachmentsRef.current.find(
-        (attachment) => attachment.status !== "uploaded",
-      );
-      if (failedAttachment) {
+      const blocker = findAttachmentSendBlocker({
+        attachments: attachmentsRef.current,
+        pendingFileLoads: pendingFileLoadsRef?.current ?? 0,
+      });
+      // A snippet's files still being fetched are not in the list yet.
+      if (blocker?.kind === "loading") {
         toastError({
-          description: t`${failedAttachment.filename} isn't attached. Remove it or attach it again before sending.`,
+          description: t`The snippet's files are still loading. Send again once they are attached.`,
+        });
+        return;
+      }
+      if (blocker) {
+        toastError({
+          description: t`${blocker.filename} isn't attached. Remove it or attach it again before sending.`,
         });
         return;
       }
@@ -257,6 +274,9 @@ export function useComposeSend({
           ? deliveryPath.current !== "outbox"
           : canScheduleDelivery);
       const scheduledThreadId = replyingToEmail?.threadId ?? null;
+      const cancelsOnReply = Boolean(
+        cancelOnReply && scheduledThreadId && deliveryTimes.sendAt,
+      );
       let withdrawSchedule = () => {};
       let sessionDraftIds: string[] = [];
       if (schedulesAtOnce) {
@@ -283,6 +303,7 @@ export function useComposeSend({
             id: `${UNCONFIRMED_SCHEDULED_EMAIL_PREFIX}${requestId}`,
             sendAt: deliveryTimes.sendAt,
             remindAt: deliveryTimes.remindAt,
+            cancelOnReply: cancelsOnReply,
           },
         );
         withdrawSchedule = () => {
@@ -366,6 +387,7 @@ export function useComposeSend({
             draftMessageIds: draftMessageIds.slice(-50),
             sendAt: deliveryTimes.sendAt,
             remindAt: deliveryTimes.remindAt,
+            ...(cancelsOnReply && { cancelOnReply: true }),
           });
           if (!result?.data) {
             failSchedule(
@@ -637,6 +659,7 @@ export function useComposeSend({
       localDraftIdentity,
       sendAt,
       remindAt,
+      cancelOnReply,
       requestId,
       draftKeyMessageId,
       draftQueueKey,
@@ -661,6 +684,7 @@ export function useComposeSend({
       editorRef,
       pendingRecipientsRef,
       sendAndMarkDoneButtonRef,
+      pendingFileLoadsRef,
       setSubmissionError,
       t,
       i18n,
@@ -719,7 +743,12 @@ function showScheduledEmail(
   mutate: ScopedMutator,
   emailAccountId: string,
   threadId: string | null,
-  pending: { id: string; sendAt: string | null; remindAt: string | null },
+  pending: {
+    id: string;
+    sendAt: string | null;
+    remindAt: string | null;
+    cancelOnReply: boolean;
+  },
 ) {
   if (!threadId || !pending.sendAt) return () => {};
   const key = threadScheduledEmailsKey(emailAccountId, threadId);
@@ -732,6 +761,8 @@ function showScheduledEmail(
     sentAt: null,
     error: null,
     draftMessageIds: [],
+    cancelOnReply: pending.cancelOnReply,
+    cancelledByReplyAt: null,
   };
   mutate<ScheduledEmailsResponse>(
     key,
