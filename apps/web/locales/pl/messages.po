@@ -12485,6 +12485,7 @@ msgstr "Fragment zaktualizowany"
 msgid "Snippets"
 msgstr "Fragmenty"
 
+#: app/(app)/[emailAccountId]/mail/SnoozeButton.tsx
 #: lib/shortcuts/registry.ts
 msgid "Snooze"
 msgstr "Odłóż"

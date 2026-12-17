@@ -45,15 +45,30 @@ describe("getActiveThreadIndex", () => {
 });
 
 describe("resolveThreadActionTargets", () => {
-  it("targets an open reader that is missing from the current list", () => {
+  it("targets an unlisted reader when no rows are checked", () => {
     expect(
       resolveThreadActionTargets({
         focusedKey: undefined,
         listTargets: [target("one", "account-1")],
         openTarget: target("missing", "account-1"),
-        selectedKeys: ["one"],
+        selectedKeys: [],
       }),
     ).toEqual([target("missing", "account-1")]);
+  });
+
+  it("limits selection toolbar actions to checked rows even with an unlisted reader", () => {
+    const selected = target("one", "account-1");
+    const context = {
+      focusedKey: "one",
+      listTargets: [selected],
+      openTarget: target("missing", "account-2"),
+    };
+    expect(
+      resolveThreadActionTargets({ ...context, selectedKeys: ["one"] }),
+    ).toEqual([selected]);
+    expect(
+      resolveThreadActionTargets({ ...context, selectedKeys: ["gone"] }),
+    ).toEqual([]);
   });
 
   it("preserves row selection when a listed reader is open", () => {

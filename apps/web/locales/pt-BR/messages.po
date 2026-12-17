@@ -12485,6 +12485,7 @@ msgstr "Trecho atualizado"
 msgid "Snippets"
 msgstr "Trechos"
 
+#: app/(app)/[emailAccountId]/mail/SnoozeButton.tsx
 #: lib/shortcuts/registry.ts
 msgid "Snooze"
 msgstr "Adiar"

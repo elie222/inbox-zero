@@ -12485,6 +12485,7 @@ msgstr "스니펫을 업데이트했어요"
 msgid "Snippets"
 msgstr "스니펫"
 
+#: app/(app)/[emailAccountId]/mail/SnoozeButton.tsx
 #: lib/shortcuts/registry.ts
 msgid "Snooze"
 msgstr "다시 알림"

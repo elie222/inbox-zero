@@ -567,6 +567,11 @@ async function readConversationSummaries(
         const roles = jsonStringArray(member.roles_json);
         return !roles.includes("draft") && !roles.includes("trash");
       }) ?? message;
+    const messageParticipants = conversationMembers.map((member) => ({
+      from: String(member.from_address),
+      to: jsonStringArray(member.to_json).join(", "),
+      isDraft: jsonStringArray(member.roles_json).includes("draft"),
+    }));
     return {
       key: {
         accountId: String(row.account_id),
@@ -574,11 +579,15 @@ async function readConversationSummaries(
       },
       subject: String(subjectMessage.subject),
       preview: String(message.preview),
+      previewMessage: {
+        subject: String(message.subject),
+        labelIds: jsonStringArray(message.label_ids_json),
+        isDraft: jsonStringArray(message.roles_json).includes("draft"),
+      },
       from: String(message.from_address),
-      to: jsonStringArray(message.to_json).join(", "),
-      senders: conversationMembers
-        .map((member) => String(member.from_address))
-        .filter(Boolean),
+      to: messageParticipants.at(-1)?.to ?? "",
+      senders: messageParticipants.map(({ from }) => from).filter(Boolean),
+      messageParticipants,
       latestMessageAtMs: Number(row.latest),
       unread: Number(row.unread) === 1,
       starred: Number(row.starred) === 1,
