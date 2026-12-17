@@ -169,7 +169,7 @@ export function registerOrganizeTools({
     {
       title: "Update split",
       description:
-        "Rename a split or replace its conditions. Fields left out stay as they are; filters, when given, replace every condition. A split changed by someone else while this runs is left alone and reported, so read it again and retry.",
+        "Rename a split or replace its conditions. Fields left out stay as they are; filters, when given, replace every condition. A split changed by someone else while this runs is left alone and reported, so read it again and retry. The split without conditions (the plain inbox) cannot be changed.",
       inputSchema: {
         ...mcpAccountSelectorShape,
         id: z.string().describe("Split ID from list_splits."),
@@ -192,7 +192,10 @@ export function registerOrganizeTools({
           },
         },
       });
-      if (!existing) throw new SafeError("Split not found");
+      // The split without conditions is the plain inbox (All); conditions
+      // would turn it into a filtered tab. The split assistant refuses it too.
+      if (!existing?.filters.length)
+        throw new SafeError("Split not found or cannot be changed.");
       const input = updateMailSplitBody.parse({
         id: String(args.id),
         name: args.name ?? existing.name,
@@ -1023,11 +1026,13 @@ async function withLabelIds(
   });
 }
 
-// An exact ID or name wins over a case-insensitive name, which counts only
-// when one label has it, so labels that differ only in case are not confused.
-// The split assistant matches the same way.
+// An exact ID wins, then an exact name, then a case-insensitive name, which
+// counts only when one label has it. IDs are checked across every label
+// first, because one label's name can be another label's ID.
 function findLabel(labels: { id: string; name: string }[], ref: string) {
-  const exact = labels.find((label) => label.id === ref || label.name === ref);
+  const exact =
+    labels.find((label) => label.id === ref) ??
+    labels.find((label) => label.name === ref);
   if (exact) return exact;
   const wanted = ref.trim().toLowerCase();
   const loose = labels.filter((label) => label.name.toLowerCase() === wanted);

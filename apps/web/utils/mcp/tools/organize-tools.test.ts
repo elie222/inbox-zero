@@ -250,6 +250,50 @@ describe("registerOrganizeTools", () => {
     ).rejects.toThrow('Several labels match "RECEIPTS"');
   });
 
+  it("matches a label's ID before another label's name", async () => {
+    // One label is named like the other's ID.
+    provider.getLabels.mockResolvedValue([
+      { id: "L1", name: "Label_123" },
+      { id: "Label_123", name: "X" },
+    ]);
+    vi.mocked(createMailSplitOrThrow).mockResolvedValue({
+      id: "split-2",
+      name: "X",
+    } as never);
+
+    await call("create_split", {
+      name: "X",
+      filters: [{ kind: "LABEL", value: "Label_123" }],
+    });
+
+    expect(createMailSplitOrThrow).toHaveBeenCalledWith(
+      expect.objectContaining({
+        filters: [
+          expect.objectContaining({ kind: "LABEL", value: "Label_123" }),
+        ],
+      }),
+    );
+  });
+
+  it("refuses to change the split without conditions, the plain inbox", async () => {
+    prisma.mailSplit.findFirst.mockResolvedValue({
+      name: "All",
+      matchAll: true,
+      filters: [],
+    } as never);
+
+    await expect(
+      call("update_split", {
+        id: "split-all",
+        filters: [{ kind: "UNREAD" }],
+      }),
+    ).rejects.toThrow("Split not found or cannot be changed.");
+    await expect(
+      call("update_split", { id: "split-all", name: "Everything" }),
+    ).rejects.toThrow("Split not found or cannot be changed.");
+    expect(updateMailSplit).not.toHaveBeenCalled();
+  });
+
   it("keeps split label values as given, without the mailbox, when the mailbox tools are off", async () => {
     setMailboxTools(false);
     vi.mocked(createMailSplitOrThrow).mockResolvedValue({
@@ -307,6 +351,16 @@ describe("registerOrganizeTools", () => {
       coldEmails: [{ id: "gi-1", status: "not_cold" }],
       totalPages: 1,
     });
+    expect(getColdEmails).toHaveBeenLastCalledWith(
+      expect.objectContaining({ status: "USER_REJECTED_COLD" }),
+      1,
+    );
+
+    await call("list_cold_emails", {});
+    expect(getColdEmails).toHaveBeenLastCalledWith(
+      expect.objectContaining({ status: "AI_LABELED_COLD" }),
+      1,
+    );
   });
 
   it("changes only the knowledge field given", async () => {
