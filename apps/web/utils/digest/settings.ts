@@ -256,38 +256,38 @@ export async function toggleDigest({
     assertDeliverableSchedule(input);
     const data = scheduleData(input);
 
+    const newsletterRule = await prisma.rule.findFirst({
+      where: { emailAccountId, systemType: SystemType.NEWSLETTER },
+      select: { id: true, actions: { select: { type: true } } },
+    });
+    const addNewsletterDigest =
+      newsletterRule &&
+      !newsletterRule.actions.some((a) => a.type === ActionType.DIGEST);
+
     // The schedule and the newsletter rule's digest action are saved
     // together: a schedule saved alone would read as a digest that is on, and
     // turning it on again would then skip the newsletter rule.
-    const saved = await prisma.$transaction(async (tx) => {
-      const saved = await tx.schedule.upsert({
+    const [saved] = await prisma.$transaction([
+      prisma.schedule.upsert({
         where: { emailAccountId },
         create: { emailAccountId, ...data },
         // A digest already on keeps its schedule unless one is given.
         update: schedule ? data : {},
-      });
-
-      const newsletterRule = await tx.rule.findFirst({
-        where: { emailAccountId, systemType: SystemType.NEWSLETTER },
-        include: { actions: true },
-      });
-
-      if (
-        newsletterRule &&
-        !newsletterRule.actions.some((a) => a.type === ActionType.DIGEST)
-      ) {
-        await tx.action.create({
-          data: addActionOwnershipToInput(
-            {
-              ruleId: newsletterRule.id,
-              type: ActionType.DIGEST,
-            },
-            emailAccountId,
-          ),
-        });
-      }
-      return saved;
-    });
+      }),
+      ...(addNewsletterDigest
+        ? [
+            prisma.action.create({
+              data: addActionOwnershipToInput(
+                {
+                  ruleId: newsletterRule.id,
+                  type: ActionType.DIGEST,
+                },
+                emailAccountId,
+              ),
+            }),
+          ]
+        : []),
+    ]);
 
     return {
       success: true,
