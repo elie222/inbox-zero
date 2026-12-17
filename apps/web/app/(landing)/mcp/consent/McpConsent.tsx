@@ -131,7 +131,7 @@ function permissionLabel(scope: string, mailboxTools: boolean) {
   switch (scope) {
     case "mcp:read":
       return mailboxTools
-        ? "Read and search mail, calendar events, and assistant chats (required)"
+        ? "Read and search mail, calendar events, assistant chats, and assistant settings (required)"
         : "View rules, statistics, and assistant settings (required)";
     case "mcp:write":
       return mailboxTools

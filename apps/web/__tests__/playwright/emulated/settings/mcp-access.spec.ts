@@ -90,7 +90,7 @@ test("requires client consent, enforces read-only access, and disconnects existi
   ).toBeVisible();
   await expect(
     page.getByRole("checkbox", {
-      name: "Read and search mail, calendar events, and assistant chats (required)",
+      name: "Read and search mail, calendar events, assistant chats, and assistant settings (required)",
     }),
   ).toBeDisabled();
   await expect(
