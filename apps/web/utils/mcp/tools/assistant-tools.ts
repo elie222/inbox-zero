@@ -511,7 +511,7 @@ export function registerAssistantTools({
       "list_upcoming_events",
       {
         title: "List upcoming events",
-        description: `List upcoming events, soonest first, from every calendar switched on in Inbox Zero (list_calendars), between timeMin (default now) and timeMax (default ${DEFAULT_EVENT_WINDOW_DAYS} days after timeMin). Each event names its calendar; calendars that could not be read are listed in failedCalendars.`,
+        description: `List upcoming events, soonest first, from every calendar switched on in Inbox Zero (list_calendars), between timeMin (default now) and timeMax (default ${DEFAULT_EVENT_WINDOW_DAYS} days after timeMin). Each event names its calendar; calendars that could not be read are listed in failedCalendars, with disconnected true for one whose connection was lost.`,
         inputSchema: {
           ...mcpAccountSelectorShape,
           timeMin: z
@@ -543,22 +543,6 @@ export function registerAssistantTools({
       },
       runTool("list_upcoming_events", "mcp:read", async (args) => {
         const emailAccount = await resolve(args);
-        const calendars = await prisma.calendar.findMany({
-          where: {
-            isEnabled: true,
-            connection: {
-              emailAccountId: emailAccount.id,
-              isConnected: true,
-              refreshToken: { not: null },
-            },
-          },
-          orderBy: { name: "asc" },
-          select: {
-            calendarId: true,
-            name: true,
-            connection: { select: calendarConnectionProviderSelect },
-          },
-        });
         const timeMin = optionalString(args.timeMin)
           ? new Date(String(args.timeMin))
           : new Date();
@@ -567,6 +551,35 @@ export function registerAssistantTools({
           : new Date(
               timeMin.getTime() + DEFAULT_EVENT_WINDOW_DAYS * 24 * 60 * 60_000,
             );
+        // Providers refuse such a window, which would read as a calendar
+        // that needs reconnecting.
+        if (timeMax <= timeMin)
+          throw new Error("timeMax must be later than timeMin.");
+        // A calendar whose connection was lost stays switched on, so it is
+        // reported as failed rather than left out without a word.
+        const enabledCalendars = await prisma.calendar.findMany({
+          where: {
+            isEnabled: true,
+            connection: { emailAccountId: emailAccount.id },
+          },
+          orderBy: { name: "asc" },
+          select: {
+            calendarId: true,
+            name: true,
+            connection: {
+              select: {
+                ...calendarConnectionProviderSelect,
+                isConnected: true,
+              },
+            },
+          },
+        });
+        const calendars = enabledCalendars.filter(
+          ({ connection }) => connection.isConnected && connection.refreshToken,
+        );
+        const disconnectedCalendars = enabledCalendars.filter(
+          (calendar) => !calendars.includes(calendar),
+        );
         const maxResults =
           typeof args.maxResults === "number" ? args.maxResults : 10;
         const providers = new Map<
@@ -597,13 +610,23 @@ export function registerAssistantTools({
             }));
           }),
         );
-        const failedCalendars = calendars
-          .filter((_, index) => results[index].status === "rejected")
-          .map((calendar) => ({
+        const failedCalendars = [
+          ...calendars
+            .filter((_, index) => results[index].status === "rejected")
+            .map((calendar) => ({
+              calendarId: calendar.calendarId,
+              name: calendar.name,
+            })),
+          ...disconnectedCalendars.map((calendar) => ({
             calendarId: calendar.calendarId,
             name: calendar.name,
-          }));
-        if (calendars.length && failedCalendars.length === calendars.length)
+            disconnected: true,
+          })),
+        ];
+        if (
+          enabledCalendars.length &&
+          failedCalendars.length === enabledCalendars.length
+        )
           throw new Error(
             "None of the mailbox's calendars could be read. Reconnect them in the calendar settings.",
           );

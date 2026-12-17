@@ -107,10 +107,19 @@ describe("assistant tools", () => {
   });
 
   describe("list_upcoming_events", () => {
-    const calendar = (calendarId: string, connectionId: string) => ({
+    const calendar = (
+      calendarId: string,
+      connectionId: string,
+      connection: { isConnected?: boolean; refreshToken?: string | null } = {},
+    ) => ({
       calendarId,
       name: calendarId,
-      connection: { id: connectionId },
+      connection: {
+        id: connectionId,
+        isConnected: true,
+        refreshToken: "refresh",
+        ...connection,
+      },
     });
     const event = (id: string, start: string) => ({
       id,
@@ -143,11 +152,7 @@ describe("assistant tools", () => {
         expect.objectContaining({
           where: {
             isEnabled: true,
-            connection: {
-              emailAccountId: "acc-1",
-              isConnected: true,
-              refreshToken: { not: null },
-            },
+            connection: { emailAccountId: "acc-1" },
           },
         }),
       );
@@ -206,6 +211,49 @@ describe("assistant tools", () => {
       await expect(call("list_upcoming_events")).rejects.toThrow(
         "None of the mailbox's calendars could be read.",
       );
+    });
+
+    it("names enabled calendars whose connection was lost without reading them", async () => {
+      prisma.calendar.findMany.mockResolvedValue([
+        calendar("work", "conn-1"),
+        calendar("old", "conn-2", { isConnected: false }),
+        calendar("revoked", "conn-3", { refreshToken: null }),
+      ] as never);
+      const fetchEvents = vi.fn(async () => [
+        event("review", "2026-12-18T08:00:00.000Z"),
+      ]);
+      vi.mocked(createCalendarEventProvider).mockReturnValue({
+        fetchEvents,
+      } as never);
+      const { call } = setup();
+
+      const result = await call("list_upcoming_events");
+
+      expect(fetchEvents).toHaveBeenCalledTimes(1);
+      expect(result.failedCalendars).toEqual([
+        { calendarId: "old", name: "old", disconnected: true },
+        { calendarId: "revoked", name: "revoked", disconnected: true },
+      ]);
+
+      // The only enabled calendar has lost its connection: no empty success.
+      prisma.calendar.findMany.mockResolvedValue([
+        calendar("old", "conn-2", { isConnected: false }),
+      ] as never);
+      await expect(call("list_upcoming_events")).rejects.toThrow(
+        "None of the mailbox's calendars could be read.",
+      );
+    });
+
+    it("refuses a window that ends before it starts, before reading calendars", async () => {
+      const { call } = setup();
+      await expect(
+        call("list_upcoming_events", {
+          timeMin: "2026-12-17T00:00:00.000Z",
+          timeMax: "2026-12-10T00:00:00.000Z",
+        }),
+      ).rejects.toThrow("timeMax must be later than timeMin.");
+      expect(prisma.calendar.findMany).not.toHaveBeenCalled();
+      expect(createCalendarEventProvider).not.toHaveBeenCalled();
     });
   });
 
