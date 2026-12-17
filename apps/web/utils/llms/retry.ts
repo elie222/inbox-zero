@@ -85,7 +85,14 @@ export function isTransientNetworkError(error: unknown): boolean {
     }
   }
 
-  const networkErrorCodes = ["ECONNRESET", "ETIMEDOUT", "ECONNREFUSED"];
+  // UND_ERR_CONNECT_TIMEOUT is what undici raises when the connection itself
+  // times out; the AI SDK retried it by default before maxRetries: 0.
+  const networkErrorCodes = [
+    "ECONNRESET",
+    "ETIMEDOUT",
+    "ECONNREFUSED",
+    "UND_ERR_CONNECT_TIMEOUT",
+  ];
   const networkErrorMessages = [
     "fetch failed",
     "terminated",
@@ -112,10 +119,13 @@ export async function withNetworkRetry<T>(
   options: {
     label: string;
     shouldRetry?: (error: unknown) => boolean;
+    // Veto for callers where re-running the operation is unsafe (e.g. a
+    // tool with side effects already executed inside it).
+    canRetry?: () => boolean;
     redactLogs?: boolean;
   },
 ): Promise<T> {
-  const { label, shouldRetry } = options;
+  const { label, shouldRetry, canRetry } = options;
 
   for (let attempt = 0; attempt <= MAX_RETRIES; attempt++) {
     try {
@@ -123,7 +133,8 @@ export async function withNetworkRetry<T>(
     } catch (error) {
       const isNetworkError = isTransientNetworkError(error);
       const isCustomRetryable = shouldRetry?.(error) ?? false;
-      const isRetryable = isNetworkError || isCustomRetryable;
+      const isRetryable =
+        (isNetworkError || isCustomRetryable) && (canRetry?.() ?? true);
 
       if (isRetryable && attempt < MAX_RETRIES) {
         const errorType = isNetworkError ? "network" : "validation";
@@ -257,7 +268,8 @@ export function extractLLMErrorInfo(error: unknown): LLMErrorInfo {
   }
 
   return {
-    retryable: isRateLimit || isServerError,
+    // Explicit exhausted-credit codes win over server-error message matches.
+    retryable: !isInsufficientCredits && (isRateLimit || isServerError),
     isRateLimit,
     isInsufficientCredits,
     retryAfterMs,
@@ -273,9 +285,12 @@ export async function withLLMRetry<T>(
   options: {
     label: string;
     maxRetries?: number;
+    // Veto for callers where re-running the operation is unsafe (e.g. a
+    // tool with side effects already executed inside it).
+    canRetry?: () => boolean;
   },
 ): Promise<T> {
-  const { label, maxRetries = 3 } = options;
+  const { label, maxRetries = 3, canRetry } = options;
 
   return pRetry(operation, {
     retries: maxRetries,
@@ -283,7 +298,7 @@ export async function withLLMRetry<T>(
     onFailedAttempt: async ({ error, attemptNumber, retriesLeft }) => {
       const errorInfo = extractLLMErrorInfo(error);
 
-      if (!errorInfo.retryable) {
+      if (!errorInfo.retryable || !(canRetry?.() ?? true)) {
         throw error;
       }
 

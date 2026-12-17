@@ -237,6 +237,17 @@ describe("extractLLMErrorInfo", () => {
       expect(result.isInsufficientCredits).toBe(true);
     });
 
+    it("does not retry insufficient_quota with a server-error message", () => {
+      const result = extractLLMErrorInfo({
+        status: 429,
+        code: "insufficient_quota",
+        message: "upstream server error",
+      });
+
+      expect(result.isInsufficientCredits).toBe(true);
+      expect(result.retryable).toBe(false);
+    });
+
     it("does not retry insufficient_quota in the response body", () => {
       const error = {
         statusCode: 429,
@@ -370,6 +381,16 @@ describe("withLLMRetry", () => {
     const fn = vi.fn().mockRejectedValue(quotaError);
 
     await expect(withLLMRetry(fn, { label: "test" })).rejects.toBe(quotaError);
+    expect(fn).toHaveBeenCalledTimes(1);
+  });
+
+  it("does not retry when canRetry vetoes replaying the operation", async () => {
+    const serverError = createError("Overloaded", { status: 529 });
+    const fn = vi.fn().mockRejectedValue(serverError);
+
+    await expect(
+      withLLMRetry(fn, { label: "test", canRetry: () => false }),
+    ).rejects.toBe(serverError);
     expect(fn).toHaveBeenCalledTimes(1);
   });
 

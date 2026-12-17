@@ -298,6 +298,10 @@ export function createGenerateText({
         label,
       });
 
+    // Retrying or falling back re-runs the whole generation from step 1, so
+    // once a tool has executed, replaying it could duplicate side effects.
+    let toolExecuted = false;
+
     const generate = async (candidate: ResolvedModel) => {
       const systemText = applyPromptHardeningToSystem({
         instructions:
@@ -314,13 +318,18 @@ export function createGenerateText({
         userId: emailAccount.userId,
         emailAccountId: emailAccount.id,
       });
-      const protectedTools = wrapToolsWithSensitiveDataPolicy({
-        tools: protectedOptions.tools,
-        policy: emailAccount.sensitiveDataPolicy,
-        label,
-        userId: emailAccount.userId,
-        emailAccountId: emailAccount.id,
-      });
+      const protectedTools = trackToolExecution(
+        wrapToolsWithSensitiveDataPolicy({
+          tools: protectedOptions.tools,
+          policy: emailAccount.sensitiveDataPolicy,
+          label,
+          userId: emailAccount.userId,
+          emailAccountId: emailAccount.id,
+        }),
+        () => {
+          toolExecuted = true;
+        },
+      );
 
       if (!redactLogs)
         logger.trace("Generating text", {
@@ -366,6 +375,12 @@ export function createGenerateText({
         {
           ...protectedRequestOptions,
           ...(bridged.tools ? { tools: bridged.tools } : {}),
+          // Provider-executed tools have no local execute to track, so a
+          // finished step with tool calls also marks the run as replay-unsafe.
+          onStepEnd: async (step) => {
+            if (step.toolCalls?.length) toolExecuted = true;
+            await options.onStepEnd?.(step);
+          },
           ...commonOptions,
           telemetry: buildLlmTelemetry({
             userEmail: emailAccount.email,
@@ -420,13 +435,21 @@ export function createGenerateText({
       try {
         return await withLLMRetry(
           () =>
-            withNetworkRetry(() => generate(candidate), { label, redactLogs }),
-          { label },
+            withNetworkRetry(() => generate(candidate), {
+              label,
+              redactLogs,
+              canRetry: () => !toolExecuted,
+            }),
+          { label, canRetry: () => !toolExecuted },
         );
       } catch (error) {
         if (error instanceof SafeError) throw error;
 
-        if (nextCandidate && shouldFallbackToNextModel(error)) {
+        if (
+          nextCandidate &&
+          !toolExecuted &&
+          shouldFallbackToNextModel(error)
+        ) {
           logger.warn("LLM call failed, trying fallback model", {
             label,
             provider: candidate.provider,
@@ -1074,6 +1097,34 @@ function getModelOptionsForRoute({
   return useCase
     ? getModelForUseCase(userAi, useCase)
     : getModel(userAi, modelType);
+}
+
+function trackToolExecution<TTools extends ToolSet | undefined>(
+  tools: TTools,
+  onExecute: () => void,
+): TTools {
+  if (!tools) return tools;
+
+  const trackedTools: ToolSet = { ...tools };
+
+  for (const [toolName, toolDefinition] of Object.entries(trackedTools)) {
+    const execute = toolDefinition.execute;
+    if (!execute) continue;
+
+    trackedTools[toolName] = {
+      ...toolDefinition,
+      execute(
+        input: Parameters<NonNullable<typeof execute>>[0],
+        options: Parameters<NonNullable<typeof execute>>[1],
+      ) {
+        // Mark before running: a tool that throws may still have acted.
+        onExecute();
+        return execute.call(toolDefinition, input, options);
+      },
+    } as ToolSet[string];
+  }
+
+  return trackedTools as TTools;
 }
 
 // An abort ends the stream but still runs tool calls the model had already
