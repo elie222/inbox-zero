@@ -135,6 +135,17 @@ describe("rebaseRecipients", () => {
       }),
     ).toBe("dan@example.com,cara@example.com");
   });
+
+  it("keeps someone the user added by hand when the default drops them", () => {
+    expect(
+      rebaseRecipients({
+        current: "ben@example.com,cara@example.com",
+        previousDefault: "ben@example.com,cara@example.com",
+        nextDefault: "",
+        addedByUser: new Set(["ben@example.com"]),
+      }),
+    ).toBe("ben@example.com");
+  });
 });
 
 describe("findUnfinishedRecipientField", () => {
