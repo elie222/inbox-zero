@@ -1,4 +1,7 @@
-import type { ConversationSummary } from "@inboxzero/mail-core/queries";
+import {
+  getConversationParticipants,
+  type ConversationSummary,
+} from "@inboxzero/mail-core/queries";
 import type {
   MailboxRole,
   MessageMetadata,
@@ -23,16 +26,7 @@ export function conversationSummaryToListThread(
   const date = new Date(conversation.latestMessageAtMs).toISOString();
   const labelIds = conversationLabelIds(conversation);
   const nonDraftLabels = labelIds.filter((label) => label !== ROLE_LABEL.draft);
-  const participants =
-    conversation.messageParticipants ??
-    (conversation.senders.length
-      ? conversation.senders
-      : [conversation.from]
-    ).map((from) => ({
-      from,
-      to: conversation.to,
-      isDraft: false,
-    }));
+  const participants = getConversationParticipants(conversation);
   const messages = participants.map(({ from, to, isDraft }, index) => ({
     id: `${conversation.key.conversationId}:p:${index}`,
     threadId: conversation.key.conversationId,

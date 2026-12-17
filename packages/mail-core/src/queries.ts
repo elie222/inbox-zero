@@ -259,3 +259,17 @@ export type ContactSuggestionQuery = {
   ownAddresses: string[];
   excludeEmails: string[];
 };
+
+export function getConversationParticipants(summary: ConversationSummary) {
+  if (summary.messageParticipants) return summary.messageParticipants;
+
+  // Older engines omitted blank senders but kept the latest message's headers.
+  const senders = summary.senders;
+  const fromAddresses =
+    summary.from && senders.length ? senders : [...senders, summary.from];
+  return fromAddresses.map((from, index) => ({
+    from,
+    to: index === fromAddresses.length - 1 ? summary.to : "",
+    isDraft: false,
+  }));
+}
