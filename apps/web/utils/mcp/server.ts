@@ -72,6 +72,23 @@ import {
   unsnoozeThreadsForMcp,
   unsnoozeThreadsInputShape,
 } from "@/utils/mcp/workflow-tools";
+import type { McpToolContext } from "@/utils/mcp/tools/context";
+import {
+  assistantToolsInstructions,
+  registerAssistantTools,
+} from "@/utils/mcp/tools/assistant-tools";
+import {
+  composeToolsInstructions,
+  registerComposeTools,
+} from "@/utils/mcp/tools/compose-tools";
+import {
+  organizeToolsInstructions,
+  registerOrganizeTools,
+} from "@/utils/mcp/tools/organize-tools";
+import {
+  registerTriageTools,
+  triageToolsInstructions,
+} from "@/utils/mcp/tools/triage-tools";
 
 const logger = createScopedLogger("mcp-server");
 type ToolResultData = Record<string, unknown>;
@@ -122,9 +139,18 @@ export async function handleMcpServerRequest(
   const server = new McpServer(
     { name: `${BRAND_NAME} MCP`, version: "1.0.0" },
     {
-      instructions: env.MCP_MAILBOX_TOOLS_ENABLED
-        ? "Use list_email_accounts when targeting a specific inbox. Browse and search mail with list_threads, search_inbox, and read_thread; organize with update_threads, labels, snooze, and sender tools; manage drafts without sending unless explicitly confirmed with send_email or schedule_email. These tools accept emailAccountId or emailAddress and default to the first linked account."
-        : "Use list_email_accounts when targeting a specific inbox. Rule and stats tools accept emailAccountId or emailAddress and default to the first linked account.",
+      instructions: [
+        env.MCP_MAILBOX_TOOLS_ENABLED
+          ? "Use list_email_accounts when targeting a specific inbox. Browse and search mail with list_threads, search_inbox, and read_thread; organize with update_threads, labels, snooze, and sender tools; manage drafts without sending unless explicitly confirmed with send_email or schedule_email. These tools accept emailAccountId or emailAddress and default to the first linked account."
+          : "Use list_email_accounts when targeting a specific inbox. Rule and stats tools accept emailAccountId or emailAddress and default to the first linked account.",
+        ...(env.MCP_MAILBOX_TOOLS_ENABLED
+          ? [triageToolsInstructions, composeToolsInstructions]
+          : []),
+        organizeToolsInstructions,
+        assistantToolsInstructions,
+      ]
+        .filter(Boolean)
+        .join(" "),
     },
   );
 
@@ -1051,6 +1077,20 @@ export async function handleMcpServerRequest(
       };
     }),
   );
+
+  const toolContext: McpToolContext = {
+    server,
+    userId,
+    scopes: session.scopes,
+    logger: toolLogger,
+    runTool,
+  };
+  if (env.MCP_MAILBOX_TOOLS_ENABLED) {
+    registerTriageTools(toolContext);
+    registerComposeTools(toolContext);
+  }
+  registerOrganizeTools(toolContext);
+  registerAssistantTools(toolContext);
 
   registerMailClient(server, session, toolLogger);
 

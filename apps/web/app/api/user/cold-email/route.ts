@@ -1,75 +1,9 @@
 import { NextResponse } from "next/server";
-import prisma from "@/utils/prisma";
 import { withEmailAccount } from "@/utils/middleware";
-import {
-  ColdEmailStatus,
-  GroupItemType,
-  SystemType,
-} from "@/generated/prisma/enums";
-
-const LIMIT = 50;
+import { ColdEmailStatus } from "@/generated/prisma/enums";
+import { getColdEmails } from "@/utils/cold-email/cold-email-senders";
 
 export type ColdEmailsResponse = Awaited<ReturnType<typeof getColdEmails>>;
-
-async function getColdEmails(
-  {
-    emailAccountId,
-    status,
-    senderId,
-  }: { emailAccountId: string; status: ColdEmailStatus; senderId?: string },
-  page: number,
-) {
-  const coldEmailRule = await prisma.rule.findUnique({
-    where: {
-      emailAccountId_systemType: {
-        emailAccountId,
-        systemType: SystemType.COLD_EMAIL,
-      },
-    },
-    select: { id: true, groupId: true },
-  });
-
-  if (!coldEmailRule?.groupId) {
-    return { coldEmails: [], totalPages: 0 };
-  }
-
-  const where = {
-    id: senderId,
-    groupId: coldEmailRule.groupId,
-    type: GroupItemType.FROM,
-    exclude: status === ColdEmailStatus.USER_REJECTED_COLD,
-  };
-
-  const [groupItems, count] = await Promise.all([
-    prisma.groupItem.findMany({
-      where,
-      take: LIMIT,
-      skip: (page - 1) * LIMIT,
-      orderBy: { createdAt: "desc" },
-      select: {
-        id: true,
-        value: true,
-        createdAt: true,
-        reason: true,
-        threadId: true,
-        messageId: true,
-      },
-    }),
-    prisma.groupItem.count({ where }),
-  ]);
-
-  const coldEmails = groupItems.map((item) => ({
-    id: item.id,
-    fromEmail: item.value,
-    status: status,
-    createdAt: item.createdAt,
-    reason: item.reason,
-    threadId: item.threadId,
-    messageId: item.messageId,
-  }));
-
-  return { coldEmails, totalPages: Math.ceil(count / LIMIT) };
-}
 
 export const GET = withEmailAccount("user/cold-email", async (request) => {
   const emailAccountId = request.auth.emailAccountId;

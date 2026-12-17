@@ -13,13 +13,7 @@ import {
 } from "@/utils/actions/settings.validation";
 import { DEFAULT_PROVIDER, Provider } from "@/utils/llms/config";
 import prisma from "@/utils/prisma";
-import {
-  calculateNextScheduleDate,
-  createCanonicalTimeOfDay,
-} from "@/utils/schedule";
 import { actionClientUser } from "@/utils/actions/safe-action";
-import { ActionType, SystemType } from "@/generated/prisma/enums";
-import type { Prisma } from "@/generated/prisma/client";
 import { clearSpecificErrorMessages, ErrorType } from "@/utils/error-messages";
 import {
   getAIApiCallError,
@@ -30,9 +24,12 @@ import {
 import type { Logger } from "@/utils/logger";
 import { getModel } from "@/utils/llms/model";
 import { env } from "@/env";
-import { addActionOwnershipToInput } from "@/utils/rule/rule";
 import { isSensitiveDataPolicyLocked } from "@/utils/dlp/policy.server";
-import { assertCanUseDigests } from "@/utils/premium/server";
+import {
+  saveDigestSchedule,
+  toggleDigest,
+  updateDigestItems,
+} from "@/utils/digest/settings";
 
 export const updateEmailSettingsAction = actionClient
   .metadata({ name: "updateEmailSettings" })
@@ -171,159 +168,34 @@ export const updateSensitiveDataPolicyAction = actionClient
 export const updateDigestScheduleAction = actionClient
   .metadata({ name: "updateDigestSchedule" })
   .inputSchema(saveDigestScheduleBody)
-  .action(async ({ ctx: { emailAccountId, userId }, parsedInput }) => {
-    await assertCanUseDigests(userId);
-
-    const { intervalDays, daysOfWeek, timeOfDay, occurrences } = parsedInput;
-
-    const create: Prisma.ScheduleUpsertArgs["create"] = {
-      emailAccountId,
-      intervalDays,
-      daysOfWeek,
-      timeOfDay,
-      occurrences,
-      lastOccurrenceAt: new Date(),
-      nextOccurrenceAt: calculateNextScheduleDate({
-        ...parsedInput,
-        lastOccurrenceAt: null,
-      }),
-    };
-
-    const { emailAccountId: _emailAccountId, ...update } = create;
-
-    const schedule = await prisma.schedule.upsert({
-      where: { emailAccountId },
-      create,
-      update,
-    });
-
-    return {
-      success: true,
-      nextOccurrenceAt: schedule.nextOccurrenceAt?.toISOString() ?? null,
-    };
-  });
+  .action(({ ctx: { emailAccountId, userId }, parsedInput }) =>
+    saveDigestSchedule({ emailAccountId, userId, input: parsedInput }),
+  );
 
 export const updateDigestItemsAction = actionClient
   .metadata({ name: "updateDigestItems" })
   .inputSchema(updateDigestItemsBody)
   .action(
-    async ({
+    ({
       ctx: { emailAccountId, userId, logger },
       parsedInput: { ruleDigestPreferences },
-    }) => {
-      if (Object.values(ruleDigestPreferences).some(Boolean)) {
-        await assertCanUseDigests(userId);
-      }
-
-      const promises = Object.entries(ruleDigestPreferences).map(
-        async ([ruleId, enabled]) => {
-          // Verify the rule belongs to this email account
-          const rule = await prisma.rule.findUnique({
-            where: {
-              id: ruleId,
-              emailAccountId,
-            },
-            select: { id: true, actions: true, organizationRuleId: true },
-          });
-
-          if (!rule) {
-            logger.error("Rule not found", { ruleId });
-            return;
-          }
-
-          if (rule.organizationRuleId) return;
-
-          const hasDigestAction = rule.actions.some(
-            (action) => action.type === ActionType.DIGEST,
-          );
-
-          if (enabled && !hasDigestAction) {
-            // Add DIGEST action
-            await prisma.action.create({
-              data: addActionOwnershipToInput(
-                {
-                  ruleId: rule.id,
-                  type: ActionType.DIGEST,
-                },
-                emailAccountId,
-              ),
-            });
-          } else if (!enabled && hasDigestAction) {
-            // Remove DIGEST action
-            await prisma.action.deleteMany({
-              where: {
-                ruleId: rule.id,
-                type: ActionType.DIGEST,
-              },
-            });
-          }
-        },
-      );
-
-      await Promise.all(promises);
-      return { success: true };
-    },
+    }) =>
+      updateDigestItems({
+        emailAccountId,
+        userId,
+        logger,
+        ruleDigestPreferences,
+      }),
   );
 
 export const toggleDigestAction = actionClient
   .metadata({ name: "toggleDigest" })
   .inputSchema(toggleDigestBody)
   .action(
-    async ({
+    ({
       ctx: { emailAccountId, userId },
       parsedInput: { enabled, timeOfDay },
-    }) => {
-      if (enabled) {
-        await assertCanUseDigests(userId);
-
-        const defaultSchedule = {
-          intervalDays: 1,
-          occurrences: 1,
-          daysOfWeek: 127,
-          timeOfDay: timeOfDay ?? createCanonicalTimeOfDay(9, 0),
-        };
-
-        await prisma.schedule.upsert({
-          where: { emailAccountId },
-          create: {
-            emailAccountId,
-            ...defaultSchedule,
-            lastOccurrenceAt: new Date(),
-            nextOccurrenceAt: calculateNextScheduleDate({
-              ...defaultSchedule,
-              lastOccurrenceAt: null,
-            }),
-          },
-          update: {},
-        });
-
-        const newsletterRule = await prisma.rule.findFirst({
-          where: { emailAccountId, systemType: SystemType.NEWSLETTER },
-          include: { actions: true },
-        });
-
-        if (
-          newsletterRule &&
-          !newsletterRule.actions.some((a) => a.type === ActionType.DIGEST)
-        ) {
-          await prisma.action.create({
-            data: addActionOwnershipToInput(
-              {
-                ruleId: newsletterRule.id,
-                type: ActionType.DIGEST,
-              },
-              emailAccountId,
-            ),
-          });
-        }
-      } else {
-        await prisma.schedule.deleteMany({
-          where: { emailAccountId },
-        });
-      }
-
-      return { success: true };
-    },
+    }) => toggleDigest({ emailAccountId, userId, enabled, timeOfDay }),
   );
 
 // A typo in a custom model name otherwise only shows up later, as failed or

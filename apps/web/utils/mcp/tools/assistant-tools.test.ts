@@ -1,0 +1,361 @@
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import prisma from "@/utils/__mocks__/prisma";
+import { createTestLogger } from "@/__tests__/helpers";
+import { env } from "@/env";
+import {
+  updateBookingAvailability,
+  updateDefaultAvailability,
+} from "@/utils/booking/manage";
+import { createCalendarEventProvidersFromConnections } from "@/utils/calendar/event-provider";
+import { respondToCalendarInvitation } from "@/utils/calendar/invitations/service";
+import {
+  saveDigestSchedule,
+  toggleDigest,
+  updateDigestItems,
+} from "@/utils/digest/settings";
+import { createEmailProvider } from "@/utils/email/provider";
+import { resolveMcpEmailAccount } from "@/utils/mcp/account-selection";
+import type { McpToolContext } from "@/utils/mcp/tools/context";
+import { registerAssistantTools } from "./assistant-tools";
+
+vi.mock("server-only", () => ({}));
+vi.mock("@/utils/prisma");
+vi.mock("@/utils/mcp/account-selection", () => ({
+  resolveMcpEmailAccount: vi.fn(),
+}));
+vi.mock("@/utils/email/provider", () => ({ createEmailProvider: vi.fn() }));
+vi.mock("@/utils/booking/manage", () => ({
+  createBookingLink: vi.fn(),
+  updateBookingLink: vi.fn(),
+  deleteBookingLink: vi.fn(),
+  updateBookingAvailability: vi.fn(),
+  updateDefaultAvailability: vi.fn(),
+}));
+vi.mock("@/utils/digest/settings", () => ({
+  saveDigestSchedule: vi.fn(),
+  toggleDigest: vi.fn(),
+  updateDigestItems: vi.fn(),
+}));
+vi.mock("@/utils/calendar/event-provider", () => ({
+  calendarConnectionProviderSelect: { id: true },
+  createCalendarEventProvidersFromConnections: vi.fn(),
+}));
+vi.mock("@/env", async (importActual) => {
+  const actual = await importActual<typeof import("@/env")>();
+  return { env: { ...actual.env, MCP_MAILBOX_TOOLS_ENABLED: true } };
+});
+vi.mock("@/utils/calendar/invitations/service", () => ({
+  respondToCalendarInvitation: vi.fn(),
+}));
+
+const emailAccount = {
+  id: "acc-1",
+  email: "owner@example.com",
+  name: null,
+  provider: "google",
+};
+
+type Handler = (args: Record<string, unknown>) => Promise<unknown>;
+
+function setup() {
+  const tools = new Map<string, { scope: string; handler: Handler }>();
+  const server = {
+    registerTool: vi.fn((name: string, _config: unknown, handler: Handler) => {
+      tools.set(name, { ...tools.get(name)!, handler });
+    }),
+  } as unknown as McpServer;
+  const ctx: McpToolContext = {
+    server,
+    userId: "user-1",
+    scopes: ["mcp:read", "mcp:write", "mcp:send"],
+    logger: createTestLogger(),
+    runTool: ((name: string, required: string, handler: Handler) => {
+      tools.set(name, { scope: required, handler });
+      return handler;
+    }) as McpToolContext["runTool"],
+  };
+  registerAssistantTools(ctx);
+  return {
+    tools,
+    call: (name: string, args: Record<string, unknown> = {}) => {
+      const tool = tools.get(name);
+      if (!tool) throw new Error(`Tool not registered: ${name}`);
+      return tool.handler(args) as Promise<Record<string, unknown>>;
+    },
+  };
+}
+
+describe("assistant tools", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    setMailboxTools(true);
+    vi.mocked(resolveMcpEmailAccount).mockResolvedValue(emailAccount);
+  });
+
+  it("leaves out the invitation answer when the mailbox tools are off", () => {
+    setMailboxTools(false);
+    const names = [...setup().tools.keys()];
+    expect(names).not.toContain("respond_to_calendar_invitation");
+    expect(names).toContain("list_calendars");
+  });
+
+  it("reads events only from connections whose primary calendar is on", async () => {
+    prisma.calendarConnection.findMany.mockResolvedValue([]);
+    vi.mocked(createCalendarEventProvidersFromConnections).mockReturnValue([]);
+    const { call } = setup();
+
+    const result = await call("list_upcoming_events");
+
+    expect(prisma.calendarConnection.findMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: {
+          emailAccountId: "acc-1",
+          isConnected: true,
+          calendars: { some: { primary: true, isEnabled: true } },
+        },
+      }),
+    );
+    expect(result).toMatchObject({ events: [] });
+  });
+
+  it("registers reads under mcp:read, changes under mcp:write and the invitation answer under mcp:send", () => {
+    const { tools } = setup();
+    const scopes = Object.fromEntries(
+      [...tools].map(([name, tool]) => [name, tool.scope]),
+    );
+    expect(scopes).toEqual({
+      get_assistant_settings: "mcp:read",
+      update_assistant_settings: "mcp:write",
+      get_digest_settings: "mcp:read",
+      update_digest_settings: "mcp:write",
+      list_calendars: "mcp:read",
+      toggle_calendar: "mcp:write",
+      list_upcoming_events: "mcp:read",
+      respond_to_calendar_invitation: "mcp:send",
+      list_booking_links: "mcp:read",
+      create_booking_link: "mcp:write",
+      update_booking_link: "mcp:write",
+      delete_booking_link: "mcp:write",
+      update_availability: "mcp:write",
+      get_meeting_brief_settings: "mcp:read",
+      update_meeting_brief_settings: "mcp:write",
+      list_assistant_chats: "mcp:read",
+      read_assistant_chat: "mcp:read",
+    });
+  });
+
+  describe("update_assistant_settings", () => {
+    it("writes only the fields given, clearing the booking link on empty", async () => {
+      const { call } = setup();
+      const result = await call("update_assistant_settings", {
+        about: "Founder of a holding company",
+        calendarBookingLink: "",
+      });
+      expect(prisma.emailAccount.update).toHaveBeenCalledWith({
+        where: { id: "acc-1" },
+        data: expect.objectContaining({
+          about: "Founder of a holding company",
+          calendarBookingLink: null,
+          writingStyle: undefined,
+          timezone: undefined,
+        }),
+      });
+      expect(result.updated).toEqual(["about", "calendarBookingLink"]);
+    });
+
+    it("rejects an unknown timezone without writing", async () => {
+      const { call } = setup();
+      await expect(
+        call("update_assistant_settings", { timezone: "Mars/Olympus" }),
+      ).rejects.toThrow();
+      expect(prisma.emailAccount.update).not.toHaveBeenCalled();
+    });
+
+    it("rejects a call with no settings", async () => {
+      const { call } = setup();
+      await expect(call("update_assistant_settings", {})).rejects.toThrow(
+        "Give at least one setting.",
+      );
+    });
+  });
+
+  describe("update_digest_settings", () => {
+    it("turns the digest off alone, refusing other fields with it", async () => {
+      const { call } = setup();
+      await expect(
+        call("update_digest_settings", {
+          enabled: false,
+          rules: [{ ruleId: "r1", digest: true }],
+        }),
+      ).rejects.toThrow("Turning the digest off takes no other fields.");
+      expect(toggleDigest).not.toHaveBeenCalled();
+
+      await call("update_digest_settings", { enabled: false });
+      expect(toggleDigest).toHaveBeenCalledWith(
+        expect.objectContaining({ emailAccountId: "acc-1", enabled: false }),
+      );
+    });
+
+    it("refuses a partial schedule", async () => {
+      const { call } = setup();
+      await expect(
+        call("update_digest_settings", { intervalDays: 1, timeOfDay: "08:30" }),
+      ).rejects.toThrow("together");
+      expect(saveDigestSchedule).not.toHaveBeenCalled();
+    });
+
+    it("saves a full schedule and the rules that feed the digest", async () => {
+      vi.mocked(saveDigestSchedule).mockResolvedValue({
+        success: true,
+        nextOccurrenceAt: "2026-12-18T08:30:00.000Z",
+      });
+      const { call } = setup();
+      const result = await call("update_digest_settings", {
+        intervalDays: 7,
+        daysOfWeek: 32,
+        occurrences: 1,
+        timeOfDay: "08:30",
+        rules: [
+          { ruleId: "r1", digest: true },
+          { ruleId: "r2", digest: false },
+        ],
+      });
+      const input = vi.mocked(saveDigestSchedule).mock.calls[0][0].input;
+      expect(input).toMatchObject({
+        intervalDays: 7,
+        daysOfWeek: 32,
+        occurrences: 1,
+      });
+      expect(input.timeOfDay?.getHours()).toBe(8);
+      expect(input.timeOfDay?.getMinutes()).toBe(30);
+      expect(updateDigestItems).toHaveBeenCalledWith(
+        expect.objectContaining({
+          userId: "user-1",
+          ruleDigestPreferences: { r1: true, r2: false },
+        }),
+      );
+      expect(result.nextOccurrenceAt).toBe("2026-12-18T08:30:00.000Z");
+    });
+  });
+
+  it("toggle_calendar fails by name for a calendar of another mailbox", async () => {
+    prisma.calendar.updateMany.mockResolvedValue({ count: 0 });
+    const { call } = setup();
+    await expect(
+      call("toggle_calendar", { calendarId: "cal-x", isEnabled: false }),
+    ).rejects.toThrow("Calendar not found.");
+    expect(prisma.calendar.updateMany).toHaveBeenCalledWith({
+      where: { id: "cal-x", connection: { emailAccountId: "acc-1" } },
+      data: { isEnabled: false },
+    });
+  });
+
+  it("update_availability sets a booking link's hours or the default hours", async () => {
+    const { call } = setup();
+    const windows = [{ weekday: 1, startMinutes: 540, endMinutes: 1020 }];
+
+    await call("update_availability", { windows });
+    expect(updateDefaultAvailability).toHaveBeenCalledWith({
+      emailAccountId: "acc-1",
+      input: { windows },
+    });
+
+    await call("update_availability", {
+      windows,
+      bookingLinkId: "bl-1",
+      minimumNoticeMinutes: 60,
+    });
+    expect(updateBookingAvailability).toHaveBeenCalledWith({
+      emailAccountId: "acc-1",
+      input: { bookingLinkId: "bl-1", minimumNoticeMinutes: 60, windows },
+    });
+  });
+
+  it("update_availability refuses overlapping windows", async () => {
+    const { call } = setup();
+    await expect(
+      call("update_availability", {
+        windows: [
+          { weekday: 1, startMinutes: 540, endMinutes: 720 },
+          { weekday: 1, startMinutes: 600, endMinutes: 900 },
+        ],
+      }),
+    ).rejects.toThrow();
+    expect(updateDefaultAvailability).not.toHaveBeenCalled();
+  });
+
+  it("respond_to_calendar_invitation answers through the mailbox's provider", async () => {
+    const emailProvider = { name: "provider" };
+    vi.mocked(createEmailProvider).mockResolvedValue(emailProvider as never);
+    vi.mocked(respondToCalendarInvitation).mockResolvedValue({
+      response: "declined",
+      calendarSynced: false,
+    });
+    const { call } = setup();
+    const result = await call("respond_to_calendar_invitation", {
+      messageId: "m-1",
+      response: "declined",
+    });
+    expect(respondToCalendarInvitation).toHaveBeenCalledWith(
+      expect.objectContaining({
+        emailAccountId: "acc-1",
+        email: "owner@example.com",
+        emailProvider,
+        messageId: "m-1",
+        response: "declined",
+      }),
+    );
+    expect(result).toMatchObject({
+      response: "declined",
+      calendarSynced: false,
+    });
+  });
+
+  it("read_assistant_chat returns text oldest first and tool steps by name", async () => {
+    prisma.chat.findFirst.mockResolvedValue({
+      id: "chat-1",
+      name: "Inbox cleanup",
+      messages: [
+        {
+          role: "assistant",
+          createdAt: new Date("2026-12-16T10:01:00Z"),
+          parts: [
+            { type: "tool-searchInbox", state: "output-available" },
+            { type: "text", text: "Archived 12 newsletters." },
+          ],
+        },
+        {
+          role: "user",
+          createdAt: new Date("2026-12-16T10:00:00Z"),
+          parts: [{ type: "text", text: "Clean up newsletters" }],
+        },
+      ],
+    } as never);
+    const { call } = setup();
+    const result = await call("read_assistant_chat", { chatId: "chat-1" });
+    expect(prisma.chat.findFirst).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: { id: "chat-1", emailAccountId: "acc-1", deletedAt: null },
+      }),
+    );
+    expect(result.messages).toEqual([
+      {
+        role: "user",
+        createdAt: "2026-12-16T10:00:00.000Z",
+        text: "Clean up newsletters",
+      },
+      {
+        role: "assistant",
+        createdAt: "2026-12-16T10:01:00.000Z",
+        text: "Archived 12 newsletters.",
+        tools: ["searchInbox"],
+      },
+    ]);
+  });
+});
+
+function setMailboxTools(enabled: boolean) {
+  (env as { MCP_MAILBOX_TOOLS_ENABLED: boolean }).MCP_MAILBOX_TOOLS_ENABLED =
+    enabled;
+}
