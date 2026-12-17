@@ -231,24 +231,29 @@ describe("conversationSummaryToListThread", () => {
     expect(isOtpThread(thread, {})).toBe(true);
   });
 
-  it("does not use an earlier sign-in subject or label to copy a later invoice number", () => {
+  it.each([
+    { subject: "Your login code", labelIds: [] },
+    { subject: "Account", labelIds: ["Label_otp"] },
+  ])("keeps earlier sign-in mail visible without copying a later invoice number ($subject)", ({
+    subject,
+    labelIds,
+  }) => {
     const thread = conversationSummaryToListThread(
       summary({
-        subject: "Your login code",
-        labelIds: ["Label_otp"],
+        subject,
+        labelIds,
         preview: "Invoice 123456",
         previewMessage: { subject: "Invoice", labelIds: [], isDraft: false },
-        roles: ["inbox", "draft"],
+        roles: ["inbox"],
         messageParticipants: [
           { from: "ada@example.com", to: "me@example.com", isDraft: false },
-          { from: "me@example.com", to: "ada@example.com", isDraft: true },
           { from: "ada@example.com", to: "me@example.com", isDraft: false },
         ],
       }),
     );
     const labels = { Label_otp: { id: "Label_otp", name: "OTP" } };
     expect(getThreadOtpCode(thread, labels)).toBeNull();
-    expect(isOtpThread(thread, labels)).toBe(false);
+    expect(isOtpThread(thread, labels)).toBe(true);
   });
 
   it("keeps a received code visible and copyable after an older draft", () => {
