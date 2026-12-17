@@ -204,13 +204,22 @@ describe("bundleInboxThreads", () => {
       threads: [
         replied,
         drafted,
+        {
+          ...thread("older-draft", [], "Dana <dana@example.com>"),
+          hasDraft: true,
+        },
         thread("d1", [], "Dana <dana@example.com>"),
         thread("d2", [], "Dana <dana@example.com>"),
       ],
       splits: [],
     });
 
-    expect(rows.map((row) => row.id)).toEqual(["replied", "drafted", "d1"]);
+    expect(rows.map((row) => row.id)).toEqual([
+      "replied",
+      "drafted",
+      "older-draft",
+      "d1",
+    ]);
   });
 
   it("puts mail in a bundled split before grouping the rest by sender", () => {
