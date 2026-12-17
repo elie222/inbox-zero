@@ -294,12 +294,12 @@ msgstr "{0, plural, other {# 回開封 · 最終開封 {lastOpened}}}"
 #. placeholder {0}: snapshots.length
 #: app/(app)/[emailAccountId]/mail/use-thread-actions.ts
 msgid "{0, plural, one {Reminder set for {snoozedUntilLabel} if no reply} other {Reminders set for # conversations if no reply}}"
-msgstr "{0, plural, other {返信がなければ#件の会話をリマインドします}}"
+msgstr "{0, plural, =1 {返信がなければ{snoozedUntilLabel}にリマインドします} other {返信がなければ#件の会話をリマインドします}}"
 
 #. placeholder {0}: snapshots.length
 #: app/(app)/[emailAccountId]/mail/use-thread-actions.ts
 msgid "{0, plural, one {Reminder set for {snoozedUntilLabel}} other {Reminders set for # conversations}}"
-msgstr "{0, plural, other {{snoozedUntilLabel}にリマインダーを設定しました}}"
+msgstr "{0, plural, =1 {{snoozedUntilLabel}にリマインダーを設定しました} other {#件の会話にリマインダーを設定しました}}"
 
 #. placeholder {0}: data.updated
 #: app/(app)/[emailAccountId]/settings/ResetLabelColorsSection.tsx

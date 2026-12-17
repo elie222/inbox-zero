@@ -51,6 +51,30 @@ describe("buildSnoozeCommandPalette", () => {
   });
 
   it.each([
+    "if_no_reply",
+    "regardless",
+  ] as const)("passes the %s mode on for a typed duration", (mode) => {
+    const now = new Date(2026, 7, 18, 10);
+    const onSnooze = vi.fn();
+    const commands = buildSnoozeCommandPalette({
+      i18n,
+      now,
+      mode,
+      onSnooze,
+      query: "2h",
+    });
+
+    expect(commands.map((command) => command.id)).toEqual([
+      "mail-snooze-duration",
+    ]);
+    commands[0].action?.();
+    expect(onSnooze).toHaveBeenCalledWith(
+      new Date(now.getTime() + 2 * 60 * 60 * 1000),
+      mode,
+    );
+  });
+
+  it.each([
     { label: "In 1 hour", hours: 1 },
     { label: "In 3 hours", hours: 3 },
   ])("snoozes for the full duration across midnight with $label", ({
@@ -228,7 +252,10 @@ describe("buildSnoozeCommandPalette", () => {
     expect(commands).toHaveLength(1);
     expect(commands[0]?.label).toBe("In 2 hours");
     commands[0]?.action();
-    expect(onSnooze).toHaveBeenCalledWith(new Date(2026, 7, 19, 1, 45));
+    expect(onSnooze).toHaveBeenCalledWith(
+      new Date(2026, 7, 19, 1, 45),
+      "if_no_reply",
+    );
   });
 
   it("shows typed durations in the app locale even when they match a preset", () => {
@@ -253,7 +280,10 @@ describe("buildSnoozeCommandPalette", () => {
 
     expect(command.label).toBe("In 5 minutes");
     command.action();
-    expect(onSnooze).toHaveBeenCalledWith(new Date(2026, 7, 18, 11, 3, 30));
+    expect(onSnooze).toHaveBeenCalledWith(
+      new Date(2026, 7, 18, 11, 3, 30),
+      "if_no_reply",
+    );
   });
 
   it("turns natural language into one actionable result", () => {

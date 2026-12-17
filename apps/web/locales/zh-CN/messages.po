@@ -294,7 +294,7 @@ msgstr "{0, plural, other {已打开 # 次 · 上次打开 {lastOpened}}}"
 #. placeholder {0}: snapshots.length
 #: app/(app)/[emailAccountId]/mail/use-thread-actions.ts
 msgid "{0, plural, one {Reminder set for {snoozedUntilLabel} if no reply} other {Reminders set for # conversations if no reply}}"
-msgstr "{0, plural, other {若无回复，将提醒 # 个会话}}"
+msgstr "{0, plural, =1 {若无回复，将于 {snoozedUntilLabel} 提醒} other {若无回复，将提醒 # 个会话}}"
 
 #. placeholder {0}: snapshots.length
 #: app/(app)/[emailAccountId]/mail/use-thread-actions.ts

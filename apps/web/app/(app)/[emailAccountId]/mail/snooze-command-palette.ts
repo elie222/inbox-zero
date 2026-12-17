@@ -60,7 +60,7 @@ export function buildSnoozeCommandPalette({
         label: duration.label,
         section: "actions",
         priority: 0,
-        action: () => onSnooze(duration.until),
+        action: () => onSnooze(duration.until, mode),
       },
     ];
   }
