@@ -6,9 +6,9 @@ This package is separate from `@inbox-zero/cli`, which is focused on self-hostin
 
 ## Installation
 
-### `npx`
+Requires Node.js `>=22.12.0 <26 || >=26.15.1`. If you use Node.js 26, upgrade to 26.15.1 or later for the [JSON.parse security fix](https://nodejs.org/en/blog/vulnerability/december-2026-json-parse-vulnerability).
 
-Requires Node.js `18+`.
+### `npx`
 
 ```bash
 npx @inbox-zero/api --help

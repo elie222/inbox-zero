@@ -35,10 +35,12 @@
   },
   "dependencies": {
     "@clack/prompts": "1.8.1",
-    "commander": "15.1.0"
+    "commander": "15.1.0",
+    "semver": "7.8.6"
   },
   "devDependencies": {
     "@types/node": "24.10.1",
+    "@types/semver": "7.8.0",
     "typescript": "6.0.3",
     "vitest": "5.1.0"
   },
