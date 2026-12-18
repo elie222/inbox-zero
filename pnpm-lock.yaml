@@ -1079,10 +1079,16 @@ importers:
       commander:
         specifier: 15.1.0
         version: 15.1.0
+      semver:
+        specifier: 7.8.6
+        version: 7.8.6
     devDependencies:
       '@types/node':
         specifier: 24.10.1
         version: 24.10.1
+      '@types/semver':
+        specifier: 7.8.0
+        version: 7.8.0
       typescript:
         specifier: 6.0.3
         version: 6.0.3
@@ -1098,10 +1104,16 @@ importers:
       commander:
         specifier: 15.1.0
         version: 15.1.0
+      semver:
+        specifier: 7.8.6
+        version: 7.8.6
     devDependencies:
       '@types/node':
         specifier: 24.10.1
         version: 24.10.1
+      '@types/semver':
+        specifier: 7.8.0
+        version: 7.8.0
       typescript:
         specifier: 6.0.3
         version: 6.0.3
@@ -8011,6 +8023,9 @@ packages:
 
   '@types/seedrandom@3.0.8':
     resolution: {integrity: sha512-TY1eezMU2zH2ozQoAFAQFOPpvP15g+ZgSfTZt31AUUH/Rxtnz3H+A/Sv1Snw2/amp//omibc+AEkTaA8KUeOLQ==}
+
+  '@types/semver@7.8.0':
+    resolution: {integrity: sha512-1mAINjtQCXXeLkJ9ehXkwOcBpqtLxiVtKhpUf83DdRNdQKV0iXZpaHYqRr7nj+wvxuJzoAmAwXI+sCNMv1CzLQ==}
 
   '@types/string-similarity@4.0.2':
     resolution: {integrity: sha512-LkJQ/jsXtCVMK+sKYAmX/8zEq+/46f1PTQw7YtmQwb74jemS1SlNLmARM2Zml9DgdDTWKAtc5L13WorpHPDjDA==}
@@ -22179,6 +22194,8 @@ snapshots:
   '@types/retry@0.12.0': {}
 
   '@types/seedrandom@3.0.8': {}
+
+  '@types/semver@7.8.0': {}
 
   '@types/string-similarity@4.0.2': {}
 

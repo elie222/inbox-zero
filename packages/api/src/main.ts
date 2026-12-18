@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 
 import { program } from "commander";
+import satisfies from "semver/functions/satisfies";
 import packageJson from "../package.json" with { type: "json" };
 import { ApiClient, buildApiUrl } from "./client";
 import {
@@ -32,6 +33,15 @@ type ProgramOptions = {
 };
 
 async function main() {
+  if (
+    !process.versions.bun &&
+    !satisfies(process.versions.node, packageJson.engines.node)
+  ) {
+    throw new Error(
+      `Unsupported Node.js ${process.version}. Upgrade to a version matching ${packageJson.engines.node}.`,
+    );
+  }
+
   program
     .name("inbox-zero-api")
     .description(

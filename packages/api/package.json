@@ -30,15 +30,17 @@
     "test:watch": "vitest"
   },
   "dependencies": {
-    "commander": "15.1.0"
+    "commander": "15.1.0",
+    "semver": "7.8.6"
   },
   "devDependencies": {
     "@types/node": "24.10.1",
+    "@types/semver": "7.8.0",
     "typescript": "6.0.3",
     "vitest": "5.1.0"
   },
   "engines": {
-    "node": ">=22.12.0"
+    "node": ">=22.12.0 <26 || >=26.15.1"
   },
   "publishConfig": {
     "access": "public"

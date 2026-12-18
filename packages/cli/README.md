@@ -4,6 +4,8 @@ CLI tool for running [Inbox Zero](https://www.getinboxzero.com) - an open-source
 
 ## Installation
 
+The npm CLI requires Node.js `>=22.12.0 <26 || >=26.15.1`. If you use Node.js 26, upgrade to 26.15.1 or later for the [JSON.parse security fix](https://nodejs.org/en/blog/vulnerability/december-2026-json-parse-vulnerability).
+
 ### Homebrew (macOS/Linux)
 
 ```bash
