@@ -3,10 +3,7 @@ import { z } from "zod";
 import { env } from "@/env";
 import prisma from "@/utils/prisma";
 import { createEmailProvider } from "@/utils/email/provider";
-import { canonicalizeEmailAddress } from "@/utils/email";
-import { getHttpUnsubscribeLink } from "@/utils/parse/unsubscribe";
-import { findUnsubscribeLink } from "@/utils/parse/parseHtml.server";
-import { isSafeExternalHttpUrl } from "@inboxzero/network/safe-url";
+import { findMailboxUnsubscribeTarget } from "@/utils/senders/unsubscribe-recipient";
 import type { Logger } from "@/utils/logger";
 import type { AutomaticUnsubscribeResult } from "@/utils/senders/unsubscribe";
 
@@ -18,10 +15,12 @@ const workerResultSchema = z.object({
 export async function browserUnsubscribe({
   emailAccountId,
   senderEmail,
+  unsubscribeUrl,
   logger,
 }: {
   emailAccountId: string;
   senderEmail: string;
+  unsubscribeUrl?: string | null;
   logger: Logger;
 }): Promise<AutomaticUnsubscribeResult> {
   const jobId = randomUUID();
@@ -39,29 +38,19 @@ export async function browserUnsubscribe({
       provider: account.account.provider,
       logger,
     });
-    const { messages } = await withDeadline(
-      provider.getMessagesFromSender({
+    const target = await withDeadline(
+      findMailboxUnsubscribeTarget({
+        provider,
         senderEmail,
-        maxResults: 5,
+        accountEmail: account.email,
+        requestedUrl: unsubscribeUrl,
       }),
       Math.max(1, deadline - Date.now()),
     );
-    // Resolve from this account's mailbox, never a client-supplied recipient URL.
-    let unsubscribeUrl: string | undefined;
-    for (const message of messages) {
-      if (canonicalizeEmailAddress(message.headers.from) !== senderEmail)
-        continue;
-      const url = getHttpUnsubscribeLink({
-        listUnsubscribeHeader: message.headers["list-unsubscribe"],
-        unsubscribeLink: findUnsubscribeLink(message.textHtml),
-      });
-      if (url?.startsWith("https:") && isSafeExternalHttpUrl(url)) {
-        unsubscribeUrl = url;
-        break;
-      }
-    }
-    if (!unsubscribeUrl)
+    if (!target?.url.startsWith("https:"))
       return { attempted: false, success: false, reason: "no_unsubscribe_url" };
+    if (!target.recipientEmail)
+      return { attempted: false, success: false, reason: "needs_user" };
     const response = await fetch(workerUrl, {
       method: "POST",
       redirect: "error",
@@ -71,8 +60,8 @@ export async function browserUnsubscribe({
       },
       body: JSON.stringify({
         jobId,
-        url: unsubscribeUrl,
-        recipientEmail: account.email,
+        url: target.url,
+        recipientEmail: target.recipientEmail,
       }),
       signal: AbortSignal.timeout(Math.max(1, deadline - Date.now())),
     });
@@ -103,7 +92,10 @@ export async function browserUnsubscribe({
   }
 }
 
-async function withDeadline<T>(work: Promise<T>, ms: number): Promise<T> {
+export async function withDeadline<T>(
+  work: Promise<T>,
+  ms: number,
+): Promise<T> {
   let timer: ReturnType<typeof setTimeout>;
   const expired = new Promise<never>((_, reject) => {
     timer = setTimeout(() => reject(new Error("Mailbox lookup timed out")), ms);
