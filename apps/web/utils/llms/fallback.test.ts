@@ -374,11 +374,102 @@ describe("createGenerateText fallback chain", () => {
       tools,
     });
 
-    expect(mockCreateCliLanguageModelWithTools).toHaveBeenCalledWith({
-      provider: "claude-code",
-      modelName: "sonnet",
-      tools,
+    // Tools are wrapped to track execution (replay veto), so the bridge
+    // receives the same contract, not the original execute function.
+    expect(mockCreateCliLanguageModelWithTools).toHaveBeenCalledTimes(1);
+    const bridgeCall = mockCreateCliLanguageModelWithTools.mock.calls[0][0];
+    expect(bridgeCall.provider).toBe("claude-code");
+    expect(bridgeCall.modelName).toBe("sonnet");
+    expect(bridgeCall.tools.finalizeResults.description).toBe(
+      "Finalize results",
+    );
+    expect(bridgeCall.tools.finalizeResults.execute).not.toBe(
+      tools.finalizeResults.execute,
+    );
+    await bridgeCall.tools.finalizeResults.execute({}, {});
+    expect(tools.finalizeResults.execute).toHaveBeenCalledTimes(1);
+    expect(mockGenerateText).toHaveBeenCalledTimes(1);
+  });
+
+  it("still falls back after an invalid tool call that never executed", async () => {
+    const primaryModel = createModel("primary-model");
+    const fallbackModel = createModel("fallback-model");
+    const modelOptions = createModelOptions({
+      provider: "bedrock",
+      modelName: "primary",
+      model: primaryModel,
+      fallbackModels: [
+        createResolvedModel({
+          provider: "openrouter",
+          modelName: "fallback",
+          model: fallbackModel,
+        }),
+      ],
     });
+    mockExtractLLMErrorInfo.mockReturnValue({
+      retryable: true,
+      isRateLimit: false,
+      retryAfterMs: undefined,
+    });
+    mockGenerateText
+      .mockImplementationOnce(async (request) => {
+        await request.onStepEnd({
+          toolCalls: [
+            { toolName: "unknownTool", dynamic: true, invalid: true },
+          ],
+        });
+        throw new Error("provider unavailable");
+      })
+      .mockResolvedValueOnce(createTextResult({ text: "fallback success" }));
+
+    const generateText = createGenerateTextForTest({
+      label: "Invalid tool call fallback",
+      modelOptions,
+    });
+    const result = await generateText({
+      prompt: "hello",
+      model: primaryModel,
+    });
+
+    expect(result.text).toBe("fallback success");
+    expect(mockGenerateText).toHaveBeenCalledTimes(2);
+  });
+
+  it("does not fall back after a provider-executed tool call", async () => {
+    const primaryModel = createModel("primary-model");
+    const fallbackModel = createModel("fallback-model");
+    const modelOptions = createModelOptions({
+      provider: "bedrock",
+      modelName: "primary",
+      model: primaryModel,
+      fallbackModels: [
+        createResolvedModel({
+          provider: "openrouter",
+          modelName: "fallback",
+          model: fallbackModel,
+        }),
+      ],
+    });
+    mockExtractLLMErrorInfo.mockReturnValue({
+      retryable: true,
+      isRateLimit: false,
+      retryAfterMs: undefined,
+    });
+    mockGenerateText.mockImplementation(async (request) => {
+      await request.onStepEnd({
+        toolCalls: [{ toolName: "webSearch", providerExecuted: true }],
+      });
+      throw new Error("provider unavailable");
+    });
+
+    const generateText = createGenerateTextForTest({
+      label: "Provider tool no fallback",
+      modelOptions,
+    });
+
+    await expect(
+      generateText({ prompt: "hello", model: primaryModel }),
+    ).rejects.toThrow("provider unavailable");
     expect(mockGenerateText).toHaveBeenCalledTimes(1);
   });
 

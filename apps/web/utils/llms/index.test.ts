@@ -38,7 +38,9 @@ describe("isTransientNetworkError", () => {
   });
 
   it("should return true for UND_ERR_CONNECT_TIMEOUT error", () => {
-    const error = new Error("fetch failed");
+    // Outer message must not itself be transient, or this would pass
+    // without the UND_ERR_CONNECT_TIMEOUT code being recognized.
+    const error = new Error("request failed");
     error.cause = Object.assign(new Error("Connect Timeout Error"), {
       code: "UND_ERR_CONNECT_TIMEOUT",
     });
