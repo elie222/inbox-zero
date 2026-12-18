@@ -92,6 +92,32 @@ describe("calculateUsageCost", () => {
     ).toBeCloseTo(0.75 + 0.075 + 3.75);
   });
 
+  it("bills Anthropic one-hour cache writes at twice the input price", () => {
+    const usage = {
+      ...languageModelUsage({
+        inputTokens: 1_500_000,
+        cacheWriteTokens: 1_000_000,
+        outputTokens: 0,
+        totalTokens: 1_500_000,
+      }),
+      raw: {
+        cache_creation: {
+          ephemeral_5m_input_tokens: 400_000,
+          ephemeral_1h_input_tokens: 600_000,
+        },
+      },
+    };
+
+    // 0.5M uncached at $3 + 0.4M 5m writes at $3.75 + 0.6M 1h writes at $6
+    expect(
+      calculateUsageCost({
+        provider: "anthropic",
+        model: "claude-sonnet-4-6",
+        usage,
+      }),
+    ).toBeCloseTo(1.5 + 1.5 + 3.6);
+  });
+
   it("applies cached input pricing when cached tokens are present", () => {
     const provider = "openrouter";
     const model = "openai/gpt-5.1";
