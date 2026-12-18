@@ -13,7 +13,17 @@ import {
   type FollowUpNotificationChannel,
 } from "@/utils/follow-up/send-follow-up-notification";
 import { parseFollowUpNotificationDeliveries } from "@/utils/follow-up/notification-deliveries";
-import { ThreadTrackerType, SystemType } from "@/generated/prisma/enums";
+import {
+  type FollowUpReminderMode,
+  ThreadTrackerType,
+  SystemType,
+} from "@/generated/prisma/enums";
+import {
+  isWeekendForUser,
+  MAX_REMINDER_RETURN_ATTEMPTS,
+  returnsToInbox,
+  returnThreadToInbox,
+} from "@/utils/follow-up/auto-reminders";
 import { isDraftRepliesEnabled } from "@/utils/rule/draft-replies";
 import {
   cacheProcessedFollowUpHistoryIds,
@@ -76,6 +86,7 @@ const followUpReminderAccountSelect = {
   followUpAwaitingReplyDays: true,
   followUpNeedsReplyDays: true,
   followUpAutoDraftEnabled: true,
+  followUpReminderMode: true,
   user: {
     select: {
       aiProvider: true,
@@ -94,6 +105,8 @@ type FollowUpReminderAccount = EmailAccountWithAI & {
   followUpAwaitingReplyDays: number | null;
   followUpNeedsReplyDays: number | null;
   followUpAutoDraftEnabled: boolean;
+  /** Older callers that predate Auto Reminders leave it out: off. */
+  followUpReminderMode?: FollowUpReminderMode;
 };
 
 type FollowUpReminderAccountResult =
@@ -238,6 +251,8 @@ export async function processAccountFollowUps({
     systemType: SystemType.AWAITING_REPLY,
     thresholdDays: emailAccount.followUpAwaitingReplyDays,
     generateDraft: await shouldGenerateFollowUpDrafts(emailAccount),
+    returnToInbox: returnsToInbox(emailAccount.followUpReminderMode),
+    skipAnsweredAwaiting: emailAccount.followUpReminderMode === "EXTERNAL",
     emailAccount,
     provider,
     providerName,
@@ -253,6 +268,7 @@ export async function processAccountFollowUps({
     systemType: SystemType.TO_REPLY,
     thresholdDays: emailAccount.followUpNeedsReplyDays,
     generateDraft: false,
+    returnToInbox: false,
     emailAccount,
     provider,
     providerName,
@@ -305,6 +321,8 @@ async function processFollowUpsForType({
   systemType,
   thresholdDays,
   generateDraft,
+  returnToInbox = false,
+  skipAnsweredAwaiting = false,
   emailAccount,
   provider,
   providerName,
@@ -318,6 +336,13 @@ async function processFollowUpsForType({
   systemType: SystemType;
   thresholdDays: number | null;
   generateDraft: boolean;
+  /** Auto Reminders: bring the conversation back to the inbox, unread. */
+  returnToInbox?: boolean;
+  /**
+   * Auto Reminders on "all external recipients" track sent mail without the
+   * AI, so a latest message from someone else means they answered.
+   */
+  skipAnsweredAwaiting?: boolean;
   emailAccount: EmailAccountWithAI;
   provider: EmailProvider;
   providerName: string;
@@ -329,6 +354,11 @@ async function processFollowUpsForType({
   logger: Logger;
 }) {
   if (thresholdDays === null) return;
+  // Auto Reminders come back on weekdays only: Monday's run picks these up.
+  if (returnToInbox && isWeekendForUser(now, emailAccount.timezone)) {
+    logger.info("Holding auto reminders until a weekday", { systemType });
+    return;
+  }
 
   const dbLabelInfo = dbLabels[systemType as keyof LabelIds];
   const providerLabelIds = new Set(providerLabels.map((l) => l.id));
@@ -357,6 +387,9 @@ async function processFollowUpsForType({
   let skippedAlreadyProcessedCount = 0;
   let skippedNoLatestMessageCount = 0;
   let skippedTooRecentCount = 0;
+  let skippedAnsweredCount = 0;
+  let skippedMutedCount = 0;
+  let retriedReturnCount = 0;
   let errorCount = 0;
   const skippedAlreadyProcessedThreadIds = new Set<string>();
 
@@ -371,7 +404,9 @@ async function processFollowUpsForType({
       query: { labelId },
       maxResults: Math.min(
         FOLLOW_UP_THREAD_SCAN_LIMIT -
-          (scannedThreadIds.size - skippedAlreadyProcessedCount),
+          (scannedThreadIds.size -
+            skippedAlreadyProcessedCount -
+            skippedMutedCount),
         FOLLOW_UP_MAX_SCANNED_THREADS - scannedThreadIds.size,
       ),
       pageToken,
@@ -435,6 +470,12 @@ async function processFollowUpsForType({
     });
     const processedLedgerStats =
       summarizeProcessedFollowUpLedger(processedLedger);
+    // A muted conversation keeps its Awaiting Reply label but is never
+    // labelled, drafted for or put back in the inbox.
+    const mutedThreadIds = await getMutedThreadIds({
+      emailAccountId: emailAccount.id,
+      threadIds,
+    });
 
     logger.info("Loaded processed follow-up ledger", {
       systemType,
@@ -446,6 +487,11 @@ async function processFollowUpsForType({
 
     for (const thread of threads) {
       const threadLogger = logger.with({ threadId: thread.id });
+
+      if (mutedThreadIds.has(thread.id)) {
+        skippedMutedCount++;
+        continue;
+      }
 
       try {
         const lastMessage = await provider.getLatestMessageFromThreadSnapshot({
@@ -480,6 +526,25 @@ async function processFollowUpsForType({
         });
 
         if (processedReason) {
+          // A reminder whose return failed on an earlier run gets another go,
+          // without the label, draft and notifications it already had.
+          const pendingReturn = returnToInbox
+            ? ledgerEntry?.pendingReturn
+            : undefined;
+          if (
+            pendingReturn &&
+            isMessageFromUser(lastMessage, emailAccount.email)
+          ) {
+            retriedReturnCount++;
+            await attemptReminderReturn({
+              provider,
+              providerName,
+              threadId: thread.id,
+              trackerId: pendingReturn.trackerId,
+              now,
+              logger: threadLogger,
+            });
+          }
           skippedAlreadyProcessedCount++;
           skippedAlreadyProcessedThreadIds.add(thread.id);
           if (thread.historyId) {
@@ -495,6 +560,29 @@ async function processFollowUpsForType({
             processedReason,
             ledgerMessageIdCount: ledgerEntry?.messageIds.size ?? 0,
             ledgerSentAtCount: ledgerEntry?.sentAtTimes.size ?? 0,
+          });
+          continue;
+        }
+
+        if (
+          skipAnsweredAwaiting &&
+          systemType === SystemType.AWAITING_REPLY &&
+          !isMessageFromUser(lastMessage, emailAccount.email) &&
+          !(await isAwaitingTrackedMessage({
+            emailAccountId: emailAccount.id,
+            threadId: thread.id,
+            messageId: lastMessage.id,
+          }))
+        ) {
+          skippedAnsweredCount++;
+          threadLogger.info("Skipping awaiting thread the other side answered");
+          await settleAnsweredAwaitingThread({
+            emailAccountId: emailAccount.id,
+            threadId: thread.id,
+            awaitingLabelId: labelId,
+            provider,
+            providerName,
+            logger: threadLogger,
           });
           continue;
         }
@@ -606,6 +694,20 @@ async function processFollowUpsForType({
           trackerType,
           trackerWritePath,
         });
+
+        if (
+          returnToInbox &&
+          isMessageFromUser(lastMessage, emailAccount.email)
+        ) {
+          await attemptReminderReturn({
+            provider,
+            providerName,
+            threadId: thread.id,
+            trackerId: tracker.id,
+            now,
+            logger: threadLogger,
+          });
+        }
 
         let draftCreated = false;
         if (generateDraft) {
@@ -750,7 +852,7 @@ async function processFollowUpsForType({
   } while (
     pageToken &&
     scannedThreadIds.size < FOLLOW_UP_MAX_SCANNED_THREADS &&
-    scannedThreadIds.size - skippedAlreadyProcessedCount <
+    scannedThreadIds.size - skippedAlreadyProcessedCount - skippedMutedCount <
       FOLLOW_UP_THREAD_SCAN_LIMIT
   );
 
@@ -765,7 +867,9 @@ async function processFollowUpsForType({
   const skippedCount =
     skippedAlreadyProcessedCount +
     skippedNoLatestMessageCount +
-    skippedTooRecentCount;
+    skippedTooRecentCount +
+    skippedAnsweredCount +
+    skippedMutedCount;
 
   if (skippedAlreadyProcessedThreadIds.size > 0) {
     logger.info("Skipping already-processed threads", {
@@ -786,6 +890,9 @@ async function processFollowUpsForType({
     skippedAlreadyProcessed: skippedAlreadyProcessedCount,
     skippedNoLatestMessage: skippedNoLatestMessageCount,
     skippedTooRecent: skippedTooRecentCount,
+    skippedMuted: skippedMutedCount,
+    ...(skipAnsweredAwaiting && { skippedAnswered: skippedAnsweredCount }),
+    ...(returnToInbox && { retriedReminderReturns: retriedReturnCount }),
     errors: errorCount,
     eligibilityWindowMinutes: FOLLOW_UP_ELIGIBILITY_WINDOW_MINUTES,
     thresholdDays,
@@ -794,7 +901,12 @@ async function processFollowUpsForType({
 
 type ProcessedFollowUpLedger = Map<
   string,
-  { messageIds: Set<string>; sentAtTimes: Set<number> }
+  {
+    messageIds: Set<string>;
+    sentAtTimes: Set<number>;
+    /** An Auto Reminder whose return to the inbox failed and may retry. */
+    pendingReturn?: { trackerId: string };
+  }
 >;
 
 async function getProcessedFollowUpLedger({
@@ -815,7 +927,17 @@ async function getProcessedFollowUpLedger({
         { followUpDraftId: { not: null } },
       ],
     },
-    select: { threadId: true, messageId: true, sentAt: true },
+    select: {
+      id: true,
+      threadId: true,
+      messageId: true,
+      sentAt: true,
+      type: true,
+      resolved: true,
+      followUpAppliedAt: true,
+      reminderReturnedAt: true,
+      reminderReturnAttempts: true,
+    },
   });
 
   const processedLedger: ProcessedFollowUpLedger = new Map();
@@ -829,10 +951,153 @@ async function getProcessedFollowUpLedger({
     if (tracker.sentAt) {
       processed.sentAtTimes.add(tracker.sentAt.getTime());
     }
+    if (isPendingReminderReturn(tracker)) {
+      processed.pendingReturn = { trackerId: tracker.id };
+    }
     processedLedger.set(tracker.threadId, processed);
   }
 
   return processedLedger;
+}
+
+/**
+ * A reminder that was tried and did not reach the inbox. Trackers with no
+ * attempt (follow-ups from before Auto Reminders were on) never qualify, so
+ * turning the setting on does not pull old conversations back.
+ */
+export function isPendingReminderReturn(tracker: {
+  type: ThreadTrackerType;
+  resolved: boolean;
+  followUpAppliedAt: Date | null;
+  reminderReturnedAt: Date | null;
+  reminderReturnAttempts: number;
+}) {
+  return (
+    tracker.type === ThreadTrackerType.AWAITING &&
+    !tracker.resolved &&
+    tracker.followUpAppliedAt !== null &&
+    tracker.reminderReturnedAt === null &&
+    tracker.reminderReturnAttempts >= 1 &&
+    tracker.reminderReturnAttempts < MAX_REMINDER_RETURN_ATTEMPTS
+  );
+}
+
+/**
+ * One try at bringing a reminder back to the inbox. The tracker records the
+ * attempt, and reminderReturnedAt only once something reached the inbox, so
+ * a failed return is retried by later runs (isPendingReminderReturn).
+ */
+async function attemptReminderReturn({
+  provider,
+  providerName,
+  threadId,
+  trackerId,
+  now,
+  logger,
+}: {
+  provider: EmailProvider;
+  providerName: string;
+  threadId: string;
+  trackerId: string;
+  now: Date;
+  logger: Logger;
+}) {
+  let surfaced = false;
+  let failure: unknown;
+  try {
+    const result = await returnThreadToInbox({ provider, threadId, logger });
+    surfaced = result.surfaced;
+    if (surfaced)
+      logger.info("Auto reminder returned thread to the inbox", {
+        method: result.method,
+      });
+  } catch (error) {
+    failure = error;
+  }
+
+  try {
+    await prisma.threadTracker.update({
+      where: { id: trackerId },
+      data: {
+        reminderReturnAttempts: { increment: 1 },
+        ...(surfaced && { reminderReturnedAt: now }),
+      },
+    });
+  } catch (error) {
+    logger.error("Could not record the auto reminder attempt", { error });
+    captureException(error);
+  }
+
+  if (failure === undefined) return;
+  // Throttling stops the whole account run; the next run retries the return.
+  if (isEmailProviderRateLimitError({ error: failure, provider: providerName }))
+    throw failure;
+  logger.error("Auto reminder could not return thread; a later run retries", {
+    error: failure,
+  });
+  captureException(failure);
+}
+
+/** Whether the AI marked this very message as awaiting a reply. */
+async function isAwaitingTrackedMessage({
+  emailAccountId,
+  threadId,
+  messageId,
+}: {
+  emailAccountId: string;
+  threadId: string;
+  messageId: string;
+}) {
+  const tracker = await prisma.threadTracker.findFirst({
+    where: {
+      emailAccountId,
+      threadId,
+      messageId,
+      type: ThreadTrackerType.AWAITING,
+      resolved: false,
+    },
+    select: { id: true },
+  });
+  return Boolean(tracker);
+}
+
+/**
+ * The other side answered a conversation that still carries Awaiting Reply:
+ * drop the label and resolve the trackers so the next run skips it.
+ */
+async function settleAnsweredAwaitingThread({
+  emailAccountId,
+  threadId,
+  awaitingLabelId,
+  provider,
+  providerName,
+  logger,
+}: {
+  emailAccountId: string;
+  threadId: string;
+  awaitingLabelId: string;
+  provider: EmailProvider;
+  providerName: string;
+  logger: Logger;
+}) {
+  await prisma.threadTracker.updateMany({
+    where: {
+      emailAccountId,
+      threadId,
+      type: ThreadTrackerType.AWAITING,
+      resolved: false,
+    },
+    data: { resolved: true },
+  });
+  try {
+    await provider.removeThreadLabel(threadId, awaitingLabelId);
+  } catch (error) {
+    if (isEmailProviderRateLimitError({ error, provider: providerName }))
+      throw error;
+    logger.warn("Could not remove Awaiting Reply from an answered thread", {
+      error,
+    });
+  }
 }
 
 function summarizeProcessedFollowUpLedger(ledger: ProcessedFollowUpLedger) {
@@ -1007,4 +1272,19 @@ async function shouldGenerateFollowUpDrafts(
   });
 
   return isDraftRepliesEnabled(toReplyRule);
+}
+
+async function getMutedThreadIds({
+  emailAccountId,
+  threadIds,
+}: {
+  emailAccountId: string;
+  threadIds: string[];
+}): Promise<Set<string>> {
+  if (!threadIds.length) return new Set();
+  const muted = await prisma.mutedThread.findMany({
+    where: { emailAccountId, threadId: { in: threadIds } },
+    select: { threadId: true },
+  });
+  return new Set(muted.map((row) => row.threadId));
 }

@@ -8,7 +8,11 @@ import {
   mailSplitToThreadsQuery,
   otherMailSplitQuery,
 } from "@/utils/split-inbox/split-query";
-import { threadsQueryToPredicate } from "./threads-query";
+import {
+  noReplyFilterClauses,
+  threadsQueryToPredicate,
+  withPredicateClauses,
+} from "./threads-query";
 
 describe("threadsQueryToPredicate", () => {
   it("keeps inbox mail sent to a recipient split's domain in that split, not Other", () => {
@@ -45,6 +49,41 @@ describe("threadsQueryToPredicate", () => {
         inOther,
       ),
     ).toBe(true);
+  });
+
+  it("matches subject and Cc splits locally the way the provider query does", () => {
+    const split = {
+      id: "reports",
+      name: "Reports",
+      matchAll: true,
+      filters: [
+        { kind: "SUBJECT" as const, value: "Weekly Report" },
+        { kind: "CC" as const, value: "@example.org" },
+      ],
+    };
+    const inSplit = threadsQueryToPredicate(mailSplitToThreadsQuery(split));
+    const inOther = threadsQueryToPredicate(otherMailSplitQuery([split]));
+
+    const matching = inboxMessage({
+      subject: "Re: weekly report, week 12",
+      cc: ["Lead <lead@example.org>"],
+    });
+    const toOnly = inboxMessage({
+      subject: "Weekly report",
+      to: ["lead@example.org"],
+    });
+    expect(messageMatchesPredicate(matching, inSplit)).toBe(true);
+    expect(messageMatchesPredicate(toOnly, inSplit)).toBe(false);
+    expect(messageMatchesPredicate(matching, inOther)).toBe(false);
+    expect(messageMatchesPredicate(toOnly, inOther)).toBe(true);
+
+    const anyOf = threadsQueryToPredicate(
+      mailSplitToThreadsQuery({ ...split, matchAll: false }),
+    );
+    expect(messageMatchesPredicate(toOnly, anyOf)).toBe(true);
+    expect(
+      messageMatchesPredicate(inboxMessage({ subject: "Lunch" }), anyOf),
+    ).toBe(false);
   });
 
   it("maps unread inbox queries onto a same-message all-predicate", () => {
@@ -427,3 +466,97 @@ function inboxMessage(fields: Partial<EffectiveMessage>): EffectiveMessage {
     ...fields,
   };
 }
+
+describe("noReplyFilterClauses", () => {
+  it("falls back to the newest message being the account's own without tracking", () => {
+    expect(noReplyFilterClauses(undefined)).toEqual([
+      { kind: "awaiting_reply" },
+    ]);
+    expect(
+      noReplyFilterClauses({ trackingEnabled: false, messageIds: ["m-1"] }),
+    ).toEqual([{ kind: "awaiting_reply" }]);
+  });
+
+  it("keeps only conversations the reply tracker still marks as awaiting", () => {
+    expect(
+      noReplyFilterClauses({ trackingEnabled: true, messageIds: ["m-2"] }),
+    ).toEqual([
+      { kind: "awaiting_reply" },
+      {
+        kind: "not",
+        predicate: {
+          kind: "no_matching_message",
+          predicate: { kind: "message", ids: ["m-2"] },
+        },
+      },
+    ]);
+  });
+
+  it("matches the inbox conversation whose tracked reply is still unanswered", () => {
+    const predicate = withPredicateClauses(
+      threadsQueryToPredicate({ type: "inbox" }),
+      noReplyFilterClauses({ trackingEnabled: true, messageIds: ["m-sent"] }),
+    );
+    const theirs = inboxMessage({ messageId: "m-in", roles: ["inbox"] });
+    const mine = inboxMessage({
+      messageId: "m-sent",
+      roles: ["sent"],
+      receivedAtMs: 2,
+    });
+    const answer = inboxMessage({
+      messageId: "m-answer",
+      roles: ["inbox"],
+      receivedAtMs: 3,
+    });
+    expect(conversationMatchesPredicate([theirs, mine], predicate)).toBe(true);
+    expect(
+      conversationMatchesPredicate([theirs, mine, answer], predicate),
+    ).toBe(false);
+    expect(
+      conversationMatchesPredicate(
+        [theirs, { ...mine, messageId: "m-untracked" }],
+        predicate,
+      ),
+    ).toBe(false);
+  });
+});
+
+describe("withPredicateClauses", () => {
+  it("keeps one flat all so the store can start from the view's index", () => {
+    expect(
+      withPredicateClauses({ kind: "mailbox", mailbox: "inbox" }, [
+        { kind: "awaiting_reply" },
+      ]),
+    ).toEqual({
+      kind: "all",
+      predicates: [
+        { kind: "mailbox", mailbox: "inbox" },
+        { kind: "awaiting_reply" },
+      ],
+    });
+    expect(
+      withPredicateClauses(
+        {
+          kind: "all",
+          predicates: [
+            { kind: "role", role: "inbox" },
+            { kind: "read", value: false },
+          ],
+        },
+        [{ kind: "awaiting_reply" }],
+      ),
+    ).toEqual({
+      kind: "all",
+      predicates: [
+        { kind: "role", role: "inbox" },
+        { kind: "read", value: false },
+        { kind: "awaiting_reply" },
+      ],
+    });
+  });
+
+  it("returns the predicate unchanged without clauses", () => {
+    const predicate = { kind: "role", role: "inbox" } as const;
+    expect(withPredicateClauses(predicate, [])).toBe(predicate);
+  });
+});

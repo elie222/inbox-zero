@@ -16,10 +16,18 @@ import {
   type ListThread,
 } from "./types";
 import { useOptionalMailClient } from "@inboxzero/mail-react/MailEngineProvider";
-import type { MetadataChange } from "@inboxzero/mail-core/commands";
+import {
+  type MetadataChange,
+  SOMEDAY_UNTIL_MS,
+  type SnoozeMode,
+} from "@inboxzero/mail-core/commands";
 import { submitConversationChanges } from "@/utils/mail-engine/submit-conversations";
 import { admissionRejectionCopy } from "@/utils/mail-engine/admission-notice";
 import { formatDayAtTime } from "@/utils/date";
+import {
+  getMutedLabelAction,
+  setThreadsMutedAction,
+} from "@/utils/actions/mute";
 
 /** Engine changes queued in order; an action is undoable when every step has a compensation. */
 type UndoableAction = {
@@ -34,6 +42,10 @@ type UndoableAction = {
   queueFailed: (i18n: I18n, failedCount: number, total: number) => string;
   /** Undo brings the threads back into view, so the reader can return to them. */
   removesFromView: boolean;
+  /** Runs once the change is queued for these conversations. */
+  onApplied?: (targets: ThreadActionTarget[]) => void;
+  /** Runs once undo put these conversations back. */
+  onUndone?: (targets: ThreadActionTarget[]) => void;
 };
 
 type ThreadSnapshot = {
@@ -51,6 +63,7 @@ export type ThreadActionTarget = Omit<ThreadSnapshot, "mutationId">;
 type UndoStep = { compensation: MetadataChange; snapshots: ThreadSnapshot[] };
 
 type UndoableBatch = {
+  onUndone?: (targets: ThreadActionTarget[]) => void;
   removesFromView: boolean;
   steps: UndoStep[];
   targets: ThreadActionTarget[];
@@ -219,6 +232,7 @@ export function useThreadActions({
       const failedCount = total - restored.length;
 
       if (restored.length) {
+        batch.onUndone?.(restored);
         toast.success(
           t(i18n)`${plural(restored.length, {
             one: "Restored",
@@ -252,8 +266,13 @@ export function useThreadActions({
   }, [undoBatch]);
 
   const admitUndoable = useCallback(
-    async (action: UndoableAction, threadKeys: string[]) => {
-      let queued = resolveTargets(threadKeys);
+    async (
+      action: UndoableAction,
+      threadKeys: string[],
+      /** Conversations outside the list, such as every one from a sender. */
+      explicitTargets?: ThreadActionTarget[],
+    ) => {
+      let queued = explicitTargets ?? resolveTargets(threadKeys);
       const steps: UndoStep[] = [];
       const rejectionCodes: string[] = [];
       for (const step of action.steps) {
@@ -307,8 +326,10 @@ export function useThreadActions({
         return [];
       }
 
+      action.onApplied?.(queued);
       if (action.steps.every((step) => step.compensation)) {
         const batch: UndoableBatch = {
+          onUndone: action.onUndone,
           removesFromView: action.removesFromView,
           steps: steps.map((step) => ({
             ...step,
@@ -346,11 +367,15 @@ export function useThreadActions({
   );
 
   const runUndoable = useCallback(
-    (action: UndoableAction, threadKeys: string[]) => {
+    (
+      action: UndoableAction,
+      threadKeys: string[],
+      explicitTargets?: ThreadActionTarget[],
+    ) => {
       // Queued one after another, so the Undo toast and `z` always belong to
       // the action that finished last, even when one is still being queued.
       const admission = pendingUndoable.current.then(() =>
-        admitUndoable(action, threadKeys),
+        admitUndoable(action, threadKeys, explicitTargets),
       );
       pendingUndoable.current = admission.catch(() => undefined);
       return admission;
@@ -421,22 +446,44 @@ export function useThreadActions({
   );
 
   const snooze = useCallback(
-    async (threadKeys: string[], snoozedUntil: Date) => {
+    async (
+      threadKeys: string[],
+      snoozedUntil: Date | null,
+      mode: SnoozeMode = "regardless",
+    ) => {
       const targets = resolveTargets(threadKeys);
+      const someday = mode === "someday" || !snoozedUntil;
       const { snapshots, rejectionCodes } = await enqueueTargets(targets, {
         kind: "snooze",
-        untilMs: snoozedUntil.getTime(),
+        untilMs: someday ? SOMEDAY_UNTIL_MS : snoozedUntil.getTime(),
+        ...(someday
+          ? { mode: "someday" as const }
+          : mode !== "regardless" && { mode }),
       });
       const total = threadKeys.length;
       const failedCount = total - snapshots.length;
       if (snapshots.length) {
-        const snoozedUntilLabel = formatDayAtTime(snoozedUntil, i18n);
-        toast.success(
-          t(i18n)`${plural(snapshots.length, {
-            one: `Snoozed until ${snoozedUntilLabel}`,
-            other: "Snoozed # conversations",
-          })}`,
-        );
+        if (someday) {
+          toast.success(
+            t(i18n)`${plural(snapshots.length, {
+              one: "Moved to Someday",
+              other: "Moved # conversations to Someday",
+            })}`,
+          );
+        } else {
+          const snoozedUntilLabel = formatDayAtTime(snoozedUntil, i18n);
+          toast.success(
+            mode === "if_no_reply"
+              ? t(i18n)`${plural(snapshots.length, {
+                  one: `Reminder set for ${snoozedUntilLabel} if no reply`,
+                  other: "Reminders set for # conversations if no reply",
+                })}`
+              : t(i18n)`${plural(snapshots.length, {
+                  one: `Reminder set for ${snoozedUntilLabel}`,
+                  other: "Reminders set for # conversations",
+                })}`,
+          );
+        }
       }
       if (failedCount) {
         toast.error(
@@ -494,7 +541,96 @@ export function useThreadActions({
     [enqueueTargets, i18n, resolveTargets],
   );
 
+  const mutedLabelIds = useRef(new Map<string, string>());
+  /** The account's Muted label, created on the server the first time. */
+  const resolveMutedLabelId = useCallback(async (accountId: string) => {
+    const cached = mutedLabelIds.current.get(accountId);
+    if (cached) return cached;
+    const result = await getMutedLabelAction(accountId).catch(() => null);
+    const labelId = result?.data?.id;
+    if (labelId) mutedLabelIds.current.set(accountId, labelId);
+    return labelId ?? null;
+  }, []);
+
+  // The mailbox change goes through the engine (optimistic, undone with Z);
+  // the record that files away later replies is written beside it.
+  const recordMute = useCallback(
+    (targets: ThreadActionTarget[], muted: boolean) => {
+      for (const [accountId, accountTargets] of Object.entries(
+        groupBy(targets, (target) => target.emailAccountId),
+      )) {
+        setThreadsMutedAction(accountId, {
+          threadIds: accountTargets.map((target) => target.threadId),
+          muted,
+        })
+          .then((result) => {
+            if (result?.serverError || result?.validationErrors)
+              throw new Error(result.serverError ?? "invalid");
+          })
+          .catch(() => {
+            toast.error(
+              muted
+                ? t(
+                    i18n,
+                  )`Couldn't save the mute. New replies may still reach your inbox.`
+                : t(
+                    i18n,
+                  )`Couldn't save the unmute. New replies may still skip your inbox.`,
+            );
+          });
+      }
+    },
+    [i18n],
+  );
+
+  const runMuteChange = useCallback(
+    async (
+      threadKeys: string[],
+      build: (labelId: string) => UndoableAction,
+    ) => {
+      const accountIds = [
+        ...new Set(
+          resolveTargets(threadKeys).map((target) => target.emailAccountId),
+        ),
+      ];
+      // One label per account, and one engine change per action.
+      if (accountIds.length !== 1) {
+        if (accountIds.length > 1)
+          toast.error(t(i18n)`Mute conversations from one account at a time`);
+        return [];
+      }
+      const labelId = await resolveMutedLabelId(accountIds[0]);
+      if (!labelId) {
+        toast.error(t(i18n)`Couldn't reach the Muted label. Try again.`);
+        return [];
+      }
+      return runUndoable(build(labelId), threadKeys);
+    },
+    [i18n, resolveMutedLabelId, resolveTargets, runUndoable],
+  );
+
   return {
+    mute: useCallback(
+      (threadKeys: string[]) =>
+        runMuteChange(threadKeys, (labelId) =>
+          muteAction(labelId, muteRecordHooks(labelId, true, recordMute)),
+        ),
+      [recordMute, runMuteChange],
+    ),
+    unmute: useCallback(
+      (
+        threadKeys: string[],
+        { removesFromView = false }: { removesFromView?: boolean } = {},
+      ) =>
+        runMuteChange(threadKeys, (labelId) =>
+          unmuteAction(
+            labelId,
+            removesFromView,
+            muteRecordHooks(labelId, false, recordMute),
+          ),
+        ),
+      [recordMute, runMuteChange],
+    ),
     archive: useCallback(
       (threadKeys: string[]) => runUndoable(ARCHIVE, threadKeys),
       [runUndoable],
@@ -511,8 +647,78 @@ export function useThreadActions({
       (
         threadKeys: string[],
         labelId: string,
-        { archive = false }: { archive?: boolean } = {},
-      ) => runUndoable(labelAction(labelId, archive), threadKeys),
+        {
+          archive = false,
+          mutedLabelId,
+        }: {
+          archive?: boolean;
+          /** Adding the Muted label mutes, so the record follows. */
+          mutedLabelId?: string | null;
+        } = {},
+      ) =>
+        runUndoable(
+          {
+            ...labelAction(labelId, archive),
+            ...(mutedLabelId &&
+              labelId === mutedLabelId &&
+              muteRecordHooks(mutedLabelId, true, recordMute)),
+          },
+          threadKeys,
+        ),
+      [recordMute, runUndoable],
+    ),
+    removeLabels: useCallback(
+      (
+        threadKeys: string[],
+        labelIds: string[],
+        {
+          removesFromView = false,
+          mutedLabelId,
+        }: {
+          removesFromView?: boolean;
+          /** Taking the Muted label off unmutes, so the record follows. */
+          mutedLabelId?: string | null;
+        } = {},
+      ) =>
+        runUndoable(
+          {
+            ...removeLabelsAction(labelIds, removesFromView),
+            ...(mutedLabelId &&
+              labelIds.includes(mutedLabelId) &&
+              muteRecordHooks(mutedLabelId, false, recordMute)),
+          },
+          threadKeys,
+        ),
+      [recordMute, runUndoable],
+    ),
+    /**
+     * Superhuman's Move to Important / Move to Other for conversations:
+     * Gmail's importance marker, which the Important split matches.
+     * `onApplied` and `onUndone` keep the server's record of the move (which
+     * sorts later mail in the conversation the same way) in step with it.
+     */
+    setImportance: useCallback(
+      (
+        threadKeys: string[],
+        important: boolean,
+        {
+          removesFromView = false,
+          onApplied,
+          onUndone,
+        }: {
+          removesFromView?: boolean;
+          onApplied?: UndoableAction["onApplied"];
+          onUndone?: UndoableAction["onUndone"];
+        } = {},
+      ) =>
+        runUndoable(
+          {
+            ...importanceAction(important, removesFromView),
+            onApplied,
+            onUndone,
+          },
+          threadKeys,
+        ),
       [runUndoable],
     ),
     moveToFolder: useCallback(
@@ -534,6 +740,26 @@ export function useThreadActions({
       (threadKeys: string[]) => setReadState(threadKeys, true, false),
       [setReadState],
     ),
+    /** Mark Done every given conversation, listed or not, with Undo. */
+    archiveThreadTargets: useCallback(
+      (targets: ThreadActionTarget[]) =>
+        runUndoable(
+          ARCHIVE,
+          targets.map((target) => target.key),
+          targets,
+        ),
+      [runUndoable],
+    ),
+    /** Trash every given conversation, listed or not, with Undo. */
+    trashThreadTargets: useCallback(
+      (targets: ThreadActionTarget[]) =>
+        runUndoable(
+          TRASH,
+          targets.map((target) => target.key),
+          targets,
+        ),
+      [runUndoable],
+    ),
     markSpam,
     setReadState,
     setStarredState,
@@ -547,8 +773,8 @@ const ARCHIVE: UndoableAction = {
   steps: [{ change: { kind: "archive" }, compensation: { kind: "unarchive" } }],
   done: (i18n, count) =>
     t(i18n)`${plural(count, {
-      one: "Archived",
-      other: "Archived # conversations",
+      one: "Marked done",
+      other: "Marked # conversations done",
     })}`,
   queueFailed: (i18n, failedCount, total) =>
     failedCount === total
@@ -564,8 +790,8 @@ const MOVE_TO_INBOX: UndoableAction = {
   steps: [{ change: { kind: "unarchive" }, compensation: { kind: "archive" } }],
   done: (i18n, count) =>
     t(i18n)`${plural(count, {
-      one: "Moved to inbox",
-      other: "Moved # conversations to inbox",
+      one: "Marked not done",
+      other: "Marked # conversations not done",
     })}`,
   queueFailed: (i18n, failedCount, total) =>
     failedCount === total
@@ -598,6 +824,189 @@ const TRASH: UndoableAction = {
         })}`,
   removesFromView: true,
 };
+
+type MuteHooks = Pick<UndoableAction, "onApplied" | "onUndone">;
+
+/**
+ * Keeps the server's mute record in step with the Muted label. Undo touches
+ * only the conversations whose label the action changed: undoing a mute of a
+ * selection that held an already-muted conversation must leave that one
+ * muted, and undoing an unmute must not mute one that never was.
+ */
+export function muteRecordHooks(
+  labelId: string,
+  muted: boolean,
+  record: (targets: ThreadActionTarget[], muted: boolean) => void,
+): MuteHooks {
+  const changed = (targets: ThreadActionTarget[]) =>
+    targets.filter((target) => target.labelIds.includes(labelId) !== muted);
+  return {
+    // Muting restarts the clock for every target; unmuting clears every one.
+    onApplied: (targets) => record(targets, muted),
+    onUndone: (targets) => {
+      const undone = changed(targets);
+      if (undone.length) record(undone, !muted);
+    },
+  };
+}
+
+/**
+ * Superhuman's mute: the conversation gets the Muted label and is marked read
+ * and done. Undo puts back only what the mute changed.
+ */
+export function muteAction(labelId: string, hooks: MuteHooks): UndoableAction {
+  const label = (present: boolean): MetadataChange => ({
+    kind: "set_membership",
+    membership: "label",
+    id: labelId,
+    present,
+  });
+  return {
+    steps: [
+      {
+        change: label(true),
+        compensation: label(false),
+        compensates: (target) => !target.labelIds.includes(labelId),
+      },
+      {
+        change: { kind: "set_read", read: true },
+        compensation: { kind: "set_read", read: false },
+        compensates: (target) => target.labelIds.includes("UNREAD"),
+      },
+      {
+        change: { kind: "archive" },
+        compensation: { kind: "unarchive" },
+        compensates: (target) => target.labelIds.includes("INBOX"),
+      },
+    ],
+    done: (i18n, count) =>
+      t(i18n)`${plural(count, {
+        one: "Muted",
+        other: "Muted # conversations",
+      })}`,
+    queueFailed: (i18n, failedCount, total) =>
+      failedCount === total
+        ? t(i18n)`Couldn't queue muting`
+        : t(i18n)`${plural(failedCount, {
+            one: `Couldn't queue # of ${total} for muting`,
+            other: `Couldn't queue # of ${total} for muting`,
+          })}`,
+    removesFromView: true,
+    ...hooks,
+  };
+}
+
+/** Unmuting takes the label off; like Superhuman, it leaves the conversation where it is. */
+export function unmuteAction(
+  labelId: string,
+  removesFromView: boolean,
+  hooks: MuteHooks,
+): UndoableAction {
+  const label = (present: boolean): MetadataChange => ({
+    kind: "set_membership",
+    membership: "label",
+    id: labelId,
+    present,
+  });
+  return {
+    steps: [
+      {
+        change: label(false),
+        compensation: label(true),
+        compensates: (target) => target.labelIds.includes(labelId),
+      },
+    ],
+    done: (i18n, count) =>
+      t(i18n)`${plural(count, {
+        one: "Unmuted",
+        other: "Unmuted # conversations",
+      })}`,
+    queueFailed: (i18n, failedCount, total) =>
+      failedCount === total
+        ? t(i18n)`Couldn't queue unmuting`
+        : t(i18n)`${plural(failedCount, {
+            one: `Couldn't queue # of ${total} for unmuting`,
+            other: `Couldn't queue # of ${total} for unmuting`,
+          })}`,
+    removesFromView,
+    ...hooks,
+  };
+}
+
+function removeLabelsAction(
+  labelIds: string[],
+  removesFromView: boolean,
+): UndoableAction {
+  const label = (id: string, present: boolean): MetadataChange => ({
+    kind: "set_membership",
+    membership: "label",
+    id,
+    present,
+  });
+  return {
+    steps: labelIds.map((id) => ({
+      change: label(id, false),
+      compensation: label(id, true),
+      compensates: (target: ThreadActionTarget) => target.labelIds.includes(id),
+    })),
+    done: (i18n, count) =>
+      t(i18n)`${plural(count, {
+        one: "Label removed",
+        other: "Labels removed from # conversations",
+      })}`,
+    queueFailed: (i18n, failedCount, total) =>
+      failedCount === total
+        ? t(i18n)`Couldn't queue removing labels`
+        : t(i18n)`${plural(failedCount, {
+            one: `Couldn't queue # of ${total} for removing labels`,
+            other: `Couldn't queue # of ${total} for removing labels`,
+          })}`,
+    removesFromView,
+  };
+}
+
+export const IMPORTANT_LABEL_ID = "IMPORTANT";
+
+export function importanceAction(
+  important: boolean,
+  removesFromView: boolean,
+): UndoableAction {
+  const mark = (present: boolean): MetadataChange => ({
+    kind: "set_membership",
+    membership: "label",
+    id: IMPORTANT_LABEL_ID,
+    present,
+  });
+  return {
+    steps: [
+      {
+        change: mark(important),
+        compensation: mark(!important),
+        // Only conversations the move changed go back on undo.
+        compensates: (target) =>
+          target.labelIds.includes(IMPORTANT_LABEL_ID) !== important,
+      },
+    ],
+    done: (i18n, count) =>
+      important
+        ? t(i18n)`${plural(count, {
+            one: "Moved to Important",
+            other: "Moved # conversations to Important",
+          })}`
+        : t(i18n)`${plural(count, {
+            one: "Moved to Other",
+            other: "Moved # conversations to Other",
+          })}`,
+    queueFailed: (i18n, failedCount, total) =>
+      failedCount === total
+        ? t(i18n)`Couldn't queue the move`
+        : t(i18n)`${plural(failedCount, {
+            one: `Couldn't queue # of ${total} for the move`,
+            other: `Couldn't queue # of ${total} for the move`,
+          })}`,
+    removesFromView,
+  };
+}
 
 function labelAction(labelId: string, archive: boolean): UndoableAction {
   const label = (present: boolean): MetadataChange => ({

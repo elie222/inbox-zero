@@ -53,11 +53,13 @@ export function LabelPickerDialog({
     threadKeys: string[],
     target: { kind: "label" | "folder"; id: string },
   ) => Promise<string[]>;
-  mode?: "label" | "move";
+  /** `go` opens the picked label's view instead of changing conversations. */
+  mode?: "label" | "move" | "go";
 }) {
   const { t, i18n } = useLingui();
   const { emailAccountId, provider } = useAccount();
   const isMove = mode === "move";
+  const isGo = mode === "go";
   // Outlook categories don't change where a message lives, so moves target real folders.
   const isFolderMove = isMove && isMicrosoftProvider(provider);
   const {
@@ -114,6 +116,7 @@ export function LabelPickerDialog({
   }, [isFolderMove, folders, userLabels, countsById, provider, i18n]);
   const canCreate =
     !isFolderMove &&
+    !isGo &&
     name.length > 0 &&
     !labels.some(
       (label) => label.displayName.toLowerCase() === name.toLowerCase(),
@@ -176,7 +179,9 @@ export function LabelPickerDialog({
         onEscapeKeyDown={(event) => event.stopPropagation()}
       >
         <DialogTitle className="sr-only">
-          {isMove ? (
+          {isGo ? (
+            <Trans>Go to label</Trans>
+          ) : isMove ? (
             <Trans>Move conversations</Trans>
           ) : (
             <Trans>Label conversations</Trans>
@@ -186,7 +191,9 @@ export function LabelPickerDialog({
           <CommandInput
             aria-label={isFolderMove ? t`Search folders` : t`Search labels`}
             className="pr-8"
-            placeholder={isMove ? t`Move to…` : t`Label as…`}
+            placeholder={
+              isGo ? t`Go to label…` : isMove ? t`Move to…` : t`Label as…`
+            }
             value={search}
             onValueChange={setSearch}
             disabled={isPending}
@@ -237,7 +244,13 @@ export function LabelPickerDialog({
           >
             <Loader2Icon aria-hidden className="size-4 animate-spin" />
             <span className="sr-only">
-              {isMove ? <Trans>Moving…</Trans> : <Trans>Applying label…</Trans>}
+              {isGo ? (
+                <Trans>Opening label…</Trans>
+              ) : isMove ? (
+                <Trans>Moving…</Trans>
+              ) : (
+                <Trans>Applying label…</Trans>
+              )}
             </span>
           </div>
         )}

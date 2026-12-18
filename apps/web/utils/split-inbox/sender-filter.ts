@@ -33,3 +33,26 @@ export function matchesRecipientFilter(
     ),
   );
 }
+
+/** Matches an address filter against a message's Cc header only. */
+export function matchesCcFilter(
+  headers: { cc?: string | null },
+  filter: string,
+): boolean {
+  return extractEmailAddresses(headers.cc ?? "").some((address) =>
+    matchesSenderFilter(address, filter),
+  );
+}
+
+/**
+ * Case-insensitive "subject contains", part words included. Every path that
+ * matches a Subject split (local engine, Gmail and Outlook lists, the server
+ * matcher behind notifications) uses this meaning.
+ */
+export function matchesSubjectFilter(
+  subject: string | null | undefined,
+  filter: string,
+): boolean {
+  const needle = filter.trim().toLowerCase();
+  return !!needle && (subject ?? "").toLowerCase().includes(needle);
+}

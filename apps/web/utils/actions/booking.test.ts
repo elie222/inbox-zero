@@ -459,6 +459,9 @@ describe("booking actions", () => {
       id: "booking-link-id",
       availabilityScheduleId: "availability-schedule-id",
     } as any);
+    // Distinct pending writes, so an awaited write cannot pass for the
+    // operation handed to the transaction.
+    prisma.availabilitySchedule.update.mockResolvedValue({} as any);
     prisma.bookingLink.update.mockResolvedValue({} as any);
 
     const windows = [
@@ -487,6 +490,18 @@ describe("booking actions", () => {
         minimumNoticeMinutes: 240,
       },
     });
+    // Both writes commit together, or neither does.
+    expect(prisma.$transaction).toHaveBeenCalledOnce();
+    const [operations] = prisma.$transaction.mock.calls[0] as unknown as [
+      unknown[],
+    ];
+    expect(operations).toHaveLength(2);
+    expect(operations[0]).toBe(
+      prisma.availabilitySchedule.update.mock.results[0]?.value,
+    );
+    expect(operations[1]).toBe(
+      prisma.bookingLink.update.mock.results[0]?.value,
+    );
   });
 
   it("rejects availability updates when the link is not owned", async () => {

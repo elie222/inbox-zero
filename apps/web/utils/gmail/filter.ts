@@ -95,6 +95,47 @@ export async function createAutoArchiveFilter({
   }
 }
 
+/**
+ * Sends future mail matching `from` (an address, or "@domain") out of the inbox
+ * and into Trash. Gmail's filter documentation lists TRASH as an action label
+ * ("Delete the email") but shows SPAM only as a label to remove ("Never mark as
+ * spam"), so a block cannot route mail to Spam.
+ *
+ * Returns the filter's ID, also when an identical filter already existed.
+ */
+export async function createBlockFilter({
+  gmail,
+  from,
+  logger,
+}: {
+  gmail: gmail_v1.Gmail;
+  from: string;
+  logger: Logger;
+}): Promise<{ filterId: string | null }> {
+  const response = await createFilter({
+    gmail,
+    from,
+    addLabelIds: [GmailLabel.TRASH],
+    removeLabelIds: [GmailLabel.INBOX],
+    logger,
+  });
+  const createdId = "data" in response ? response.data?.id : undefined;
+  if (createdId) return { filterId: createdId };
+
+  const filters = await getFiltersList({ gmail });
+  const existing = filters.data?.filter?.find((filter) =>
+    isBlockFilterFor(filter, from),
+  );
+  return { filterId: existing?.id ?? null };
+}
+
+function isBlockFilterFor(filter: gmail_v1.Schema$Filter, from: string) {
+  return (
+    filter.criteria?.from?.trim().toLowerCase() === from.toLowerCase() &&
+    Boolean(filter.action?.addLabelIds?.includes(GmailLabel.TRASH))
+  );
+}
+
 export async function deleteFilter(options: {
   gmail: gmail_v1.Gmail;
   id: string;
@@ -104,6 +145,25 @@ export async function deleteFilter(options: {
   return withGmailRetry(() =>
     gmail.users.settings.filters.delete({ userId: "me", id }),
   );
+}
+
+/** Whether the filter still exists; false when Gmail reports it gone. */
+export async function hasFilter({
+  gmail,
+  id,
+}: {
+  gmail: gmail_v1.Gmail;
+  id: string;
+}): Promise<boolean> {
+  try {
+    await withGmailRetry(() =>
+      gmail.users.settings.filters.get({ userId: "me", id }),
+    );
+    return true;
+  } catch (error) {
+    if (extractErrorInfo(error).status === 404) return false;
+    throw error;
+  }
 }
 
 export async function getFiltersList(options: { gmail: gmail_v1.Gmail }) {

@@ -1,6 +1,11 @@
 import { atom } from "jotai";
 import isEqual from "lodash/isEqual";
 import type { ThreadSelection } from "@/app/(app)/[emailAccountId]/mail/types";
+import type { SnoozeMode } from "@inboxzero/mail-core/commands";
+import type {
+  BlockCandidates,
+  SenderFollowUp,
+} from "@/app/(app)/[emailAccountId]/mail/sender-follow-up";
 
 type SnoozePage = {
   page: "snooze";
@@ -10,11 +15,14 @@ type SnoozePage = {
 
 type SnoozeAction = {
   targets: ThreadSelection[];
-  run: (until: Date) => void;
+  /** A null time with mode `someday` parks the conversation with no date. */
+  run: (until: Date | null, mode?: SnoozeMode) => void;
 };
 
 export const commandPalettePageAtom = atom<
-  { page: "root" | "accounts" } | SnoozePage | null
+  | { page: "root" | "accounts" | "follow-up" | "blocked" | "images" }
+  | SnoozePage
+  | null
 >(null);
 export const commandPaletteOpenAtom = atom(
   (get) => get(commandPalettePageAtom) !== null,
@@ -32,6 +40,15 @@ export const shortcutsDialogOpenAtom = atom(false);
  */
 export const feedbackDialogOpenAtom = atom(false);
 
+/** Superhuman's Get Me To Zero dialog, opened from Command K. */
+export const getMeToZeroOpenAtom = atom(false);
+
+/** Superhuman's Bulk Actions list (recent runs, undo for 7 days), from Command K. */
+export const bulkActionsOpenAtom = atom(false);
+
+/** Open state for the Notifications dialog, opened from Command K. */
+export const notificationsDialogOpenAtom = atom(false);
+
 export type MailCommandContext = {
   actions: {
     archive: () => void;
@@ -44,15 +61,34 @@ export type MailCommandContext = {
     markSpam?: () => void;
     markUnread?: () => void;
     move?: () => void;
+    mute?: () => void;
+    unmute?: () => void;
     openExternal?: () => void;
     snooze?: SnoozeAction;
     readerSnooze?: SnoozeAction;
     translate?: () => void;
+    createEvent?: () => void;
+    toggleCalendar?: () => void;
     copyEmail?: () => void;
     comment?: () => void;
+    /** Write with AI: a reply to the open conversation with the AI box open. */
+    writeWithAi?: () => void;
     trash?: () => void;
+    /** Move to Important / Move to Other for the targets, sender or domain. */
+    moveToSplit?: (
+      target: "important" | "other",
+      scope: "thread" | "sender" | "domain",
+    ) => void;
+    print?: () => void;
+    openLinksAndAttachments?: () => void;
+    toggleAutoSummarize?: () => void;
   };
+  /** With one target: whose mail a sender or domain move applies to. */
+  moveSender?: { address: string; domain?: string };
   allStarred?: boolean;
+  /** Senders of the targets, for Block sender and Block domain. */
+  blockCandidates?: BlockCandidates | null;
+  autoSummarize?: boolean;
   hasRead: boolean;
   hasUnread: boolean;
   openExternalLabel?: string;
@@ -61,6 +97,8 @@ export type MailCommandContext = {
 };
 
 export type SenderCommandContext = {
+  /** False when the sender has no unsubscribe link and Cmd+U blocks instead. */
+  canUnsubscribe: boolean;
   emailAccountId: string;
   isAutoArchived: boolean;
   isAutoArchiveDisabled: boolean;
@@ -92,3 +130,27 @@ export function getActiveSnooze(
     ? action.run
     : undefined;
 }
+
+/**
+ * The choice offered after Mark Spam (block the sender?) or Unsubscribe (Mark
+ * Done all, Trash all, or keep). Command K shows it as soon as it is set.
+ */
+export const senderFollowUpAtom = atom<SenderFollowUp | null>(null);
+
+/**
+ * Sender-wide changes through the mail screen's engine, so they are optimistic
+ * and undoable with Z. Unset away from the mail screen.
+ */
+export type SenderBulkActions = {
+  markDoneAll: (sender: string, emailAccountId: string) => Promise<void>;
+  trashAll: (sender: string, emailAccountId: string) => Promise<void>;
+};
+export const senderBulkActionsAtom = atom<SenderBulkActions | null>(null);
+
+/** Commands the open mail screen offers that act on the view, not on mail. */
+export type MailScreenCommands = {
+  /** Present while a search is open in a single account. */
+  newSplitFromSearch?: () => void;
+};
+
+export const mailScreenCommandsAtom = atom<MailScreenCommands | null>(null);

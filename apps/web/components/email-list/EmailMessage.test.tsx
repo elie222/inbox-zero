@@ -10,6 +10,10 @@ import {
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ThreadMessage } from "@/components/email-list/types";
 import { EmailMessage } from "@/components/email-list/EmailMessage";
+import {
+  clearComposerPopOutRequest,
+  requestComposerPopOut,
+} from "@/components/email-list/pop-out-requests";
 
 const mocks = vi.hoisted(() => ({
   discardMailboxDraft: vi.fn(),
@@ -44,7 +48,12 @@ vi.mock("@/components/Tooltip", () => ({
   Tooltip: ({ children }: { children: React.ReactNode }) => children,
 }));
 vi.mock("@/components/email-list/EmailContents", () => ({
-  HtmlEmail: () => null,
+  // Stands in for Enter inside the HTML body, which calls onReplyMessage.
+  HtmlEmail: ({ onReplyMessage }: { onReplyMessage?: () => void }) => (
+    <button onClick={() => onReplyMessage?.()} type="button">
+      Enter in body
+    </button>
+  ),
   PlainEmail: ({ text }: { text: string }) => <p>{text}</p>,
 }));
 vi.mock("@/components/email-list/EmailAttachments", () => ({
@@ -54,45 +63,74 @@ vi.mock("@/components/email-list/EmailDetails", () => ({
   EmailDetails: () => null,
 }));
 vi.mock("@/components/Toast", () => ({ toastError: mocks.toastError }));
-vi.mock("@/app/(app)/[emailAccountId]/compose/ComposeEmailFormLazy", () => ({
-  ComposeEmailFormLazy: ({
-    onDiscard,
-    onPopOut,
-    replyingToEmail,
-    quote,
-  }: {
-    onDiscard: () => void;
-    onPopOut?: () => void;
-    quote?: string;
-    replyingToEmail?: {
-      to?: string;
-      cc?: string;
-      threadId?: string;
-      forwardedMessageId?: string;
-      forwardedAttachments?: Array<{ filename: string }>;
+vi.mock(
+  "@/app/(app)/[emailAccountId]/compose/ComposeEmailFormLazy",
+  async () => {
+    // The real form claims a pop-out request once its editor is ready; this
+    // stand-in is ready at once.
+    const { usePopOutOnRequest } = await import(
+      "@/components/email-list/pop-out-requests"
+    );
+    return {
+      ComposeEmailFormLazy: function ComposeEmailFormLazy({
+        onDiscard,
+        onPopOut,
+        popOutRequestId,
+        replyingToEmail,
+        quote,
+      }: {
+        onDiscard: () => void;
+        onPopOut?: (options?: { focus?: boolean }) => void;
+        popOutRequestId?: number;
+        quote?: string;
+        replyingToEmail?: {
+          to?: string;
+          cc?: string;
+          threadId?: string;
+          forwardedMessageId?: string;
+          forwardedAttachments?: Array<{ filename: string }>;
+        };
+      }) {
+        usePopOutOnRequest({
+          requestId: popOutRequestId,
+          ready: true,
+          popOut: onPopOut,
+        });
+        return (
+          <div
+            data-testid="composer"
+            data-pop-out-request={popOutRequestId}
+            data-inline-reply="true"
+            data-quote={quote}
+            data-thread-id={replyingToEmail?.threadId}
+            data-to={replyingToEmail?.to}
+            data-cc={replyingToEmail?.cc}
+            data-forwarded-message-id={replyingToEmail?.forwardedMessageId}
+            data-forwarded-attachments={replyingToEmail?.forwardedAttachments
+              ?.map((attachment) => attachment.filename)
+              .join(",")}
+          >
+            <span>{replyingToEmail?.to ? "reply" : "forward"}</span>
+            <textarea aria-label="Email message" />
+            <button onClick={onDiscard} type="button">
+              Discard draft
+            </button>
+            <button
+              aria-label="Pop out draft"
+              onClick={() => onPopOut?.()}
+              type="button"
+            />
+            <button
+              aria-label="Pop out draft and search"
+              onClick={() => onPopOut?.({ focus: false })}
+              type="button"
+            />
+          </div>
+        );
+      },
     };
-  }) => (
-    <div
-      data-testid="composer"
-      data-inline-reply="true"
-      data-quote={quote}
-      data-thread-id={replyingToEmail?.threadId}
-      data-to={replyingToEmail?.to}
-      data-cc={replyingToEmail?.cc}
-      data-forwarded-message-id={replyingToEmail?.forwardedMessageId}
-      data-forwarded-attachments={replyingToEmail?.forwardedAttachments
-        ?.map((attachment) => attachment.filename)
-        .join(",")}
-    >
-      <span>{replyingToEmail?.to ? "reply" : "forward"}</span>
-      <textarea aria-label="Email message" />
-      <button onClick={onDiscard} type="button">
-        Discard draft
-      </button>
-      <button aria-label="Pop out draft" onClick={onPopOut} type="button" />
-    </div>
-  ),
-}));
+  },
+);
 
 describe("EmailMessage draft recovery", () => {
   afterEach(cleanup);
@@ -257,6 +295,27 @@ describe("EmailMessage reply", () => {
     expect(screen.getByTestId("composer").dataset.quote).toBe("Message body");
   });
 
+  it("leaves Shift+Enter on a collapsed message alone, as it has no reply to pop out", () => {
+    render(
+      <EmailMessage
+        expanded={false}
+        message={createMessage("message-1")}
+        onSendSuccess={vi.fn()}
+        refetch={vi.fn()}
+        selected
+        showReplyButton
+      />,
+    );
+
+    const notHandled = fireEvent.keyDown(screen.getByRole("listitem"), {
+      key: "Enter",
+      shiftKey: true,
+    });
+
+    expect(notHandled).toBe(true);
+    expect(screen.queryByTestId("composer")).toBeNull();
+  });
+
   // Autosave puts the reply in the mailbox, and sync can bring that copy back
   // before the thread learns it belongs to the open composer.
   it("keeps typing in a new reply when a mailbox draft for it syncs in", () => {
@@ -334,6 +393,11 @@ describe("EmailMessage pop out", () => {
   afterEach(() => {
     cleanup();
     mocks.poppedOutDraftSessionId = undefined;
+    clearComposerPopOutRequest();
+  });
+
+  beforeEach(() => {
+    vi.clearAllMocks();
   });
 
   beforeEach(() => {
@@ -361,6 +425,7 @@ describe("EmailMessage pop out", () => {
         draftKeyMessageId: "message-1",
         draftMode: "reply",
         replyingToEmail: expect.objectContaining({ threadId: "thread-1" }),
+        focusOnOpen: true,
       }),
     );
     expect(screen.queryByTestId("composer")).toBeNull();
@@ -369,6 +434,135 @@ describe("EmailMessage pop out", () => {
       mocks.popOutReply.mock.calls[0][0].onReturn();
     });
     expect(screen.getByTestId("composer")).toBeTruthy();
+  });
+
+  it("opens the popped-out window without focus when the draft makes way for search", () => {
+    render(
+      <EmailMessage
+        defaultComposeMode="reply"
+        expanded
+        message={createMessage("message-1")}
+        onSendSuccess={vi.fn()}
+        refetch={vi.fn()}
+        showReplyButton
+      />,
+    );
+
+    fireEvent.click(
+      screen.getByRole("button", { name: "Pop out draft and search" }),
+    );
+
+    expect(mocks.popOutReply).toHaveBeenCalledWith(
+      expect.objectContaining({ draftMode: "reply", focusOnOpen: false }),
+    );
+  });
+
+  it("pops out the composer a pop-out key opened on that message", () => {
+    requestComposerPopOut("message-1", "forward");
+    render(
+      <EmailMessage
+        defaultComposeMode="forward"
+        expanded
+        message={createMessage("message-1")}
+        onSendSuccess={vi.fn()}
+        refetch={vi.fn()}
+        showReplyButton
+      />,
+    );
+
+    expect(mocks.popOutReply).toHaveBeenCalledTimes(1);
+    expect(mocks.popOutReply).toHaveBeenCalledWith(
+      expect.objectContaining({
+        draftSessionId: "message-1:forward",
+        draftMode: "forward",
+      }),
+    );
+    expect(screen.queryByTestId("composer")).toBeNull();
+  });
+
+  it("pops out reply all to the focused message on Shift+Enter, the message Enter answers", () => {
+    render(
+      <EmailMessage
+        expanded
+        message={createMessage("message-1")}
+        onSendSuccess={vi.fn()}
+        refetch={vi.fn()}
+        selected
+        showReplyButton
+      />,
+    );
+
+    const notHandled = fireEvent.keyDown(screen.getByRole("listitem"), {
+      key: "Enter",
+      shiftKey: true,
+    });
+
+    expect(notHandled).toBe(false);
+    expect(mocks.popOutReply).toHaveBeenCalledTimes(1);
+    expect(mocks.popOutReply).toHaveBeenCalledWith(
+      expect.objectContaining({
+        draftSessionId: "message-1:reply",
+        draftMode: "reply",
+      }),
+    );
+  });
+
+  // A pop-out key whose composer could not open (here: the reply was closed)
+  // leaves its request behind. The next plain reply must stay inline.
+  it("keeps a plain reply inline after a pop-out request nobody claimed", () => {
+    requestComposerPopOut("message-1", "reply");
+    render(
+      <EmailMessage
+        expanded
+        message={createMessage("message-1")}
+        onSendSuccess={vi.fn()}
+        refetch={vi.fn()}
+        showReplyButton
+      />,
+    );
+    expect(screen.queryByTestId("composer")).toBeNull();
+
+    fireEvent.click(screen.getByRole("button", { name: "Reply" }));
+
+    expect(screen.getByTestId("composer")).toBeTruthy();
+    expect(mocks.popOutReply).not.toHaveBeenCalled();
+  });
+
+  it("keeps a plain forward inline after a pop-out request nobody claimed", () => {
+    requestComposerPopOut("message-1", "forward");
+    render(
+      <EmailMessage
+        expanded
+        message={createMessage("message-1")}
+        onSendSuccess={vi.fn()}
+        refetch={vi.fn()}
+        showReplyButton
+      />,
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "Forward" }));
+
+    expect(screen.getByTestId("composer")).toBeTruthy();
+    expect(mocks.popOutReply).not.toHaveBeenCalled();
+  });
+
+  it("leaves another message's pop-out request alone", () => {
+    requestComposerPopOut("message-2", "reply");
+    render(
+      <EmailMessage
+        defaultComposeMode="reply"
+        expanded
+        message={createMessage("message-1")}
+        onSendSuccess={vi.fn()}
+        refetch={vi.fn()}
+        showReplyButton
+      />,
+    );
+
+    expect(
+      screen.getByTestId("composer").getAttribute("data-pop-out-request"),
+    ).toBeNull();
+    clearComposerPopOutRequest();
   });
 
   it("keeps a popped-out draft out of the thread when it remounts", () => {
@@ -442,6 +636,74 @@ describe("EmailMessage reply all", () => {
     const composer = screen.getByTestId("composer");
     expect(composer.dataset.to).toBe("list@example.com");
     expect(composer.dataset.cc).toBe("sam@example.com");
+  });
+
+  it("applies the reader's Reply all after a Reply opened here", () => {
+    const message = messageWithOthers();
+    const view = (replyRequestId?: number) => (
+      <EmailMessage
+        defaultComposeMode={replyRequestId ? "reply" : undefined}
+        defaultReplyAll={Boolean(replyRequestId)}
+        expanded
+        message={message}
+        onSendSuccess={vi.fn()}
+        refetch={vi.fn()}
+        replyRequestId={replyRequestId}
+        showReplyButton
+      />
+    );
+    const { rerender } = render(view());
+    fireEvent.click(screen.getByRole("button", { name: "Reply" }));
+    expect(screen.getByTestId("composer").dataset.cc).toBe("sam@example.com");
+
+    rerender(view(1));
+
+    expect(screen.getByTestId("composer").dataset.cc).toBe(
+      "sam@example.com, alex@example.com",
+    );
+  });
+
+  it("reopens a dismissed reply when the reader asks again", () => {
+    const message = messageWithOthers();
+    const view = (replyRequestId: number) => (
+      <EmailMessage
+        defaultComposeMode="reply"
+        defaultReplyAll
+        expanded
+        message={message}
+        onSendSuccess={vi.fn()}
+        refetch={vi.fn()}
+        replyRequestId={replyRequestId}
+        showReplyButton
+      />
+    );
+    const { rerender } = render(view(1));
+    fireEvent.click(screen.getByRole("button", { name: "Discard draft" }));
+    expect(screen.queryByTestId("composer")).toBeNull();
+
+    rerender(view(2));
+
+    expect(screen.getByTestId("composer").dataset.cc).toBe(
+      "sam@example.com, alex@example.com",
+    );
+  });
+
+  it("replies to everyone from Enter inside the HTML body", () => {
+    render(
+      <EmailMessage
+        expanded
+        message={{ ...messageWithOthers(), textHtml: "<p>Body</p>" }}
+        onSendSuccess={vi.fn()}
+        refetch={vi.fn()}
+        showReplyButton
+      />,
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "Enter in body" }));
+
+    expect(screen.getByTestId("composer").dataset.cc).toBe(
+      "sam@example.com, alex@example.com",
+    );
   });
 
   it("is not offered when the user is the only other recipient", () => {
@@ -550,6 +812,18 @@ describe("EmailMessage forward", () => {
     expect(composer.dataset.forwardedAttachments).toBe("report.pdf");
   });
 });
+
+function messageWithOthers() {
+  const message = createMessage("message-1");
+  return {
+    ...message,
+    headers: {
+      ...message.headers,
+      to: "user@example.com, Alex Kim <alex@example.com>",
+      cc: "sam@example.com",
+    },
+  };
+}
 
 function createMessage(id: string) {
   return {

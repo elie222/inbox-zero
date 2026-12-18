@@ -3,11 +3,16 @@ import { plural, t } from "@lingui/core/macro";
 import {
   ArchiveIcon,
   ArchiveRestoreIcon,
+  BellIcon,
+  BellOffIcon,
+  CalendarDaysIcon,
+  CalendarPlusIcon,
   Clock3Icon,
   CopyIcon,
   ExternalLinkIcon,
   FolderInputIcon,
   ForwardIcon,
+  LinkIcon,
   MailXIcon,
   MailIcon,
   MailOpenIcon,
@@ -17,6 +22,8 @@ import {
   StarIcon,
   Trash2Icon,
   MessageSquareIcon,
+  PrinterIcon,
+  SparklesIcon,
   SplitIcon,
 } from "lucide-react";
 import type { Command } from "@/lib/commands/types";
@@ -34,19 +41,30 @@ type MailCommandActions = {
   markSpam?: () => void;
   markUnread?: () => void;
   move?: () => void;
+  /** Superhuman's Mute: done now, later replies skip the inbox. */
+  mute?: () => void;
+  /** Offered instead of mute when every target is muted. */
+  unmute?: () => void;
   openSnooze?: () => void;
   openExternal?: () => void;
   translate?: () => void;
+  createEvent?: () => void;
+  toggleCalendar?: () => void;
   copyEmail?: () => void;
   comment?: () => void;
+  writeWithAi?: () => void;
   trash?: () => void;
   toggleAutoArchive?: () => void;
   unsubscribe?: () => void;
+  print?: () => void;
+  openLinksAndAttachments?: () => void;
+  toggleAutoSummarize?: () => void;
 };
 
 export function buildMailCommandPalette({
   actions,
   allStarred = false,
+  autoSummarize = true,
   hasRead,
   hasUnread,
   isAutoArchived = false,
@@ -59,6 +77,8 @@ export function buildMailCommandPalette({
 }: {
   actions: MailCommandActions;
   allStarred?: boolean;
+  /** Whether Auto Summarize is on, so the palette offers to turn it off. */
+  autoSummarize?: boolean;
   hasRead: boolean;
   hasUnread: boolean;
   isAutoArchived?: boolean;
@@ -76,26 +96,27 @@ export function buildMailCommandPalette({
       ? {
           id: "mail-move-to-inbox",
           label: t(i18n)`${plural(targetCount, {
-            one: "Move to inbox",
-            other: "Move # conversations to inbox",
+            one: "Mark not done",
+            other: "Mark # conversations not done",
           })}`,
           icon: ArchiveRestoreIcon,
+          shortcut: getShortcutHint("markNotDone"),
           section: "actions",
           priority: 0,
-          keywords: ["unarchive", "restore", "inbox"],
+          keywords: ["not done", "unarchive", "restore", "inbox"],
           action: actions.moveToInbox,
         }
       : {
           id: "mail-archive",
           label: t(i18n)`${plural(targetCount, {
-            one: "Archive conversation",
-            other: "Archive # conversations",
+            one: "Mark done",
+            other: "Mark # conversations done",
           })}`,
           icon: ArchiveIcon,
-          shortcut: "E",
+          shortcut: getShortcutHint("archive"),
           section: "actions",
           priority: 0,
-          keywords: ["archive", "remove", "inbox"],
+          keywords: ["done", "archive", "remove", "inbox"],
           action: actions.archive,
         },
   ];
@@ -159,6 +180,7 @@ export function buildMailCommandPalette({
         other: "Mark # as read",
       })}`,
       icon: MailOpenIcon,
+      shortcut: getShortcutHint("toggleRead"),
       section: "actions",
       priority: 1,
       keywords: ["read", "seen", "open"],
@@ -174,7 +196,8 @@ export function buildMailCommandPalette({
         other: "Mark # as unread",
       })}`,
       icon: MailIcon,
-      shortcut: getShortcutHint("markUnread"),
+      // U toggles: with any unread message selected it marks read instead.
+      shortcut: hasUnread ? undefined : getShortcutHint("toggleRead"),
       section: "actions",
       priority: 2,
       keywords: ["unread", "unseen", "new"],
@@ -186,16 +209,46 @@ export function buildMailCommandPalette({
     commands.push({
       id: "mail-snooze",
       label: t(i18n)`${plural(targetCount, {
-        one: "Snooze",
-        other: "Snooze # conversations",
+        one: "Remind me",
+        other: "Remind me about # conversations",
       })}`,
       icon: Clock3Icon,
       shortcut: getShortcutHint("snooze"),
       section: "actions",
       priority: 3,
-      keywords: ["snooze", "later", "remind"],
+      keywords: ["remind", "snooze", "later"],
       action: actions.openSnooze,
       closeOnSelect: false,
+    });
+  }
+
+  if (actions.unmute) {
+    commands.push({
+      id: "mail-unmute",
+      label: t(i18n)`${plural(targetCount, {
+        one: "Unmute",
+        other: "Unmute # conversations",
+      })}`,
+      icon: BellIcon,
+      shortcut: getShortcutHint("toggleMute"),
+      section: "actions",
+      priority: 3,
+      keywords: ["unmute", "mute", "replies", "inbox"],
+      action: actions.unmute,
+    });
+  } else if (actions.mute) {
+    commands.push({
+      id: "mail-mute",
+      label: t(i18n)`${plural(targetCount, {
+        one: "Mute",
+        other: "Mute # conversations",
+      })}`,
+      icon: BellOffIcon,
+      shortcut: getShortcutHint("toggleMute"),
+      section: "actions",
+      priority: 3,
+      keywords: ["mute", "silence", "ignore", "replies", "thread"],
+      action: actions.mute,
     });
   }
 
@@ -212,6 +265,46 @@ export function buildMailCommandPalette({
     });
   }
 
+  if (targetCount === 1 && actions.createEvent) {
+    commands.push({
+      id: "mail-create-event",
+      label: t(i18n)`Create event`,
+      icon: CalendarPlusIcon,
+      shortcut: getShortcutHint("createEvent"),
+      section: "actions",
+      priority: 4,
+      keywords: ["event", "calendar", "meeting", "invite", "schedule"],
+      action: actions.createEvent,
+    });
+  }
+
+  if (actions.toggleCalendar) {
+    commands.push({
+      id: "mail-calendar",
+      label: t(i18n)`Calendar`,
+      icon: CalendarDaysIcon,
+      shortcut: getShortcutHint("toggleCalendar"),
+      section: "actions",
+      priority: 15,
+      keywords: ["calendar", "day", "week", "agenda", "events"],
+      action: actions.toggleCalendar,
+    });
+  }
+
+  if (targetCount === 1 && actions.writeWithAi) {
+    commands.push({
+      id: "mail-write-with-ai",
+      label: t(i18n)`Write with AI`,
+      description: t(i18n)`Write a reply with AI`,
+      icon: SparklesIcon,
+      shortcut: getShortcutHint("writeWithAiReply"),
+      section: "actions",
+      priority: 4,
+      keywords: ["ai", "write", "reply", "draft", "compose"],
+      action: actions.writeWithAi,
+    });
+  }
+
   if (targetCount === 1 && actions.copyEmail) {
     commands.push({
       id: "mail-copy-email",
@@ -222,6 +315,47 @@ export function buildMailCommandPalette({
       priority: 4,
       keywords: ["copy", "clipboard", "sender", "details"],
       action: actions.copyEmail,
+    });
+  }
+
+  if (targetCount === 1 && actions.openLinksAndAttachments) {
+    commands.push({
+      id: "mail-open-links-and-attachments",
+      label: t(i18n)`Open links & attachments`,
+      icon: LinkIcon,
+      shortcut: getShortcutHint("openLinksAndAttachments"),
+      section: "actions",
+      priority: 4,
+      keywords: ["link", "links", "attachment", "attachments", "open", "file"],
+      action: actions.openLinksAndAttachments,
+    });
+  }
+
+  if (targetCount === 1 && actions.print) {
+    commands.push({
+      id: "mail-print",
+      label: t(i18n)`Print`,
+      icon: PrinterIcon,
+      shortcut: getShortcutHint("print"),
+      section: "actions",
+      priority: 4,
+      keywords: ["print", "pdf", "save as pdf"],
+      action: actions.print,
+    });
+  }
+
+  if (actions.toggleAutoSummarize) {
+    commands.push({
+      id: "mail-auto-summarize",
+      label: autoSummarize
+        ? t(i18n)`Turn off Auto Summarize`
+        : t(i18n)`Turn on Auto Summarize`,
+      icon: SparklesIcon,
+      shortcut: getShortcutHint("toggleAutoSummarize"),
+      section: "settings",
+      priority: 50,
+      keywords: ["auto summarize", "summary", "summarize", "ai", "tldr"],
+      action: actions.toggleAutoSummarize,
     });
   }
 
@@ -242,11 +376,11 @@ export function buildMailCommandPalette({
     commands.push({
       id: "mail-delete",
       label: t(i18n)`${plural(targetCount, {
-        one: "Delete conversation",
-        other: "Delete # conversations",
+        one: "Trash",
+        other: "Trash # conversations",
       })}`,
       icon: Trash2Icon,
-      shortcut: "#",
+      shortcut: getShortcutHint("delete"),
       section: "actions",
       priority: 10,
       keywords: ["delete", "trash", "remove"],
@@ -257,7 +391,7 @@ export function buildMailCommandPalette({
   if (actions.markSpam) {
     commands.push({
       id: "mail-mark-spam",
-      label: t(i18n)`Mark as spam`,
+      label: t(i18n)`Mark spam`,
       icon: ShieldAlertIcon,
       shortcut: getShortcutHint("markSpam"),
       section: "actions",

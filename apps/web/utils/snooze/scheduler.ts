@@ -1,7 +1,7 @@
 import { Client } from "@upstash/qstash";
 import type { TargetOutcome } from "@inboxzero/mail-core/operations";
 import { env } from "@/env";
-import { SnoozedThreadStatus } from "@/generated/prisma/enums";
+import { SnoozeMode, SnoozedThreadStatus } from "@/generated/prisma/enums";
 import { Prisma, type SnoozedThread } from "@/generated/prisma/client";
 import { getCronSecretHeader } from "@/utils/cron";
 import type { SnoozeFolderIds } from "@/utils/email/types";
@@ -19,7 +19,9 @@ type SnoozeMutation = {
   clientMutationId: string;
   clientMutationPayloadHash?: string;
   emailAccountId: string;
-  scheduledFor: Date;
+  /** Null for SOMEDAY, which never returns by itself. */
+  scheduledFor: Date | null;
+  mode?: SnoozeMode;
   threadId: string;
 };
 
@@ -27,10 +29,12 @@ export async function scheduleSnoozedThread({
   emailAccountId,
   scheduledFor,
   threadId,
+  mode = SnoozeMode.REGARDLESS,
 }: {
   emailAccountId: string;
-  scheduledFor: Date;
+  scheduledFor: Date | null;
   threadId: string;
+  mode?: SnoozeMode;
 }) {
   const pendingSnooze = {
     emailAccountId,
@@ -47,7 +51,12 @@ export async function scheduleSnoozedThread({
       data: { status: SnoozedThreadStatus.CANCELLED },
     }),
     prisma.snoozedThread.create({
-      data: { emailAccountId, scheduledFor, threadId },
+      data: {
+        emailAccountId,
+        scheduledFor: mode === SnoozeMode.SOMEDAY ? null : scheduledFor,
+        threadId,
+        mode,
+      },
     }),
   ]);
 
@@ -136,7 +145,10 @@ export async function claimSnoozePreparation(
       status: SnoozedThreadStatus.PREPARING,
       updatedAt,
       archiveClaimedAt,
-      ...(dispatch && { scheduledFor: { gt: now } }),
+      // Someday snoozes have no wake-up time, so they can never expire here.
+      ...(dispatch && {
+        OR: [{ scheduledFor: { gt: now } }, { scheduledFor: null }],
+      }),
     },
     data: {
       archiveClaimedAt: now,
@@ -285,10 +297,19 @@ async function publishSnoozedThread({
 
   const client = getQstashClient();
   if (!client) {
-    logger.info("QStash unavailable; snoozed thread will use cron fallback", {
-      snoozedThreadId: snoozedThread.id,
-      scheduledFor,
-    });
+    if (scheduledFor)
+      logger.info("QStash unavailable; snoozed thread will use cron fallback", {
+        snoozedThreadId: snoozedThread.id,
+        scheduledFor,
+      });
+    return;
+  }
+  if (!scheduledFor) {
+    // Someday: nothing to deliver, only superseded deliveries to drop.
+    await cancelQstashMessages(
+      client,
+      replacedSnoozes.map(({ id }) => id),
+    );
     return;
   }
 
@@ -380,16 +401,20 @@ export function getSnoozedThreadByClientMutationId({
 export async function cancelSnoozedThreads({
   emailAccountId,
   threadIds,
+  ids,
 }: {
   emailAccountId: string;
   threadIds: string[];
+  /** Only these reminders: a newer one set for the thread meanwhile stays. */
+  ids?: string[];
 }) {
-  if (threadIds.length === 0) return [];
+  if (threadIds.length === 0 || ids?.length === 0) return [];
 
   const rows = await prisma.snoozedThread.findMany({
     where: {
       emailAccountId,
       threadId: { in: threadIds },
+      ...(ids && { id: { in: ids } }),
       status: {
         in: [
           SnoozedThreadStatus.PREPARING,
@@ -490,6 +515,12 @@ export async function releaseSnoozedThreadForRetry(
   });
 }
 
+/** Drops queued wake-ups for these snoozes; the execute route also re-checks status. */
+export async function cancelSnoozeDeliveries(snoozedThreadIds: string[]) {
+  const client = getQstashClient();
+  if (client) await cancelQstashMessages(client, snoozedThreadIds);
+}
+
 function getQstashClient() {
   if (!env.QSTASH_TOKEN) return null;
   return new Client({ token: env.QSTASH_TOKEN });
@@ -531,7 +562,10 @@ function assertSnoozePayload(
   const payloadMatches = snoozedThread.clientMutationPayloadHash
     ? snoozedThread.clientMutationPayloadHash ===
       expected.clientMutationPayloadHash
-    : snoozedThread.scheduledFor.getTime() === expected.scheduledFor.getTime();
+    : (snoozedThread.scheduledFor?.getTime() ?? null) ===
+        (expected.scheduledFor?.getTime() ?? null) &&
+      (snoozedThread.mode ?? SnoozeMode.REGARDLESS) ===
+        (expected.mode ?? SnoozeMode.REGARDLESS);
   if (snoozedThread.threadId !== expected.threadId || !payloadMatches) {
     throw new SafeError(
       "Snooze mutation ID was reused with different input",

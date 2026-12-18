@@ -15,7 +15,11 @@ import {
 } from "@/utils/mail-engine/reply-drafts";
 import { registerOpenComposer } from "@/utils/safe-reload";
 
-type DraftDeliveryTimes = { sendAt?: string; remindAt?: string };
+type DraftDeliveryTimes = {
+  sendAt?: string;
+  remindAt?: string;
+  cancelOnReply?: boolean;
+};
 
 export function useReplyDraftPersistence({
   identity,

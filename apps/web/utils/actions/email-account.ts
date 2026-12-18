@@ -13,6 +13,7 @@ import {
   updateSentMessageOpenTrackingBody,
 } from "@/utils/actions/email-account.validation";
 import { z } from "zod";
+import { clearSentMessageOpenDetails } from "@/utils/email/sent-message-open/retention";
 
 export const updateEmailAccountRoleAction = actionClient
   .metadata({ name: "updateEmailAccountRole" })
@@ -113,6 +114,8 @@ export const updateSentMessageOpenTrackingAction = actionClient
         where: { id: emailAccountId },
         data: { sentMessageOpenTrackingEnabled: enabled },
       });
+      // The subjects and recipients Recent Opens stored go with it.
+      if (!enabled) await clearSentMessageOpenDetails(emailAccountId);
     },
   );
 

@@ -1,6 +1,13 @@
 import type { ProviderMailboxSearch } from "@/utils/email/types";
 import { getBatchWithRetry } from "@/utils/gmail/batch-with-retry";
+import {
+  gmailInboxRefsQuery,
+  type InboxMessageRefsPage,
+  type InboxMessageRefsQuery,
+  MAX_MESSAGE_REFS_PAGE_SIZE,
+} from "@/utils/bulk-actions/message-refs";
 import { getCompleteGmailThread } from "@/utils/gmail/thread";
+import { planSenderImportanceFilters } from "@/utils/gmail/importance-filters";
 import type { LocalMailSyncRequest } from "@/utils/actions/local-mail-sync.validation";
 import type { LocalMailSyncResponse } from "@/utils/email/local-mail-sync-types";
 import {
@@ -10,8 +17,10 @@ import {
   hydrateGmailMailMessages,
 } from "@/utils/gmail/local-mail-sync";
 import {
+  matchesCcFilter,
   matchesRecipientFilter,
   matchesSenderFilter,
+  matchesSubjectFilter,
 } from "@/utils/split-inbox/sender-filter";
 import type { gmail_v1 } from "@googleapis/gmail";
 import chunk from "lodash/chunk";
@@ -46,7 +55,11 @@ import {
   type LabelColorName,
 } from "@/utils/label";
 import type { ThreadsQuery } from "@/utils/threads/validation";
-import { getMessageByRfc822Id, getRawMessage } from "@/utils/gmail/message";
+import {
+  getMessageByRfc822Id,
+  getRawMessage,
+  getRawMessagePrefix,
+} from "@/utils/gmail/message";
 import {
   buildMailMessage,
   draftEmail,
@@ -64,8 +77,10 @@ import {
   labelThread,
   markReadThread,
   removeThreadLabel,
+  returnSentConversationToInbox,
   unarchiveThread,
 } from "@/utils/gmail/label";
+import { getGmailMessageTimesFromSender } from "@/utils/gmail/message-times";
 import { trashMessage, trashThread, untrashThread } from "@/utils/gmail/trash";
 import { markNotSpam, markSpam } from "@/utils/gmail/spam";
 import { handlePreviousDraftDeletion } from "@/utils/ai/choose-rule/draft-management";
@@ -107,6 +122,8 @@ import {
   createFilter,
   deleteFilter,
   createAutoArchiveFilter,
+  createBlockFilter,
+  hasFilter,
 } from "@/utils/gmail/filter";
 import { watchGmail, unwatchGmail } from "@/utils/gmail/watch";
 import type {
@@ -381,6 +398,10 @@ export class GmailProvider implements EmailProvider {
     return getRawMessage(messageId, this.client);
   }
 
+  async getMessageSourcePrefix(messageId: string, maxBytes: number) {
+    return getRawMessagePrefix(messageId, maxBytes, this.client);
+  }
+
   async getMessageByRfc822MessageId(
     rfc822MessageId: string,
   ): Promise<ParsedMessage | null> {
@@ -502,6 +523,18 @@ export class GmailProvider implements EmailProvider {
     await unarchiveThread({ gmail: this.client, threadId });
   }
 
+  async returnSentConversationToInbox(threadId: string) {
+    return returnSentConversationToInbox({ gmail: this.client, threadId });
+  }
+
+  async getMessageTimesFromSender(options: {
+    senderEmail: string;
+    maxResults: number;
+    after?: Date;
+  }) {
+    return getGmailMessageTimesFromSender(this.client, options);
+  }
+
   async untrashThread(threadId: string): Promise<void> {
     await untrashThread({ gmail: this.client, threadId });
   }
@@ -620,6 +653,92 @@ export class GmailProvider implements EmailProvider {
         requestBody: { ids, addLabelIds: [GmailLabel.INBOX] },
       });
     }
+  }
+
+  async listInboxMessageRefs(
+    options: InboxMessageRefsQuery & {
+      pageToken?: string;
+      maxResults?: number;
+    },
+  ): Promise<InboxMessageRefsPage> {
+    const { pageToken, maxResults, ...query } = options;
+    const page = await this.withRateLimitTracking(
+      "list-inbox-message-refs",
+      () =>
+        getMessages(this.client, {
+          query: gmailInboxRefsQuery(query),
+          maxResults: Math.min(
+            maxResults ?? MAX_MESSAGE_REFS_PAGE_SIZE,
+            MAX_MESSAGE_REFS_PAGE_SIZE,
+          ),
+          pageToken,
+        }),
+    );
+    return {
+      messages: page.messages.filter((message) => message.id),
+      nextPageToken: page.nextPageToken,
+    };
+  }
+
+  async setMessagesImportance(
+    messageIds: string[],
+    important: boolean,
+  ): Promise<void> {
+    for (const ids of chunk([...new Set(messageIds)], 1000)) {
+      if (!ids.length) continue;
+      await this.withRateLimitTracking("set-messages-importance", () =>
+        withGmailRetry(() =>
+          this.client.users.messages.batchModify({
+            userId: "me",
+            requestBody: important
+              ? { ids, addLabelIds: [GmailLabel.IMPORTANT] }
+              : { ids, removeLabelIds: [GmailLabel.IMPORTANT] },
+          }),
+        ),
+      );
+    }
+  }
+
+  // Gmail's "Always mark as important" and "Never mark as important" filters.
+  // An earlier importance rule for the same sender is replaced, so the two
+  // never fight. A filter that also does other things keeps them, and a
+  // narrower filter (more conditions than the sender) is left alone.
+  async setSenderImportance({
+    from,
+    important,
+  }: {
+    from: string;
+    important: boolean;
+  }): Promise<void> {
+    const sender = from.trim().toLowerCase();
+    const response = await getFiltersList({ gmail: this.client });
+    const plan = planSenderImportanceFilters(
+      response.data.filter ?? [],
+      sender,
+    );
+    for (const { oldId, filter } of plan.recreate) {
+      // Created first, so a failure never loses the user's filter. One the
+      // same as another filter already exists, so the old one can go.
+      try {
+        await withGmailRetry(() =>
+          this.client.users.settings.filters.create({
+            userId: "me",
+            requestBody: filter,
+          }),
+        );
+      } catch (error) {
+        if (!extractErrorInfo(error).errorMessage.includes("already exists"))
+          throw error;
+      }
+      await this.deleteFilter(oldId);
+    }
+    for (const id of plan.deleteIds) await this.deleteFilter(id);
+    await this.createFilter({
+      from: sender,
+      ...(important
+        ? { addLabelIds: [GmailLabel.IMPORTANT] }
+        : { removeLabelIds: [GmailLabel.IMPORTANT] }),
+    });
   }
 
   async trashMessages(messageIds: string[]): Promise<void> {
@@ -1483,8 +1602,20 @@ export class GmailProvider implements EmailProvider {
     });
   }
 
+  async createBlockFilter(options: { from: string }) {
+    return createBlockFilter({
+      gmail: this.client,
+      from: options.from,
+      logger: this.logger,
+    });
+  }
+
   async deleteFilter(id: string) {
     return deleteFilter({ gmail: this.client, id });
+  }
+
+  async hasFilter(id: string) {
+    return hasFilter({ gmail: this.client, id });
   }
 
   async getMessagesWithPagination(options: {
@@ -1981,6 +2112,8 @@ export class GmailProvider implements EmailProvider {
       const {
         fromEmail,
         toEmail,
+        ccEmail,
+        subject,
         after,
         before,
         isUnread,
@@ -2005,6 +2138,15 @@ export class GmailProvider implements EmailProvider {
             `{to:${recipient} cc:${recipient}${options.includeBccRecipients ? ` bcc:${recipient}` : ""}}`,
           );
         }
+
+        if (ccEmail) {
+          queryParts.push(`cc:${ccEmail.trim().replace(/^@/, "")}`);
+        }
+
+        // A subject is left out of the Gmail query: Gmail's subject: matches
+        // whole words only, so "invo" would find nothing that the app's
+        // "subject contains" (local engine, Outlook, notifications) matches.
+        // The pages read are narrowed to the subject below instead.
 
         if (after) {
           const afterSeconds = Math.floor(after.getTime() / 1000);
@@ -2074,7 +2216,12 @@ export class GmailProvider implements EmailProvider {
       const recipientDomainFilter = toEmail?.trim().startsWith("@")
         ? toEmail
         : null;
-      const filtersLocally = Boolean(domainFilter || recipientDomainFilter);
+      const ccDomainFilter = ccEmail?.trim().startsWith("@") ? ccEmail : null;
+      // The subject is matched only here ("contains", like everywhere else
+      // in the app), so its pages are scanned.
+      const filtersLocally = Boolean(
+        domainFilter || recipientDomainFilter || ccDomainFilter || subject,
+      );
       let nextPageToken = options.pageToken;
       for (let page = 0; page < (filtersLocally ? 5 : 1); page++) {
         const result = await getThreadsWithNextPageToken({
@@ -2134,6 +2281,16 @@ export class GmailProvider implements EmailProvider {
                       recipientDomainFilter,
                     )
                   )
+                )
+                  return false;
+                if (
+                  ccDomainFilter &&
+                  !matchesCcFilter(message.headers, ccDomainFilter)
+                )
+                  return false;
+                if (
+                  subject &&
+                  !matchesSubjectFilter(message.headers.subject, subject)
                 )
                   return false;
                 const labels = message.labelIds ?? [];

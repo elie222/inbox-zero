@@ -5,6 +5,7 @@ import { canonicalizeEmailAddress } from "@/utils/email";
 import type { EmailProvider } from "@/utils/email/types";
 import type { Logger } from "@/utils/logger";
 import { withEmailProvider } from "@/utils/middleware";
+import { withoutBlockFilters } from "@/utils/senders/block";
 import {
   getSenderEmailStats,
   senderStatsOrderBySchema,
@@ -65,7 +66,17 @@ async function getEmailMessages(
       limit: options.limit,
       cursor: options.cursor,
     }),
-    getEmailFilters(emailProvider, logger),
+    getEmailFilters(emailProvider, logger).then((filters) =>
+      // A recorded block isn't auto archive, though its Gmail filter also
+      // takes mail out of the inbox.
+      withoutBlockFilters(filters, {
+        emailAccountId,
+        provider: emailProvider.name,
+      }).catch((error) => {
+        logger.warn("Couldn't load blocked senders", { error });
+        return filters;
+      }),
+    ),
     getNewsletterStatuses({ emailAccountId }),
   ]);
 

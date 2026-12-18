@@ -1,4 +1,5 @@
 import { MailSplitFilterKind, SystemType } from "@/generated/prisma/enums";
+import { REMINDER_LABEL } from "@/utils/label";
 import type { MailSplitFilterDraft } from "@/utils/split-inbox/split-filters";
 
 /**
@@ -24,6 +25,11 @@ export type SplitLibraryEntry = {
    * requiring the label to already exist.
    */
   createsSystemType?: SystemType;
+  /**
+   * The label this entry filters on is one the app applies itself, so turning
+   * the entry on creates the label when the account does not have it yet.
+   */
+  createsLabel?: string;
 };
 
 export const SPLIT_LIBRARY: SplitLibraryEntry[] = [
@@ -100,6 +106,14 @@ export const SPLIT_LIBRARY: SplitLibraryEntry[] = [
     category: "General",
     description: "Unsolicited outreach from senders you have no history with.",
     conditions: [{ kind: "LABEL", labelName: "Cold email" }],
+  },
+  {
+    name: "Reminders",
+    category: "General",
+    description:
+      "Conversations a reminder brought back, until you archive or answer them.",
+    conditions: [{ kind: "LABEL", labelName: REMINDER_LABEL }],
+    createsLabel: REMINDER_LABEL,
   },
   {
     name: "Unread",
@@ -254,8 +268,9 @@ export function resolveLibraryEntry(
 }
 
 /**
- * Same as resolveLibraryEntry, except opt-in system-rule entries stay visible
- * before their label exists so the library can be the way they get created.
+ * Same as resolveLibraryEntry, except opt-in system-rule entries and entries
+ * whose label the app creates stay visible before their label exists, so the
+ * library can be the way they get created. Those come back as no filters.
  */
 export function availableLibraryFilters(
   entry: SplitLibraryEntry,
@@ -266,7 +281,19 @@ export function availableLibraryFilters(
 ): MailSplitFilterDraft[] | null {
   const filters = resolveLibraryEntry(entry, maps);
   if (filters) return filters;
-  return entry.createsSystemType ? [] : null;
+  return entry.createsSystemType || entry.createsLabel ? [] : null;
+}
+
+/** The filters of a label-creating entry once its label exists. */
+export function createdLabelFilters(
+  entry: SplitLibraryEntry,
+  labelId: string,
+): MailSplitFilterDraft[] {
+  return entry.conditions.flatMap((condition) =>
+    condition.kind === "LABEL" && condition.labelName === entry.createsLabel
+      ? [{ kind: MailSplitFilterKind.LABEL, value: labelId }]
+      : [],
+  );
 }
 
 /** The human-readable "Definition" rows shown on a library entry's detail view. */

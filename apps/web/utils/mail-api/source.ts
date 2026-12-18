@@ -34,6 +34,10 @@ import { getRetryAfterDelayMs } from "@/utils/retry/provider-retry";
 import type { ParsedMessage } from "@/utils/types";
 import { mapWithConcurrency } from "@/utils/async";
 import { convertEmailHtmlToText } from "@/utils/mail";
+import { createScopedLogger } from "@/utils/logger";
+import { muteSyncedMessages } from "@/utils/mute/mute";
+
+const logger = createScopedLogger("mail-api/source");
 
 // Outlook allows four concurrent Graph requests per mailbox, shared with
 // webhook processing, so batched folder reads stay below that.
@@ -223,12 +227,20 @@ export function createEmailProviderMailboxSource(input: {
         if (page.reset) {
           return { status: "reset_required", scopeId: position.streamId };
         }
+        // Replies to muted conversations are filed away before the app sees
+        // them, so they skip the inbox and desktop notifications.
+        const upsertedMessages = await muteSyncedMessages({
+          emailAccountId: accountId,
+          provider,
+          messages: page.upsertedMessages,
+          logger,
+        });
         const patches: ProviderChange[] = [];
         const bodies: BodyObservation[] = [];
         const requiredHydration: MessageKey[] = [];
         let bodyBytes = 0;
 
-        for (const message of page.upsertedMessages) {
+        for (const message of upsertedMessages) {
           const patch = parsedMessagePatch(accountId, provider.name, message);
           if (!patch) continue;
           patches.push(patch);

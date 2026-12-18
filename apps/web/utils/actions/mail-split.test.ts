@@ -53,7 +53,12 @@ describe("mail split actions", () => {
   });
 
   it("only deletes filtered splits belonging to the account", async () => {
-    prisma.$transaction.mockResolvedValue([[], { count: 1 }] as never);
+    // Lock, the delete, then the Split-mode notification fallback.
+    prisma.$transaction.mockResolvedValue([
+      [],
+      { count: 1 },
+      { count: 0 },
+    ] as never);
     const result = await deleteMailSplitAction(EMAIL_ACCOUNT_ID, {
       id: "custom",
     });
@@ -219,12 +224,10 @@ describe("mail split actions", () => {
   });
 
   it("replaces an edited split's conditions in the same locked transaction", async () => {
-    prisma.$transaction.mockResolvedValue([
-      [{ locked: true }],
-      { count: 1 },
-      { count: 1 },
-      1,
-    ] as never);
+    prisma.$transaction.mockImplementation(((
+      run: (tx: typeof prisma) => unknown,
+    ) => run(prisma)) as never);
+    prisma.mailSplit.updateMany.mockResolvedValue({ count: 1 });
 
     await updateMailSplitAction(EMAIL_ACCOUNT_ID, {
       id: "split-1",
@@ -255,6 +258,52 @@ describe("mail split actions", () => {
       where: { id: EMAIL_ACCOUNT_ID },
       data: { mailLayout: MailLayout.SPLIT },
     });
+  });
+
+  it("persists the Auto Summarize preference and deletes stored summaries when turned off", async () => {
+    await updateMailPreferencesAction(EMAIL_ACCOUNT_ID, {
+      autoSummarize: false,
+    });
+
+    expect(prisma.emailAccount.update).toHaveBeenCalledWith({
+      where: { id: EMAIL_ACCOUNT_ID },
+      data: { mailAutoSummarize: false },
+    });
+    expect(prisma.threadSummary.deleteMany).toHaveBeenCalledWith({
+      where: { emailAccountId: EMAIL_ACCOUNT_ID },
+    });
+  });
+
+  it("keeps stored summaries when Auto Summarize is turned on", async () => {
+    await updateMailPreferencesAction(EMAIL_ACCOUNT_ID, {
+      autoSummarize: true,
+    });
+
+    expect(prisma.emailAccount.update).toHaveBeenCalledWith({
+      where: { id: EMAIL_ACCOUNT_ID },
+      data: { mailAutoSummarize: true },
+    });
+    expect(prisma.threadSummary.deleteMany).not.toHaveBeenCalled();
+  });
+
+  it("persists the image setting", async () => {
+    await updateMailPreferencesAction(EMAIL_ACCOUNT_ID, {
+      remoteImages: "ASK",
+    });
+
+    expect(prisma.emailAccount.update).toHaveBeenCalledWith({
+      where: { id: EMAIL_ACCOUNT_ID },
+      data: { mailRemoteImages: "ASK" },
+    });
+  });
+
+  it("rejects an unknown image setting", async () => {
+    const result = await updateMailPreferencesAction(EMAIL_ACCOUNT_ID, {
+      remoteImages: "SOMETIMES" as never,
+    });
+
+    expect(result?.validationErrors).toBeDefined();
+    expect(prisma.emailAccount.update).not.toHaveBeenCalled();
   });
 });
 

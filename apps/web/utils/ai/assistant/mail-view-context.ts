@@ -113,6 +113,10 @@ function formatSplitFilter(filter: {
       return `from ${value}`;
     case MailSplitFilterKind.TO:
       return `to ${value}`;
+    case MailSplitFilterKind.CC:
+      return `cc ${value}`;
+    case MailSplitFilterKind.SUBJECT:
+      return `subject contains "${value}"`;
     case MailSplitFilterKind.OLDER_THAN: {
       const age = OLDER_THAN_OPTIONS.find(
         (option) => option.value === filter.value,

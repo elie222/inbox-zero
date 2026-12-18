@@ -1,7 +1,7 @@
 "use client";
 
 import { memo, useMemo, type Ref } from "react";
-import { CopyIcon, PaperclipIcon } from "lucide-react";
+import { BellOffIcon, CopyIcon, PaperclipIcon } from "lucide-react";
 import { Trans, useLingui } from "@lingui/react/macro";
 import { MailThreadRow } from "@inboxzero/mail-ui/MailThreadRow";
 import { isThreadStarred } from "@/app/(app)/[emailAccountId]/mail/star-state";
@@ -30,6 +30,8 @@ import { decodeSnippet } from "@/utils/gmail/decode";
 import { GmailLabel } from "@/utils/gmail/label";
 import { getConversationSubject } from "@/utils/email/subject";
 import { getThreadOtpCode } from "./otp-code";
+import { findMutedLabelId, isThreadMuted } from "@/utils/mute/label";
+import { getReturnedReminderLabel } from "./reminder-tag";
 
 export type ThreadRowProps = {
   thread: ListThread;
@@ -80,12 +82,22 @@ export const ThreadRow = memo(function ThreadRow({
 }: ThreadRowProps) {
   const { t, i18n } = useLingui();
   const message = thread.messages.at(-1);
+  const mutedLabelId = useMemo(
+    () => findMutedLabelId(userLabels),
+    [userLabels],
+  );
+  const isMuted = isThreadMuted(thread.messages, mutedLabelId);
+  // A muted conversation shows the bell icon instead of a Muted chip.
   const labels = useMemo(
     () =>
       getEmailThreadLabels({
         messages: thread.messages,
         userLabels,
-      }),
+      }).filter((label) => label.id !== mutedLabelId),
+    [thread.messages, userLabels, mutedLabelId],
+  );
+  const reminder = useMemo(
+    () => getReturnedReminderLabel(thread.messages, userLabels),
     [thread.messages, userLabels],
   );
   const account = "account" in thread ? thread.account : null;
@@ -102,7 +114,10 @@ export const ThreadRow = memo(function ThreadRow({
 
   if (!message) return null;
 
-  const chips = labels.slice(0, layout === "list" && !compact ? 3 : 2);
+  const chips = labels.slice(
+    0,
+    (layout === "list" && !compact ? 3 : 2) - (reminder ? 1 : 0),
+  );
   const isDraft =
     hasLocalDraft ||
     thread.hasDraft ||
@@ -152,6 +167,16 @@ export const ThreadRow = memo(function ThreadRow({
       isStarred={isThreadStarred(thread.messages)}
       isUnread={isThreadUnread(thread.messages)}
       labels={[
+        ...(isMuted ? [<MutedIndicator key="muted" />] : []),
+        ...(reminder
+          ? [
+              <MailLabelChip
+                color={reminder.color}
+                key="returned-reminder"
+                name={t`Reminder`}
+              />,
+            ]
+          : []),
         ...chips.map((label) => (
           <MailLabelChip color={label.color} key={label.id} name={label.name} />
         )),
@@ -180,6 +205,7 @@ export const ThreadRow = memo(function ThreadRow({
       strings={{
         draft: t`Draft`,
         starredConversation: t`Starred conversation`,
+        unreadConversation: t`Unread conversation`,
         selectConversation: (participants) =>
           t`Select conversation with ${participants}`,
       }}
@@ -187,6 +213,19 @@ export const ThreadRow = memo(function ThreadRow({
     />
   );
 });
+
+function MutedIndicator() {
+  const { t } = useLingui();
+  return (
+    <span
+      className="inline-flex shrink-0 items-center gap-1 rounded-md border border-border px-1.5 py-px text-muted-foreground text-xs leading-4"
+      title={t`Muted: new replies skip your inbox`}
+    >
+      <BellOffIcon aria-hidden className="size-3" />
+      <Trans>Muted</Trans>
+    </span>
+  );
+}
 
 function OtpCodeButton({ code }: { code: string }) {
   const { t } = useLingui();

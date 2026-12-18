@@ -49,6 +49,8 @@ export const GET = withEmailProvider(
       limit,
       fromEmail,
       toEmail: searchParams.get("toEmail"),
+      ccEmail: searchParams.get("ccEmail"),
+      subject: searchParams.get("subject"),
       type,
       folderId,
       inboxSection,

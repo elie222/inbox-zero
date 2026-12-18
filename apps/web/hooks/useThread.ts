@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import useSWR from "swr";
 import { useQuerySnapshot } from "@inboxzero/mail-react/use-query-snapshot";
 import type { QuerySnapshot } from "@inboxzero/mail-core/queries";
 import type { ConversationView } from "@inboxzero/mail-core/ports/mail-store";
@@ -32,6 +33,11 @@ export function useThread(
     includeDrafts?: boolean;
     localMail?: boolean;
     parseReplies?: boolean;
+    /**
+     * Reads the conversation from the mailbox when the local store does not
+     * hold it, such as a snoozed (archived) one opened from Reminders.
+     */
+    fetchWhenMissing?: boolean;
   },
 ) {
   useMailEngineDemand(Boolean(id));
@@ -75,10 +81,21 @@ export function useThread(
     requestMissingMessageContent(client, view, requestedContent.current.ids);
   }, [client, createHandle, view]);
 
-  const data = useMemo<ThreadResponse | undefined>(() => {
+  const localData = useMemo<ThreadResponse | undefined>(() => {
     if (!id || !view) return;
     return conversationViewToThreadResponse(view, { includeDrafts });
   }, [id, includeDrafts, view]);
+
+  const missingLocally =
+    Boolean(options?.fetchWhenMissing && id && client) &&
+    isMissingConversation(snapshot);
+  const remote = useSWR<ThreadResponse>(
+    missingLocally && id && emailAccountId
+      ? [remoteThreadUrl(id, includeDrafts), emailAccountId]
+      : null,
+    { revalidateOnFocus: false },
+  );
+  const data = missingLocally ? remote.data : localData;
 
   const mutate = useCallback(async () => {
     if (!client || !emailAccountId) return data;
@@ -93,15 +110,20 @@ export function useThread(
     return data;
   }, [client, data, emailAccountId, view]);
 
-  const isLoading =
-    Boolean(id) && (!client || !data) && snapshot.status !== "error";
-  const errorCode = snapshot.error?.code;
+  const isLoading = missingLocally
+    ? !remote.data && !remote.error
+    : Boolean(id) && (!client || !data) && snapshot.status !== "error";
+  const errorCode = missingLocally
+    ? remote.error
+      ? "remote_failed"
+      : undefined
+    : snapshot.error?.code;
   // Kept referentially stable so a memoized reader only re-renders when the
   // conversation actually changes.
   const error = useMemo(() => conversationQueryError(errorCode), [errorCode]);
   const loadingMore = snapshot.refreshing && pageSize > CONVERSATION_PAGE_SIZE;
   const localAvailability = useMemo(() => {
-    if (!data || !view) return;
+    if (missingLocally || !data || !view) return;
     return {
       missingBodyIds: missingConversationBodyIds(view),
       outgoing: conversationOutgoingMessages(view),
@@ -115,7 +137,7 @@ export function useThread(
           pageSize: pageSize + CONVERSATION_PAGE_SIZE,
         }),
     };
-  }, [data, emailAccountId, id, loadingMore, pageSize, view]);
+  }, [data, emailAccountId, id, loadingMore, missingLocally, pageSize, view]);
 
   return {
     data,
@@ -125,6 +147,22 @@ export function useThread(
     mutate,
     localAvailability,
   };
+}
+
+/** The store answered, and holds nothing for this conversation. */
+export function isMissingConversation(
+  snapshot: Pick<QuerySnapshot<ConversationView>, "status" | "data" | "error">,
+) {
+  if (snapshot.status === "error") return snapshot.error?.code === "not_found";
+  if (snapshot.status !== "ready" || !snapshot.data) return false;
+  return snapshot.data.messages.length === 0 && !snapshot.data.outgoing?.length;
+}
+
+function remoteThreadUrl(id: string, includeDrafts?: boolean) {
+  const params = new URLSearchParams({
+    includeDrafts: includeDrafts ? "true" : "false",
+  });
+  return `/api/threads/${encodeURIComponent(id)}?${params}`;
 }
 
 function conversationQueryError(

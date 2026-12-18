@@ -29,6 +29,8 @@ import { OLDER_THAN_OPTIONS } from "@/utils/split-inbox/split-query";
 const conditionKinds = [
   MailSplitFilterKind.FROM,
   MailSplitFilterKind.TO,
+  MailSplitFilterKind.CC,
+  MailSplitFilterKind.SUBJECT,
   MailSplitFilterKind.LABEL,
   MailSplitFilterKind.CATEGORY,
   MailSplitFilterKind.UNREAD,
@@ -63,7 +65,7 @@ const manageSplitInboxInputSchema = z.object({
     .boolean()
     .nullish()
     .describe(
-      "true (default): mail must meet every condition. false: any one condition is enough; required when there are several FROM or several TO conditions. For update, omit to keep the current setting.",
+      "true (default): mail must meet every condition. false: any one condition is enough; required when there are several FROM, TO, CC or SUBJECT conditions. For update, omit to keep the current setting.",
     ),
   conditions: z
     .array(
@@ -75,7 +77,7 @@ const manageSplitInboxInputSchema = z.object({
           .min(1)
           .nullish()
           .describe(
-            `FROM (sender) and TO (recipient in To or Cc): an email address or @domain.com. LABEL: the exact name of one of the user's existing labels. OLDER_THAN: one of ${OLDER_THAN_OPTIONS.map((option) => option.value).join(", ")}. CATEGORY: only to keep a category condition, copying its value from list. UNREAD and STARRED take no value.`,
+            `FROM (sender), TO (recipient in To or Cc) and CC (recipient in Cc only): an email address or @domain.com. SUBJECT: text the subject contains, without quotes. LABEL: the exact name of one of the user's existing labels. OLDER_THAN: one of ${OLDER_THAN_OPTIONS.map((option) => option.value).join(", ")}. CATEGORY: only to keep a category condition, copying its value from list. UNREAD and STARRED take no value.`,
           ),
       }),
     )

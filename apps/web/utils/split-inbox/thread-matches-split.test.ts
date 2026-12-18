@@ -4,7 +4,10 @@ import {
   otherMailSplitQuery,
   type MailSplit,
 } from "@/utils/split-inbox/split-query";
-import { createOtherSplitFilter } from "@/utils/split-inbox/thread-matches-split";
+import {
+  createOtherSplitFilter,
+  createSplitMatcher,
+} from "@/utils/split-inbox/thread-matches-split";
 
 const now = new Date("2026-01-10T12:00:00Z");
 const important: MailSplit = {
@@ -111,6 +114,62 @@ describe("Other inbox membership", () => {
     expect(threadMatchesSplit(conversation, exact("ty@rakazo.com"), now)).toBe(
       false,
     );
+  });
+
+  it("matches a Cc split on Cc only, by address or @domain", () => {
+    const split: MailSplit = {
+      ...important,
+      filters: [{ kind: "CC", value: "@example.org" }],
+    };
+    const conversation = thread(["INBOX"]);
+    conversation.messages[0].headers.to = "Team <team@example.org>";
+    expect(threadMatchesSplit(conversation, split, now)).toBe(false);
+    conversation.messages[0].headers.cc = "Lead <Lead@Example.org>";
+    expect(threadMatchesSplit(conversation, split, now)).toBe(true);
+    conversation.messages[0].headers.cc = "lead@notexample.org";
+    expect(threadMatchesSplit(conversation, split, now)).toBe(false);
+  });
+
+  it("matches a subject split on a case-insensitive part of the subject", () => {
+    const split: MailSplit = {
+      ...important,
+      filters: [{ kind: "SUBJECT", value: "Invoice" }],
+    };
+    const conversation = thread(["INBOX"]);
+    conversation.messages[0].headers.subject = "Your INVOICES for May";
+    expect(threadMatchesSplit(conversation, split, now)).toBe(true);
+    conversation.messages[0].headers.subject = "Receipt for May";
+    expect(threadMatchesSplit(conversation, split, now)).toBe(false);
+    expect(
+      threadMatchesSplit(
+        conversation,
+        {
+          ...split,
+          matchAll: false,
+          filters: [
+            { kind: "SUBJECT", value: "invoice" },
+            { kind: "SUBJECT", value: "receipt" },
+          ],
+        },
+        now,
+      ),
+    ).toBe(true);
+  });
+
+  it("keeps an Outlook section condition on messages that carry one", () => {
+    const matches = createSplitMatcher(
+      {
+        matchAll: true,
+        filters: [{ kind: "CATEGORY", value: "focused" }],
+      },
+      now,
+    );
+    const focused = thread(["INBOX"]);
+    focused.messages[0].inboxSection = "focused";
+    expect(matches(focused)).toBe(true);
+    const other = thread(["INBOX"]);
+    other.messages[0].inboxSection = "other";
+    expect(matches(other)).toBe(false);
   });
 
   it("matches sender, read state, category and age together", () => {

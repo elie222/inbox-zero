@@ -2,7 +2,9 @@ import { describe, expect, it } from "vitest";
 import {
   getReminderAfterSendTimeChange,
   getSendLaterPresets,
+  getSendLaterPickerKeyAction,
   parseDeliveryTimes,
+  smartSendReasonMessage,
 } from "./delivery-times";
 
 describe("changing a scheduled send time", () => {
@@ -154,5 +156,62 @@ describe("send later presets", () => {
     expect(presets.find((p) => p.id === "monday-morning")?.date).toEqual(
       new Date(2026, 8, 14, 8, 0, 0, 0),
     );
+  });
+});
+
+describe("Send later picker keys", () => {
+  it.each([
+    [{ key: "s" }, "smartSend"],
+    [{ key: "S" }, "smartSend"],
+    [{ key: "c" }, "toggleCancelOnReply"],
+    [{ key: "x" }, null],
+    [{ key: "s", metaKey: true }, null],
+    [{ key: "c", ctrlKey: true }, null],
+    [{ key: "c", altKey: true }, null],
+  ])("%o -> %s", (event, expected) => {
+    expect(getSendLaterPickerKeyAction(event)).toBe(expected);
+  });
+});
+
+describe("Smart Send reason", () => {
+  it("names the hour range and the evidence", () => {
+    const reason = smartSendReasonMessage({
+      source: "history",
+      hour: 9,
+      samples: 12,
+      peakSamples: 5,
+      recipientCount: 1,
+    });
+    expect(reason.values).toMatchObject({
+      start: "09:00",
+      end: "10:00",
+      peakSamples: 5,
+      samples: 12,
+    });
+    expect(reason.message).toContain("They usually reply");
+  });
+
+  it("speaks of several recipients", () => {
+    expect(
+      smartSendReasonMessage({
+        source: "history",
+        hour: 14,
+        samples: 6,
+        peakSamples: 4,
+        recipientCount: 3,
+      }).message,
+    ).toContain("These recipients");
+  });
+
+  it("explains the default when history is thin", () => {
+    expect(
+      smartSendReasonMessage({
+        source: "default",
+        hour: 9,
+        samples: 1,
+        peakSamples: 0,
+        recipientCount: 1,
+      }).message,
+    ).toContain("Too few replies");
   });
 });

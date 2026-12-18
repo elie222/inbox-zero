@@ -119,6 +119,102 @@ describe("query corpora", () => {
     }
   });
 
+  it("lists a conversation as awaiting a reply while the account sent its newest message", async () => {
+    const store = await createSqliteMailStore(createNodeSqliteDriver());
+    try {
+      await store.ensureAccount({
+        accountId: "acc-1",
+        provider: "google",
+        generation: "g1",
+      });
+      const message = (
+        messageId: string,
+        conversationId: string,
+        receivedAtMs: number,
+        options: { draft?: boolean; sent?: boolean; hiddenIn?: "trash" } = {},
+      ) =>
+        messagePatch({
+          accountId: "acc-1",
+          messageId,
+          conversationId,
+          receivedAtMs,
+          subject: conversationId,
+          ...options,
+        });
+      await applyInboxPage(store, "acc-1", [
+        message("m-1", "c-awaiting", 1),
+        message("m-2", "c-awaiting", 2, { sent: true }),
+        message("m-3", "c-answered", 1),
+        message("m-4", "c-answered", 2, { sent: true }),
+        message("m-5", "c-answered", 3),
+        message("m-6", "c-draft-after", 1),
+        message("m-7", "c-draft-after", 2, { sent: true }),
+        message("d-1", "c-draft-after", 3, { draft: true }),
+        message("m-8", "c-trashed-answer", 1),
+        message("m-9", "c-trashed-answer", 2, { sent: true }),
+        message("m-10", "c-trashed-answer", 3, { hiddenIn: "trash" }),
+        message("m-11", "c-sent-only", 1, { sent: true }),
+        message("m-12", "c-tie", 4),
+        message("m-13", "c-tie", 4, { sent: true }),
+      ]);
+      const read = async (predicate: MailPredicate) => ({
+        list: conversationIds(
+          await store.readMailboxView({
+            ...inboxQuery(["acc-1"]),
+            predicate,
+          }),
+        ).sort(),
+        counts: (
+          await store.readMailboxCounts({
+            accountIds: ["acc-1"],
+            targets: [{ id: "test", predicate }],
+          })
+        ).view.counts[0]?.matchingConversations,
+      });
+
+      expect(await read({ kind: "awaiting_reply" })).toEqual({
+        list: [
+          "c-awaiting",
+          "c-draft-after",
+          "c-sent-only",
+          "c-tie",
+          "c-trashed-answer",
+        ],
+        counts: 5,
+      });
+      expect(
+        await read({
+          kind: "all",
+          predicates: [
+            { kind: "role", role: "inbox" },
+            { kind: "awaiting_reply" },
+          ],
+        }),
+      ).toEqual({
+        list: ["c-awaiting", "c-draft-after", "c-tie", "c-trashed-answer"],
+        counts: 4,
+      });
+      expect(
+        await read({
+          kind: "all",
+          predicates: [
+            { kind: "role", role: "inbox" },
+            { kind: "awaiting_reply" },
+            {
+              kind: "not",
+              predicate: {
+                kind: "no_matching_message",
+                predicate: { kind: "message", ids: ["m-2", "m-4"] },
+              },
+            },
+          ],
+        }),
+      ).toEqual({ list: ["c-awaiting"], counts: 1 });
+    } finally {
+      await store.close();
+    }
+  });
+
   it("matches a filter within the inbox per message, only in the requested accounts", async () => {
     const store = await createSqliteMailStore(createNodeSqliteDriver());
     try {
@@ -604,10 +700,15 @@ function messagePatch(input: {
   from?: string;
   preview?: string;
   draft?: boolean;
+  sent?: boolean;
   hiddenIn?: "trash" | "spam";
   labels?: string[];
 }): Extract<ProviderChange, { kind: "message_patch" }> {
-  const role = input.draft ? "draft" : (input.hiddenIn ?? "inbox");
+  const role = input.draft
+    ? "draft"
+    : input.sent
+      ? "sent"
+      : (input.hiddenIn ?? "inbox");
   return {
     kind: "message_patch",
     key: { accountId: input.accountId, messageId: input.messageId },

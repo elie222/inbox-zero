@@ -48,6 +48,40 @@ describe("mailSplitToThreadsQuery", () => {
     ).toEqual({ labelIds: ["INBOX", "Label_42"] });
   });
 
+  it("asks for subject and Cc conditions in one query when all must match", () => {
+    expect(
+      mailSplitToThreadsQuery(
+        split([
+          { kind: MailSplitFilterKind.SUBJECT, value: "weekly report" },
+          { kind: MailSplitFilterKind.CC, value: "@example.org" },
+        ]),
+        NOW,
+      ),
+    ).toEqual({
+      subject: "weekly report",
+      ccEmail: "@example.org",
+      labelIds: ["INBOX"],
+    });
+  });
+
+  it("turns subject and Cc conditions into their own branches for match any", () => {
+    expect(
+      mailSplitToThreadsQuery(
+        split(
+          [
+            { kind: MailSplitFilterKind.SUBJECT, value: "invoice" },
+            { kind: MailSplitFilterKind.CC, value: "lead@example.org" },
+          ],
+          false,
+        ),
+        NOW,
+      ),
+    ).toEqual({
+      labelIds: ["INBOX"],
+      anyOf: [{ subject: "invoice" }, { ccEmail: "lead@example.org" }],
+    });
+  });
+
   it("treats inbox-scoped splits as inbox even without type=inbox", () => {
     expect(threadListQueryRequiresInbox({ type: "inbox" })).toBe(true);
     expect(threadListQueryRequiresInbox({ type: "unread" })).toBe(true);

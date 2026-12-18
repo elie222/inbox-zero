@@ -66,6 +66,8 @@ export interface CalendarEventUpdateInput {
 
 export interface CalendarEventProvider {
   fetchEvents(options: {
+    /** The provider's calendar id; the connection's primary calendar when unset. */
+    calendarId?: string;
     timeMin?: Date;
     timeMax?: Date;
     maxResults?: number;

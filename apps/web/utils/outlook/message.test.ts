@@ -9,6 +9,7 @@ import {
   getFolderIds,
   getMessage,
   getMessages,
+  getRawMessagePrefix,
   queryBatchMessages,
   queryMessagesWithAttachments,
   queryMessagesWithFilters,
@@ -1625,3 +1626,56 @@ function calendarMessageClient(
     }),
   } as unknown as OutlookClient;
 }
+
+describe("getRawMessagePrefix", () => {
+  it("stops reading the source once it passes the cap", async () => {
+    const logger = createTestLogger();
+    const client = new OutlookClient("test-access-token", logger);
+    let pulled = 0;
+    const cancel = vi.fn();
+    const stream = new ReadableStream<Uint8Array>({
+      pull(controller) {
+        pulled++;
+        controller.enqueue(new Uint8Array(1000).fill(65));
+      },
+      cancel,
+    });
+    vi.spyOn(client.getClient(), "api").mockImplementation(
+      () =>
+        ({
+          responseType: () => ({ get: async () => stream }),
+        }) as never,
+    );
+
+    const result = await getRawMessagePrefix("m1", 2500, client, logger);
+
+    expect(result.source).toHaveLength(2500);
+    expect(result.truncated).toBe(true);
+    expect(result.sizeBytes).toBeNull();
+    expect(pulled).toBeLessThanOrEqual(4);
+    // Stopping early must close the response, not just stop collecting it.
+    expect(cancel).toHaveBeenCalledOnce();
+  });
+
+  it("returns a small source whole with its size", async () => {
+    const logger = createTestLogger();
+    const client = new OutlookClient("test-access-token", logger);
+    const stream = new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(new TextEncoder().encode("Subject: Hi\r\n\r\nBody"));
+        controller.close();
+      },
+    });
+    vi.spyOn(client.getClient(), "api").mockImplementation(
+      () =>
+        ({
+          responseType: () => ({ get: async () => stream }),
+        }) as never,
+    );
+
+    const result = await getRawMessagePrefix("m1", 2500, client, logger);
+
+    expect(result.source.toString()).toBe("Subject: Hi\r\n\r\nBody");
+    expect(result).toMatchObject({ sizeBytes: 19, truncated: false });
+  });
+});

@@ -199,6 +199,27 @@ export async function unarchiveThread({
   );
 }
 
+/**
+ * Puts a conversation back in the inbox, unread, as a returned reminder. A
+ * sent conversation is one thread in Gmail, so the INBOX label is enough.
+ */
+export async function returnSentConversationToInbox({
+  gmail,
+  threadId,
+}: {
+  gmail: gmail_v1.Gmail;
+  threadId: string;
+}) {
+  await withGmailRetry(() =>
+    gmail.users.threads.modify({
+      userId: "me",
+      id: threadId,
+      requestBody: { addLabelIds: [GmailLabel.INBOX, GmailLabel.UNREAD] },
+    }),
+  );
+  return { surfaced: true, method: "label" as const };
+}
+
 export async function labelMessage({
   gmail,
   messageId,

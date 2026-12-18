@@ -12,6 +12,7 @@ import {
   labelThread,
   markReadThread,
   markStarredMessage,
+  returnSentConversationToInbox,
   unarchiveThread,
   untrashThread,
   updateMessageCategories,
@@ -206,6 +207,95 @@ describe("archiveThread", () => {
 
     expect(post).not.toHaveBeenCalled();
   });
+
+  it("reports a rejected message move when the caller needs the move confirmed", async () => {
+    const { client, post } = createPagingClient([
+      { value: [{ id: "m1" }, { id: "m2" }] },
+    ]);
+    post
+      .mockResolvedValueOnce(undefined)
+      .mockRejectedValueOnce(new Error("Move rejected"));
+    const move = (requireMoved: boolean) =>
+      archiveThread({
+        client,
+        threadId: "thread-1",
+        ownerEmail: "user@example.com",
+        actionSource: "user",
+        folderId: "archive",
+        logger: createTestLogger(),
+        requireMoved,
+      });
+
+    await expect(move(true)).rejects.toThrow("Move rejected");
+  });
+
+  it("reports an empty conversation when the caller needs the move confirmed", async () => {
+    const { client, post } = createPagingClient([{ value: [] }]);
+
+    await expect(
+      archiveThread({
+        client,
+        threadId: "thread-1",
+        ownerEmail: "user@example.com",
+        actionSource: "user",
+        folderId: "archive",
+        logger: createTestLogger(),
+        requireMoved: true,
+      }),
+    ).rejects.toThrow("Thread not found");
+    expect(post).not.toHaveBeenCalled();
+  });
+
+  it("reports a missing destination folder only when Graph says it is not there", async () => {
+    const moveTo = (error: Error) =>
+      archiveThread({
+        client: {
+          getClient: () => ({
+            api: () => ({
+              get: vi.fn().mockRejectedValue(error),
+            }),
+          }),
+        } as unknown as OutlookClient,
+        threadId: "thread-1",
+        ownerEmail: "user@example.com",
+        actionSource: "user",
+        folderId: "custom-folder-id",
+        logger: createTestLogger(),
+        requireMoved: true,
+      });
+
+    await expect(
+      moveTo(Object.assign(new Error("Not found"), { statusCode: 404 })),
+    ).rejects.toThrow("Destination folder not found.");
+    await expect(
+      moveTo(
+        Object.assign(new Error("Too many requests"), { statusCode: 429 }),
+      ),
+    ).rejects.toThrow("Too many requests");
+    await expect(
+      moveTo(Object.assign(new Error("Access denied"), { statusCode: 403 })),
+    ).rejects.toThrow("Access denied");
+  });
+
+  it("still skips a rejected message move for automation", async () => {
+    const { client, post } = createPagingClient([
+      { value: [{ id: "m1" }, { id: "m2" }] },
+    ]);
+    post
+      .mockResolvedValueOnce(undefined)
+      .mockRejectedValueOnce(new Error("Move rejected"));
+
+    await expect(
+      archiveThread({
+        client,
+        threadId: "thread-1",
+        ownerEmail: "user@example.com",
+        actionSource: "user",
+        folderId: "archive",
+        logger: createTestLogger(),
+      }),
+    ).resolves.toEqual({ status: 200 });
+  });
 });
 
 describe("markReadThread", () => {
@@ -288,6 +378,127 @@ describe("unarchiveThread", () => {
     ).rejects.toThrow("Archive folder not found");
 
     expect(post).not.toHaveBeenCalled();
+  });
+});
+
+describe("returnSentConversationToInbox", () => {
+  const folders = {
+    inbox: "inbox-id",
+    archive: "archive-id",
+    sentitems: "sent-id",
+  };
+
+  it("puts an unread copy of the last sent message in the Inbox when the conversation only lives in Sent Items", async () => {
+    mockGetFolderIds.mockResolvedValue(folders);
+    const { client, posts, patches } = createReminderClient([
+      {
+        id: "sent-1",
+        parentFolderId: "sent-id",
+        sentDateTime: "2026-12-01T09:00:00Z",
+      },
+      {
+        id: "sent-2",
+        parentFolderId: "sent-id",
+        sentDateTime: "2026-12-02T09:00:00Z",
+      },
+      {
+        id: "draft-1",
+        parentFolderId: "sent-id",
+        isDraft: true,
+        sentDateTime: "2026-12-03T09:00:00Z",
+      },
+    ]);
+
+    await expect(
+      returnSentConversationToInbox({
+        client,
+        threadId: "thread-1",
+        logger: createTestLogger(),
+      }),
+    ).resolves.toEqual({ surfaced: true, method: "copied" });
+
+    // The original stays in Sent Items; a copy goes to the Inbox.
+    expect(posts).toEqual([
+      { path: "/me/messages/sent-2/copy", body: { destinationId: "inbox" } },
+    ]);
+    expect(patches).toEqual([
+      { path: "/me/messages/copy-of-sent-2", body: { isRead: false } },
+    ]);
+  });
+
+  it("moves archived messages back instead of copying", async () => {
+    mockGetFolderIds.mockResolvedValue(folders);
+    const { client, posts, patches } = createReminderClient([
+      { id: "sent-1", parentFolderId: "sent-id" },
+      { id: "arch-1", parentFolderId: "archive-id" },
+    ]);
+
+    await expect(
+      returnSentConversationToInbox({
+        client,
+        threadId: "thread-1",
+        logger: createTestLogger(),
+      }),
+    ).resolves.toEqual({ surfaced: true, method: "moved" });
+    expect(posts).toEqual([
+      { path: "/me/messages/arch-1/move", body: { destinationId: "inbox" } },
+    ]);
+    expect(patches).toEqual([
+      { path: "/me/messages/moved-arch-1", body: { isRead: false } },
+    ]);
+  });
+
+  it("marks the conversation unread when it is already in the Inbox", async () => {
+    mockGetFolderIds.mockResolvedValue(folders);
+    const { client, posts, patches } = createReminderClient([
+      { id: "in-1", parentFolderId: "inbox-id" },
+      { id: "sent-1", parentFolderId: "sent-id" },
+    ]);
+
+    await expect(
+      returnSentConversationToInbox({
+        client,
+        threadId: "thread-1",
+        logger: createTestLogger(),
+      }),
+    ).resolves.toEqual({ surfaced: true, method: "already_in_inbox" });
+    expect(posts).toEqual([]);
+    expect(patches).toEqual([
+      { path: "/me/messages/in-1", body: { isRead: false } },
+    ]);
+  });
+
+  it("works without an Archive folder", async () => {
+    mockGetFolderIds.mockResolvedValue({
+      inbox: "inbox-id",
+      sentitems: "sent-id",
+    });
+    const { client, posts } = createReminderClient([
+      { id: "sent-1", parentFolderId: "sent-id" },
+    ]);
+
+    await expect(
+      returnSentConversationToInbox({
+        client,
+        threadId: "thread-1",
+        logger: createTestLogger(),
+      }),
+    ).resolves.toMatchObject({ surfaced: true, method: "copied" });
+    expect(posts).toHaveLength(1);
+  });
+
+  it("reports that nothing was surfaced when there is no sent message", async () => {
+    mockGetFolderIds.mockResolvedValue(folders);
+    const { client, posts } = createReminderClient([]);
+
+    await expect(
+      returnSentConversationToInbox({
+        client,
+        threadId: "thread-1",
+        logger: createTestLogger(),
+      }),
+    ).resolves.toEqual({ surfaced: false, method: "none" });
+    expect(posts).toEqual([]);
   });
 });
 
@@ -505,6 +716,46 @@ function createPagingClient(
     patchedPaths,
     filters,
   };
+}
+
+function createReminderClient(
+  messages: {
+    id: string;
+    parentFolderId: string;
+    isDraft?: boolean;
+    sentDateTime?: string;
+  }[],
+) {
+  const posts: { path: string; body: unknown }[] = [];
+  const patches: { path: string; body: unknown }[] = [];
+  const api = vi.fn().mockImplementation((path: string) => {
+    if (path.endsWith("/copy") || path.endsWith("/move")) {
+      return {
+        post: async (body: unknown) => {
+          posts.push({ path, body });
+          const id = path.split("/")[3];
+          return {
+            id: path.endsWith("/copy") ? `copy-of-${id}` : `moved-${id}`,
+          };
+        },
+      };
+    }
+    if (/^\/me\/messages\/[^/?]+$/.test(path)) {
+      return {
+        patch: async (body: unknown) => {
+          patches.push({ path, body });
+        },
+      };
+    }
+    const builder = {
+      filter: () => builder,
+      select: () => builder,
+      top: () => builder,
+      get: async () => ({ value: messages }),
+    };
+    return builder;
+  });
+  return { client: createMockOutlookClient(api), posts, patches };
 }
 
 function createMockOutlookClient(api: ReturnType<typeof vi.fn>) {

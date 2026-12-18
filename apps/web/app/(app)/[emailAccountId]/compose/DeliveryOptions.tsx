@@ -1,10 +1,19 @@
 "use client";
 
-import { forwardRef, useEffect, useImperativeHandle, useState } from "react";
+import {
+  forwardRef,
+  type KeyboardEvent,
+  useEffect,
+  useImperativeHandle,
+  useRef,
+  useState,
+} from "react";
 import {
   CalendarDaysIcon,
   ChevronLeftIcon,
   ChevronRightIcon,
+  MessageSquareReplyIcon,
+  SparklesIcon,
   XIcon,
 } from "lucide-react";
 import { plural } from "@lingui/core/macro";
@@ -16,7 +25,27 @@ import {
   PopoverTrigger,
 } from "@/components/ui/popover";
 import { Tooltip } from "@/components/Tooltip";
-import { getSendLaterPresets } from "./delivery-times";
+import { Kbd } from "@/components/Kbd";
+import { getShortcutHint } from "@/lib/shortcuts/registry";
+import { getActionErrorMessage } from "@/utils/error";
+import { getSmartSendTimeAction } from "@/utils/actions/smart-send";
+import {
+  getSendLaterPickerKeyAction,
+  getSendLaterPresets,
+  smartSendReasonMessage,
+  type SmartSendReasonInput,
+} from "./delivery-times";
+
+type SmartSendTime = SmartSendReasonInput & { sendAt: string };
+
+/** Send later's extras: Smart Send and "Cancel if they reply first". */
+type SendLaterExtras = {
+  emailAccountId: string;
+  recipients: string[];
+  canCancelOnReply: boolean;
+  cancelOnReply: boolean;
+  onCancelOnReplyChange: (value: boolean) => void;
+};
 
 export type DeliveryOptionsHandle = {
   open: (option: "sendLater" | "remindMe") => void;
@@ -31,7 +60,7 @@ export const DeliveryOptions = forwardRef<
     onSendAtChange: (value: string) => void;
     onRemindAtChange: (value: string) => void;
     shortcutOwnerId: string;
-  }
+  } & SendLaterExtras
 >(function DeliveryOptions(
   {
     sendAt,
@@ -40,6 +69,11 @@ export const DeliveryOptions = forwardRef<
     onSendAtChange,
     onRemindAtChange,
     shortcutOwnerId,
+    emailAccountId,
+    recipients,
+    canCancelOnReply,
+    cancelOnReply,
+    onCancelOnReplyChange,
   },
   ref,
 ) {
@@ -60,6 +94,13 @@ export const DeliveryOptions = forwardRef<
         onOpenChange={(open) => setOpenOption(open ? "sendLater" : null)}
         shortcut="sendLater"
         shortcutOwnerId={shortcutOwnerId}
+        sendLaterExtras={{
+          emailAccountId,
+          recipients,
+          canCancelOnReply,
+          cancelOnReply,
+          onCancelOnReplyChange,
+        }}
       />
       <DeliveryTimePicker
         label={t`Remind me`}
@@ -86,6 +127,7 @@ function DeliveryTimePicker({
   onOpenChange,
   shortcut,
   shortcutOwnerId,
+  sendLaterExtras,
 }: {
   label: string;
   value: string;
@@ -96,8 +138,10 @@ function DeliveryTimePicker({
   onOpenChange: (open: boolean) => void;
   shortcut: "sendLater" | "remindMe";
   shortcutOwnerId: string;
+  sendLaterExtras?: SendLaterExtras;
 }) {
   const { t, i18n } = useLingui();
+  const smartSend = useSmartSendTime(open ? sendLaterExtras : undefined);
   const [custom, setCustom] = useState("");
   const [showCustom, setShowCustom] = useState(false);
   const [referenceTime, setReferenceTime] = useState(() => Date.now());
@@ -148,6 +192,24 @@ function DeliveryTimePicker({
         label: i18n._(preset.label),
         date: preset.date,
       }));
+  const chooseSmartSend = () => {
+    if (smartSend.time && new Date(smartSend.time.sendAt).getTime() > earliest)
+      choose(new Date(smartSend.time.sendAt));
+  };
+  const toggleCancelOnReply = () => {
+    if (!sendLaterExtras?.canCancelOnReply) return;
+    sendLaterExtras.onCancelOnReplyChange(!sendLaterExtras.cancelOnReply);
+  };
+  const handlePickerKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
+    if (!sendLaterExtras || showCustom) return;
+    const action = getSendLaterPickerKeyAction(event);
+    if (!action) return;
+    // Keeps the mail screen's single-letter shortcuts from also firing.
+    event.preventDefault();
+    event.stopPropagation();
+    if (action === "smartSend") chooseSmartSend();
+    else toggleCancelOnReply();
+  };
   return (
     <Popover
       open={open}
@@ -183,6 +245,7 @@ function DeliveryTimePicker({
         data-compose-shortcut-owner={shortcutOwnerId}
         role="dialog"
         aria-label={label}
+        onKeyDown={handlePickerKeyDown}
       >
         {showCustom ? (
           <div className="space-y-3 p-2">
@@ -227,6 +290,52 @@ function DeliveryTimePicker({
                 <Trans>Remind me if no reply</Trans>
               </p>
             )}
+            {sendLaterExtras && (
+              <>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  className="flex h-auto w-full flex-col items-stretch gap-0.5 px-2 py-2 text-left text-xs font-normal"
+                  disabled={!smartSend.time}
+                  onClick={chooseSmartSend}
+                  aria-label={t`Smart Send`}
+                >
+                  <span className="flex items-center gap-2">
+                    <SparklesIcon className="size-3.5 shrink-0 text-muted-foreground" />
+                    <span className="font-medium">
+                      <Trans>Smart Send</Trans>
+                    </span>
+                    <span className="ml-auto shrink-0 text-muted-foreground">
+                      {smartSend.time
+                        ? new Date(smartSend.time.sendAt).toLocaleString(
+                            i18n.locale,
+                            {
+                              weekday: "short",
+                              hour: "numeric",
+                              minute: "2-digit",
+                            },
+                          )
+                        : smartSend.loading
+                          ? t`Checking…`
+                          : ""}
+                    </span>
+                    <Kbd className="shrink-0">
+                      {getShortcutHint("sendLaterSmartSend")}
+                    </Kbd>
+                  </span>
+                  <span className="whitespace-normal pl-5 text-muted-foreground">
+                    {smartSend.time
+                      ? i18n._(smartSendReasonMessage(smartSend.time))
+                      : smartSend.error
+                        ? smartSend.error
+                        : smartSend.loading
+                          ? t`Looking at when they usually reply…`
+                          : t`Add a recipient to get a time.`}
+                  </span>
+                </Button>
+                <div className="my-1 border-t" />
+              </>
+            )}
             {presets.map(({ id, label: presetLabel, date }) => (
               <Button
                 key={id}
@@ -260,6 +369,34 @@ function DeliveryTimePicker({
               <Trans>Choose date and time</Trans>
               <ChevronRightIcon className="ml-auto size-3.5 text-muted-foreground" />
             </Button>
+            {sendLaterExtras?.canCancelOnReply && (
+              <Button
+                type="button"
+                variant="ghost"
+                role="switch"
+                aria-checked={sendLaterExtras.cancelOnReply}
+                className="h-9 w-full justify-start gap-2 px-2 text-xs font-normal"
+                onClick={toggleCancelOnReply}
+              >
+                <MessageSquareReplyIcon className="size-3.5 text-muted-foreground" />
+                <Trans>Cancel if they reply first</Trans>
+                <span
+                  aria-hidden
+                  className={`ml-auto inline-flex h-4 w-7 shrink-0 items-center rounded-full p-0.5 transition-colors ${
+                    sendLaterExtras.cancelOnReply ? "bg-primary" : "bg-muted"
+                  }`}
+                >
+                  <span
+                    className={`size-3 rounded-full bg-background transition-transform ${
+                      sendLaterExtras.cancelOnReply ? "translate-x-3" : ""
+                    }`}
+                  />
+                </span>
+                <Kbd className="shrink-0">
+                  {getShortcutHint("sendLaterCancelOnReply")}
+                </Kbd>
+              </Button>
+            )}
             {value && (
               <Button
                 type="button"
@@ -283,4 +420,65 @@ function DeliveryTimePicker({
 
 function getEarliestTimestamp(now: number, after?: string) {
   return Math.max(now, after ? new Date(after).getTime() : 0);
+}
+
+/**
+ * Asks the server for the Smart Send time while the picker is open, once per
+ * set of recipients. The server caches each contact's reply history, so a
+ * reopened picker costs no provider reads.
+ */
+function useSmartSendTime(extras: SendLaterExtras | undefined) {
+  const { t } = useLingui();
+  const [state, setState] = useState<{
+    key: string;
+    time?: SmartSendTime;
+    error?: string;
+  }>({ key: "" });
+  // The key whose answer is on its way or already here, so a re-render does
+  // not ask again. A request dropped before it answered clears it.
+  const requestedKey = useRef("");
+  const recipients = extras?.recipients.filter((item) => item.trim()) ?? [];
+  const key = extras ? `${extras.emailAccountId}|${recipients.join(",")}` : "";
+  const emailAccountId = extras?.emailAccountId;
+  useEffect(() => {
+    if (!key || !emailAccountId || requestedKey.current === key) return;
+    const recipientList = key.split("|")[1]?.split(",").filter(Boolean) ?? [];
+    if (!recipientList.length) return;
+    requestedKey.current = key;
+    let active = true;
+    let settled = false;
+    const settle = (next: { time?: SmartSendTime; error?: string }) => {
+      settled = true;
+      if (active) setState({ key, ...next });
+    };
+    getSmartSendTimeAction(emailAccountId, {
+      recipients: recipientList,
+      timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+    })
+      .then((result) =>
+        settle(
+          result?.data
+            ? { time: result.data }
+            : {
+                error: getActionErrorMessage(
+                  result ?? {},
+                  t`Smart Send is not available now.`,
+                ),
+              },
+        ),
+      )
+      .catch(() => settle({ error: t`Smart Send is not available now.` }));
+    return () => {
+      active = false;
+      if (!settled && requestedKey.current === key) requestedKey.current = "";
+    };
+  }, [key, emailAccountId, t]);
+  const current = state.key === key ? state : { key };
+  return {
+    time: current.time,
+    error: current.error,
+    loading: Boolean(
+      key && recipients.length && !current.time && !current.error,
+    ),
+  };
 }

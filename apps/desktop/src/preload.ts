@@ -48,6 +48,8 @@ contextBridge.exposeInMainWorld("inboxZeroDesktop", {
   readAttachment: (payload: unknown) =>
     ipcRenderer.invoke("desktop:read-attachment", payload),
   supportsNoMatchingMessage: true,
+  supportsAwaitingReply: true,
+  supportsSnoozeModes: true,
   mailEngine: (payload: unknown) => ipcRenderer.invoke("mail-engine", payload),
   mailEngineSubscribe: (input: unknown) =>
     ipcRenderer.invoke("mail-engine-subscribe", input),

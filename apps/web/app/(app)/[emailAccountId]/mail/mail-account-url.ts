@@ -17,3 +17,17 @@ export function getMailAccountUrl(accountId: string, search: string) {
   const query = params.toString();
   return `/${accountId}/mail${query ? `?${query}` : ""}`;
 }
+
+/**
+ * The view a desktop tab carries over from another account. A view without a
+ * filter clears the one the reused inbox had.
+ */
+export function parseInboxView(search: string) {
+  const params = new URLSearchParams(search);
+  return {
+    type: params.get("type"),
+    q: params.get("q"),
+    split: params.get("split"),
+    filter: params.get("filter"),
+  };
+}

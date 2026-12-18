@@ -25,6 +25,7 @@ export async function processHistoryItem(
     emailAccount,
     hasAutomationRules,
     hasAiAccess,
+    notifyOnly,
     rules,
     spamLearnedThreadIds,
   } = options;
@@ -34,6 +35,9 @@ export async function processHistoryItem(
   const emailAccountId = emailAccount.id;
 
   if (!messageId || !threadId) return;
+  // Kept watched only for new-mail notifications: label changes teach the
+  // assistant, which this account does not run.
+  if (notifyOnly && type !== HistoryEventType.MESSAGE_ADDED) return;
 
   logger.info("Gmail history item received", {
     eventType: type,
@@ -60,6 +64,7 @@ export async function processHistoryItem(
             emailAccount,
             hasAutomationRules,
             hasAiAccess,
+            notifyOnly,
             rules,
             logger,
           },

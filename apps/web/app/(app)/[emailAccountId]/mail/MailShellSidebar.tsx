@@ -5,6 +5,7 @@ import {
   memo,
   useCallback,
   useEffect,
+  useMemo,
   useRef,
   useState,
 } from "react";
@@ -58,6 +59,7 @@ import type { MailboxLabelCount } from "@/utils/mail-engine/label-count-targets"
 import { OUTLOOK_CATEGORY_COLORS } from "@/utils/outlook/category-colors";
 import { prefixPath } from "@/utils/path";
 import { randomUuid } from "@/utils/uuid";
+import { isMutedLabel } from "@/utils/mute/label";
 
 const OUTLOOK_LABEL_COLOR_OPTIONS = OUTLOOK_CATEGORY_COLORS.map((option) => ({
   name: option.name,
@@ -112,6 +114,11 @@ export const MailShellSidebar = memo(function MailShellSidebar({
   const { t } = useLingui();
   const failureMessage = t`Something went wrong. Try again.`;
   const { userLabels: allLabels, mutate: mutateLabels } = useLabels();
+  // The Muted label has its own row with the mailboxes.
+  const sidebarLabels = useMemo(
+    () => allLabels.filter((label) => !isMutedLabel(label)),
+    [allLabels],
+  );
   const { folders, mutate: mutateFolders } = useFolders(provider);
   const { countsById, mutate: mutateCounts } = useLabelCounts({
     emailAccountId,
@@ -340,7 +347,7 @@ export const MailShellSidebar = memo(function MailShellSidebar({
       activeFolderId={activeFolderId}
       hrefFor={hrefFor}
       onNavigate={inSheet ? navigateFromSheet : onNavigate}
-      labels={isAllAccounts ? NO_LABELS : allLabels}
+      labels={isAllAccounts ? NO_LABELS : sidebarLabels}
       folders={isAllAccounts || !isOutlook ? NO_FOLDERS : folders}
       countsById={isAllAccounts ? NO_COUNTS : countsById}
       categories={

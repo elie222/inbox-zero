@@ -35,6 +35,7 @@ import {
   type ReplyDraftMode,
 } from "@/utils/mail-engine/reply-drafts";
 import { toastError } from "@/components/Toast";
+import { clearComposerPopOutRequest } from "@/components/email-list/pop-out-requests";
 import {
   Dialog,
   DialogClose,
@@ -44,6 +45,7 @@ import {
 import { Button } from "@/components/ui/button";
 import { cn } from "@/utils";
 import { useCloseComposeOnMailExit } from "./useCloseComposeOnMailExit";
+import { COMPOSE_INNER_ESCAPE_OWNERS } from "./compose-escape";
 
 export type PoppedOutReply = {
   emailAccountId: string;
@@ -54,6 +56,8 @@ export type PoppedOutReply = {
   replyingToEmail: ReplyingToEmail;
   /** Puts the reply back in its thread when the window is dismissed unsent. */
   onReturn?: () => void;
+  /** False when the window opens behind another action, such as search. */
+  focusOnOpen?: boolean;
 };
 
 type Context = {
@@ -146,6 +150,9 @@ export function ComposeModalProvider(props: { children: React.ReactNode }) {
   }, [isMailView]);
   const isOpen = isModalOpen && (!poppedOutReply || Boolean(reply));
   const returnOpenReply = useCallback(() => {
+    // The reply coming back inline must not pop out again on a pop-out key's
+    // request that no composer claimed while it was out.
+    clearComposerPopOutRequest();
     if (isOpen) reply?.onReturn?.();
   }, [isOpen, reply]);
   const openCompose = useCallback(() => {
@@ -182,7 +189,14 @@ export function ComposeModalProvider(props: { children: React.ReactNode }) {
     closeCompose();
   }, [closeCompose, setDraftAccountId]);
   const restoreCompose = useCallback(() => {
+    clearComposerPopOutRequest();
     setComposerKey((key) => key + 1);
+    // A reply popped out behind a search takes focus once it is reopened.
+    setPoppedOutReply((current) =>
+      current?.focusOnOpen === false
+        ? { ...current, focusOnOpen: true }
+        : current,
+    );
     openModal();
   }, [openModal]);
   const discardReply = useCallback(
@@ -255,12 +269,17 @@ export function ComposeModalProvider(props: { children: React.ReactNode }) {
             const target = event.target;
             if (
               target instanceof Element &&
-              target.closest("[data-email-editor-link-dialog]")
+              target.closest(COMPOSE_INNER_ESCAPE_OWNERS)
             ) {
+              // Escape belongs to the inner box (link dialog, Write with AI),
+              // which closes itself; the compose window stays open.
               event.preventDefault();
             }
           }}
           onInteractOutside={(event) => event.preventDefault()}
+          onOpenAutoFocus={(event) => {
+            if (reply?.focusOnOpen === false) event.preventDefault();
+          }}
           unstyled
         >
           <header
@@ -330,6 +349,7 @@ export function ComposeModalProvider(props: { children: React.ReactNode }) {
                   onSuccess={closeCompose}
                   providerDraftMessageId={reply.providerDraftMessageId}
                   replyingToEmail={reply.replyingToEmail}
+                  autoFocus={reply.focusOnOpen !== false}
                 />
               ) : (
                 <ComposeEmailFormLazy

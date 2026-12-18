@@ -23,9 +23,18 @@ import {
 import type { ScheduledEmail } from "@/generated/prisma/client";
 import { SafeError } from "@/utils/error";
 import { convertMessage } from "@/utils/outlook/message";
+import {
+  clearRemindersLeavingInbox,
+  restoreRemindersReturningToInbox,
+} from "@/utils/snooze/reminder-label";
+import { SOMEDAY_UNTIL_MS } from "@inboxzero/mail-core/commands";
 
 vi.mock("server-only", () => ({}));
 vi.mock("@/utils/prisma");
+vi.mock("@/utils/snooze/reminder-label", () => ({
+  clearRemindersLeavingInbox: vi.fn(),
+  restoreRemindersReturningToInbox: vi.fn(),
+}));
 vi.mock("@/utils/email/durable-email-send", () => ({
   executeDurableEmailSend: vi.fn(),
 }));
@@ -1231,6 +1240,7 @@ describe("createEmailProviderOperationExecutor", () => {
         emailAccountId: "acc-1",
         threadId: "thread-1",
         scheduledFor: new Date(untilMs),
+        mode: "REGARDLESS",
       },
       expect.any(Date),
       expect.arrayContaining([expect.objectContaining({ outcome: "applied" })]),
@@ -2800,6 +2810,330 @@ describe("createEmailProviderOperationExecutor", () => {
   });
 });
 
+describe("Remind me modes and returned reminders", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    prisma.$executeRaw.mockResolvedValue(1);
+    prisma.snoozedThread.updateMany.mockResolvedValue({ count: 1 });
+    vi.mocked(getPendingSnoozeRollbackMessageIds).mockResolvedValue(new Set());
+    vi.mocked(prepareSnoozedThread).mockResolvedValue({
+      created: false,
+      snoozedThread: { status: "PREPARING" },
+    } as never);
+    vi.mocked(activatePreparedSnoozedThread).mockResolvedValue({
+      status: "PENDING",
+    } as never);
+  });
+
+  const archivedProvider = () =>
+    ({
+      name: "google",
+      archiveMessages: vi.fn(),
+      async getMessage(id: string) {
+        return {
+          id,
+          threadId: "thread-1",
+          headers: { from: "ada@example.com" },
+          labelIds: [],
+        };
+      },
+    }) as unknown as EmailProvider;
+
+  const withChange = (
+    change: Extract<
+      Extract<PreparedOperation["intent"], { kind: "metadata" }>["change"],
+      { kind: "snooze" }
+    >,
+  ): PreparedOperation => {
+    const operation = snoozeOperation(change.untilMs);
+    return {
+      ...operation,
+      intent: { ...operation.intent, change } as PreparedOperation["intent"],
+    };
+  };
+
+  it("schedules a Someday snooze with no wake-up time", async () => {
+    const executor = createEmailProviderOperationExecutor({
+      accountId: "acc-1",
+      provider: archivedProvider(),
+    });
+
+    const result = await executor.inspect({
+      operation: withChange({
+        kind: "snooze",
+        untilMs: SOMEDAY_UNTIL_MS,
+        mode: "someday",
+      }),
+      receiptId: null,
+      signal: new AbortController().signal,
+    });
+
+    expect(result.status).toBe("confirmed");
+    expect(prepareSnoozedThread).toHaveBeenCalledWith(
+      expect.objectContaining({ scheduledFor: null, mode: "SOMEDAY" }),
+    );
+    expect(activatePreparedSnoozedThread).toHaveBeenCalledWith(
+      expect.objectContaining({ scheduledFor: null, mode: "SOMEDAY" }),
+      expect.any(Date),
+      expect.any(Array),
+    );
+  });
+
+  it("takes a Someday from an older desktop engine, which drops the mode, as Someday", async () => {
+    const executor = createEmailProviderOperationExecutor({
+      accountId: "acc-1",
+      provider: archivedProvider(),
+    });
+
+    await executor.inspect({
+      operation: withChange({ kind: "snooze", untilMs: SOMEDAY_UNTIL_MS }),
+      receiptId: null,
+      signal: new AbortController().signal,
+    });
+
+    expect(prepareSnoozedThread).toHaveBeenCalledWith(
+      expect.objectContaining({ scheduledFor: null, mode: "SOMEDAY" }),
+    );
+  });
+
+  it("schedules an only-if-no-reply snooze at its time", async () => {
+    const untilMs = Date.now() + 60_000;
+    const executor = createEmailProviderOperationExecutor({
+      accountId: "acc-1",
+      provider: archivedProvider(),
+    });
+
+    await executor.inspect({
+      operation: withChange({ kind: "snooze", untilMs, mode: "if_no_reply" }),
+      receiptId: null,
+      signal: new AbortController().signal,
+    });
+
+    expect(activatePreparedSnoozedThread).toHaveBeenCalledWith(
+      expect.objectContaining({
+        scheduledFor: new Date(untilMs),
+        mode: "IF_NO_REPLY",
+      }),
+      expect.any(Date),
+      expect.any(Array),
+    );
+  });
+
+  it("fingerprints the mode so a replayed command cannot change it", async () => {
+    const untilMs = Date.now() + 60_000;
+    const hashes: string[] = [];
+    vi.mocked(prepareSnoozedThread).mockImplementation(async (input) => {
+      hashes.push(input.clientMutationPayloadHash ?? "");
+      return { created: false, snoozedThread: { status: "PENDING" } } as never;
+    });
+    const executor = createEmailProviderOperationExecutor({
+      accountId: "acc-1",
+      provider: archivedProvider(),
+    });
+
+    for (const mode of [undefined, "regardless", "if_no_reply"] as const) {
+      await executor.inspect({
+        operation: withChange({
+          kind: "snooze",
+          untilMs,
+          ...(mode && { mode }),
+        }),
+        receiptId: null,
+        signal: new AbortController().signal,
+      });
+    }
+
+    // An absent mode and regardless hash like snoozes made before modes.
+    expect(hashes[0]).toBe(hashes[1]);
+    expect(hashes[2]).not.toBe(hashes[0]);
+  });
+
+  it("clears the Reminder mark of archived messages", async () => {
+    const targets = [
+      { accountId: "acc-1", messageId: "m1" },
+      { accountId: "acc-1", messageId: "m2" },
+    ];
+    const executor = createEmailProviderOperationExecutor({
+      accountId: "acc-1",
+      provider: {
+        name: "google",
+        archiveMessages: vi.fn(),
+        async getMessage(id: string) {
+          return { id, threadId: "t1", headers: {}, labelIds: [] };
+        },
+        async getMessagesBatch(ids: string[]) {
+          return ids.map((id) => ({
+            id,
+            threadId: "t1",
+            headers: {},
+            labelIds: [],
+          }));
+        },
+      } as unknown as EmailProvider,
+    });
+
+    await executor.execute({
+      operation: metadataOperation(targets),
+      attemptId: "attempt",
+      signal: new AbortController().signal,
+    });
+
+    expect(clearRemindersLeavingInbox).toHaveBeenCalledWith(
+      expect.objectContaining({
+        emailAccountId: "acc-1",
+        messageIds: ["m1", "m2"],
+      }),
+    );
+  });
+
+  it("clears the Reminder mark only for messages the per-message retry archived", async () => {
+    vi.mocked(clearRemindersLeavingInbox).mockClear();
+    const targets = [
+      { accountId: "acc-1", messageId: "m1" },
+      { accountId: "acc-1", messageId: "m2" },
+    ];
+    const archiveMessages = vi.fn(async (ids: string[]) => {
+      // The bulk call fails on m1, and so does m1's own retry.
+      if (ids.includes("m1")) throw new Error("message not found");
+    });
+    const executor = createEmailProviderOperationExecutor({
+      accountId: "acc-1",
+      provider: {
+        name: "google",
+        archiveMessages,
+        async getMessage(id: string) {
+          return { id, threadId: "t1", headers: {}, labelIds: [] };
+        },
+        async getMessagesBatch(ids: string[]) {
+          return ids.map((id) => ({
+            id,
+            threadId: "t1",
+            headers: {},
+            labelIds: [],
+          }));
+        },
+      } as unknown as EmailProvider,
+    });
+
+    await executor.execute({
+      operation: metadataOperation(targets),
+      attemptId: "attempt",
+      signal: new AbortController().signal,
+    });
+
+    expect(archiveMessages).toHaveBeenCalledTimes(3);
+    expect(clearRemindersLeavingInbox).toHaveBeenCalledTimes(1);
+    expect(clearRemindersLeavingInbox).toHaveBeenCalledWith(
+      expect.objectContaining({ messageIds: ["m2"] }),
+    );
+  });
+
+  it("leaves the Reminder mark alone when no message could be archived", async () => {
+    vi.mocked(clearRemindersLeavingInbox).mockClear();
+    const targets = [{ accountId: "acc-1", messageId: "m1" }];
+    const executor = createEmailProviderOperationExecutor({
+      accountId: "acc-1",
+      provider: {
+        name: "google",
+        archiveMessages: vi.fn().mockRejectedValue(new Error("offline")),
+        async getMessage(id: string) {
+          return { id, threadId: "t1", headers: {}, labelIds: [] };
+        },
+      } as unknown as EmailProvider,
+    });
+
+    await executor.execute({
+      operation: metadataOperation(targets),
+      attemptId: "attempt",
+      signal: new AbortController().signal,
+    });
+
+    expect(clearRemindersLeavingInbox).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    "unarchive",
+    "restore_from_trash",
+  ] as const)("puts the Reminder mark back on %s, so undoing an archive restores the tag", async (kind) => {
+    vi.mocked(clearRemindersLeavingInbox).mockClear();
+    vi.mocked(restoreRemindersReturningToInbox).mockClear();
+    const targets = [{ accountId: "acc-1", messageId: "m1" }];
+    const operation = metadataOperation(targets);
+    const executor = createEmailProviderOperationExecutor({
+      accountId: "acc-1",
+      provider: {
+        name: "google",
+        unarchiveMessages: vi.fn(),
+        untrashMessages: vi.fn(),
+        async getMessage(id: string) {
+          return { id, threadId: "t1", headers: {}, labelIds: ["INBOX"] };
+        },
+        async getMessagesBatch(ids: string[]) {
+          return ids.map((id) => ({
+            id,
+            threadId: "t1",
+            headers: {},
+            labelIds: ["INBOX"],
+          }));
+        },
+      } as unknown as EmailProvider,
+    });
+
+    await executor.execute({
+      operation: {
+        ...operation,
+        intent: { kind: "metadata", targets, change: { kind } },
+      },
+      attemptId: "attempt",
+      signal: new AbortController().signal,
+    });
+
+    expect(restoreRemindersReturningToInbox).toHaveBeenCalledWith(
+      expect.objectContaining({ emailAccountId: "acc-1", messageIds: ["m1"] }),
+    );
+    expect(clearRemindersLeavingInbox).not.toHaveBeenCalled();
+  });
+
+  it("keeps the Reminder mark when a conversation is only marked read", async () => {
+    const targets = [{ accountId: "acc-1", messageId: "m1" }];
+    const operation = metadataOperation(targets);
+    const executor = createEmailProviderOperationExecutor({
+      accountId: "acc-1",
+      provider: {
+        name: "google",
+        markMessagesReadState: vi.fn(),
+        async getMessage(id: string) {
+          return { id, threadId: "t1", headers: {}, labelIds: [] };
+        },
+        async getMessagesBatch(ids: string[]) {
+          return ids.map((id) => ({
+            id,
+            threadId: "t1",
+            headers: {},
+            labelIds: [],
+          }));
+        },
+      } as unknown as EmailProvider,
+    });
+
+    await executor.execute({
+      operation: {
+        ...operation,
+        intent: {
+          kind: "metadata",
+          targets,
+          change: { kind: "set_read", read: true },
+        },
+      },
+      attemptId: "attempt",
+      signal: new AbortController().signal,
+    });
+
+    expect(clearRemindersLeavingInbox).not.toHaveBeenCalled();
+    expect(restoreRemindersReturningToInbox).not.toHaveBeenCalled();
+  });
+});
+
 function metadataOperation(
   targets: Array<{ accountId: string; messageId: string }>,
 ): PreparedOperation {
@@ -2907,6 +3241,8 @@ function heldRow(overrides: Partial<ScheduledEmail> = {}): ScheduledEmail {
     reminderStatus: "NONE",
     reminderStartedAt: null,
     heldForUndo: true,
+    cancelOnReply: false,
+    cancelledByReplyAt: null,
     ...overrides,
   };
 }

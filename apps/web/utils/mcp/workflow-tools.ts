@@ -1,12 +1,7 @@
 import { enrichSenderStats } from "@/utils/senders/enrich";
 import { createHash, randomUUID } from "node:crypto";
 import { z } from "zod";
-import { Prisma } from "@/generated/prisma/client";
-import {
-  NewsletterStatus,
-  type ScheduledEmailStatus,
-  SnoozedThreadStatus,
-} from "@/generated/prisma/enums";
+import { NewsletterStatus } from "@/generated/prisma/enums";
 import { extractEmailAddress, splitRecipientList } from "@/utils/email";
 import { executeDurableEmailSend } from "@/utils/email/durable-email-send";
 import { createEmailProvider } from "@/utils/email/provider";
@@ -18,6 +13,7 @@ import prisma from "@/utils/prisma";
 import { scheduleEmailBody } from "@/utils/actions/scheduled-email.validation";
 import {
   cancelScheduledEmail,
+  listUpcomingScheduledEmails,
   scheduleEmail,
 } from "@/utils/scheduled-email/service";
 import {
@@ -30,6 +26,12 @@ import {
   unsubscribeSenderAndMark,
 } from "@/utils/senders/unsubscribe";
 import { extractEmailOrThrow } from "@/utils/senders/record";
+import {
+  SNOOZE_MODE_NAMES,
+  type SnoozeModeName,
+  toSnoozeMode,
+} from "@/utils/snooze/mode";
+import { listSnoozedThreads } from "@/utils/snooze/list";
 import { snoozeThreads } from "@/utils/snooze/snooze";
 import { unsnoozeThreads } from "@/utils/snooze/unsnooze";
 import { textToHtmlParagraphs } from "@/utils/string";
@@ -37,24 +39,6 @@ import { getComments, postComment } from "@/utils/team-comments/comments";
 
 const MAX_LIST_LIMIT = 50;
 const MAX_SNOOZE_BATCH = 50;
-
-const UPCOMING_SCHEDULED_STATUSES: ScheduledEmailStatus[] = [
-  "PENDING",
-  "PROCESSING",
-  "BLOCKED_AUTH",
-  "FAILED",
-  "UNCERTAIN",
-];
-
-type UpcomingScheduledEmailRow = {
-  id: string;
-  status: ScheduledEmailStatus;
-  sendAt: Date;
-  threadId: string | null;
-  error: string | null;
-  to: string | null;
-  subject: string | null;
-};
 
 export const snoozeThreadsInputShape = {
   ...mcpAccountSelectorShape,
@@ -65,7 +49,16 @@ export const snoozeThreadsInputShape = {
     .describe("One or more thread IDs to snooze."),
   snoozedUntil: z.iso
     .datetime()
-    .describe("Future ISO-8601 timestamp when the threads should return."),
+    .optional()
+    .describe(
+      "Future ISO-8601 timestamp when the threads should return. Required unless mode is someday, which ignores it.",
+    ),
+  mode: z
+    .enum(SNOOZE_MODE_NAMES)
+    .optional()
+    .describe(
+      "regardless (default) returns the threads at snoozedUntil whatever happens; if_no_reply returns them only if nobody else has replied by then (a reply cancels the reminder); someday parks them with no date until unsnoozed.",
+    ),
 };
 
 export const unsnoozeThreadsInputShape = {
@@ -75,6 +68,14 @@ export const unsnoozeThreadsInputShape = {
     .min(1)
     .max(MAX_SNOOZE_BATCH)
     .describe("One or more snoozed thread IDs to restore to the inbox."),
+  snoozedThreadIds: z
+    .array(z.string().trim().min(1).max(512))
+    .min(1)
+    .max(MAX_SNOOZE_BATCH)
+    .optional()
+    .describe(
+      "The reminder ids (id from list_snoozed_threads) to remove. A thread whose reminder has since been replaced is left alone.",
+    ),
 };
 
 export const listSendersInputShape = {
@@ -192,6 +193,12 @@ export const scheduleEmailInputShape = {
     .min(1)
     .optional()
     .describe("Optional messageId from read_thread to send as a reply."),
+  cancelIfReply: z
+    .boolean()
+    .optional()
+    .describe(
+      "Optional, replies only: cancel the send if any recipient writes in the conversation before sendAt. list_scheduled_emails then shows it as CANCELLED with cancelledBecauseTheyReplied.",
+    ),
   mutationId: z.string().uuid().optional(),
 };
 
@@ -278,59 +285,35 @@ export async function listSnoozedThreadsForMcp({
     emailAddress,
   });
 
-  const rows = await prisma.snoozedThread.findMany({
-    where: {
-      emailAccountId: emailAccount.id,
-      OR: [
-        {
-          status: {
-            in: [SnoozedThreadStatus.PENDING, SnoozedThreadStatus.EXECUTING],
-          },
-        },
-        {
-          status: SnoozedThreadStatus.PREPARING,
-          OR: [{ archiveStarted: true }, { clientMutationPayloadHash: null }],
-        },
-      ],
-    },
-    orderBy: { scheduledFor: "asc" },
-    select: {
-      id: true,
-      threadId: true,
-      scheduledFor: true,
-      status: true,
-    },
-  });
-
-  return {
-    emailAccount,
-    threads: rows.map((row) => ({
-      id: row.id,
-      threadId: row.threadId,
-      scheduledFor: row.scheduledFor.toISOString(),
-      status: row.status,
-    })),
-  };
+  const { threads } = await listSnoozedThreads(emailAccount.id);
+  return { emailAccount, threads };
 }
 
 export async function snoozeThreadsForMcp({
   userId,
   threadIds,
   snoozedUntil,
+  mode = "regardless",
   emailAccountId,
   emailAddress,
   logger,
 }: {
   userId: string;
   threadIds: string[];
-  snoozedUntil: string;
+  snoozedUntil?: string;
+  mode?: SnoozeModeName;
   emailAccountId?: string;
   emailAddress?: string;
   logger: Logger;
 }) {
-  const untilDate = new Date(snoozedUntil);
-  if (Number.isNaN(untilDate.getTime()) || untilDate <= new Date()) {
-    throw new Error("snoozedUntil must be a future ISO-8601 timestamp.");
+  let untilDate: Date | null = null;
+  if (mode !== "someday") {
+    if (!snoozedUntil)
+      throw new Error("snoozedUntil is required unless mode is someday.");
+    untilDate = new Date(snoozedUntil);
+    if (Number.isNaN(untilDate.getTime()) || untilDate <= new Date()) {
+      throw new Error("snoozedUntil must be a future ISO-8601 timestamp.");
+    }
   }
 
   const emailAccount = await resolveMcpEmailAccount({
@@ -346,6 +329,7 @@ export async function snoozeThreadsForMcp({
   const result = await snoozeThreads({
     emailAccountId: emailAccount.id,
     logger,
+    mode: toSnoozeMode(mode),
     ownerEmail: emailAccount.email,
     provider,
     snoozedUntil: untilDate,
@@ -354,7 +338,8 @@ export async function snoozeThreadsForMcp({
 
   return {
     emailAccount,
-    snoozedUntil: untilDate.toISOString(),
+    mode,
+    snoozedUntil: untilDate?.toISOString() ?? null,
     ...result,
   };
 }
@@ -362,12 +347,14 @@ export async function snoozeThreadsForMcp({
 export async function unsnoozeThreadsForMcp({
   userId,
   threadIds,
+  snoozedThreadIds,
   emailAccountId,
   emailAddress,
   logger,
 }: {
   userId: string;
   threadIds: string[];
+  snoozedThreadIds?: string[];
   emailAccountId?: string;
   emailAddress?: string;
   logger: Logger;
@@ -387,6 +374,7 @@ export async function unsnoozeThreadsForMcp({
     logger,
     provider,
     threadIds,
+    snoozedThreadIds,
   });
 
   return {
@@ -681,6 +669,7 @@ export async function scheduleEmailForMcp({
   sendAt,
   remindAt,
   replyToMessageId,
+  cancelIfReply = false,
   mutationId,
   emailAccountId,
   emailAddress,
@@ -695,6 +684,7 @@ export async function scheduleEmailForMcp({
   sendAt: string;
   remindAt?: string;
   replyToMessageId?: string;
+  cancelIfReply?: boolean;
   mutationId?: string;
   emailAccountId?: string;
   emailAddress?: string;
@@ -702,6 +692,10 @@ export async function scheduleEmailForMcp({
 }) {
   ensureEmailSendingEnabled();
   validateRecipients(to, cc, bcc);
+  if (cancelIfReply && !replyToMessageId)
+    throw new Error(
+      "cancelIfReply works on replies only: give replyToMessageId, or leave cancelIfReply out for a new conversation.",
+    );
 
   const emailAccount = await resolveMcpEmailAccount({
     userId,
@@ -741,6 +735,7 @@ export async function scheduleEmailForMcp({
       },
       sendAt,
       remindAt: remindAt ?? null,
+      ...(cancelIfReply && { cancelOnReply: true }),
     }),
   );
 
@@ -750,6 +745,7 @@ export async function scheduleEmailForMcp({
     status: row.status,
     sendAt: row.sendAt.toISOString(),
     remindAt: row.remindAt?.toISOString() ?? null,
+    cancelIfReply: row.cancelOnReply,
   };
 }
 
@@ -805,26 +801,13 @@ export async function listScheduledEmailsForMcp({
     };
   }
 
-  const rows = await prisma.$queryRaw<UpcomingScheduledEmailRow[]>`
-    SELECT
-      "id",
-      "status",
-      "sendAt",
-      "threadId",
-      "error",
-      "payload" -> 'email' ->> 'to' AS "to",
-      "payload" -> 'email' ->> 'subject' AS "subject"
-    FROM "ScheduledEmail"
-    WHERE "emailAccountId" = ${emailAccount.id}
-      AND NOT "heldForUndo"
-      AND "status"::text IN (${Prisma.join(UPCOMING_SCHEDULED_STATUSES)})
-    ORDER BY "sendAt" ASC
-    LIMIT ${MAX_LIST_LIMIT}
-  `;
+  const { scheduledEmails } = await listUpcomingScheduledEmails(
+    emailAccount.id,
+  );
 
   return {
     emailAccount,
-    scheduledEmails: rows.map((row) => ({
+    scheduledEmails: scheduledEmails.slice(0, MAX_LIST_LIMIT).map((row) => ({
       id: row.id,
       status: row.status,
       sendAt:
@@ -835,6 +818,12 @@ export async function listScheduledEmailsForMcp({
       to: row.to,
       subject: row.subject,
       error: row.error,
+      cancelIfReply: row.cancelOnReply,
+      // A recipient's reply called the send off; listed for a week.
+      ...(row.cancelledByReplyAt && {
+        cancelledBecauseTheyReplied: true,
+        cancelledAt: new Date(row.cancelledByReplyAt).toISOString(),
+      }),
     })),
   };
 }

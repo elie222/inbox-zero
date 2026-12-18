@@ -131,10 +131,12 @@ export class MicrosoftCalendarEventProvider implements CalendarEventProvider {
   }
 
   async fetchEvents({
+    calendarId,
     timeMin = new Date(),
     timeMax,
     maxResults,
   }: {
+    calendarId?: string;
     timeMin?: Date;
     timeMax?: Date;
     maxResults?: number;
@@ -150,7 +152,11 @@ export class MicrosoftCalendarEventProvider implements CalendarEventProvider {
     // Use calendarView endpoint which correctly returns events overlapping the time range
     this.logger.info("Starting Microsoft calendar events request");
     const response = await client
-      .api("/me/calendar/calendarView")
+      .api(
+        calendarId
+          ? `/me/calendars/${encodeURIComponent(calendarId)}/calendarView`
+          : "/me/calendar/calendarView",
+      )
       .query({
         startDateTime: timeMin.toISOString(),
         endDateTime: effectiveTimeMax.toISOString(),
@@ -392,8 +398,8 @@ export class MicrosoftCalendarEventProvider implements CalendarEventProvider {
           event.location?.displayName,
           event.body?.content ?? event.bodyPreview,
         ),
-      startTime: new Date(event.start?.dateTime || Date.now()),
-      endTime: new Date(event.end?.dateTime || Date.now()),
+      startTime: parseGraphDateTime(event.start?.dateTime),
+      endTime: parseGraphDateTime(event.end?.dateTime),
       ...(event.isAllDay ? { isAllDay: true } : {}),
       organizerEmail: event.organizer?.emailAddress?.address || undefined,
       isOrganizer: event.isOrganizer,
@@ -408,6 +414,15 @@ export class MicrosoftCalendarEventProvider implements CalendarEventProvider {
         })) || [],
     };
   }
+}
+
+// Graph sends event times in UTC (no Prefer: outlook.timezone header is set)
+// without a "Z", which JavaScript would read as the server's local time. An
+// all-day event's date is then midnight UTC, as Google's is.
+export function parseGraphDateTime(value: string | undefined) {
+  if (!value) return new Date();
+  const hasOffset = /(?:Z|[+-]\d{2}:?\d{2})$/i.test(value);
+  return new Date(hasOffset ? value : `${value}Z`);
 }
 
 function formatMicrosoftUtcDateTime(date: Date) {

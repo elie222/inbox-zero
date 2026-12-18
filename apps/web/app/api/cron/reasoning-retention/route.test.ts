@@ -5,6 +5,8 @@ const {
   captureExceptionMock,
   enforceRetentionMock,
   enforceDraftSentTextRetentionMock,
+  enforceThreadSummaryRetentionMock,
+  enforceSentMessageOpenDetailsRetentionMock,
 } = vi.hoisted(() => ({
   envMock: {
     CRON_SECRET: "cron-secret",
@@ -14,6 +16,8 @@ const {
   captureExceptionMock: vi.fn(),
   enforceRetentionMock: vi.fn(),
   enforceDraftSentTextRetentionMock: vi.fn(),
+  enforceThreadSummaryRetentionMock: vi.fn(),
+  enforceSentMessageOpenDetailsRetentionMock: vi.fn(),
 }));
 
 vi.mock("@/env", () => ({
@@ -29,6 +33,16 @@ vi.mock("@/utils/privacy/reasoning-retention", () => ({
     enforceRetentionMock(...args),
   enforceDraftSentTextRetention: (...args: unknown[]) =>
     enforceDraftSentTextRetentionMock(...args),
+}));
+
+vi.mock("@/utils/thread-summary/retention", () => ({
+  enforceThreadSummaryRetention: (...args: unknown[]) =>
+    enforceThreadSummaryRetentionMock(...args),
+}));
+
+vi.mock("@/utils/email/sent-message-open/retention", () => ({
+  enforceSentMessageOpenDetailsRetention: (...args: unknown[]) =>
+    enforceSentMessageOpenDetailsRetentionMock(...args),
 }));
 
 vi.mock("@/utils/middleware", async () => {
@@ -54,6 +68,12 @@ describe("reasoning retention cron route", () => {
     enforceDraftSentTextRetentionMock.mockResolvedValue({
       draftSendLogs: 4,
     });
+    enforceThreadSummaryRetentionMock.mockResolvedValue({
+      threadSummaries: 5,
+    });
+    enforceSentMessageOpenDetailsRetentionMock.mockResolvedValue({
+      sentMessageOpens: 6,
+    });
   });
 
   it("rejects GET requests without the cron bearer token", async () => {
@@ -65,6 +85,7 @@ describe("reasoning retention cron route", () => {
     await expect(response.text()).resolves.toBe("Unauthorized");
     expect(enforceRetentionMock).not.toHaveBeenCalled();
     expect(enforceDraftSentTextRetentionMock).not.toHaveBeenCalled();
+    expect(enforceThreadSummaryRetentionMock).not.toHaveBeenCalled();
     expect(captureExceptionMock).toHaveBeenCalledTimes(1);
   });
 
@@ -84,6 +105,15 @@ describe("reasoning retention cron route", () => {
       draftSentText: {
         draftSendLogs: 4,
       },
+      threadSummaries: {
+        threadSummaries: 5,
+      },
+      sentMessageOpens: {
+        sentMessageOpens: 6,
+      },
+    });
+    expect(enforceSentMessageOpenDetailsRetentionMock).toHaveBeenCalledWith({
+      logger: expect.anything(),
     });
     expect(enforceRetentionMock).toHaveBeenCalledWith({
       days: 30,
@@ -91,6 +121,9 @@ describe("reasoning retention cron route", () => {
     });
     expect(enforceDraftSentTextRetentionMock).toHaveBeenCalledWith({
       days: 14,
+      logger: expect.anything(),
+    });
+    expect(enforceThreadSummaryRetentionMock).toHaveBeenCalledWith({
       logger: expect.anything(),
     });
     expect(captureExceptionMock).not.toHaveBeenCalled();
@@ -108,6 +141,7 @@ describe("reasoning retention cron route", () => {
     await expect(response.text()).resolves.toBe("Unauthorized");
     expect(enforceRetentionMock).not.toHaveBeenCalled();
     expect(enforceDraftSentTextRetentionMock).not.toHaveBeenCalled();
+    expect(enforceThreadSummaryRetentionMock).not.toHaveBeenCalled();
     expect(captureExceptionMock).toHaveBeenCalledTimes(1);
   });
 
@@ -128,6 +162,15 @@ describe("reasoning retention cron route", () => {
       draftSentText: {
         draftSendLogs: 4,
       },
+      threadSummaries: {
+        threadSummaries: 5,
+      },
+      sentMessageOpens: {
+        sentMessageOpens: 6,
+      },
+    });
+    expect(enforceSentMessageOpenDetailsRetentionMock).toHaveBeenCalledWith({
+      logger: expect.anything(),
     });
     expect(enforceRetentionMock).toHaveBeenCalledWith({
       days: 30,
@@ -135,6 +178,9 @@ describe("reasoning retention cron route", () => {
     });
     expect(enforceDraftSentTextRetentionMock).toHaveBeenCalledWith({
       days: 14,
+      logger: expect.anything(),
+    });
+    expect(enforceThreadSummaryRetentionMock).toHaveBeenCalledWith({
       logger: expect.anything(),
     });
     expect(captureExceptionMock).not.toHaveBeenCalled();

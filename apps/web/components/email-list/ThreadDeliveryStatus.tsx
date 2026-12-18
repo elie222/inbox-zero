@@ -10,6 +10,7 @@ import {
   CheckIcon,
   ClockIcon,
   LoaderCircleIcon,
+  MessageSquareReplyIcon,
   WifiOffIcon,
 } from "lucide-react";
 import useSWR, { useSWRConfig } from "swr";
@@ -275,6 +276,12 @@ export function ThreadDeliveryStatus({
               <DeliveryIcon status={row.status.toLowerCase()} />
               {scheduledDeliveryLabel(row, i18n)}
             </p>
+            {row.status === "PENDING" && row.cancelOnReply && (
+              <span className="flex items-center gap-1">
+                <MessageSquareReplyIcon aria-hidden className="size-3.5" />
+                <Trans>Cancels if they reply first</Trans>
+              </span>
+            )}
             {["PENDING", "BLOCKED_AUTH", "FAILED"].includes(row.status) &&
               !isUnconfirmedScheduledEmail(row) && (
                 <InlineActionButton
@@ -401,6 +408,10 @@ function scheduledDeliveryLabel(
       return i18n._(msg`Reply sent`);
     case "UNCERTAIN":
       return i18n._(msg`Couldn't confirm delivery`);
+    case "CANCELLED":
+      return row.cancelledByReplyAt
+        ? i18n._(msg`Cancelled because they replied`)
+        : i18n._(msg`Cancelled`);
     default:
       return i18n._(msg`Reply could not be sent`);
   }
@@ -418,6 +429,13 @@ function DeliveryIcon({
       <LoaderCircleIcon
         aria-hidden
         className="size-3.5 shrink-0 motion-safe:animate-spin text-muted-foreground"
+      />
+    );
+  if (status === "cancelled")
+    return (
+      <MessageSquareReplyIcon
+        aria-hidden
+        className="size-3.5 shrink-0 text-muted-foreground"
       />
     );
   if (status === "succeeded" || status === "sent")

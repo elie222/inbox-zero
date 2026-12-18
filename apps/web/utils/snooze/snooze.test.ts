@@ -49,6 +49,7 @@ describe("snoozeThreads", () => {
     expect(scheduleSnoozedThread).toHaveBeenCalledTimes(2);
     expect(scheduleSnoozedThread).toHaveBeenNthCalledWith(1, {
       emailAccountId: "account",
+      mode: "REGARDLESS",
       scheduledFor: snoozedUntil,
       threadId: "one",
     });
@@ -195,5 +196,66 @@ describe("snoozeThreads", () => {
       failedThreadIds: ["two"],
       succeededThreadIds: ["one"],
     });
+  });
+
+  it("parks Someday snoozes with no time", async () => {
+    const provider = createMockEmailProvider();
+
+    await snoozeThreads({
+      emailAccountId: "account",
+      logger,
+      mode: "SOMEDAY",
+      ownerEmail: "owner@example.com",
+      provider,
+      snoozedUntil: snoozedUntil,
+      threadIds: ["one"],
+    });
+
+    expect(scheduleSnoozedThread).toHaveBeenCalledWith({
+      emailAccountId: "account",
+      mode: "SOMEDAY",
+      scheduledFor: null,
+      threadId: "one",
+    });
+    expect(provider.archiveThreadWithLabel).toHaveBeenCalledWith(
+      "one",
+      "owner@example.com",
+    );
+  });
+
+  it("passes the only-if-no-reply mode through", async () => {
+    const provider = createMockEmailProvider();
+
+    await snoozeThreads({
+      emailAccountId: "account",
+      logger,
+      mode: "IF_NO_REPLY",
+      ownerEmail: "owner@example.com",
+      provider,
+      snoozedUntil,
+      threadIds: ["one"],
+    });
+
+    expect(scheduleSnoozedThread).toHaveBeenCalledWith({
+      emailAccountId: "account",
+      mode: "IF_NO_REPLY",
+      scheduledFor: snoozedUntil,
+      threadId: "one",
+    });
+  });
+
+  it("refuses a dated mode without a time", async () => {
+    await expect(
+      snoozeThreads({
+        emailAccountId: "account",
+        logger,
+        mode: "IF_NO_REPLY",
+        ownerEmail: "owner@example.com",
+        provider: createMockEmailProvider(),
+        snoozedUntil: null,
+        threadIds: ["one"],
+      }),
+    ).rejects.toThrow("needs a time");
+    expect(scheduleSnoozedThread).not.toHaveBeenCalled();
   });
 });

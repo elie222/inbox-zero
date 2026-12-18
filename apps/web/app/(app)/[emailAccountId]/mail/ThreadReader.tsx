@@ -11,6 +11,7 @@ import { Trans, useLingui } from "@lingui/react/macro";
 import { AlertCircleIcon, Loader2Icon, MailIcon } from "lucide-react";
 import { latestShownMessage } from "@/app/(app)/[emailAccountId]/mail/latest-shown-message";
 import { ReaderToolbar } from "@/app/(app)/[emailAccountId]/mail/ReaderToolbar";
+import { ThreadSummaryLine } from "@/app/(app)/[emailAccountId]/mail/ThreadSummaryLine";
 import { MailReaderSurface } from "@inboxzero/mail-ui/MailReaderSurface";
 import { isThreadStarred } from "@/app/(app)/[emailAccountId]/mail/star-state";
 import { useThreadTranslation } from "@/app/(app)/[emailAccountId]/mail/use-thread-translation";
@@ -92,12 +93,21 @@ export type ThreadReaderProps = {
    * a message that already has an AI draft.
    */
   autoOpenReplyForMessageId?: string;
+  /** The reply opened by `autoOpenReplyForMessageId` goes to everyone. */
+  autoOpenReplyAll?: boolean;
+  /** Changes with every reply request, so a repeated one is not ignored. */
+  autoOpenReplyRequestId?: number;
   autoOpenForwardForMessageId?: string;
   showActionShortcuts?: boolean;
   showChat?: boolean;
   /** The ⋯ dropdown, i.e. `ThreadActionsMenu`, composed by the shell. */
   menu?: ReactNode;
   renderMessageMenu?: (message: ThreadMessage) => ReactNode;
+  /** Shows Auto Summarize's AI line above long conversations. */
+  autoSummarize?: boolean;
+  onToggleAutoSummarize?: () => void;
+  /** Instant Reply under a conversation whose newest message waits for the user. */
+  instantReply?: ComponentProps<typeof EmailThread>["instantReply"];
 };
 
 export function ThreadReader({
@@ -123,11 +133,16 @@ export function ThreadReader({
   refetch,
   onSendSuccess,
   autoOpenReplyForMessageId,
+  autoOpenReplyAll,
+  autoOpenReplyRequestId,
   autoOpenForwardForMessageId,
   menu,
   showActionShortcuts = true,
   showChat = true,
   renderMessageMenu,
+  autoSummarize = false,
+  onToggleAutoSummarize,
+  instantReply,
 }: ThreadReaderProps) {
   const { t } = useLingui();
   const [senderContext, setSenderContext] = useState<{
@@ -247,6 +262,7 @@ export function ThreadReader({
         senderContext ? (
           <SenderContextPanel
             messageId={senderContext.messageId}
+            threadId={threadId ?? undefined}
             onClose={() => setSenderContext(null)}
             senderEmail={senderContext.senderEmail}
             senderName={senderContext.senderName}
@@ -261,10 +277,25 @@ export function ThreadReader({
     >
       {messages.length > 0 ? (
         <EmailThread
-          renderToolbar={renderToolbar}
+          renderToolbar={(messageExpansion) => (
+            <>
+              {renderToolbar(messageExpansion)}
+              {autoSummarize && emailAccountId && (
+                <ThreadSummaryLine
+                  key={threadId}
+                  emailAccountId={emailAccountId}
+                  messages={messages}
+                  onHide={onToggleAutoSummarize}
+                />
+              )}
+            </>
+          )}
           renderMessageMenu={renderMessageMenu}
           enableMessageNavigation={enableMessageNavigation}
+          instantReply={instantReply}
           autoOpenReplyForMessageId={autoOpenReplyForMessageId}
+          autoOpenReplyAll={autoOpenReplyAll}
+          autoOpenReplyRequestId={autoOpenReplyRequestId}
           autoOpenForwardForMessageId={autoOpenForwardForMessageId}
           key={threadId}
           messages={messages}

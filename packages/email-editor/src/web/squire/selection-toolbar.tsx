@@ -65,11 +65,13 @@ export function readFormatState(editor: Squire): FormatState {
 export function SelectionToolbar({
   editor,
   onLink,
+  onTextColor,
   position,
   state,
 }: {
   editor: Squire;
   onLink: () => void;
+  onTextColor: () => void;
   // Viewport coordinates of the selection; the toolbar is portalled so
   // containers that clip their overflow cannot hide it.
   position: { bottom: number; centerX: number; top: number };
@@ -147,6 +149,18 @@ export function SelectionToolbar({
         >
           <s>S</s>
         </ToolbarButton>
+        <ToolbarButton label="Text color" onPress={onTextColor}>
+          <span
+            aria-hidden="true"
+            style={{
+              borderBottom: "3px solid currentColor",
+              fontWeight: 600,
+              lineHeight: 1,
+            }}
+          >
+            A
+          </span>
+        </ToolbarButton>
         <ToolbarButton
           active={state.link}
           label="Add or edit link"
@@ -209,7 +223,7 @@ function hasMark(editor: Squire, mark: keyof typeof MARK_TAGS) {
   return MARK_TAGS[mark].some((tag) => editor.hasFormat(tag));
 }
 
-function toggleMark(editor: Squire, mark: keyof typeof MARK_TAGS) {
+export function toggleMark(editor: Squire, mark: keyof typeof MARK_TAGS) {
   const [tag, ...alternates] = MARK_TAGS[mark];
   if (!hasMark(editor, mark)) {
     editor.changeFormat({ tag });

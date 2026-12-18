@@ -95,8 +95,11 @@ describe("swr-persistence", () => {
       expandedPreview: true,
       bundleInbox: false,
       groupBySender: true,
+      autoSummarize: true,
+      instantReply: true,
       defaultSplitId: null,
       setup: "DONE",
+      remoteImages: "ALWAYS",
       splits: [
         {
           id: "split-1",
@@ -105,6 +108,8 @@ describe("swr-persistence", () => {
           matchAll: false,
           bundleInInbox: false,
           hideFromAll: false,
+          hideWhenEmpty: false,
+          notify: false,
           filters: [
             { kind: "LABEL", value: "label-1" },
             { kind: "LABEL", value: "label-2" },
@@ -117,6 +122,8 @@ describe("swr-persistence", () => {
           matchAll: true,
           bundleInInbox: false,
           hideFromAll: false,
+          hideWhenEmpty: false,
+          notify: false,
           filters: [],
         },
       ],

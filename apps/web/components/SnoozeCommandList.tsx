@@ -1,7 +1,11 @@
 "use client";
 
 import { useLingui } from "@lingui/react/macro";
-import { buildSnoozeCommandPalette } from "@/app/(app)/[emailAccountId]/mail/snooze-command-palette";
+import type { SnoozeMode } from "@inboxzero/mail-core/commands";
+import {
+  buildSnoozeCommandPalette,
+  type DatedSnoozeMode,
+} from "@/app/(app)/[emailAccountId]/mail/snooze-command-palette";
 import {
   CommandEmpty,
   CommandGroup,
@@ -11,15 +15,23 @@ import type { Command } from "@/lib/commands/types";
 
 export function SnoozeCommandList({
   search,
+  mode,
+  supportsModes,
   onSnooze,
   onExecute,
 }: {
   search: string;
-  onSnooze: (until: Date) => void;
+  /** Applies to dated choices; Someday always parks with no date. */
+  mode: DatedSnoozeMode;
+  /** False when the mail engine cannot store a mode: timed reminders only. */
+  supportsModes: boolean;
+  onSnooze: (until: Date | null, mode?: SnoozeMode) => void;
   onExecute: (command: Command) => void;
 }) {
   const { t, i18n } = useLingui();
   const commands = buildSnoozeCommandPalette({
+    mode,
+    supportsModes,
     onSnooze,
     query: search,
     i18n,
@@ -29,7 +41,7 @@ export function SnoozeCommandList({
     <>
       <CommandEmpty>{t`Try a date like tomorrow at 3pm.`}</CommandEmpty>
       {commands.length > 0 ? (
-        <CommandGroup heading={t`Snooze until`}>
+        <CommandGroup heading={t`Remind me`}>
           {commands.map((command) => (
             <CommandItem
               key={command.id}

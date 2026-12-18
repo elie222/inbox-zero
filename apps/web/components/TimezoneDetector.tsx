@@ -28,7 +28,17 @@ import { useProductAnalytics } from "@/hooks/useProductAnalytics";
 import { useOrgAccess } from "@/hooks/useOrgAccess";
 import { isValidTimeZone } from "@inboxzero/scheduling";
 
-export function TimezoneDetector() {
+/**
+ * Saves the browser's time zone for an account that has none, and offers to
+ * update it when the browser's zone changes. With fillOnly (the mail screen)
+ * it only fills a missing zone and never opens the prompt, so the calendar
+ * panel, Create event and Share Availability stop showing times in UTC.
+ */
+export function TimezoneDetector({
+  fillOnly = false,
+}: {
+  fillOnly?: boolean;
+} = {}) {
   const { emailAccountId } = useAccount();
   const { data, mutate } = useCalendars();
   const { isAccountOwner } = useOrgAccess();
@@ -89,6 +99,8 @@ export function TimezoneDetector() {
       return;
     }
 
+    if (fillOnly) return;
+
     if (
       shouldShowTimezonePrompt(savedTimezone, currentTimezone, dismissedPrompts)
     ) {
@@ -103,7 +115,7 @@ export function TimezoneDetector() {
         });
       }
     }
-  }, [data, dismissedPrompts, isAccountOwner]);
+  }, [data, dismissedPrompts, isAccountOwner, fillOnly]);
 
   const handleUpdateTimezone = () => {
     const currentTimezone = Intl.DateTimeFormat().resolvedOptions().timeZone;
@@ -137,7 +149,7 @@ export function TimezoneDetector() {
     trackedPromptRef.current = null;
   };
 
-  if (!data?.timezone) {
+  if (fillOnly || !data?.timezone) {
     return null;
   }
 

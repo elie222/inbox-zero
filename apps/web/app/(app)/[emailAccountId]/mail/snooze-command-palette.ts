@@ -1,20 +1,56 @@
 import type { I18n } from "@lingui/core";
 import { t } from "@lingui/core/macro";
 import * as chrono from "chrono-node";
+import type { SnoozeMode } from "@inboxzero/mail-core/commands";
 import type { Command } from "@/lib/commands/types";
 import { formatDayAtTime } from "@/utils/date";
 
+/** The two dated modes Tab switches between on the Remind me page. */
+export type DatedSnoozeMode = Exclude<SnoozeMode, "someday">;
+
+/** Superhuman's default: a reminder only returns if nobody replied. */
+export const DEFAULT_SNOOZE_MODE: DatedSnoozeMode = "if_no_reply";
+
+export function toggleSnoozeMode(mode: DatedSnoozeMode): DatedSnoozeMode {
+  return mode === "if_no_reply" ? "regardless" : "if_no_reply";
+}
+
+/**
+ * Tab (or Shift+Tab) on the Remind me page switches the mode, as in Superhuman.
+ * Modified Tabs keep their browser meaning.
+ */
+export function isSnoozeModeToggleKey(event: {
+  key: string;
+  metaKey: boolean;
+  ctrlKey: boolean;
+  altKey: boolean;
+}) {
+  return (
+    event.key === "Tab" && !event.metaKey && !event.ctrlKey && !event.altKey
+  );
+}
+
 export function buildSnoozeCommandPalette({
   now = new Date(),
+  mode: requestedMode = DEFAULT_SNOOZE_MODE,
+  supportsModes = true,
   onSnooze,
   query,
   i18n,
 }: {
   i18n: I18n;
   now?: Date;
-  onSnooze: (until: Date) => void;
+  /** Applies to dated choices; Someday always parks with no date. */
+  mode?: DatedSnoozeMode;
+  /**
+   * False in an older desktop app, whose mail engine drops the mode: only
+   * plain timed reminders are offered there, and no Someday.
+   */
+  supportsModes?: boolean;
+  onSnooze: (until: Date | null, mode: SnoozeMode) => void;
   query: string;
 }): Command[] {
+  const mode = supportsModes ? requestedMode : "regardless";
   const normalizedQuery = query.trim().toLowerCase();
   const duration = parseSnoozeDuration(normalizedQuery, now, i18n);
   if (duration) {
@@ -24,39 +60,62 @@ export function buildSnoozeCommandPalette({
         label: duration.label,
         section: "actions",
         priority: 0,
-        action: () => onSnooze(duration.until),
+        action: () => onSnooze(duration.until, mode),
       },
     ];
   }
 
   const presets = getSnoozePresets(now, i18n, normalizedQuery);
-  const naturalLanguageDate = presets.length
-    ? null
-    : parseSnoozeDate(query, now, i18n.locale);
+  const someday = supportsModes
+    ? getSomedayCommand(i18n, normalizedQuery, onSnooze)
+    : null;
+  const naturalLanguageDate =
+    presets.length || someday ? null : parseSnoozeDate(query, now, i18n.locale);
   if (naturalLanguageDate) {
     return [
       {
         id: "mail-snooze-natural-language",
-        label: t(
-          i18n,
-        )`Snooze until ${formatDayAtTime(naturalLanguageDate, i18n)}`,
+        label: t(i18n)`Remind me ${formatDayAtTime(naturalLanguageDate, i18n)}`,
         section: "actions",
         priority: 0,
         keywords: [query],
-        action: () => onSnooze(naturalLanguageDate),
+        action: () => onSnooze(naturalLanguageDate, mode),
       },
     ];
   }
 
-  return presets.map((preset, index) => ({
+  const dated: Command[] = presets.map((preset, index) => ({
     id: `mail-snooze-${preset.id}`,
     label: preset.label,
     description: formatDayAtTime(preset.until, i18n),
     section: "actions",
     priority: index,
     keywords: ["snooze", "later", "remind", preset.id, preset.label],
-    action: () => onSnooze(preset.until),
+    action: () => onSnooze(preset.until, mode),
   }));
+  return someday ? [...dated, { ...someday, priority: dated.length }] : dated;
+}
+
+function getSomedayCommand(
+  i18n: I18n,
+  normalizedQuery: string,
+  onSnooze: (until: Date | null, mode: SnoozeMode) => void,
+): Command | null {
+  const label = t(i18n)`Someday`;
+  const matches =
+    !normalizedQuery ||
+    label.toLowerCase().includes(normalizedQuery) ||
+    "someday".includes(normalizedQuery);
+  if (!matches) return null;
+  return {
+    id: "mail-snooze-someday",
+    label,
+    description: t(i18n)`No date`,
+    section: "actions",
+    priority: 0,
+    keywords: ["snooze", "someday", "later", "no date", label],
+    action: () => onSnooze(null, "someday"),
+  };
 }
 
 export function parseSnoozeDate(

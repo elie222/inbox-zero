@@ -1,3 +1,4 @@
+import { SnoozeMode } from "@/generated/prisma/enums";
 import type { EmailProvider } from "@/utils/email/types";
 import type { Logger } from "@/utils/logger";
 import { mapWithConcurrency } from "@/utils/async";
@@ -12,6 +13,7 @@ const SNOOZE_CONCURRENCY = 10;
 export async function snoozeThreads({
   emailAccountId,
   logger,
+  mode = SnoozeMode.REGARDLESS,
   ownerEmail,
   provider,
   snoozedUntil,
@@ -19,11 +21,16 @@ export async function snoozeThreads({
 }: {
   emailAccountId: string;
   logger: Logger;
+  /** REGARDLESS when absent. SOMEDAY ignores snoozedUntil. */
+  mode?: SnoozeMode;
   ownerEmail: string;
   provider: EmailProvider;
-  snoozedUntil: Date;
+  /** Null only for SOMEDAY. */
+  snoozedUntil: Date | null;
   threadIds: string[];
 }) {
+  if (mode !== SnoozeMode.SOMEDAY && !snoozedUntil)
+    throw new Error("A reminder needs a time unless it is Someday");
   const uniqueThreadIds = [...new Set(threadIds)];
   if (!uniqueThreadIds.length)
     return { failedThreadIds: [], succeededThreadIds: [] };
@@ -45,9 +52,10 @@ export async function snoozeThreads({
             return false;
           await snoozeThread({
             emailAccountId,
+            mode,
             ownerEmail,
             provider,
-            snoozedUntil,
+            snoozedUntil: mode === SnoozeMode.SOMEDAY ? null : snoozedUntil,
             threadId,
           });
           return true;
@@ -84,19 +92,22 @@ export async function hasPendingSnoozeRollbackInThread(
 
 async function snoozeThread({
   emailAccountId,
+  mode,
   ownerEmail,
   provider,
   snoozedUntil,
   threadId,
 }: {
   emailAccountId: string;
+  mode: SnoozeMode;
   ownerEmail: string;
   provider: EmailProvider;
-  snoozedUntil: Date;
+  snoozedUntil: Date | null;
   threadId: string;
 }) {
   await scheduleSnoozedThread({
     emailAccountId,
+    mode,
     scheduledFor: snoozedUntil,
     threadId,
   });

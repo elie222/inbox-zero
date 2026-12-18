@@ -2,6 +2,7 @@ import type { MessageDescriptor } from "@lingui/core";
 import { msg } from "@lingui/core/macro";
 import { z } from "zod";
 import { ONE_HOUR_MS } from "@/utils/date";
+import { getShortcut } from "@/lib/shortcuts/registry";
 
 const deliveryTimeSchema = z.string().datetime({ offset: true });
 const SEND_LATER_MORNING_HOUR = 8;
@@ -109,4 +110,51 @@ function atLocalHour(now: Date, daysFromNow: number, hour: number) {
 
 function daysUntilNextMonday(now: Date) {
   return (8 - now.getDay()) % 7 || 7;
+}
+
+/**
+ * Keys inside the Send later picker, which has no text field: S picks the
+ * Smart Send time, C turns "Cancel if they reply first" on or off. Modified
+ * keys stay with the composer's own shortcuts.
+ */
+export function getSendLaterPickerKeyAction(event: {
+  key: string;
+  metaKey?: boolean;
+  ctrlKey?: boolean;
+  altKey?: boolean;
+}): "smartSend" | "toggleCancelOnReply" | null {
+  if (event.metaKey || event.ctrlKey || event.altKey) return null;
+  const key = event.key.toLowerCase();
+  // The registry lists these keys in the help dialog; reading them from
+  // there keeps the two from drifting apart.
+  if (getShortcut("sendLaterSmartSend").keys.includes(key)) return "smartSend";
+  if (getShortcut("sendLaterCancelOnReply").keys.includes(key))
+    return "toggleCancelOnReply";
+  return null;
+}
+
+export type SmartSendReasonInput = {
+  source: "history" | "default";
+  hour: number;
+  samples: number;
+  peakSamples: number;
+  recipientCount: number;
+};
+
+/** The one-line reason the picker shows under the Smart Send time. */
+export function smartSendReasonMessage(
+  suggestion: SmartSendReasonInput,
+): MessageDescriptor {
+  const start = formatHourLabel(suggestion.hour);
+  const end = formatHourLabel(suggestion.hour + 1);
+  const { peakSamples, samples } = suggestion;
+  if (suggestion.source === "default")
+    return msg`Too few replies to learn from yet, so the next weekday at ${start}.`;
+  return suggestion.recipientCount > 1
+    ? msg`These recipients usually reply between ${start} and ${end} on weekdays (${peakSamples} of ${samples} replies).`
+    : msg`They usually reply between ${start} and ${end} on weekdays (${peakSamples} of ${samples} replies).`;
+}
+
+function formatHourLabel(hour: number) {
+  return `${String(hour).padStart(2, "0")}:00`;
 }

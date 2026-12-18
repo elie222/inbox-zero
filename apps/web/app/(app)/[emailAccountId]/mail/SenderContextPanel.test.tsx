@@ -19,7 +19,42 @@ vi.mock("@/env", () => ({
   env: { NEXT_PUBLIC_SUPPORT_EMAIL: "support@example.com" },
 }));
 
-afterEach(cleanup);
+const recent = vi.hoisted(() => ({
+  conversations: [] as Array<{
+    threadId: string;
+    subject: string | undefined;
+    snippet: string;
+    date: Date | null;
+    messageCount: number;
+  }>,
+  isLoading: false,
+  error: undefined as unknown,
+  setOpenThread: vi.fn(),
+  openThread: { "thread-id": "thread-1", "thread-account-id": null } as Record<
+    string,
+    string | null
+  >,
+}));
+vi.mock("./use-sender-recent-conversations", () => ({
+  useSenderRecentConversations: () => ({
+    conversations: recent.conversations,
+    isLoading: recent.isLoading,
+    error: recent.error,
+  }),
+}));
+vi.mock("nuqs", () => ({
+  parseAsString: {},
+  useQueryStates: () => [recent.openThread, recent.setOpenThread],
+}));
+
+afterEach(() => {
+  cleanup();
+  recent.conversations = [];
+  recent.isLoading = false;
+  recent.error = undefined;
+  recent.setOpenThread.mockReset();
+  recent.openThread = { "thread-id": "thread-1", "thread-account-id": null };
+});
 
 describe("SenderContextPanel", () => {
   it("explains why the context couldn't load", async () => {
@@ -87,6 +122,82 @@ describe("SenderContextPanel", () => {
       ),
     ).toBeTruthy();
     expect(fetcher).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe("SenderContextPanel recent conversations", () => {
+  const pending = () => new Promise(() => {});
+
+  it("lists the latest conversations with the sender and opens one", () => {
+    recent.conversations = [
+      {
+        threadId: "thread-2",
+        subject: "Contract draft",
+        snippet: "Here is the latest version",
+        date: new Date(2026, 0, 5),
+        messageCount: 3,
+      },
+      {
+        threadId: "thread-3",
+        subject: undefined,
+        snippet: "",
+        date: null,
+        messageCount: 1,
+      },
+    ];
+    renderPanel(new Map(), pending);
+
+    expect(screen.getByText("Recent conversations")).toBeTruthy();
+    expect(screen.getByText("Here is the latest version")).toBeTruthy();
+    expect(screen.getByText("(no subject)")).toBeTruthy();
+
+    fireEvent.click(screen.getByRole("button", { name: /Contract draft/ }));
+
+    expect(recent.setOpenThread).toHaveBeenCalledWith(
+      { "thread-id": "thread-2", "thread-account-id": null },
+      { history: "push" },
+    );
+  });
+
+  it("keeps the account when opening from All accounts", () => {
+    recent.openThread = {
+      "thread-id": "thread-1",
+      "thread-account-id": "account-1",
+    };
+    recent.conversations = [
+      {
+        threadId: "thread-2",
+        subject: "Contract draft",
+        snippet: "",
+        date: null,
+        messageCount: 1,
+      },
+    ];
+    renderPanel(new Map(), pending);
+
+    fireEvent.click(screen.getByRole("button", { name: /Contract draft/ }));
+
+    expect(recent.setOpenThread).toHaveBeenCalledWith(
+      { "thread-id": "thread-2", "thread-account-id": "account-1" },
+      { history: "push" },
+    );
+  });
+
+  it("says when there are no other conversations", () => {
+    renderPanel(new Map(), pending);
+
+    expect(
+      screen.getByText("No other conversations with this sender."),
+    ).toBeTruthy();
+  });
+
+  it("says when the conversations could not be loaded", () => {
+    recent.error = new Error("offline");
+    renderPanel(new Map(), pending);
+
+    expect(
+      screen.getByText("Couldn't load conversations with this sender."),
+    ).toBeTruthy();
   });
 });
 

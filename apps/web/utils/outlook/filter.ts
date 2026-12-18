@@ -1,7 +1,7 @@
 import type { OutlookClient } from "@/utils/outlook/client";
 import type { MessageRule } from "@microsoft/microsoft-graph-types";
 import type { Logger } from "@/utils/logger";
-import { isAlreadyExistsError } from "./errors";
+import { isAlreadyExistsError, isNotFoundError } from "./errors";
 import { withMicrosoftGraphWriteRetry } from "@/utils/outlook/retry";
 import { getLabelById, getOrCreateLabel } from "@/utils/outlook/label";
 
@@ -92,6 +92,93 @@ export async function createAutoArchiveFilter({
       logger.warn("Auto-archive filter already exists", { from });
       return { status: 200 };
     }
+    throw error;
+  }
+}
+
+/**
+ * Moves future mail from an address, or from every address at "@domain", to
+ * Junk Email with an inbox rule. An address uses an exact sender match. Graph
+ * has no exact-domain condition, so a domain uses `senderContains: "@domain"`,
+ * a text match: blocking "@example.co" also catches "@example.com" and
+ * "@example.co.uk". blockSender reports this as `matchesLongerDomains`.
+ *
+ * Outlook accepts several rules with the same name, so an existing block rule
+ * for `from` is reused rather than adding a second one. Returns the rule's ID.
+ */
+export async function createBlockFilter({
+  client,
+  from,
+  logger,
+}: {
+  client: OutlookClient;
+  from: string;
+  logger: Logger;
+}): Promise<{ filterId: string | null }> {
+  const displayName = getBlockRuleName(from);
+  const { value: existingRules } = await getFiltersList({ client, logger });
+  const existingRule = existingRules.find(
+    (item) => item.id && item.displayName === displayName,
+  );
+  if (existingRule?.id) {
+    logger.info("Block rule already exists", { from });
+    return { filterId: existingRule.id };
+  }
+
+  const junkFolder: { id?: string } = await client
+    .getClient()
+    .api("/me/mailFolders/junkemail")
+    .select("id")
+    .get();
+  if (!junkFolder?.id) throw new Error("Junk Email folder not found");
+
+  const rule: MessageRule = {
+    displayName,
+    sequence: 1,
+    isEnabled: true,
+    conditions: from.startsWith("@")
+      ? { senderContains: [from] }
+      : { fromAddresses: [{ emailAddress: { address: from } }] },
+    actions: { moveToFolder: junkFolder.id, stopProcessingRules: true },
+  };
+
+  try {
+    const response: MessageRule = await withMicrosoftGraphWriteRetry(
+      () =>
+        client.getClient().api("/me/mailFolders/inbox/messageRules").post(rule),
+      logger,
+    );
+    return { filterId: response.id ?? null };
+  } catch (error) {
+    if (!isAlreadyExistsError(error)) throw error;
+    logger.warn("Block rule already exists", { from });
+    const { value } = await getFiltersList({ client, logger });
+    const existing = value.find((item) => item.displayName === displayName);
+    return { filterId: existing?.id ?? null };
+  }
+}
+
+export function getBlockRuleName(from: string) {
+  return `Block ${from}`;
+}
+
+/** Whether the inbox rule still exists; false when Outlook reports it gone. */
+export async function hasFilter({
+  client,
+  id,
+}: {
+  client: OutlookClient;
+  id: string;
+}): Promise<boolean> {
+  try {
+    await client
+      .getClient()
+      .api(`/me/mailFolders/inbox/messageRules/${id}`)
+      .select("id")
+      .get();
+    return true;
+  } catch (error) {
+    if (isNotFoundError(error)) return false;
     throw error;
   }
 }

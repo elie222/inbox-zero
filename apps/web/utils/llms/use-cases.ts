@@ -27,6 +27,7 @@ export const LlmUseCase = {
   EmailReportResponsePatterns: "email-report-response-patterns",
   EmailReportSummaryGeneration: "email-report-summary-generation",
   EmailReportUserPersona: "email-report-user-persona",
+  InstantReply: "instant-reply",
   KnowledgeExtraction: "knowledge-extraction",
   LearnedWritingStyleCompaction: "learned-writing-style-compaction",
   McpAgent: "mcp-agent",
@@ -43,8 +44,10 @@ export const LlmUseCase = {
   ReplyMemorySelection: "reply-memory-selection",
   ReplyNudge: "reply-nudge",
   Summarise: "summarise",
+  ThreadSummary: "thread-summary",
   TranslateEmail: "translate-email",
   UnsubscribePageState: "unsubscribe-page-state",
+  WriteWithAi: "write-with-ai",
   WritingStyleAnalysis: "writing-style-analysis",
 } as const;
 
@@ -75,6 +78,7 @@ export const LLM_USE_CASE_MODEL_TYPES = {
   [LlmUseCase.EmailReportResponsePatterns]: "default",
   [LlmUseCase.EmailReportSummaryGeneration]: "economy",
   [LlmUseCase.EmailReportUserPersona]: "default",
+  [LlmUseCase.InstantReply]: "economy",
   [LlmUseCase.KnowledgeExtraction]: "economy",
   [LlmUseCase.LearnedWritingStyleCompaction]: "economy",
   [LlmUseCase.McpAgent]: "economy",
@@ -91,8 +95,10 @@ export const LLM_USE_CASE_MODEL_TYPES = {
   [LlmUseCase.ReplyMemorySelection]: "economy",
   [LlmUseCase.ReplyNudge]: "chat",
   [LlmUseCase.Summarise]: "default",
+  [LlmUseCase.ThreadSummary]: "economy",
   [LlmUseCase.TranslateEmail]: "economy",
   [LlmUseCase.UnsubscribePageState]: "economy",
+  [LlmUseCase.WriteWithAi]: "draft",
   [LlmUseCase.WritingStyleAnalysis]: "default",
 } as const satisfies Record<LlmUseCase, ModelType>;
 

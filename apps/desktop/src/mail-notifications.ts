@@ -2,6 +2,14 @@ import { extractOtpCode, isOtpSubject } from "@inboxzero/mail-core/otp";
 import type { SyncPage } from "@inboxzero/mail-core/sync";
 
 const MAX_MESSAGE_AGE_MS = 5 * 60_000;
+/**
+ * High priority waits for the server's rules, which usually run seconds after
+ * arrival but can take minutes when the provider's push or the AI run is slow.
+ * Mail still unsorted after the last attempt (about 3 minutes) is not shown.
+ */
+export const PENDING_RETRY_DELAYS_MS = [15_000, 30_000, 60_000, 90_000];
+/** The most message ids the server decides in one request. */
+export const MAX_DECISION_IDS = 50;
 
 type MailNotification = {
   emailAccountId: string;
@@ -10,6 +18,20 @@ type MailNotification = {
   title: string;
   body: string;
   otpCode: string | null;
+  /** Verification codes notify whatever the account's notification mode. */
+  otp: boolean;
+};
+
+/**
+ * The server's answer under the account's notification mode (All, High
+ * priority, Split, Off): which messages to show now, and which to ask about
+ * again because the assistant has not sorted them yet.
+ */
+export type MailNotificationDecision = {
+  notify: string[];
+  pending: string[];
+  /** Ids the server had no time to look at in this request; ask again. */
+  undecided?: string[];
 };
 
 type NativeNotification = {
@@ -81,12 +103,14 @@ export function createMailNotificationTracker(startedAt = Date.now()) {
             ? `Verification code: ${otpCode}`
             : "Verification code",
           otpCode,
+          otp: true,
         });
       } else {
         notifications.push({
           ...mail,
           title: senderName(message.from),
           otpCode: null,
+          otp: false,
         });
       }
     }
@@ -139,49 +163,138 @@ export function createMailNotifier(input: {
   }) => NativeNotification;
   openWindow: (url: string, options: { navigate: boolean }) => unknown;
   copyText: (text: string) => void;
+  /**
+   * Asks the server which new mail to show. Without it, or when it returns
+   * null (an older server, a network error), every new message shows.
+   */
+  decide?: (
+    emailAccountId: string,
+    messageIds: string[],
+  ) => Promise<MailNotificationDecision | null>;
+  schedule?: (run: () => void, delayMs: number) => void;
 }) {
   const track = createMailNotificationTracker(input.startedAt);
   const active = new Set<NativeNotification>();
+  const schedule =
+    input.schedule ??
+    ((run, delayMs) => {
+      setTimeout(run, delayMs);
+    });
+  let closed = false;
+
+  const showAll = (mails: MailNotification[]) => {
+    for (const mail of mails) show(mail);
+  };
+
+  /**
+   * Asks about every id, at most MAX_DECISION_IDS per request, and asks again
+   * at once about ids the server left undecided. A request with no answer (an
+   * older server, a network error) shows its messages, as before modes.
+   */
+  const askServer = async (
+    decide: NonNullable<typeof input.decide>,
+    emailAccountId: string,
+    ids: string[],
+  ) => {
+    const notify = new Set<string>();
+    const pending = new Set<string>();
+    let queue = ids;
+    while (queue.length && !closed) {
+      const chunk = queue.slice(0, MAX_DECISION_IDS);
+      const rest = queue.slice(MAX_DECISION_IDS);
+      let decision: MailNotificationDecision | null = null;
+      try {
+        decision = await decide(emailAccountId, chunk);
+      } catch {
+        decision = null;
+      }
+      if (!decision) {
+        for (const id of chunk) notify.add(id);
+        queue = rest;
+        continue;
+      }
+      for (const id of decision.notify) notify.add(id);
+      for (const id of decision.pending) pending.add(id);
+      const undecided = new Set(decision.undecided ?? []);
+      const again = chunk.filter(
+        (id) => undecided.has(id) && !notify.has(id) && !pending.has(id),
+      );
+      // A server that decides none of them would loop; show them instead.
+      if (again.length === chunk.length) {
+        for (const id of again) notify.add(id);
+        queue = rest;
+      } else {
+        queue = [...again, ...rest];
+      }
+    }
+    return { notify, pending };
+  };
+
+  const decideAndShow = async (mails: MailNotification[], attempt: number) => {
+    const decide = input.decide;
+    if (!decide) return showAll(mails);
+    const { notify, pending } = await askServer(
+      decide,
+      mails[0].emailAccountId,
+      mails.map((mail) => mail.id),
+    );
+    if (closed || input.isFocused()) return;
+    showAll(mails.filter((mail) => notify.has(mail.id)));
+    const waiting = mails.filter(
+      (mail) => pending.has(mail.id) && !notify.has(mail.id),
+    );
+    const delay = PENDING_RETRY_DELAYS_MS[attempt];
+    if (waiting.length && delay !== undefined)
+      schedule(() => {
+        if (!closed) decideAndShow(waiting, attempt + 1).catch(() => {});
+      }, delay);
+  };
+
   return {
     notify(payload: unknown, now = Date.now()) {
       const messages = track(payload, now);
       if (input.isFocused() || !input.isSupported()) return;
-      for (const mail of messages) {
-        const { otpCode } = mail;
-        const notification = input.createNotification({
-          title: mail.title,
-          body: mail.body,
-          ...(otpCode
-            ? { actions: [{ type: "button", text: "Copy code" }] }
-            : {}),
-        });
-        active.add(notification);
-        if (otpCode) {
-          // Copying on click, not on arrival, keeps whatever the user had on
-          // the clipboard until they ask for the code.
-          const copy = () => input.copyText(otpCode);
-          notification.on("click", copy);
-          notification.on("action", copy);
-        } else {
-          notification.on("click", () => {
-            const url = new URL(`/${mail.emailAccountId}/mail`, input.origin);
-            url.searchParams.set("thread-id", mail.threadId);
-            input.openWindow(url.toString(), { navigate: true });
-          });
-        }
-        const release = () => {
-          active.delete(notification);
-        };
-        notification.on("close", release);
-        notification.on("failed", release);
-        notification.show();
-      }
+      showAll(messages.filter((mail) => mail.otp));
+      const mails = messages.filter((mail) => !mail.otp);
+      if (!mails.length) return;
+      if (!input.decide) showAll(mails);
+      else decideAndShow(mails, 0).catch(() => {});
     },
     close() {
+      closed = true;
       for (const notification of active) notification.close();
       active.clear();
     },
   };
+
+  function show(mail: MailNotification) {
+    const { otpCode } = mail;
+    const notification = input.createNotification({
+      title: mail.title,
+      body: mail.body,
+      ...(otpCode ? { actions: [{ type: "button", text: "Copy code" }] } : {}),
+    });
+    active.add(notification);
+    if (otpCode) {
+      // Copying on click, not on arrival, keeps whatever the user had on
+      // the clipboard until they ask for the code.
+      const copy = () => input.copyText(otpCode);
+      notification.on("click", copy);
+      notification.on("action", copy);
+    } else {
+      notification.on("click", () => {
+        const url = new URL(`/${mail.emailAccountId}/mail`, input.origin);
+        url.searchParams.set("thread-id", mail.threadId);
+        input.openWindow(url.toString(), { navigate: true });
+      });
+    }
+    const release = () => {
+      active.delete(notification);
+    };
+    notification.on("close", release);
+    notification.on("failed", release);
+    notification.show();
+  }
 }
 
 function cleanText(value: string) {
@@ -193,4 +306,45 @@ function senderName(from: string) {
   const match = /^(.*?)\s*<([^<>]+)>$/u.exec(value);
   if (!match) return value;
   return match[1].replace(/^"|"$/gu, "").trim() || match[2].trim();
+}
+
+/** Reads the server's decision, or null when it is not one (an older server). */
+export function parseMailNotificationDecision(
+  value: unknown,
+): MailNotificationDecision | null {
+  if (!value || typeof value !== "object") return null;
+  const { notify, pending } = value as Record<string, unknown>;
+  const isIdList = (list: unknown): list is string[] =>
+    Array.isArray(list) && list.every((id) => typeof id === "string");
+  if (!isIdList(notify)) return null;
+  const { undecided } = value as Record<string, unknown>;
+  return {
+    notify,
+    pending: isIdList(pending) ? pending : [],
+    undecided: isIdList(undecided) ? undecided : [],
+  };
+}
+
+/** Asks the web app which new mail notifies, under the account's mode. */
+export async function requestMailNotificationDecision(input: {
+  origin: string;
+  emailAccountId: string;
+  messageIds: string[];
+  fetch: (url: string, init: RequestInit) => Promise<Response>;
+}): Promise<MailNotificationDecision | null> {
+  const response = await input.fetch(
+    new URL("/api/mail/notifications/decide", input.origin).toString(),
+    {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        "X-Email-Account-ID": input.emailAccountId,
+      },
+      body: JSON.stringify({
+        messageIds: input.messageIds.slice(0, MAX_DECISION_IDS),
+      }),
+    },
+  );
+  if (!response.ok) return null;
+  return parseMailNotificationDecision(await response.json());
 }

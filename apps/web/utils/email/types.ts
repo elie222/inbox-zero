@@ -1,3 +1,7 @@
+import type {
+  InboxMessageRefsPage,
+  InboxMessageRefsQuery,
+} from "@/utils/bulk-actions/message-refs";
 import type { MailPredicate } from "@inboxzero/mail-core/queries";
 import type { LocalMailSyncRequest } from "@/utils/actions/local-mail-sync.validation";
 import type { LocalMailSyncResponse } from "@/utils/email/local-mail-sync-types";
@@ -126,6 +130,8 @@ export interface EmailFilter {
     from?: string;
   };
   id: string;
+  /** The rule's display name, where the provider has one (Outlook). */
+  name?: string;
 }
 
 export interface EmailSignature {
@@ -178,6 +184,20 @@ export type ProviderMailboxSearch = {
   excludedRoles?: Array<Extract<MailPredicate, { kind: "role" }>["role"]>;
 };
 
+export type SenderMessageTime = {
+  /** Epoch milliseconds the message reached the mailbox. */
+  timestamp: number;
+  /** The sender's address as the From header holds it. */
+  from: string;
+  isReply: boolean;
+};
+
+export type ReturnSentConversationResult = {
+  surfaced: boolean;
+  /** How it got there: Gmail's label, a move, a copy, or it was there. */
+  method: "label" | "moved" | "copied" | "already_in_inbox" | "none";
+};
+
 export interface EmailProvider {
   addDraftAttachment(
     draftId: string,
@@ -227,6 +247,13 @@ export interface EmailProvider {
     gmailLabelId?: string;
     labelName?: string;
   }): Promise<{ status: number }>;
+  /**
+   * Sends future mail from an address, or "@domain", out of the inbox: Gmail
+   * to Trash, Outlook to Junk Email. Returns the provider's filter or rule ID.
+   */
+  createBlockFilter(options: {
+    from: string;
+  }): Promise<{ filterId: string | null }>;
   createDraft(params: {
     to: string;
     from?: string;
@@ -331,6 +358,13 @@ export interface EmailProvider {
   ): Promise<ParsedMessage | null>;
   /** The raw RFC 822 source of a message. */
   getMessageSource(messageId: string): Promise<Buffer>;
+  /** At most the first maxBytes of a message's raw source, without holding a
+   * large message whole where the provider allows; sizeBytes is null when the
+   * full size is unknown. */
+  getMessageSourcePrefix(
+    messageId: string,
+    maxBytes: number,
+  ): Promise<{ source: Buffer; sizeBytes: number | null; truncated: boolean }>;
   getMessagesBatch(messageIds: string[]): Promise<ParsedMessage[]>;
   getMessagesFromSender(options: {
     senderEmail: string;
@@ -363,6 +397,16 @@ export interface EmailProvider {
     messages: ParsedMessage[];
     nextPageToken?: string;
   }>;
+  /**
+   * When a sender's messages reached the mailbox, from headers only (no
+   * bodies), newest first. `isReply` is true when the message answers
+   * another (it carries In-Reply-To).
+   */
+  getMessageTimesFromSender(options: {
+    senderEmail: string;
+    maxResults: number;
+    after?: Date;
+  }): Promise<SenderMessageTime[]>;
   getOrCreateFolderIdByName(folderName: string): Promise<string>;
   getOrCreateInboxZeroLabel(key: InboxZeroLabel): Promise<EmailLabel>;
   getOriginalMessage(
@@ -423,6 +467,8 @@ export interface EmailProvider {
     threads: EmailThread[];
     nextPageToken?: string;
   }>;
+  /** Whether a filter (Gmail) or inbox rule (Outlook) with this ID still exists. */
+  hasFilter(id: string): Promise<boolean>;
   hasPreviousCommunicationsWithSenderOrDomain(options: {
     from: string;
     date: Date;
@@ -435,6 +481,13 @@ export interface EmailProvider {
     labelId: string;
     labelName: string | null;
   }): Promise<{ usedFallback?: boolean; actualLabelId?: string }>;
+  /** Inbox message ids for bulk work, without reading the messages. */
+  listInboxMessageRefs(
+    options: InboxMessageRefsQuery & {
+      pageToken?: string;
+      maxResults?: number;
+    },
+  ): Promise<InboxMessageRefsPage>;
   readonly localMailSyncStrategy: "account-history" | "folder-delta";
   markMessagesReadState(messageIds: string[], read: boolean): Promise<void>;
   markMessagesStarredState(
@@ -449,8 +502,16 @@ export interface EmailProvider {
     threadId: string,
     ownerEmail: string,
     folderName: string,
+    /** requireMoved throws when any message of the thread is not moved. */
+    options?: { requireMoved?: boolean },
   ): Promise<void>;
   readonly name: "google" | "microsoft";
+  /**
+   * Loads what every message read shares (Outlook's folder IDs and
+   * categories) once, so reads started in parallel afterwards don't each
+   * fetch it.
+   */
+  prepareMessageReads?(): Promise<void>;
   removeDraftAttachment(
     draftId: string,
     attachmentId: string,
@@ -470,6 +531,16 @@ export interface EmailProvider {
       attachments?: MailAttachment[];
     },
   ): Promise<{ messageId: string }>;
+  /**
+   * Brings a conversation the user sent back to the top of the inbox, unread,
+   * as a returned reminder. Gmail adds the INBOX and UNREAD labels. Outlook
+   * moves archived messages back to the Inbox and, when the conversation only
+   * lives in Sent Items, puts an unread copy of the user's last sent message
+   * in the Inbox. `surfaced` is false when nothing could be put there.
+   */
+  returnSentConversationToInbox(
+    threadId: string,
+  ): Promise<ReturnSentConversationResult>;
   searchContacts(query: string): Promise<EmailContact[]>;
   searchMessages(options: {
     query: string;
@@ -519,6 +590,22 @@ export interface EmailProvider {
     messageId: string;
     threadId: string;
   }>;
+  /**
+   * Superhuman's Important and Other: Gmail's importance marker, Outlook's
+   * Focused and Other.
+   */
+  setMessagesImportance(
+    messageIds: string[],
+    important: boolean,
+  ): Promise<void>;
+  /**
+   * Sorts a sender's or a domain's future mail into Important or Other.
+   * Outlook sorts by sender address only and rejects a domain.
+   */
+  setSenderImportance(options: {
+    from: string;
+    important: boolean;
+  }): Promise<void>;
   starMessage(messageId: string): Promise<void>;
   startDraftAttachmentUpload(
     draftId: string,

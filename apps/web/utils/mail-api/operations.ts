@@ -9,7 +9,10 @@ import {
   type TargetOutcome,
   targetOutcomesSchema,
 } from "@inboxzero/mail-core/operations";
-import type { MetadataChange } from "@inboxzero/mail-core/commands";
+import {
+  type MetadataChange,
+  SOMEDAY_UNTIL_MS,
+} from "@inboxzero/mail-core/commands";
 import type {
   BodyObservation,
   ProviderChange,
@@ -46,7 +49,12 @@ import {
 import { withSnoozeMutationLease } from "@/utils/snooze/mutation-lease";
 import { hasPendingSnoozeRollbackInThread } from "@/utils/snooze/snooze";
 import prisma from "@/utils/prisma";
-import { EmailSendOperationStatus } from "@/generated/prisma/enums";
+import { EmailSendOperationStatus, SnoozeMode } from "@/generated/prisma/enums";
+import { toSnoozeMode } from "@/utils/snooze/mode";
+import {
+  clearRemindersLeavingInbox,
+  restoreRemindersReturningToInbox,
+} from "@/utils/snooze/reminder-label";
 import type { ParsedMessage } from "@/utils/types";
 import { scheduleEmailBody } from "@/utils/actions/scheduled-email.validation";
 import { markTrackedDraftDeleted } from "@/utils/ai/draft-cleanup";
@@ -96,7 +104,7 @@ export function createEmailProviderOperationExecutor(input: {
           provider,
           accountId,
           metadataOperation,
-          operation.intent.change.untilMs,
+          operation.intent.change,
         );
       }
       if (operation.intent.change.kind === "discard_draft") {
@@ -118,8 +126,27 @@ export function createEmailProviderOperationExecutor(input: {
         }
         // One bad message fails the whole bulk call; per-message retries
         // isolate it so the rest still apply.
-        return executeMetadataPerTarget(provider, accountId, metadataOperation);
+        const { result, appliedMessageIds } = await executeMetadataPerTarget(
+          provider,
+          accountId,
+          metadataOperation,
+        );
+        // Only messages that really left (or returned to) the inbox move the
+        // Reminder mark; a failed target keeps the state it had.
+        await syncReturnedReminders(
+          provider,
+          accountId,
+          operation.intent.change,
+          appliedMessageIds,
+        );
+        return result;
       }
+      await syncReturnedReminders(
+        provider,
+        accountId,
+        operation.intent.change,
+        operation.intent.targets.map((target) => target.messageId),
+      );
       return observeAppliedMetadata(provider, accountId, metadataOperation);
     },
     async inspect({ operation }) {
@@ -135,7 +162,7 @@ export function createEmailProviderOperationExecutor(input: {
           provider,
           accountId,
           { ...operation, intent: operation.intent },
-          operation.intent.change.untilMs,
+          operation.intent.change,
         );
       }
       // Discarding is idempotent: a draft that is already gone settles as
@@ -155,11 +182,43 @@ export function createEmailProviderOperationExecutor(input: {
   };
 }
 
+/**
+ * Archiving or trashing a conversation a reminder returned ends its "Reminder"
+ * mark; undoing that (unarchive, restore from trash) soon after puts it back.
+ * Costs one indexed query when none of the messages carry a mark.
+ */
+async function syncReturnedReminders(
+  provider: EmailProvider,
+  accountId: string,
+  change: PreparedMetadataOperation["intent"]["change"],
+  messageIds: string[],
+) {
+  if (!messageIds.length) return;
+  if (change.kind === "archive" || change.kind === "trash") {
+    await clearRemindersLeavingInbox({
+      provider,
+      emailAccountId: accountId,
+      messageIds,
+      logger,
+    });
+  } else if (
+    change.kind === "unarchive" ||
+    change.kind === "restore_from_trash"
+  ) {
+    await restoreRemindersReturningToInbox({
+      provider,
+      emailAccountId: accountId,
+      messageIds,
+      logger,
+    });
+  }
+}
+
 async function executeMetadataPerTarget(
   provider: EmailProvider,
   accountId: string,
   operation: PreparedMetadataOperation,
-): Promise<ExecutionResult> {
+): Promise<{ result: ExecutionResult; appliedMessageIds: string[] }> {
   const targets: TargetOutcome[] = [];
   const observations: ProviderChange[] = [];
   for (const target of operation.intent.targets) {
@@ -184,15 +243,23 @@ async function executeMetadataPerTarget(
     } catch (error) {
       if (isAuthError(error) && targets.length === 0) {
         return {
-          status: "not_dispatched",
-          reason: "blocked_auth",
-          retryAfterMs: null,
+          result: {
+            status: "not_dispatched",
+            reason: "blocked_auth",
+            retryAfterMs: null,
+          },
+          appliedMessageIds: [],
         };
       }
       targets.push(failedTargetOutcome(target, error));
     }
   }
-  return metadataResult(accountId, operation, targets, observations);
+  return {
+    result: await metadataResult(accountId, operation, targets, observations),
+    appliedMessageIds: targets.flatMap((target) =>
+      target.outcome === "applied" ? [target.key.messageId] : [],
+    ),
+  };
 }
 
 async function executeDiscardDraft(
@@ -540,14 +607,16 @@ async function applyChange(
   }
 }
 
+type SnoozeChange = Extract<MetadataChange, { kind: "snooze" }>;
+
 async function executeSnooze(
   provider: EmailProvider,
   accountId: string,
   operation: PreparedMetadataOperation,
-  untilMs: number,
+  change: SnoozeChange,
 ) {
   const result = await withSnoozeMutationLease(accountId, () =>
-    executeSnoozeWithLease(provider, accountId, operation, untilMs),
+    executeSnoozeWithLease(provider, accountId, operation, change),
   );
   return result ?? snoozeUnavailable();
 }
@@ -556,11 +625,24 @@ async function executeSnoozeWithLease(
   provider: EmailProvider,
   accountId: string,
   operation: PreparedMetadataOperation,
-  untilMs: number,
+  change: SnoozeChange,
 ) {
-  const scheduledFor = new Date(untilMs);
+  // An older desktop app's engine drops the mode; its Someday still arrives
+  // with Someday's far-future time, so that alone marks it.
+  const mode =
+    change.mode === undefined && change.untilMs >= SOMEDAY_UNTIL_MS
+      ? SnoozeMode.SOMEDAY
+      : toSnoozeMode(change.mode);
+  // Someday snoozes have no wake-up; their far-future local time never expires.
+  const untilMs =
+    mode === SnoozeMode.SOMEDAY ? Number.POSITIVE_INFINITY : change.untilMs;
+  const scheduledFor =
+    mode === SnoozeMode.SOMEDAY ? null : new Date(change.untilMs);
   const firstTarget = operation.intent.targets[0];
-  if (!firstTarget || !Number.isFinite(scheduledFor.getTime())) {
+  if (
+    !firstTarget ||
+    (scheduledFor && !Number.isFinite(scheduledFor.getTime()))
+  ) {
     return {
       status: "rejected" as const,
       code: "snooze_failed",
@@ -570,7 +652,9 @@ async function executeSnoozeWithLease(
   const clientMutationPayloadHash = createHash("sha256")
     .update(
       JSON.stringify({
-        untilMs,
+        untilMs: change.untilMs,
+        // Older receipts were hashed without a mode, so regardless leaves it out.
+        ...(mode !== SnoozeMode.REGARDLESS && { mode }),
         messageIds: operation.intent.targets
           .map(({ messageId }) => messageId)
           .sort(),
@@ -582,6 +666,7 @@ async function executeSnoozeWithLease(
     clientMutationPayloadHash,
     emailAccountId: accountId,
     scheduledFor,
+    mode,
   };
   const invalidConversation = {
     status: "rejected" as const,
@@ -655,7 +740,7 @@ async function executeSnoozeWithLease(
   if (!prepared) {
     return reconcileSnooze(provider, operation, mutation, invalidConversation);
   }
-  if (prepared.created && scheduledFor.getTime() <= Date.now()) {
+  if (prepared.created && untilMs <= Date.now()) {
     await cancelPreparedSnooze(accountId, operation.key.operationId);
     return {
       status: "rejected" as const,
@@ -669,7 +754,7 @@ async function executeSnoozeWithLease(
   if (prepared.snoozedThread.status !== "PREPARING") {
     return confirmedSnooze(operation, prepared.snoozedThread);
   }
-  if (scheduledFor.getTime() <= Date.now()) {
+  if (untilMs <= Date.now()) {
     return reconcileSnooze(
       provider,
       operation,
@@ -1229,7 +1314,7 @@ async function reconcileSnooze(
   }
   if (existing.status !== "PREPARING") return failure;
 
-  const wakeTime = mutation.scheduledFor.getTime();
+  const wakeTime = mutation.scheduledFor?.getTime() ?? Number.POSITIVE_INFINITY;
   const claim = await claimSnoozePreparation(existing);
   if (!claim) return snoozePreparationUnavailable(existing);
   try {

@@ -97,3 +97,21 @@ export function getEditorInlineAttachments(attachments: ComposeAttachment[]) {
       attachment.status !== "failed",
   );
 }
+
+/**
+ * Why a send has to wait for the files, or null when it can go. Snippet files
+ * still loading are not in the list yet, so they are counted separately.
+ */
+export function findAttachmentSendBlocker({
+  attachments,
+  pendingFileLoads,
+}: {
+  attachments: ComposeAttachment[];
+  pendingFileLoads: number;
+}): { kind: "loading" } | { kind: "failed"; filename: string } | null {
+  if (pendingFileLoads > 0) return { kind: "loading" };
+  const failed = attachments.find(
+    (attachment) => attachment.status !== "uploaded",
+  );
+  return failed ? { kind: "failed", filename: failed.filename } : null;
+}

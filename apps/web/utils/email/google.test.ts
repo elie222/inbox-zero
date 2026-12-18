@@ -906,6 +906,66 @@ describe("GmailProvider.getThreadsWithQuery", () => {
     );
   });
 
+  it('asks Gmail for Cc and matches the subject by "contains" like the app', async () => {
+    const list = vi
+      .spyOn(gmailThreadModule, "getThreadsWithNextPageToken")
+      .mockResolvedValueOnce({
+        threads: [
+          { id: "hit" },
+          { id: "to-only" },
+          { id: "part-word" },
+          { id: "other-subject" },
+        ],
+        nextPageToken: undefined,
+      });
+    const payload = (subject: string, to: string, cc?: string) => ({
+      headers: [
+        { name: "From", value: "customer@example.com" },
+        { name: "Subject", value: subject },
+        { name: "To", value: to },
+        ...(cc ? [{ name: "Cc", value: cc }] : []),
+      ],
+    });
+    const thread = (id: string, body: ReturnType<typeof payload>) => ({
+      id,
+      messages: [{ id, labelIds: ["INBOX"], payload: body }],
+    });
+    vi.spyOn(gmailThreadModule, "getThreadsBatch").mockResolvedValueOnce([
+      thread(
+        "hit",
+        payload(
+          "Weekly report #12",
+          "me@example.com",
+          "Lead <lead@example.org>",
+        ),
+      ),
+      thread("to-only", payload("Weekly report", "lead@example.org")),
+      // Part of a word: Gmail's subject: would miss it, the app matches it.
+      thread(
+        "part-word",
+        payload("Biweekly reports", "me@example.com", "lead@example.org"),
+      ),
+      thread(
+        "other-subject",
+        payload("Lunch", "me@example.com", "lead@example.org"),
+      ),
+    ]);
+    const oauth = new auth.OAuth2();
+    oauth.setCredentials({ access_token: "access-token" });
+    const provider = new GmailProvider(new gmail_v1.Gmail({ auth: oauth }));
+    const result = await provider.getThreadsWithQuery({
+      query: {
+        subject: "weekly report",
+        ccEmail: "@example.org",
+        labelIds: ["INBOX"],
+      },
+    });
+    expect(result.threads.map(({ id }) => id)).toEqual(["hit", "part-word"]);
+    expect(list).toHaveBeenCalledWith(
+      expect.objectContaining({ q: "cc:example.org" }),
+    );
+  });
+
   it.each([
     { type: "spam", labelIds: [GmailLabel.SPAM] },
     { type: "trash", labelIds: [GmailLabel.TRASH] },

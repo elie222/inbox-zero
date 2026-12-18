@@ -1,6 +1,9 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { createTestLogger } from "@/__tests__/helpers";
-import { MicrosoftCalendarEventProvider } from "@/utils/calendar/providers/microsoft-events";
+import {
+  MicrosoftCalendarEventProvider,
+  parseGraphDateTime,
+} from "@/utils/calendar/providers/microsoft-events";
 
 const graphMocks = vi.hoisted(() => ({
   api: vi.fn(),
@@ -37,6 +40,19 @@ describe("MicrosoftCalendarEventProvider", () => {
     graphMocks.orderby.mockReturnValue({ get: graphMocks.get });
   });
 
+  it("reads a secondary calendar when given its ID, the default calendar otherwise", async () => {
+    graphMocks.get.mockResolvedValue({ value: [] });
+    const provider = createProvider();
+
+    await provider.fetchEvents({ calendarId: "cal/2" });
+    await provider.fetchEvents({});
+
+    expect(graphMocks.api.mock.calls.map(([path]) => path)).toEqual([
+      "/me/calendars/cal%2F2/calendarView",
+      "/me/calendar/calendarView",
+    ]);
+  });
+
   it("marks events Outlook flags as all-day", async () => {
     graphMocks.get.mockResolvedValue({
       value: [
@@ -65,6 +81,42 @@ describe("MicrosoftCalendarEventProvider", () => {
     expect(events.map((event) => [event.id, event.isAllDay])).toEqual([
       ["offsite", true],
       ["sync", undefined],
+    ]);
+    // Graph's times carry no "Z" but are UTC, so an all-day date stays on
+    // its own day whatever the server's zone.
+    expect(events[0].startTime.toISOString()).toBe("2026-05-04T00:00:00.000Z");
+    expect(events[0].endTime.toISOString()).toBe("2026-05-05T00:00:00.000Z");
+    expect(events[1].startTime.toISOString()).toBe("2026-05-04T09:00:00.000Z");
+  });
+
+  it("reads Graph times without an offset as UTC in any server zone", () => {
+    const originalTz = process.env.TZ;
+    process.env.TZ = "America/New_York";
+    try {
+      expect(
+        parseGraphDateTime("2026-05-04T00:00:00.0000000").toISOString(),
+      ).toBe("2026-05-04T00:00:00.000Z");
+      expect(
+        parseGraphDateTime("2026-05-04T09:00:00+02:00").toISOString(),
+      ).toBe("2026-05-04T07:00:00.000Z");
+    } finally {
+      process.env.TZ = originalTz;
+    }
+  });
+
+  it("reads the default calendar unless a calendar id is given", async () => {
+    graphMocks.get.mockResolvedValue({ value: [] });
+    const provider = createProvider();
+
+    await provider.fetchEvents({ timeMin: new Date("2026-05-04T00:00:00Z") });
+    await provider.fetchEvents({
+      calendarId: "AAMk/id=",
+      timeMin: new Date("2026-05-04T00:00:00Z"),
+    });
+
+    expect(graphMocks.api.mock.calls.map(([path]) => path)).toEqual([
+      "/me/calendar/calendarView",
+      "/me/calendars/AAMk%2Fid%3D/calendarView",
     ]);
   });
 
