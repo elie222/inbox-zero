@@ -377,14 +377,12 @@ export function createGenerateText({
           ...(bridged.tools ? { tools: bridged.tools } : {}),
           // Provider-executed tools have no local execute to track, so a
           // finished step with one also marks the run as replay-unsafe.
-          // Invalid calls (e.g. unknown tool) never executed, so they must
-          // not disable retry/fallback for a later step failure.
+          // `invalid` only means the call could not be matched/parsed
+          // locally; a provider-executed call may already have run on the
+          // provider, so it must block replay regardless. Invalid local
+          // calls never executed and do not set this flag.
           onStepEnd: async (step) => {
-            if (
-              step.toolCalls?.some(
-                (toolCall) => toolCall.providerExecuted && !toolCall.invalid,
-              )
-            )
+            if (step.toolCalls?.some((toolCall) => toolCall.providerExecuted))
               toolExecuted = true;
             await options.onStepEnd?.(step);
           },

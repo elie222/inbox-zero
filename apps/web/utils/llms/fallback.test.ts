@@ -473,6 +473,51 @@ describe("createGenerateText fallback chain", () => {
     expect(mockGenerateText).toHaveBeenCalledTimes(1);
   });
 
+  it("does not fall back after an invalid provider-executed tool call", async () => {
+    const primaryModel = createModel("primary-model");
+    const fallbackModel = createModel("fallback-model");
+    const modelOptions = createModelOptions({
+      provider: "bedrock",
+      modelName: "primary",
+      model: primaryModel,
+      fallbackModels: [
+        createResolvedModel({
+          provider: "openrouter",
+          modelName: "fallback",
+          model: fallbackModel,
+        }),
+      ],
+    });
+    mockExtractLLMErrorInfo.mockReturnValue({
+      retryable: true,
+      isRateLimit: false,
+      retryAfterMs: undefined,
+    });
+    mockGenerateText.mockImplementation(async (request) => {
+      await request.onStepEnd({
+        toolCalls: [
+          {
+            toolName: "webSearch",
+            dynamic: true,
+            invalid: true,
+            providerExecuted: true,
+          },
+        ],
+      });
+      throw new Error("provider unavailable");
+    });
+
+    const generateText = createGenerateTextForTest({
+      label: "Invalid provider tool no fallback",
+      modelOptions,
+    });
+
+    await expect(
+      generateText({ prompt: "hello", model: primaryModel }),
+    ).rejects.toThrow("provider unavailable");
+    expect(mockGenerateText).toHaveBeenCalledTimes(1);
+  });
+
   it("sets openrouter user from internal user id", async () => {
     const model = createModel("openrouter-model");
     const modelOptions = createOpenRouterModelOptions(
