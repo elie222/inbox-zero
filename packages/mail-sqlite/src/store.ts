@@ -2769,7 +2769,7 @@ async function filterKeysNeedingBodyHydration(
   const needed: MessageKey[] = [];
   for (const slice of chunkMessageKeys(keys, HYDRATION_JOB_KEY_LIMIT)) {
     const rows = await tx.query(
-      `SELECT m.message_id, m.version AS message_version, c.message_id AS content_message_id, c.version AS content_version
+      `SELECT m.message_id, m.version AS message_version, m.in_draft, c.message_id AS content_message_id, c.version AS content_version
        FROM messages m
        LEFT JOIN message_content c
          ON c.account_id = m.account_id AND c.message_id = m.message_id
@@ -2791,7 +2791,8 @@ function contentCoversMessageVersion(
   row: Record<string, import("./driver").SqlValue>,
 ) {
   if (row.content_message_id == null) return false;
-  if (row.message_version == null) return true;
+  // Draft bodies can change without a provider version (notably Outlook).
+  if (row.message_version == null) return Number(row.in_draft) !== 1;
   if (row.content_version == null) return false;
   const messageVersion = String(row.message_version);
   const contentVersion = String(row.content_version);
