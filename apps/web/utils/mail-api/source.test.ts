@@ -7,6 +7,7 @@ import {
   InvalidMailboxSyncCursorError,
 } from "@/utils/email/mailbox-sync";
 import { ProviderRateLimitModeError } from "@/utils/email/rate-limit-mode-error";
+import { bootstrapRequestSchema } from "@inboxzero/mail-core/protocol/mail-http";
 import { syncPageSchema } from "@inboxzero/mail-core/sync";
 import { createEmailProviderMailboxSource } from "./source";
 import type { EmailProvider } from "@/utils/email/types";
@@ -809,6 +810,63 @@ describe("createEmailProviderMailboxSource", () => {
       pageToken: undefined,
       includeDrafts: true,
     });
+  });
+
+  it.each([
+    undefined,
+    "old-all-mail-cursor",
+  ])("keeps Gmail priority pages scoped to the inbox (previous cursor %s)", async (pageToken) => {
+    const getMessagesWithPagination = vi
+      .fn()
+      .mockResolvedValueOnce({ messages: [], nextPageToken: "inbox-next" })
+      .mockResolvedValueOnce({ messages: [] });
+    const source = createEmailProviderMailboxSource({
+      accountId: "acc-1",
+      provider: {
+        name: "google",
+        getMessagesWithPagination,
+        getMailboxSyncPage: vi.fn().mockResolvedValue({ cursor: null }),
+      } as unknown as EmailProvider,
+    });
+    // Native clients request this priority scan alongside the primary scope.
+    const input = bootstrapRequestSchema.parse({
+      protocolVersion: 1,
+      session: { accountId: "acc-1", generation: "g1" },
+      requestId: "r1",
+      scope: { id: "scan:inbox", kind: "folder", folderId: "INBOX" },
+      afterMs: null,
+    });
+    const signal = new AbortController().signal;
+    const bootstrap = await source.beginBootstrap({ ...input, signal });
+    if (bootstrap.status !== "ok") throw new Error("Expected inbox bootstrap");
+    const { bootstrapId, enumerationToken } = bootstrap.value;
+    const request = {
+      session: input.session,
+      requestId: "r2",
+      signal,
+      bootstrapId,
+      pageSize: 50,
+    };
+    const first = await source.enumerate({
+      ...request,
+      // Only the legacy case adds a cursor issued before inbox scoping.
+      page: pageToken
+        ? JSON.stringify({ ...JSON.parse(enumerationToken), pageToken })
+        : enumerationToken,
+    });
+    if (first.status !== "ok" || !first.value.nextPage)
+      throw new Error("Expected a second inbox page");
+    // Older servers only read pageToken and must restart on rollback.
+    expect(JSON.parse(first.value.nextPage)).not.toHaveProperty("pageToken");
+    await source.enumerate({ ...request, page: first.value.nextPage });
+    expect(getMessagesWithPagination).toHaveBeenNthCalledWith(
+      1,
+      expect.objectContaining({ inboxOnly: true, pageToken: undefined }),
+    );
+    expect(getMessagesWithPagination).toHaveBeenNthCalledWith(
+      2,
+      expect.objectContaining({ inboxOnly: true, pageToken: "inbox-next" }),
+    );
   });
 
   it("advertises and uses the Outlook list page size for Microsoft enumeration", async () => {

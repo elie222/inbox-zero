@@ -67,6 +67,7 @@ type BootstrapToken = {
   catchUpFrom?: SyncPosition | null;
   folderId?: string | null;
   pageToken?: string;
+  inboxPageToken?: string;
   scopeId?: string;
 };
 
@@ -143,10 +144,15 @@ export function createEmailProviderMailboxSource(input: {
     async enumerate({ page, session, pageSize }) {
       try {
         const token = JSON.parse(page) as BootstrapToken;
+        // Gmail needs an Inbox search constraint. Keep its cursor separate
+        // so upgrades and rollbacks restart instead of mixing query scopes.
+        const inboxOnly =
+          provider.name === "google" && token.folderId === "INBOX";
         const syncPage = await provider.getMessagesWithPagination({
           maxResults: Math.min(pageSize, maxPageSize),
           folderId: token.folderId ?? undefined,
-          pageToken: token.pageToken,
+          ...(inboxOnly && { inboxOnly }),
+          pageToken: inboxOnly ? token.inboxPageToken : token.pageToken,
           includeDrafts: true,
         });
         const { changes, requiredHydration, bodies } = enumeratedObservations(
@@ -167,7 +173,9 @@ export function createEmailProviderMailboxSource(input: {
                 afterMs: token.afterMs ?? 0,
                 catchUpFrom: token.catchUpFrom ?? null,
                 folderId: token.folderId ?? null,
-                pageToken: syncPage.nextPageToken,
+                ...(inboxOnly
+                  ? { inboxPageToken: syncPage.nextPageToken }
+                  : { pageToken: syncPage.nextPageToken }),
                 scopeId: token.scopeId ?? "primary",
               }),
               catchUpFrom: null,
