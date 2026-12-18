@@ -67,6 +67,7 @@ type BootstrapToken = {
   catchUpFrom?: SyncPosition | null;
   folderId?: string | null;
   pageToken?: string;
+  inboxOnly?: boolean;
   scopeId?: string;
 };
 
@@ -143,10 +144,16 @@ export function createEmailProviderMailboxSource(input: {
     async enumerate({ page, session, pageSize }) {
       try {
         const token = JSON.parse(page) as BootstrapToken;
+        // Gmail uses a search constraint, not Outlook's folderId. Old inbox
+        // scans carried an all-mail cursor, which cannot resume this query.
+        const inboxOnly =
+          provider.name === "google" && token.folderId === "INBOX";
         const syncPage = await provider.getMessagesWithPagination({
           maxResults: Math.min(pageSize, maxPageSize),
           folderId: token.folderId ?? undefined,
-          pageToken: token.pageToken,
+          ...(inboxOnly && { inboxOnly }),
+          pageToken:
+            inboxOnly && !token.inboxOnly ? undefined : token.pageToken,
           includeDrafts: true,
         });
         const { changes, requiredHydration, bodies } = enumeratedObservations(
@@ -167,6 +174,7 @@ export function createEmailProviderMailboxSource(input: {
                 afterMs: token.afterMs ?? 0,
                 catchUpFrom: token.catchUpFrom ?? null,
                 folderId: token.folderId ?? null,
+                ...(inboxOnly && { inboxOnly }),
                 pageToken: syncPage.nextPageToken,
                 scopeId: token.scopeId ?? "primary",
               }),

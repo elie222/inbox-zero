@@ -811,6 +811,49 @@ describe("createEmailProviderMailboxSource", () => {
     });
   });
 
+  it.each([
+    undefined,
+    "old-all-mail-cursor",
+  ])("keeps Gmail priority pages scoped to the inbox (previous cursor %s)", async (pageToken) => {
+    const getMessagesWithPagination = vi
+      .fn()
+      .mockResolvedValueOnce({ messages: [], nextPageToken: "inbox-next" })
+      .mockResolvedValueOnce({ messages: [] });
+    const source = createEmailProviderMailboxSource({
+      accountId: "acc-1",
+      provider: {
+        name: "google",
+        getMessagesWithPagination,
+      } as unknown as EmailProvider,
+    });
+    const request = {
+      session: { accountId: "acc-1", generation: "g1" },
+      requestId: "r1",
+      signal: new AbortController().signal,
+      bootstrapId: "mailbox",
+      pageSize: 50,
+    };
+    const first = await source.enumerate({
+      ...request,
+      page: JSON.stringify({
+        folderId: "INBOX",
+        scopeId: "scan:inbox",
+        pageToken,
+      }),
+    });
+    if (first.status !== "ok" || !first.value.nextPage)
+      throw new Error("Expected a second inbox page");
+    await source.enumerate({ ...request, page: first.value.nextPage });
+    expect(getMessagesWithPagination).toHaveBeenNthCalledWith(
+      1,
+      expect.objectContaining({ inboxOnly: true, pageToken: undefined }),
+    );
+    expect(getMessagesWithPagination).toHaveBeenNthCalledWith(
+      2,
+      expect.objectContaining({ inboxOnly: true, pageToken: "inbox-next" }),
+    );
+  });
+
   it("advertises and uses the Outlook list page size for Microsoft enumeration", async () => {
     const getMessagesWithPagination = vi.fn().mockResolvedValue({
       messages: [],
