@@ -19,6 +19,7 @@ import { toMailerAttachments } from "@/utils/types/mail";
 import {
   getMessage,
   getRawMessage,
+  getRawMessagePrefix,
   queryBatchMessages,
   queryMessagesWithAttachments,
   getCategoryMap,
@@ -334,6 +335,10 @@ export class OutlookProvider implements EmailProvider {
 
   async getMessageSource(messageId: string): Promise<Buffer> {
     return getRawMessage(messageId, this.client, this.logger);
+  }
+
+  async getMessageSourcePrefix(messageId: string, maxBytes: number) {
+    return getRawMessagePrefix(messageId, maxBytes, this.client, this.logger);
   }
 
   async getMessageByRfc822MessageId(
@@ -2590,6 +2595,7 @@ export class OutlookProvider implements EmailProvider {
     threadId: string,
     ownerEmail: string,
     folderId: string,
+    options?: { requireMoved?: boolean },
   ): Promise<void> {
     await archiveThread({
       client: this.client,
@@ -2598,6 +2604,7 @@ export class OutlookProvider implements EmailProvider {
       actionSource: "automation",
       folderId,
       logger: this.logger,
+      requireMoved: options?.requireMoved,
     });
   }
 

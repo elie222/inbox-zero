@@ -9,6 +9,7 @@ import {
   withMicrosoftGraphWriteRetry,
 } from "@/utils/outlook/retry";
 import { sleep } from "@/utils/sleep";
+import { isNotFoundError } from "@/utils/outlook/errors";
 import {
   listThreadMessages,
   OutlookThreadPaginationError,
@@ -375,6 +376,7 @@ export async function archiveThread({
   actionSource,
   folderId = "archive",
   logger,
+  requireMoved = false,
 }: {
   client: OutlookClient;
   threadId: string;
@@ -382,8 +384,12 @@ export async function archiveThread({
   actionSource: TinybirdEmailAction["actionSource"];
   folderId?: string;
   logger: Logger;
+  /** Throw instead of skipping when any message of the thread is not moved,
+   * for callers that report the move as done. */
+  requireMoved?: boolean;
 }) {
   if (!folderId) {
+    if (requireMoved) throw new Error("No destination folder given.");
     logger.warn("No folderId provided, skipping archive operation", {
       threadId,
       ownerEmail,
@@ -398,6 +404,13 @@ export async function archiveThread({
     try {
       await client.getClient().api(`/me/mailFolders/${folderId}`).get();
     } catch (error) {
+      // Only a confirmed 404 means the folder is gone; throttling, permission
+      // and server errors reach the caller as they are.
+      if (requireMoved) {
+        if (isNotFoundError(error))
+          throw new Error("Destination folder not found.");
+        throw error;
+      }
       logger.warn(
         "Custom destination folder not found, skipping archive operation",
         {
@@ -421,7 +434,9 @@ export async function archiveThread({
       logger,
     });
   } catch (error) {
-    if (error instanceof OutlookThreadPaginationError) throw error;
+    // The fallback skips a thread it cannot list, so it cannot confirm a move.
+    if (error instanceof OutlookThreadPaginationError || requireMoved)
+      throw error;
     return archiveThreadWithFallback({
       client,
       threadId,
@@ -432,6 +447,8 @@ export async function archiveThread({
       filterError: error,
     });
   }
+  if (requireMoved && !messages.length)
+    throw new Error("Thread not found in the selected mailbox.");
 
   const archivePromise = runThreadMessageMutation({
     messageIds: messages.map((message) => message.id),
@@ -446,7 +463,7 @@ export async function archiveThread({
         logger,
       ),
     failureMessage: "Failed to move message to folder",
-    continueOnError: true,
+    continueOnError: !requireMoved,
   });
 
   const publishPromise = publishArchive({
@@ -473,7 +490,10 @@ export async function archiveThread({
   // Handle archive errors
   if (archiveResult.status === "rejected") {
     const error = archiveResult.reason;
-    if (error.message?.includes("Requested entity was not found")) {
+    if (
+      !requireMoved &&
+      error.message?.includes("Requested entity was not found")
+    ) {
       logger.warn("Thread not found", { threadId, userEmail: ownerEmail });
       return { status: 404, message: "Thread not found" };
     }

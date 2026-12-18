@@ -196,8 +196,10 @@ describe("mcp-server", () => {
       );
     });
 
-    it("limits the server to accounts, rules, and stats when mailbox tools are off", async () => {
+    it("keeps only tools that never touch the mailbox when mailbox tools are off", async () => {
       env.MCP_MAILBOX_TOOLS_ENABLED = false;
+      // The whole list, so any other tool advertised with the flag off fails
+      // here, not only the ones a hand-picked deny list remembers.
       expect(await registered()).toEqual([
         "list_email_accounts",
         "list_rules",
@@ -207,6 +209,38 @@ describe("mcp-server", () => {
         "delete_rule",
         "get_stats_by_period",
         "get_response_time_stats",
+        "list_splits",
+        "create_split",
+        "update_split",
+        "delete_split",
+        "add_senders_to_split",
+        "list_categories",
+        "set_sender_category",
+        "list_cold_emails",
+        "list_follow_ups",
+        "get_follow_up_settings",
+        "update_follow_up_settings",
+        "list_knowledge",
+        "create_knowledge",
+        "update_knowledge",
+        "delete_knowledge",
+        "list_rule_history",
+        "list_learned_patterns",
+        "add_learned_pattern",
+        "remove_learned_pattern",
+        "get_assistant_settings",
+        "update_assistant_settings",
+        "get_digest_settings",
+        "update_digest_settings",
+        "list_calendars",
+        "toggle_calendar",
+        "list_booking_links",
+        "create_booking_link",
+        "update_booking_link",
+        "delete_booking_link",
+        "update_availability",
+        "get_meeting_brief_settings",
+        "update_meeting_brief_settings",
       ]);
     });
 

@@ -990,6 +990,43 @@ export async function getRawMessage(
   return Buffer.from(raw);
 }
 
+/**
+ * At most the first maxBytes of the message's MIME source. The download is
+ * streamed and stopped once the cap is passed, so a large message is never
+ * held whole; its full size is then unknown.
+ */
+export async function getRawMessagePrefix(
+  messageId: string,
+  maxBytes: number,
+  client: OutlookClient,
+  logger: Logger,
+) {
+  const body: AsyncIterable<Uint8Array> | null = await withMicrosoftGraphRetry(
+    () =>
+      client
+        .getClient()
+        .api(`/me/messages/${encodeURIComponent(messageId)}/$value`)
+        .responseType(ResponseType.STREAM)
+        .get(),
+    logger,
+  );
+  const chunks: Uint8Array[] = [];
+  let read = 0;
+  // Leaving the loop early cancels the response stream.
+  for await (const chunk of body ?? []) {
+    chunks.push(chunk);
+    read += chunk.byteLength;
+    if (read > maxBytes) break;
+  }
+  const source = Buffer.concat(chunks);
+  const truncated = source.length > maxBytes;
+  return {
+    source: source.subarray(0, maxBytes),
+    sizeBytes: truncated ? null : source.length,
+    truncated,
+  };
+}
+
 export async function getMessage(
   messageId: string,
   client: OutlookClient,

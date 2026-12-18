@@ -49,6 +49,11 @@ export const createMockEmailProvider = (
   getLabelByName: vi.fn().mockResolvedValue(null),
   getMessageByRfc822MessageId: vi.fn().mockResolvedValue(null),
   getMessageSource: vi.fn().mockResolvedValue(Buffer.from("")),
+  getMessageSourcePrefix: vi.fn().mockResolvedValue({
+    source: Buffer.from(""),
+    sizeBytes: 0,
+    truncated: false,
+  }),
   getFolders: vi.fn().mockResolvedValue([]),
   getFolderCounts: vi.fn().mockResolvedValue([]),
   getSendAsAddresses: vi.fn().mockResolvedValue([]),
