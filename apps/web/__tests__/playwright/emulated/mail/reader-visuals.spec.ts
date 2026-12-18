@@ -155,13 +155,13 @@ test("captures the rich message reader states", async ({ page }, testInfo) => {
   ).toHaveCount(0);
 
   const archiveButton = page.getByRole("button", {
-    name: "Archive",
+    name: "Mark done",
     exact: true,
   });
   await expect(archiveButton.locator("kbd")).toHaveCount(0);
   await archiveButton.hover();
-  const archiveTooltip = page.getByRole("tooltip", { name: /Archive/ });
-  await expect(archiveTooltip).toContainText("Archive");
+  const archiveTooltip = page.getByRole("tooltip", { name: /Mark done/ });
+  await expect(archiveTooltip).toContainText("Mark done");
   await expect(archiveTooltip.locator("kbd")).toHaveText("E");
   await capturePlaywrightCheckpoint(page, testInfo, "mail-reader-toolbar");
 

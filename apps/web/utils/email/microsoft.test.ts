@@ -993,6 +993,34 @@ describe("OutlookProvider.removeThreadLabels", () => {
   });
 });
 
+describe("OutlookProvider.prepareMessageReads", () => {
+  it("loads the folder IDs before it starts on the categories", async () => {
+    const provider = new OutlookProvider({} as never, createTestLogger());
+    const calls: string[] = [];
+    getFolderIdsMock.mockImplementation(async () => {
+      calls.push("folders:start");
+      await Promise.resolve();
+      calls.push("folders:end");
+      return {};
+    });
+    vi.spyOn(outlookMessageModule, "getCategoryMap").mockImplementation(
+      async () => {
+        calls.push("categories");
+        return new Map();
+      },
+    );
+
+    await provider.prepareMessageReads();
+
+    expect(calls).toEqual(["folders:start", "folders:end", "categories"]);
+    expect(getFolderIdsMock).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.anything(),
+      { includeDrafts: false },
+    );
+  });
+});
+
 describe("OutlookProvider.getMessagesBatch", () => {
   it("fills the folder and category caches once before fetching", async () => {
     const provider = new OutlookProvider({} as never, createTestLogger());

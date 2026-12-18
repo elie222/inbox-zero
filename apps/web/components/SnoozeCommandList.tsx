@@ -29,7 +29,7 @@ export function SnoozeCommandList({
     <>
       <CommandEmpty>{t`Try a date like tomorrow at 3pm.`}</CommandEmpty>
       {commands.length > 0 ? (
-        <CommandGroup heading={t`Snooze until`}>
+        <CommandGroup heading={t`Remind me`}>
           {commands.map((command) => (
             <CommandItem
               key={command.id}

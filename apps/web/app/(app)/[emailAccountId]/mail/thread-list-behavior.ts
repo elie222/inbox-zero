@@ -131,6 +131,106 @@ export function getNextThreadAfterRemoval({
   };
 }
 
+/**
+ * The nearest conversation above the current one that survives a removal,
+ * with its index in the list once the removed ones are gone. Null when none
+ * is above, so the caller keeps whatever the removal already opened.
+ *
+ * The current conversation is found by its id; one no longer in the list
+ * falls back to the last focused index, as in getNextThreadAfterRemoval.
+ */
+export function getPreviousThreadAfterRemoval({
+  threadIds,
+  currentThreadId,
+  currentThreadIndex,
+  removedThreadIds,
+}: {
+  threadIds: string[];
+  currentThreadId?: string | null;
+  currentThreadIndex: number;
+  removedThreadIds: string[];
+}): { id: string; index: number } | null {
+  const removed = new Set(removedThreadIds);
+  const listedIndex = currentThreadId ? threadIds.indexOf(currentThreadId) : -1;
+  const startIndex =
+    listedIndex >= 0
+      ? listedIndex
+      : Math.min(Math.max(0, currentThreadIndex), threadIds.length);
+  for (let index = startIndex - 1; index >= 0; index--) {
+    const threadId = threadIds[index];
+    if (threadId === undefined || removed.has(threadId)) continue;
+    return {
+      id: threadId,
+      index: threadIds.slice(0, index).filter((id) => !removed.has(id)).length,
+    };
+  }
+  return null;
+}
+
+/** The open conversation's key when the action removes it, otherwise null. */
+export function getRemovedOpenThreadKey({
+  openThreadKey,
+  removedThreadIds,
+}: {
+  openThreadKey: string | null | undefined;
+  removedThreadIds: string[];
+}): string | null {
+  return openThreadKey && removedThreadIds.includes(openThreadKey)
+    ? openThreadKey
+    : null;
+}
+
+/**
+ * Whether the user went somewhere else while an action on the list was
+ * pending, for an action that did not advance the reader itself. Opening,
+ * closing or switching the reader counts. With no reader open the open key
+ * stays empty whatever the user does, so a move of the row cursor (J/K, a
+ * click, extending the selection) counts as well. Only moves the user made
+ * are counted: the list re-anchoring its cursor as rows leave is not one.
+ * Going to another mailbox, label or search counts too, since the rows the
+ * action captured belong to the list the user left.
+ */
+export function didUserMoveOnDuringAction({
+  openThreadKeyBefore,
+  openThreadKeyAfter,
+  focusMovesBefore,
+  focusMovesAfter,
+  listViewBefore,
+  listViewAfter,
+}: {
+  openThreadKeyBefore: string | null;
+  openThreadKeyAfter: string | null;
+  focusMovesBefore: number;
+  focusMovesAfter: number;
+  listViewBefore: string;
+  listViewAfter: string;
+}): boolean {
+  if (listViewAfter !== listViewBefore) return true;
+  if (openThreadKeyAfter !== openThreadKeyBefore) return true;
+  return openThreadKeyBefore === null && focusMovesAfter !== focusMovesBefore;
+}
+
+/**
+ * Whether "Remove label, previous" goes on to the previous conversation once
+ * the removal has settled. It stays put when nothing was removed, when the
+ * open conversation's removal failed, or when the user went somewhere else
+ * while the removal was pending.
+ */
+export function shouldMoveToPreviousAfterRemoval({
+  queuedThreadKeys,
+  removedOpenThreadKey,
+  userMovedOn,
+}: {
+  queuedThreadKeys: string[];
+  removedOpenThreadKey: string | null;
+  userMovedOn: boolean;
+}): boolean {
+  if (userMovedOn || queuedThreadKeys.length === 0) return false;
+  return (
+    !removedOpenThreadKey || queuedThreadKeys.includes(removedOpenThreadKey)
+  );
+}
+
 export function shouldPrefetchMoreThreads({
   hasMore,
   isLoadingMore,

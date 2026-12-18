@@ -45,6 +45,7 @@ msgstr "(기본값)"
 msgid "(disabled)"
 msgstr "(비활성화됨)"
 
+#: app/(app)/[emailAccountId]/mail/RemindersList.tsx
 #: app/(app)/[emailAccountId]/mail/ScheduledEmailList.tsx
 #: app/(app)/[emailAccountId]/onboarding/StepInboxProcessed.tsx
 #: components/assistant-chat/chat.tsx
@@ -244,6 +245,11 @@ msgstr "{0, plural, one {이메일 #개를 휴지통으로 이동} other {이메
 msgid "{0, plural, one {Opened # time · Last opened {lastOpened}} other {Opened # times · Last opened {lastOpened}}}"
 msgstr "{0, plural, one {#번 열람 · 마지막 열람 {lastOpened}} other {#번 열람 · 마지막 열람 {lastOpened}}}"
 
+#. placeholder {0}: snapshots.length
+#: app/(app)/[emailAccountId]/mail/use-thread-actions.ts
+msgid "{0, plural, one {Reminder set for {snoozedUntilLabel}} other {Reminders set for # conversations}}"
+msgstr "{0, plural, =1 {{snoozedUntilLabel}에 알림 설정됨} other {대화 #개에 알림 설정됨}}"
+
 #. placeholder {0}: data.updated
 #: app/(app)/[emailAccountId]/settings/ResetLabelColorsSection.tsx
 msgid "{0, plural, one {Reset # label to the default colors.} other {Reset # labels to the default colors.}}"
@@ -263,11 +269,6 @@ msgstr "{0, plural, one {추천 항목 #개 선택} other {추천 항목 #개 �
 #: app/(app)/[emailAccountId]/bulk-unsubscribe/BulkUnsubscribeSection.tsx
 msgid "{0, plural, one {Showing # suggested} other {Showing # suggested}}"
 msgstr "{0, plural, one {추천 항목 #개 표시 중} other {추천 항목 #개 표시 중}}"
-
-#. placeholder {0}: snapshots.length
-#: app/(app)/[emailAccountId]/mail/use-thread-actions.ts
-msgid "{0, plural, one {Snoozed until {snoozedUntilLabel}} other {Snoozed # conversations}}"
-msgstr "{0, plural, one {{snoozedUntilLabel}까지 다시 알림 설정됨} other {대화 #개를 다시 알림으로 설정했어요}}"
 
 #. placeholder {0}: selectedRuleIds.size
 #: app/(app)/[emailAccountId]/settings/CopyRulesDialog.tsx
@@ -413,10 +414,6 @@ msgid "{count, plural, one {# sender unsubscribed} other {# senders unsubscribed
 msgstr "{count, plural, one {보낸 사람 #명 구독 취소됨} other {보낸 사람 #명 구독 취소됨}}"
 
 #: app/(app)/[emailAccountId]/mail/use-thread-actions.ts
-msgid "{count, plural, one {Archived} other {Archived # conversations}}"
-msgstr "{count, plural, one {보관했어요} other {대화 #개를 보관했어요}}"
-
-#: app/(app)/[emailAccountId]/mail/use-thread-actions.ts
 msgid "{count, plural, one {Deleted} other {Deleted # conversations}}"
 msgstr "{count, plural, one {삭제했어요} other {대화 #개를 삭제했어요}}"
 
@@ -425,8 +422,16 @@ msgid "{count, plural, one {Label applied} other {Label applied to # conversatio
 msgstr "{count, plural, one {라벨을 적용했어요} other {대화 #개에 라벨을 적용했어요}}"
 
 #: app/(app)/[emailAccountId]/mail/use-thread-actions.ts
-msgid "{count, plural, one {Moved to inbox} other {Moved # conversations to inbox}}"
-msgstr "{count, plural, one {받은편지함으로 이동했어요} other {대화 #개를 받은편지함으로 이동했어요}}"
+msgid "{count, plural, one {Label removed} other {Labels removed from # conversations}}"
+msgstr "{count, plural, other {대화 #개에서 라벨 삭제됨}}"
+
+#: app/(app)/[emailAccountId]/mail/use-thread-actions.ts
+msgid "{count, plural, one {Marked done} other {Marked # conversations done}}"
+msgstr "{count, plural, other {대화 #개를 완료로 표시함}}"
+
+#: app/(app)/[emailAccountId]/mail/use-thread-actions.ts
+msgid "{count, plural, one {Marked not done} other {Marked # conversations not done}}"
+msgstr "{count, plural, other {대화 #개를 미완료로 표시함}}"
 
 #: app/(app)/[emailAccountId]/mail/use-thread-actions.ts
 msgid "{count, plural, one {Moved} other {Moved # conversations}}"
@@ -527,6 +532,10 @@ msgstr "{failedCount, plural, one {{total}개 중 #개를 받은편지함 이동
 #: app/(app)/[emailAccountId]/mail/use-thread-actions.ts
 msgid "{failedCount, plural, one {Couldn't queue # of {total} for moving} other {Couldn't queue # of {total} for moving}}"
 msgstr "{failedCount, plural, one {{total}개 중 #개를 이동 대기열에 추가하지 못했어요} other {{total}개 중 #개를 이동 대기열에 추가하지 못했어요}}"
+
+#: app/(app)/[emailAccountId]/mail/use-thread-actions.ts
+msgid "{failedCount, plural, one {Couldn't queue # of {total} for removing labels} other {Couldn't queue # of {total} for removing labels}}"
+msgstr "{failedCount, plural, other {{total}개 중 #개의 라벨 삭제를 대기열에 넣지 못했습니다}}"
 
 #: app/(app)/[emailAccountId]/mail/use-thread-actions.ts
 msgid "{failedCount, plural, one {Couldn't queue # of {total} for snoozing} other {Couldn't queue # of {total} for snoozing}}"
@@ -738,14 +747,6 @@ msgid "{summary} This usually means your Microsoft 365 organization allowed sign
 msgstr "{summary} 보통 Microsoft 365 조직에서 로그인은 허용했지만 계정 연결을 마치는 데 필요한 권한을 모두 반환하지 않았다는 뜻이에요."
 
 #: app/(app)/[emailAccountId]/mail/mail-command-palette.ts
-msgid "{targetCount, plural, one {Archive conversation} other {Archive # conversations}}"
-msgstr "{targetCount, plural, one {대화 보관} other {대화 #개 보관}}"
-
-#: app/(app)/[emailAccountId]/mail/mail-command-palette.ts
-msgid "{targetCount, plural, one {Delete conversation} other {Delete # conversations}}"
-msgstr "{targetCount, plural, one {대화 삭제} other {대화 #개 삭제}}"
-
-#: app/(app)/[emailAccountId]/mail/mail-command-palette.ts
 msgid "{targetCount, plural, one {Mark as read} other {Mark # as read}}"
 msgstr "{targetCount, plural, one {읽음으로 표시} other {#개 읽음으로 표시}}"
 
@@ -754,16 +755,24 @@ msgid "{targetCount, plural, one {Mark as unread} other {Mark # as unread}}"
 msgstr "{targetCount, plural, one {읽지 않음으로 표시} other {#개 읽지 않음으로 표시}}"
 
 #: app/(app)/[emailAccountId]/mail/mail-command-palette.ts
-msgid "{targetCount, plural, one {Move to inbox} other {Move # conversations to inbox}}"
-msgstr "{targetCount, plural, one {받은편지함으로 이동} other {대화 #개를 받은편지함으로 이동}}"
+msgid "{targetCount, plural, one {Mark done} other {Mark # conversations done}}"
+msgstr "{targetCount, plural, other {대화 #개를 완료로 표시}}"
 
 #: app/(app)/[emailAccountId]/mail/mail-command-palette.ts
-msgid "{targetCount, plural, one {Snooze} other {Snooze # conversations}}"
-msgstr "{targetCount, plural, one {다시 알림} other {대화 #개 다시 알림}}"
+msgid "{targetCount, plural, one {Mark not done} other {Mark # conversations not done}}"
+msgstr "{targetCount, plural, other {대화 #개를 미완료로 표시}}"
+
+#: app/(app)/[emailAccountId]/mail/mail-command-palette.ts
+msgid "{targetCount, plural, one {Remind me} other {Remind me about # conversations}}"
+msgstr "{targetCount, plural, other {대화 #개 알림 받기}}"
 
 #: app/(app)/[emailAccountId]/mail/mail-command-palette.ts
 msgid "{targetCount, plural, one {Star} other {Star # conversations}}"
 msgstr "{targetCount, plural, one {별표 표시} other {대화 #개 별표 표시}}"
+
+#: app/(app)/[emailAccountId]/mail/mail-command-palette.ts
+msgid "{targetCount, plural, one {Trash} other {Trash # conversations}}"
+msgstr "{targetCount, plural, other {대화 #개를 휴지통으로 이동}}"
 
 #: app/(app)/[emailAccountId]/mail/mail-command-palette.ts
 msgid "{targetCount, plural, one {Unstar} other {Unstar # conversations}}"
@@ -1166,6 +1175,7 @@ msgstr "조치 필요"
 #: app/(app)/[emailAccountId]/cold-email-blocker/ColdEmailList.tsx
 #: app/(app)/organization/[organizationId]/rules/OrgRules.tsx
 #: components/CommandK.tsx
+#: lib/shortcuts/registry.ts
 msgid "Actions"
 msgstr "작업"
 
@@ -1325,6 +1335,10 @@ msgstr "OneDrive 추가"
 msgid "Add or manage accounts"
 msgstr "계정 추가 또는 관리"
 
+#: lib/shortcuts/registry.ts
+msgid "Add or remove label"
+msgstr "라벨 추가 또는 삭제"
+
 #: hooks/useCommandPaletteCommands.ts
 msgid "Add or switch email accounts"
 msgstr "이메일 계정 추가 또는 전환"
@@ -1397,6 +1411,14 @@ msgstr "다이제스트에 추가"
 #: utils/mcp/tool-specs-messages.ts
 msgid "Add to integration"
 msgstr "연동에 추가"
+
+#: lib/shortcuts/registry.ts
+msgid "Add to selection (down)"
+msgstr "선택에 추가 (아래)"
+
+#: lib/shortcuts/registry.ts
+msgid "Add to selection (up)"
+msgstr "선택에 추가 (위)"
 
 #: utils/mcp/tool-specs-messages.ts
 msgid "Add Todoist task"
@@ -1583,6 +1605,7 @@ msgid "All inboxes"
 msgstr "모든 받은편지함"
 
 #: app/(app)/[emailAccountId]/mail/mail-search-query.ts
+#: app/(app)/[emailAccountId]/mail/MailSidebar.tsx
 #: app/(app)/[emailAccountId]/mail/outlook-search-query.ts
 msgid "All Mail"
 msgstr "전체 메일"
@@ -1860,12 +1883,9 @@ msgstr "승인"
 #: app/(app)/[emailAccountId]/bulk-unsubscribe/BulkActions.tsx
 #: app/(app)/[emailAccountId]/clean/ActionSelectionStep.tsx
 #: app/(app)/[emailAccountId]/clean/EmailFirehoseItem.tsx
-#: app/(app)/[emailAccountId]/mail/ListToolbar.tsx
 #: app/(app)/[emailAccountId]/mail/outlook-search-query.ts
-#: app/(app)/[emailAccountId]/mail/ReaderToolbar.tsx
 #: components/assistant-chat/inline-email-card.tsx
 #: components/PlanBadge.tsx
-#: lib/shortcuts/registry.ts
 #: utils/action-display-messages.ts
 #: utils/action-display.tsx
 msgid "Archive"
@@ -1897,10 +1917,6 @@ msgstr "지난주 뉴스레터 모두 보관"
 msgid "Archive by category"
 msgstr "카테고리별 보관"
 
-#: lib/shortcuts/registry.ts
-msgid "Archive current email"
-msgstr "현재 이메일 보관"
-
 #: app/(app)/[emailAccountId]/bulk-unsubscribe/common.tsx
 msgid "Archive existing emails"
 msgstr "기존 이메일 보관"
@@ -1924,7 +1940,6 @@ msgstr "카테고리별로 이메일을 한꺼번에 보관, 삭제하거나 읽
 #: app/(app)/[emailAccountId]/bulk-archive/BulkArchiveSettingsModal.tsx
 #: app/(app)/[emailAccountId]/clean/EmailFirehose.tsx
 #: app/(app)/[emailAccountId]/clean/EmailFirehoseItem.tsx
-#: app/(app)/[emailAccountId]/mail/MailSidebar.tsx
 #: app/(app)/[emailAccountId]/onboarding/illustrations/BulkUnsubscribeIllustration.tsx
 #: app/(app)/[emailAccountId]/quick-bulk-archive/BulkArchiveTab.tsx
 #: app/(app)/[emailAccountId]/stats/EmailActionsAnalytics.tsx
@@ -2090,10 +2105,6 @@ msgstr "Microsoft 365 관리자에게 아래 Microsoft Graph 권한에 대해 {B
 msgid "Assistant"
 msgstr "어시스턴트"
 
-#: lib/shortcuts/registry.ts
-msgid "Assistant & rules"
-msgstr "어시스턴트 및 규칙"
-
 #: app/(app)/[emailAccountId]/settings/api-key-messages.ts
 msgid "Assistant chat"
 msgstr "어시스턴트 채팅"
@@ -2114,8 +2125,11 @@ msgstr "에"
 msgid "At their current pace, that's about {yearlyEmails, plural, one {# fewer email} other {# fewer emails}} a year."
 msgstr "현재 속도라면 연간 이메일이 약 {yearlyEmails, plural, one {#개} other {#개}} 줄어들어요."
 
-#: app/(app)/[emailAccountId]/compose/ComposeEmailForm.tsx
 #: lib/shortcuts/registry.ts
+msgid "Attach"
+msgstr "첨부"
+
+#: app/(app)/[emailAccountId]/compose/ComposeEmailForm.tsx
 msgid "Attach files"
 msgstr "파일 첨부"
 
@@ -2282,6 +2296,7 @@ msgstr "평균 응답"
 #: app/(app)/[emailAccountId]/mail/MailSetupPanel.tsx
 #: app/(app)/[emailAccountId]/mail/NewSplitDialog.tsx
 #: components/SideNav.tsx
+#: lib/shortcuts/registry.ts
 msgid "Back"
 msgstr "뒤로"
 
@@ -2301,10 +2316,6 @@ msgstr "페르소나로 돌아가기"
 msgid "Back to the app"
 msgstr "앱으로 돌아가기"
 
-#: lib/shortcuts/registry.ts
-msgid "Back to the list"
-msgstr "목록으로 돌아가기"
-
 #: app/(app)/[emailAccountId]/stats/RuleStatsChart.tsx
 msgid "Bar Chart"
 msgstr "막대 차트"
@@ -2320,6 +2331,7 @@ msgstr "기본 라벨"
 #: app/(app)/[emailAccountId]/compose/ComposeContactRecipientField.tsx
 #: app/(app)/[emailAccountId]/compose/ComposeHeaderFields.tsx
 #: components/email-list/EmailDetails.tsx
+#: lib/shortcuts/registry.ts
 msgid "Bcc"
 msgstr "숨은 참조"
 
@@ -3061,6 +3073,7 @@ msgstr "카테고리를 업데이트했어요"
 #: app/(app)/[emailAccountId]/compose/ComposeContactRecipientField.tsx
 #: app/(app)/[emailAccountId]/compose/ComposeHeaderFields.tsx
 #: components/email-list/EmailDetails.tsx
+#: lib/shortcuts/registry.ts
 msgid "Cc"
 msgstr "참조"
 
@@ -3311,6 +3324,7 @@ msgid "Cleanup"
 msgstr "정리"
 
 #: app/(app)/[emailAccountId]/assistant/settings/PersonalSignatureSetting.tsx
+#: app/(app)/[emailAccountId]/mail/MailShell.tsx
 msgid "Clear"
 msgstr "지우기"
 
@@ -3777,6 +3791,7 @@ msgstr "내가 공유한 대화"
 #: app/(app)/[emailAccountId]/clean/CleanInstructionsStep.tsx
 #: app/(app)/[emailAccountId]/mail/ThreadList.tsx
 #: app/(app)/shared/SharedTabs.tsx
+#: lib/shortcuts/registry.ts
 msgid "Conversations"
 msgstr "대화"
 
@@ -3825,6 +3840,10 @@ msgstr "메시지 복사"
 #: app/(app)/[emailAccountId]/integrations/RequestAccessDialog.tsx
 msgid "Copy Message"
 msgstr "메시지 복사"
+
+#: lib/shortcuts/registry.ts
+msgid "Copy page link"
+msgstr "페이지 링크 복사"
 
 #: app/(app)/[emailAccountId]/settings/CopyRulesSection.tsx
 msgid "Copy Rules"
@@ -4010,6 +4029,10 @@ msgstr "이 검색을 완료하지 못했어요."
 msgid "Couldn't confirm delivery"
 msgstr "전달을 확인하지 못했어요"
 
+#: app/(app)/[emailAccountId]/mail/MailShell.tsx
+msgid "Couldn't copy link"
+msgstr "링크를 복사하지 못했습니다"
+
 #: app/(app)/[emailAccountId]/mail/use-unsubscribe-sender.ts
 msgid "Couldn't disable auto archive for {senderName}"
 msgstr "{senderName}의 자동 보관을 끄지 못했어요"
@@ -4080,6 +4103,10 @@ msgstr "이동을 대기열에 추가하지 못했어요"
 msgid "Couldn't queue moving to inbox"
 msgstr "받은편지함 이동을 대기열에 추가하지 못했어요"
 
+#: app/(app)/[emailAccountId]/mail/use-thread-actions.ts
+msgid "Couldn't queue removing labels"
+msgstr "라벨 삭제를 대기열에 넣지 못했습니다"
+
 #: app/(app)/[emailAccountId]/compose/undo-send.ts
 msgid "Couldn't reach the server to undo. Try again."
 msgstr "서버에 연결하지 못해 되돌릴 수 없었어요. 다시 시도해 주세요."
@@ -4091,6 +4118,10 @@ msgstr "검색 결과를 새로고침하지 못했어요. 이전에 불러온 �
 #: app/(app)/[emailAccountId]/mail/MailShell.tsx
 msgid "Couldn't remove label"
 msgstr "라벨을 제거하지 못했어요"
+
+#: app/(app)/[emailAccountId]/mail/RemindersList.tsx
+msgid "Couldn't remove the reminder"
+msgstr "알림을 삭제하지 못했습니다"
 
 #: app/(app)/[emailAccountId]/mail/SenderContextPanel.tsx
 msgid "Couldn't research this sender right now."
@@ -4384,9 +4415,7 @@ msgstr "정의"
 #: app/(app)/[emailAccountId]/bulk-archive/BulkArchiveSettingsModal.tsx
 #: app/(app)/[emailAccountId]/bulk-unsubscribe/BulkActions.tsx
 #: app/(app)/[emailAccountId]/calendars/ConfigureBookingLinkDialog.tsx
-#: app/(app)/[emailAccountId]/mail/ListToolbar.tsx
 #: app/(app)/[emailAccountId]/mail/MailboxItemContextMenu.tsx
-#: app/(app)/[emailAccountId]/mail/ThreadActionsMenu.tsx
 #: app/(app)/[emailAccountId]/meetings/MeetingDetail.tsx
 #: app/(app)/[emailAccountId]/settings/DeleteSection.tsx
 #: app/(app)/accounts/page.tsx
@@ -4395,7 +4424,6 @@ msgstr "정의"
 #: components/assistant-chat/DeleteChatDialog.tsx
 #: components/ConfirmDialog.tsx
 #: components/snippets/SnippetsManager.tsx
-#: lib/shortcuts/registry.ts
 #: utils/action-display-messages.ts
 #: utils/action-display.tsx
 msgid "Delete"
@@ -4848,6 +4876,7 @@ msgstr "완료"
 
 #: app/(app)/[emailAccountId]/bulk-unsubscribe/ResubscribeDialog.tsx
 #: app/(app)/[emailAccountId]/mail/MailSetupPanel.tsx
+#: app/(app)/[emailAccountId]/mail/MailSidebar.tsx
 msgid "Done"
 msgstr "완료"
 
@@ -5099,6 +5128,10 @@ msgstr "지식 편집"
 msgid "Edit manually"
 msgstr "직접 편집"
 
+#: lib/shortcuts/registry.ts
+msgid "Edit message"
+msgstr "본문 편집"
+
 #: app/(app)/organization/[organizationId]/rules/OrgRuleDialog.tsx
 msgid "Edit organization rule"
 msgstr "조직 규칙 편집"
@@ -5130,6 +5163,10 @@ msgstr "스니펫 편집"
 #: app/(app)/[emailAccountId]/mail/NewSplitDialog.tsx
 msgid "Edit split"
 msgstr "분할 편집"
+
+#: lib/shortcuts/registry.ts
+msgid "Edit subject"
+msgstr "제목 편집"
 
 #. placeholder {0}: split.name
 #: app/(app)/[emailAccountId]/mail/NewSplitDialog.tsx
@@ -5801,6 +5838,7 @@ msgid "Expand {labelName}"
 msgstr "{labelName} 펼치기"
 
 #: app/(app)/[emailAccountId]/mail/ReaderToolbar.tsx
+#: lib/shortcuts/registry.ts
 msgid "Expand all messages"
 msgstr "모든 메시지 펼치기"
 
@@ -5811,6 +5849,10 @@ msgstr "작성 창 확대"
 #: app/(app)/[emailAccountId]/assistant/History.tsx
 msgid "Expand conversation"
 msgstr "대화 펼치기"
+
+#: lib/shortcuts/registry.ts
+msgid "Expand message"
+msgstr "메시지 펼치기"
 
 #: app/(app)/[emailAccountId]/mail/ListToolbar.tsx
 msgid "Expanded preview text"
@@ -5831,14 +5873,6 @@ msgstr "만료"
 #: app/(app)/[emailAccountId]/assistant/settings/RuleImportExportSetting.tsx
 msgid "Export"
 msgstr "내보내기"
-
-#: lib/shortcuts/registry.ts
-msgid "Extend the selection down"
-msgstr "선택 범위를 아래로 확장"
-
-#: lib/shortcuts/registry.ts
-msgid "Extend the selection up"
-msgstr "선택 범위를 위로 확장"
 
 #: utils/action-item.ts
 msgid "Extra Content"
@@ -6317,6 +6351,14 @@ msgstr "분류 업데이트는 연결된 이 앱의 다이렉트 메시지 대�
 msgid "Filing your {0, plural, one {# most recent attachment} other {# most recent attachments}}..."
 msgstr "최근 첨부 파일 {0, plural, other {#개}} 분류 중..."
 
+#: app/(app)/[emailAccountId]/mail/MailShell.tsx
+msgid "Filter:"
+msgstr "필터:"
+
+#: lib/shortcuts/registry.ts
+msgid "Filters"
+msgstr "필터"
+
 #: app/(app)/[emailAccountId]/assistant/settings/FollowUpRemindersSetting.tsx
 msgid "Find follow-ups"
 msgstr "후속 조치 찾기"
@@ -6328,6 +6370,10 @@ msgstr "보낸 메일에서 찾기"
 #: app/(app)/[emailAccountId]/drive/DriveSetup.tsx
 msgid "Finding recent attachments..."
 msgstr "최근 첨부 파일을 찾는 중..."
+
+#: app/(app)/[emailAccountId]/compose/ComposeEmailForm.tsx
+msgid "Finish or remove the address you're typing first."
+msgstr "입력 중인 주소를 먼저 완성하거나 삭제하세요."
 
 #: app/(app)/[emailAccountId]/onboarding/illustrations/SplitInboxIllustration.tsx
 msgid "Five ideas worth stealing this week"
@@ -6538,6 +6584,7 @@ msgstr "보낸 사람"
 #: app/(app)/[emailAccountId]/mail/NewSplitDialog.tsx
 #: components/assistant-chat/tools.tsx
 #: components/email-list/EmailDetails.tsx
+#: lib/shortcuts/registry.ts
 msgid "From"
 msgstr "보낸 사람"
 
@@ -6714,6 +6761,10 @@ msgstr "앞으로 가기"
 msgid "Go to {mailbox}"
 msgstr "{mailbox}(으)로 이동"
 
+#: lib/shortcuts/registry.ts
+msgid "Go to All Mail"
+msgstr "전체보관함으로 이동"
+
 #: hooks/useCommandPaletteCommands.ts
 msgid "Go to Analytics"
 msgstr "분석으로 이동"
@@ -6746,18 +6797,39 @@ msgstr "콜드 이메일 차단기로 이동"
 msgid "Go to Deep Clean"
 msgstr "딥 클린으로 이동"
 
+#: lib/shortcuts/registry.ts
+msgid "Go to Done"
+msgstr "완료로 이동"
+
 #: app/(app)/[emailAccountId]/meetings/MeetingDetail.tsx
 msgid "Go to drafts"
 msgstr "초안으로 이동"
+
+#: lib/shortcuts/registry.ts
+msgid "Go to Drafts"
+msgstr "임시 보관함으로 이동"
 
 #: app/(app)/[emailAccountId]/mail/MailShell.tsx
 #: app/(app)/shared/SharedEmptyState.tsx
 msgid "Go to inbox"
 msgstr "받은편지함으로 이동"
 
+#: lib/shortcuts/registry.ts
+msgid "Go to Inbox"
+msgstr "받은편지함으로 이동"
+
 #: hooks/useCommandPaletteCommands.ts
 msgid "Go to Integrations"
 msgstr "연동으로 이동"
+
+#: app/(app)/[emailAccountId]/mail/LabelPickerDialog.tsx
+#: lib/shortcuts/registry.ts
+msgid "Go to label"
+msgstr "라벨로 이동"
+
+#: app/(app)/[emailAccountId]/mail/LabelPickerDialog.tsx
+msgid "Go to label…"
+msgstr "라벨로 이동…"
 
 #: hooks/useCommandPaletteCommands.ts
 msgid "Go to Mail"
@@ -6766,6 +6838,38 @@ msgstr "메일로 이동"
 #: hooks/useCommandPaletteCommands.ts
 msgid "Go to Meeting Briefs"
 msgstr "회의 브리핑으로 이동"
+
+#: lib/shortcuts/registry.ts
+msgid "Go to Other"
+msgstr "기타로 이동"
+
+#: lib/shortcuts/registry.ts
+msgid "Go to Reminders"
+msgstr "알림으로 이동"
+
+#: lib/shortcuts/registry.ts
+msgid "Go to Scheduled"
+msgstr "예약됨으로 이동"
+
+#: lib/shortcuts/registry.ts
+msgid "Go to Sent"
+msgstr "보낸편지함으로 이동"
+
+#: lib/shortcuts/registry.ts
+msgid "Go to Snippets"
+msgstr "스니펫으로 이동"
+
+#: lib/shortcuts/registry.ts
+msgid "Go to Spam"
+msgstr "스팸으로 이동"
+
+#: lib/shortcuts/registry.ts
+msgid "Go to Starred"
+msgstr "별표편지함으로 이동"
+
+#: lib/shortcuts/registry.ts
+msgid "Go to Trash"
+msgstr "휴지통으로 이동"
 
 #: components/assistant-chat/chat.tsx
 msgid "Good afternoon"
@@ -7299,7 +7403,9 @@ msgstr "가져오기 실패"
 msgid "Import rules from JSON file"
 msgstr "JSON 파일에서 규칙 가져오기"
 
+#: app/(app)/[emailAccountId]/mail/MailShell.tsx
 #: app/(app)/[emailAccountId]/mail/MailSplitTabs.tsx
+#: lib/shortcuts/registry.ts
 msgid "Important"
 msgstr "중요"
 
@@ -7629,6 +7735,14 @@ msgstr "참여 중"
 msgid "Joins as a visible participant called {botName}."
 msgstr "{botName}(이)라는 이름의 보이는 참가자로 참여해요."
 
+#: lib/shortcuts/registry.ts
+msgid "Jump to bottom"
+msgstr "맨 아래로 이동"
+
+#: lib/shortcuts/registry.ts
+msgid "Jump to top"
+msgstr "맨 위로 이동"
+
 #: app/(app)/[emailAccountId]/mail/outlook-search-query.ts
 msgid "Junk Email"
 msgstr "정크 메일"
@@ -7705,7 +7819,6 @@ msgstr "라벨"
 #: app/(app)/[emailAccountId]/mail/NewSplitDialog.tsx
 #: app/(app)/[emailAccountId]/mail/ThreadActionsMenu.tsx
 #: app/(app)/[emailAccountId]/onboarding/OnboardingCategories.tsx
-#: lib/shortcuts/registry.ts
 #: utils/action-item.ts
 #: utils/terminology-messages.ts
 msgid "Label"
@@ -8074,6 +8187,7 @@ msgstr "라벨"
 
 #: app/(app)/[emailAccountId]/mail/MailSearchFilters.tsx
 #: app/(app)/[emailAccountId]/mail/MailShellSidebar.tsx
+#: lib/shortcuts/registry.ts
 #: utils/terminology-messages.ts
 msgid "Labels"
 msgstr "라벨"
@@ -8238,6 +8352,10 @@ msgstr "라이선스가 활성화됐어요!"
 msgid "License Key"
 msgstr "라이선스 키"
 
+#: app/(app)/[emailAccountId]/mail/MailShell.tsx
+msgid "Link copied"
+msgstr "링크 복사됨"
+
 #: app/(app)/[emailAccountId]/bulk-unsubscribe/UnsubscribeCelebrationDialog.tsx
 msgid "Link copied to clipboard!"
 msgstr "링크를 클립보드에 복사했어요!"
@@ -8295,6 +8413,7 @@ msgstr "사용한 LLM 토큰"
 msgid "Load from {providerName}"
 msgstr "{providerName}에서 불러오기"
 
+#: app/(app)/[emailAccountId]/mail/RemindersList.tsx
 #: app/(app)/[emailAccountId]/mail/ThreadList.tsx
 #: app/(app)/[emailAccountId]/stats/LoadStatsButton.tsx
 msgid "Load more"
@@ -8520,18 +8639,21 @@ msgid "Mark as Read"
 msgstr "읽음으로 표시"
 
 #: app/(app)/[emailAccountId]/assistant/AvailableActionsPanel.tsx
-#: app/(app)/[emailAccountId]/mail/mail-command-palette.ts
 #: app/(app)/[emailAccountId]/mail/ThreadActionsMenu.tsx
 #: components/PlanBadge.tsx
-#: lib/shortcuts/registry.ts
 msgid "Mark as spam"
 msgstr "스팸으로 표시"
 
 #: app/(app)/[emailAccountId]/mail/ListToolbar.tsx
 #: app/(app)/[emailAccountId]/mail/ReaderToolbar.tsx
-#: lib/shortcuts/registry.ts
 msgid "Mark as unread"
 msgstr "읽지 않음으로 표시"
+
+#: app/(app)/[emailAccountId]/mail/ListToolbar.tsx
+#: app/(app)/[emailAccountId]/mail/ReaderToolbar.tsx
+#: lib/shortcuts/registry.ts
+msgid "Mark done"
+msgstr "완료로 표시"
 
 #: app/(app)/[emailAccountId]/setup/SetupContent.tsx
 msgid "Mark Done"
@@ -8540,6 +8662,12 @@ msgstr "완료로 표시"
 #: app/(app)/[emailAccountId]/cold-email-blocker/ColdEmailList.tsx
 msgid "Mark Not Cold Email"
 msgstr "콜드 이메일 아님으로 표시"
+
+#: app/(app)/[emailAccountId]/mail/ListToolbar.tsx
+#: app/(app)/[emailAccountId]/mail/ReaderToolbar.tsx
+#: lib/shortcuts/registry.ts
+msgid "Mark not done"
+msgstr "미완료로 표시"
 
 #: utils/action-display.tsx
 msgid "Mark read"
@@ -8550,6 +8678,12 @@ msgstr "읽음 표시"
 msgid "Mark Read"
 msgstr "읽음 표시"
 
+#: lib/shortcuts/registry.ts
+msgid "Mark read or unread"
+msgstr "읽음 또는 읽지 않음으로 표시"
+
+#: app/(app)/[emailAccountId]/mail/mail-command-palette.ts
+#: lib/shortcuts/registry.ts
 #: utils/action-display.tsx
 msgid "Mark spam"
 msgstr "스팸 표시"
@@ -8557,6 +8691,10 @@ msgstr "스팸 표시"
 #: utils/action-display-messages.ts
 msgid "Mark Spam"
 msgstr "스팸 표시"
+
+#: lib/shortcuts/registry.ts
+msgid "Mark the current email done"
+msgstr "현재 이메일을 완료로 표시"
 
 #. placeholder {0}: remainingReadThreadIds.length
 #: components/assistant-chat/inline-email-card.tsx
@@ -8784,6 +8922,10 @@ msgstr "메시지를 복사했습니다"
 msgid "Message copied to clipboard"
 msgstr "메시지를 클립보드에 복사했어요"
 
+#: lib/shortcuts/registry.ts
+msgid "Messages"
+msgstr "메시지"
+
 #: providers/ChatProvider.tsx
 msgid "Messages can be up to {maxLength} characters."
 msgstr "메시지는 최대 {maxLength}자까지 쓸 수 있어요."
@@ -8938,6 +9080,10 @@ msgstr "{0} 아래로 이동"
 msgid "Move {0} up"
 msgstr "{0} 위로 이동"
 
+#: lib/shortcuts/registry.ts
+msgid "Move contacts to Bcc"
+msgstr "연락처를 숨은참조로 이동"
+
 #: app/(app)/[emailAccountId]/mail/LabelPickerDialog.tsx
 msgid "Move conversations"
 msgstr "대화 이동"
@@ -8952,11 +9098,6 @@ msgstr "{quotedFolderName} 폴더로 이동"
 #: utils/action-display.tsx
 msgid "Move to folder"
 msgstr "폴더로 이동"
-
-#: app/(app)/[emailAccountId]/mail/ListToolbar.tsx
-#: app/(app)/[emailAccountId]/mail/ReaderToolbar.tsx
-msgid "Move to inbox"
-msgstr "받은편지함으로 이동"
 
 #: app/(app)/[emailAccountId]/bulk-unsubscribe/BulkActions.tsx
 #: app/(app)/[emailAccountId]/bulk-unsubscribe/common.tsx
@@ -9055,11 +9196,8 @@ msgstr "이름:"
 msgid "name@company.com or @company.com"
 msgstr "name@company.com 또는 @company.com"
 
-#: lib/shortcuts/registry.ts
-msgid "Navigate"
-msgstr "이동"
-
 #: components/CommandK.tsx
+#: lib/shortcuts/registry.ts
 msgid "Navigation"
 msgstr "탐색"
 
@@ -9098,10 +9236,6 @@ msgstr "새 정리"
 #: app/(app)/shared/activity/ConversationActivity.tsx
 msgid "New comment"
 msgstr "새 댓글"
-
-#: lib/shortcuts/registry.ts
-msgid "New message"
-msgstr "새 메시지"
 
 #: providers/ComposeModalProvider.tsx
 msgid "New Message"
@@ -9149,6 +9283,10 @@ msgstr "뉴스레터, 블로그, 간행물"
 #: app/(app)/[emailAccountId]/mail/MailSetupPanel.tsx
 msgid "Next"
 msgstr "다음"
+
+#: lib/shortcuts/registry.ts
+msgid "Next conversation"
+msgstr "다음 대화"
 
 #. placeholder {0}: formatDigestDeliveryTime( new Date(digestStatus.delivery.estimatedNextDeliveryAt), digestStatus.delivery.timezone, i18n.locale, )
 #: app/(app)/[emailAccountId]/settings/DigestSettingsForm.tsx
@@ -9513,6 +9651,10 @@ msgstr "최근 분류된 문서가 없어요."
 #: app/(app)/[emailAccountId]/mail/ScheduledEmailList.tsx
 msgid "No recipient"
 msgstr "수신자 없음"
+
+#: app/(app)/[emailAccountId]/mail/RemindersList.tsx
+msgid "No reminders. Press H on a conversation to bring it back to your inbox later."
+msgstr "알림이 없습니다. 대화에서 H를 누르면 나중에 받은편지함으로 다시 가져옵니다."
 
 #: app/(app)/[emailAccountId]/stats/ResponseTimeAnalytics.tsx
 msgid "No response time data available for this period."
@@ -9935,6 +10077,10 @@ msgstr "드라이브에서 {filename} 열기"
 msgid "Open booking link"
 msgstr "예약 링크 열기"
 
+#: lib/shortcuts/registry.ts
+msgid "Open conversation / reply all"
+msgstr "대화 열기 / 전체 답장"
+
 #: app/(app)/[emailAccountId]/drive/DriveSetup.tsx
 #: components/assistant-chat/inline-email-card.tsx
 msgid "Open email"
@@ -9950,6 +10096,7 @@ msgid "Open in email"
 msgstr "이메일에서 열기"
 
 #: app/(app)/[emailAccountId]/mail/mail-command-palette.ts
+#: app/(app)/[emailAccountId]/mail/RemindersList.tsx
 #: app/(app)/[emailAccountId]/mail/ThreadActionsMenu.tsx
 #: lib/shortcuts/registry.ts
 msgid "Open in email provider"
@@ -9962,10 +10109,6 @@ msgstr "리더에서 열기"
 #: app/(app)/early-access/page.tsx
 msgid "Open Mail"
 msgstr "메일 열기"
-
-#: lib/shortcuts/registry.ts
-msgid "Open message"
-msgstr "메시지 열기"
 
 #: app/(app)/accounts/page.tsx
 msgid "Open Microsoft admin approval"
@@ -10012,6 +10155,10 @@ msgstr "Inbox Zero 메일 클라이언트에서 받은편지함을 열어 보세
 #: components/email-list/SentMessageOpenStatus.tsx
 msgid "Opened {firstOpened}"
 msgstr "{firstOpened}에 열람함"
+
+#: app/(app)/[emailAccountId]/mail/LabelPickerDialog.tsx
+msgid "Opening label…"
+msgstr "라벨 여는 중…"
 
 #: components/assistant-chat/message-part.tsx
 msgid "Opening the email on screen"
@@ -10340,10 +10487,17 @@ msgstr "전환율 높은 요금 페이지에 대한 심층 분석도 함께 드�
 msgid "Plus Plan Required"
 msgstr "Plus 요금제 필요"
 
-#: app/(app)/[emailAccountId]/compose/ComposeEmailForm.tsx
 #: lib/shortcuts/registry.ts
+msgid "Pop draft in or out"
+msgstr "임시 보관 메시지 새 창으로 열기 또는 되돌리기"
+
+#: app/(app)/[emailAccountId]/compose/ComposeEmailForm.tsx
 msgid "Pop out draft"
 msgstr "초안을 별도 창으로 열기"
+
+#: lib/shortcuts/registry.ts
+msgid "Pop-out new message"
+msgstr "새 메시지를 새 창으로 작성"
 
 #: app/(app)/premium/Pricing.tsx
 msgid "Popular"
@@ -10438,6 +10592,10 @@ msgstr "미리보기 실행"
 #: app/(app)/[emailAccountId]/drive/DriveSetup.tsx
 msgid "Preview with my recent emails"
 msgstr "최근 이메일로 미리보기"
+
+#: lib/shortcuts/registry.ts
+msgid "Previous conversation"
+msgstr "이전 대화"
 
 #: app/(app)/[emailAccountId]/mail/MailPreviewOverlay.tsx
 msgid "Previous email from chat"
@@ -10877,9 +11035,15 @@ msgid "Rejected"
 msgstr "거부됨"
 
 #: app/(app)/[emailAccountId]/compose/DeliveryOptions.tsx
+#: components/SnoozeCommandList.tsx
 #: lib/shortcuts/registry.ts
 msgid "Remind me"
 msgstr "나중에 알림"
+
+#. placeholder {0}: formatDayAtTime(naturalLanguageDate, i18n)
+#: app/(app)/[emailAccountId]/mail/snooze-command-palette.ts
+msgid "Remind me {0}"
+msgstr "{0}에 알림"
 
 #: app/(app)/[emailAccountId]/compose/DeliveryOptions.tsx
 msgid "Remind me date and time"
@@ -10901,6 +11065,11 @@ msgstr "상대방이 다음 기간 동안 답장하지 않으면 알림"
 #: components/email-list/ThreadDeliveryStatus.tsx
 msgid "Reminder if no reply by {0}"
 msgstr "{0}까지 답장이 없으면 알림"
+
+#: app/(app)/[emailAccountId]/mail/MailSidebar.tsx
+#: app/(app)/[emailAccountId]/mail/RemindersList.tsx
+msgid "Reminders"
+msgstr "알림"
 
 #: app/(app)/[emailAccountId]/assistant/ActionAttachmentsField.tsx
 #: app/(app)/[emailAccountId]/integrations/IntegrationRow.tsx
@@ -10939,6 +11108,10 @@ msgstr "작업 제거"
 msgid "Remove All From Category"
 msgstr "카테고리에서 모두 제거"
 
+#: lib/shortcuts/registry.ts
+msgid "Remove all labels"
+msgstr "모든 라벨 삭제"
+
 #: components/assistant-chat/preview-attachment.tsx
 msgid "Remove attachment"
 msgstr "첨부 파일 제거"
@@ -10964,6 +11137,18 @@ msgstr "초대 제거"
 msgid "Remove just one account instead"
 msgstr "계정 하나만 대신 제거"
 
+#: lib/shortcuts/registry.ts
+msgid "Remove label"
+msgstr "라벨 삭제"
+
+#: lib/shortcuts/registry.ts
+msgid "Remove label, next"
+msgstr "라벨 삭제 후 다음"
+
+#: lib/shortcuts/registry.ts
+msgid "Remove label, previous"
+msgstr "라벨 삭제 후 이전"
+
 #: app/(app)/[emailAccountId]/settings/McpSection.tsx
 msgid "Remove optional access below, or disconnect to remove all access. To add permissions, reconnect from the application and approve the new access."
 msgstr "아래에서 선택 액세스를 제거하거나, 연결을 해제해 모든 액세스를 제거하세요. 권한을 추가하려면 애플리케이션에서 다시 연결해 새 액세스를 승인하세요."
@@ -10975,6 +11160,10 @@ msgstr "대기 중인 메시지 삭제"
 #: app/(app)/[emailAccountId]/calendars/WeeklyHoursEditor.tsx
 msgid "Remove range"
 msgstr "범위 제거"
+
+#: app/(app)/[emailAccountId]/mail/RemindersList.tsx
+msgid "Remove reminder"
+msgstr "알림 삭제"
 
 #: app/(app)/[emailAccountId]/settings/CleanupDraftsSection.tsx
 msgid "Remove unedited drafts created by {BRAND_NAME} that are older than {savedCleanupDays, plural, one {# day} other {# days}}."
@@ -11537,6 +11726,14 @@ msgstr "예약 중"
 msgid "Scheduling for {sendAt}…"
 msgstr "{sendAt}에 예약 중…"
 
+#: lib/shortcuts/registry.ts
+msgid "Scroll down"
+msgstr "아래로 스크롤"
+
+#: lib/shortcuts/registry.ts
+msgid "Scroll up"
+msgstr "위로 스크롤"
+
 #: app/(app)/[emailAccountId]/mail/MailSearchFilters.tsx
 #: app/(app)/[emailAccountId]/onboarding/StepHowYouHeard.tsx
 #: lib/shortcuts/registry.ts
@@ -11636,7 +11833,6 @@ msgid "See which emails you never read. One-click unsubscribe and archive them i
 msgstr "한 번도 읽지 않은 이메일을 확인하세요. 클릭 한 번으로 구독을 취소하고 한꺼번에 보관할 수 있어요."
 
 #: app/(app)/[emailAccountId]/assistant/ConditionSteps.tsx
-#: lib/shortcuts/registry.ts
 msgid "Select"
 msgstr "선택"
 
@@ -11719,6 +11915,10 @@ msgstr "카테고리 선택"
 #: components/SlackNotificationTargetSelect.tsx
 msgid "Select channel"
 msgstr "채널 선택"
+
+#: lib/shortcuts/registry.ts
+msgid "Select conversation"
+msgstr "대화 선택"
 
 #: app/(app)/[emailAccountId]/mail/ThreadRow.tsx
 msgid "Select conversation with {participants}"
@@ -12486,18 +12686,8 @@ msgid "Snippets"
 msgstr "스니펫"
 
 #: app/(app)/[emailAccountId]/mail/SnoozeButton.tsx
-#: lib/shortcuts/registry.ts
 msgid "Snooze"
 msgstr "다시 알림"
-
-#: components/SnoozeCommandList.tsx
-msgid "Snooze until"
-msgstr "다시 알림 시각"
-
-#. placeholder {0}: formatDayAtTime(naturalLanguageDate, i18n)
-#: app/(app)/[emailAccountId]/mail/snooze-command-palette.ts
-msgid "Snooze until {0}"
-msgstr "{0}까지 다시 알림"
 
 #: app/(app)/[emailAccountId]/mail/LabelPickerDialog.tsx
 #: app/(app)/[emailAccountId]/mail/MailSidebar.tsx
@@ -12589,9 +12779,11 @@ msgid "Star / unstar"
 msgstr "별표 추가 / 해제"
 
 #: app/(app)/[emailAccountId]/mail/mail-search-query.ts
+#: app/(app)/[emailAccountId]/mail/MailShell.tsx
 #: app/(app)/[emailAccountId]/mail/MailSidebar.tsx
 #: app/(app)/[emailAccountId]/mail/NewSplitDialog.tsx
 #: app/(app)/[emailAccountId]/onboarding/illustrations/SplitInboxIllustration.tsx
+#: lib/shortcuts/registry.ts
 msgid "Starred"
 msgstr "별표편지함"
 
@@ -12796,6 +12988,10 @@ msgstr "언어별로 하나씩 두는 등, 작성할 때 서명을 바꿔 사용
 #: components/PremiumAlert.tsx
 msgid "Switch Plan"
 msgstr "요금제 변경"
+
+#: lib/shortcuts/registry.ts
+msgid "Switch to or from draft"
+msgstr "임시 보관 메시지로 전환 또는 돌아가기"
 
 #: components/PremiumAlert.tsx
 msgid "Switch to the {starterTierName} plan to use this feature."
@@ -13433,6 +13629,7 @@ msgstr "제목"
 #: app/(app)/organization/[organizationId]/rules/OrgActionSteps.tsx
 #: components/assistant-chat/tools.tsx
 #: components/email-list/EmailDetails.tsx
+#: lib/shortcuts/registry.ts
 #: utils/action-item.ts
 msgid "To"
 msgstr "받는 사람"
@@ -13618,8 +13815,11 @@ msgstr "번역"
 msgid "Translate / show original"
 msgstr "번역 / 원문 보기"
 
+#: app/(app)/[emailAccountId]/mail/ListToolbar.tsx
 #: app/(app)/[emailAccountId]/mail/mail-search-query.ts
 #: app/(app)/[emailAccountId]/mail/MailSidebar.tsx
+#: app/(app)/[emailAccountId]/mail/ThreadActionsMenu.tsx
+#: lib/shortcuts/registry.ts
 msgid "Trash"
 msgstr "휴지통"
 
@@ -13630,10 +13830,6 @@ msgstr "휴지통으로 옮긴 이메일"
 #: components/assistant-chat/tools.tsx
 msgid "Trashing emails"
 msgstr "이메일을 휴지통으로 옮기는 중"
-
-#: lib/shortcuts/registry.ts
-msgid "Triage"
-msgstr "분류"
 
 #. placeholder {0}: TRIAL_BULK_PROCESS_EMAIL_LIMIT.toLocaleString()
 #: app/(app)/[emailAccountId]/assistant/BulkRunRules.tsx
@@ -13795,6 +13991,7 @@ msgstr "받은편지함을 채우는 게 무엇인지 파악하세요"
 
 #: app/(app)/[emailAccountId]/assistant/group/ViewLearnedPatterns.tsx
 #: app/(app)/[emailAccountId]/clean/EmailFirehoseItem.tsx
+#: lib/shortcuts/registry.ts
 msgid "Undo"
 msgstr "실행 취소"
 
@@ -13802,10 +13999,6 @@ msgstr "실행 취소"
 #: app/(app)/[emailAccountId]/assistant/group/ViewLearnedPatterns.tsx
 msgid "Undo exclusion for {0}"
 msgstr "{0} 제외 취소"
-
-#: lib/shortcuts/registry.ts
-msgid "Undo last action"
-msgstr "마지막 작업 실행 취소"
 
 #: app/(app)/[emailAccountId]/clean/EmailFirehoseItem.tsx
 msgid "Undoing..."
@@ -13847,11 +14040,13 @@ msgstr "무제한"
 msgid "Unmute"
 msgstr "음소거 해제"
 
+#: app/(app)/[emailAccountId]/mail/MailShell.tsx
 #: app/(app)/[emailAccountId]/mail/NewSplitDialog.tsx
 #: app/(app)/[emailAccountId]/stats/EmailsToIncludeFilter.tsx
 #: app/(app)/[emailAccountId]/stats/MainStatChart.tsx
 #: app/(app)/shared/activity/ConversationActivity.tsx
 #: app/(app)/shared/SharedConversationList.tsx
+#: lib/shortcuts/registry.ts
 msgid "Unread"
 msgstr "읽지 않음"
 
@@ -14153,6 +14348,10 @@ msgstr "프롬프트 사용"
 msgid "Use public channel"
 msgstr "공개 채널 사용"
 
+#: lib/shortcuts/registry.ts
+msgid "Use snippet"
+msgstr "스니펫 사용"
+
 #: app/(app)/[emailAccountId]/drive/ConnectDrive.tsx
 msgid "Use your existing folders"
 msgstr "기존 폴더 사용"
@@ -14204,7 +14403,6 @@ msgstr "이 캘린더에서는 화상 회의 링크를 사용할 수 없어요."
 #: app/(app)/[emailAccountId]/compose/undo-send.ts
 #: app/(app)/[emailAccountId]/compose/useComposeSend.ts
 #: app/(app)/[emailAccountId]/setup/SetupContent.tsx
-#: lib/shortcuts/registry.ts
 msgid "View"
 msgstr "보기"
 
