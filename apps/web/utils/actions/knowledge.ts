@@ -1,5 +1,6 @@
 "use server";
 
+import { randomUUID } from "node:crypto";
 import prisma from "@/utils/prisma";
 import {
   createKnowledgeBody,
@@ -30,21 +31,40 @@ export const createKnowledgeAction = actionClient
         where: { emailAccountId },
       });
 
-      // premium check
+      // Free path: insert only while the account is still under the limit. The lock and the
+      // conditional insert run as one array transaction (a single connection), and the insert
+      // counts after the lock is held, so concurrent creates cannot both take the last slot.
       if (
-        knowledgeCount >= KNOWLEDGE_BASIC_MAX_ITEMS ||
-        content.length > KNOWLEDGE_BASIC_MAX_CHARS
+        knowledgeCount < KNOWLEDGE_BASIC_MAX_ITEMS &&
+        content.length <= KNOWLEDGE_BASIC_MAX_CHARS
       ) {
-        const hasAccess = await checkHasAccess({
-          userId,
-          minimumTier: PremiumTier.PLUS_MONTHLY,
-        });
+        const [, inserted] = await prisma.$transaction([
+          prisma.$executeRaw`
+            SELECT pg_advisory_xact_lock(hashtext(${`knowledge:${emailAccountId}`}::text))
+          `,
+          prisma.$executeRaw`
+            INSERT INTO "Knowledge" ("id", "updatedAt", "title", "content", "emailAccountId")
+            SELECT ${randomUUID()}::text, now(), ${title}::text, ${content}::text, ${emailAccountId}::text
+            WHERE (
+              SELECT count(*) FROM "Knowledge" WHERE "emailAccountId" = ${emailAccountId}::text
+            ) < ${KNOWLEDGE_BASIC_MAX_ITEMS}::bigint
+          `,
+        ]);
 
-        if (!hasAccess) {
-          throw new SafeError(
-            `You can save up to ${KNOWLEDGE_BASIC_MAX_CHARS} characters and ${KNOWLEDGE_BASIC_MAX_ITEMS} item to your knowledge base. Upgrade to a higher tier to save unlimited content.`,
-          );
-        }
+        if (inserted > 0) return;
+      }
+
+      // Over the free limit, or another request took the last slot: premium is checked outside
+      // any transaction, then a plain create.
+      const hasAccess = await checkHasAccess({
+        userId,
+        minimumTier: PremiumTier.PLUS_MONTHLY,
+      });
+
+      if (!hasAccess) {
+        throw new SafeError(
+          `You can save up to ${KNOWLEDGE_BASIC_MAX_CHARS} characters and ${KNOWLEDGE_BASIC_MAX_ITEMS} item to your knowledge base. Upgrade to a higher tier to save unlimited content.`,
+        );
       }
 
       await prisma.knowledge.create({
