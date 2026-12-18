@@ -7,6 +7,7 @@ import {
   InvalidMailboxSyncCursorError,
 } from "@/utils/email/mailbox-sync";
 import { ProviderRateLimitModeError } from "@/utils/email/rate-limit-mode-error";
+import { bootstrapRequestSchema } from "@inboxzero/mail-core/protocol/mail-http";
 import { syncPageSchema } from "@inboxzero/mail-core/sync";
 import { createEmailProviderMailboxSource } from "./source";
 import type { EmailProvider } from "@/utils/email/types";
@@ -824,22 +825,34 @@ describe("createEmailProviderMailboxSource", () => {
       provider: {
         name: "google",
         getMessagesWithPagination,
+        getMailboxSyncPage: vi.fn().mockResolvedValue({ cursor: null }),
       } as unknown as EmailProvider,
     });
-    const request = {
+    // Native clients request this priority scan alongside the primary scope.
+    const input = bootstrapRequestSchema.parse({
+      protocolVersion: 1,
       session: { accountId: "acc-1", generation: "g1" },
       requestId: "r1",
-      signal: new AbortController().signal,
-      bootstrapId: "mailbox",
+      scope: { id: "scan:inbox", kind: "folder", folderId: "INBOX" },
+      afterMs: null,
+    });
+    const signal = new AbortController().signal;
+    const bootstrap = await source.beginBootstrap({ ...input, signal });
+    if (bootstrap.status !== "ok") throw new Error("Expected inbox bootstrap");
+    const { bootstrapId, enumerationToken } = bootstrap.value;
+    const request = {
+      session: input.session,
+      requestId: "r2",
+      signal,
+      bootstrapId,
       pageSize: 50,
     };
     const first = await source.enumerate({
       ...request,
-      page: JSON.stringify({
-        folderId: "INBOX",
-        scopeId: "scan:inbox",
-        pageToken,
-      }),
+      // Only the legacy case adds a cursor issued before inbox scoping.
+      page: pageToken
+        ? JSON.stringify({ ...JSON.parse(enumerationToken), pageToken })
+        : enumerationToken,
     });
     if (first.status !== "ok" || !first.value.nextPage)
       throw new Error("Expected a second inbox page");
