@@ -856,6 +856,8 @@ describe("createEmailProviderMailboxSource", () => {
     });
     if (first.status !== "ok" || !first.value.nextPage)
       throw new Error("Expected a second inbox page");
+    // Older servers only read pageToken and must restart on rollback.
+    expect(JSON.parse(first.value.nextPage)).not.toHaveProperty("pageToken");
     await source.enumerate({ ...request, page: first.value.nextPage });
     expect(getMessagesWithPagination).toHaveBeenNthCalledWith(
       1,
