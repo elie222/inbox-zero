@@ -83,6 +83,7 @@ const PRESENCE_REQUEST = "reply-draft-presence-request";
 const TAB_GONE = "reply-draft-tab-gone";
 const TAB_ID = randomUuid();
 const accountEpoch = new Map<string, number>();
+let nextEpoch = 0;
 let globalEpoch = 0;
 // The engine runs in this page's worker, so a save still on its way there
 // dies with the page. Leaving the page keeps those synchronously in
@@ -322,6 +323,7 @@ export async function getReplyDraftForSession(
   if (current || !legacyIdentity || !mode) return current;
   const legacy = await getReplyDraft(legacyIdentity);
   if (!legacy?.content || getReplyDraftMode(legacy) !== mode) return;
+  const legacyContent = legacy.content;
   const epoch = currentEpoch(identity.emailAccountId);
   return enqueueDraftWrite(identity, async () => {
     if (currentEpoch(identity.emailAccountId) !== epoch) return;
@@ -329,26 +331,34 @@ export async function getReplyDraftForSession(
     if (existing) return existing;
     const migrated: StoredReplyDraft = {
       ...identity,
-      content: { ...legacy.content, composeMode: mode },
+      content: { ...legacyContent, composeMode: mode },
       revision: 1,
       updatedAt: legacy.updatedAt,
     };
     drafts.set(draftKey(identity), migrated);
-    drafts.set(draftKey(legacyIdentity), {
-      ...legacy,
-      content: null,
-      revision: legacy.revision + 1,
-      updatedAt: Date.now(),
-    });
     const persisted = await persistEngineReplyDraft(
       identity,
       migrated.content,
       epoch,
     ).catch(() => false);
-    if (persisted && currentEpoch(identity.emailAccountId) === epoch)
-      await persistEngineReplyDraft(legacyIdentity, null, epoch).catch(
-        () => {},
-      );
+    if (currentEpoch(identity.emailAccountId) === epoch) {
+      await enqueueDraftWrite(legacyIdentity, async () => {
+        if (currentEpoch(identity.emailAccountId) !== epoch) return;
+        const currentLegacy = drafts.get(draftKey(legacyIdentity));
+        if (currentLegacy && currentLegacy.revision !== legacy.revision) return;
+        drafts.set(draftKey(legacyIdentity), {
+          ...legacy,
+          content: null,
+          revision: legacy.revision + 1,
+          updatedAt: Date.now(),
+        });
+        if (persisted) {
+          await persistEngineReplyDraft(legacyIdentity, null, epoch).catch(
+            () => {},
+          );
+        }
+      });
+    }
     if (currentEpoch(identity.emailAccountId) !== epoch) return;
     notifyReplyDraftChange(identity);
     notifyReplyDraftChange(legacyIdentity);
@@ -675,7 +685,7 @@ export async function dropReplyDraftDeletedFromMailbox(
 
 export function clearLocalReplyDrafts(emailAccountId?: string) {
   if (!emailAccountId) {
-    globalEpoch += 1;
+    globalEpoch = ++nextEpoch;
     accountEpoch.clear();
     drafts.clear();
     otherTabDraftThreads.clear();
@@ -685,7 +695,7 @@ export function clearLocalReplyDrafts(emailAccountId?: string) {
     forgetUnsavedReplyDrafts();
     return;
   }
-  accountEpoch.set(emailAccountId, (accountEpoch.get(emailAccountId) ?? 0) + 1);
+  accountEpoch.set(emailAccountId, ++nextEpoch);
   forgetUnsavedReplyDrafts(emailAccountId);
   for (const [key, draft] of drafts) {
     if (draft.emailAccountId !== emailAccountId) continue;
@@ -776,7 +786,7 @@ export async function restoreUnsentReplyDraft(input: {
 }
 
 function currentEpoch(emailAccountId: string) {
-  return globalEpoch + (accountEpoch.get(emailAccountId) ?? 0);
+  return Math.max(globalEpoch, accountEpoch.get(emailAccountId) ?? 0);
 }
 
 function enqueueDraftWrite<T>(

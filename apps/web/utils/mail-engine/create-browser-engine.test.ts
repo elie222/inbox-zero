@@ -267,7 +267,7 @@ describe("browser engine startup", () => {
     await rejection;
   });
 
-  it("rejects new requests immediately after a worker error or close", async () => {
+  it("rejects new requests immediately after a worker error", async () => {
     class ReadyThenCrashWorker extends FailingWorker {
       postMessage(message: { id: string; type?: string }) {
         if (message.type !== "start") return;
