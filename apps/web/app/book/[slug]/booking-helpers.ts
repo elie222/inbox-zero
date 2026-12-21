@@ -101,12 +101,7 @@ export function formatSlotTime(
   timezone: string,
   hourFormat: HourFormat,
 ) {
-  return new Intl.DateTimeFormat("en-US", {
-    hour: "numeric",
-    minute: "2-digit",
-    timeZone: timezone,
-    hour12: hourFormat === "12h",
-  }).format(new Date(value));
+  return formatBookingTime(value, timezone, { hour12: hourFormat === "12h" });
 }
 
 export function detectDefaultHourFormat(): HourFormat {
@@ -116,14 +111,11 @@ export function detectDefaultHourFormat(): HourFormat {
 }
 
 export function formatLongDateTime(value: string, timezone: string) {
-  return new Intl.DateTimeFormat("en-US", {
+  return formatBookingTime(value, timezone, {
     weekday: "short",
     month: "short",
     day: "numeric",
-    hour: "numeric",
-    minute: "2-digit",
-    timeZone: timezone,
-  }).format(new Date(value));
+  });
 }
 
 export function getApiError(body: unknown) {
@@ -136,6 +128,24 @@ export function getApiError(body: unknown) {
     return (body as { error: string }).error;
   }
   return "Something went wrong";
+}
+
+function formatBookingTime(
+  value: string,
+  timezone: string,
+  options: Intl.DateTimeFormatOptions,
+) {
+  // Derive the offset from the slot instant so repeated local times stay distinct.
+  return new Intl.DateTimeFormat("en-US", {
+    ...options,
+    hour: "numeric",
+    minute: "2-digit",
+    timeZone: timezone,
+    timeZoneName: "shortOffset",
+  })
+    .format(new Date(value))
+    .replace("GMT", "UTC")
+    .replace(/UTC$/, "UTC+0");
 }
 
 function isValidDate(date: Date | null): date is Date {
