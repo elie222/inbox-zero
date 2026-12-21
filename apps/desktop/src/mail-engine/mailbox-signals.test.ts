@@ -204,16 +204,19 @@ describe("mailbox change signals", () => {
       rescanMs: 0,
     });
 
-    await vi.waitFor(() => expect(scan).toBeGreaterThanOrEqual(3));
-    expect(followStarts).toBe(1);
-    expect(maxConcurrentFollowers).toBe(1);
+    try {
+      await vi.waitFor(() => expect(scan).toBeGreaterThanOrEqual(3));
+      expect(followStarts).toBe(1);
+      expect(maxConcurrentFollowers).toBe(1);
 
-    releaseFirstUnwind();
-    await vi.waitFor(() => expect(followStarts).toBe(2));
-    expect(maxConcurrentFollowers).toBe(1);
-
-    parent.abort();
-    await done;
+      releaseFirstUnwind();
+      await vi.waitFor(() => expect(followStarts).toBe(2));
+      expect(maxConcurrentFollowers).toBe(1);
+    } finally {
+      releaseFirstUnwind();
+      parent.abort();
+      await done;
+    }
   });
 
   it("does not emit onChange when a buffered chunk resolves after abort", async () => {

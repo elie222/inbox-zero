@@ -276,15 +276,35 @@ export function createUtilityChildRuntime(
         const { subscriptionId } = message;
         subscriptions.get(subscriptionId)?.();
         subscriptions.delete(subscriptionId);
-        const unsubscribe = activeOwner.subscribe(
-          message.payload,
-          (snapshot) => {
+        // Register a placeholder before subscribing so synchronous initial
+        // snapshots emitted inside owner.subscribe() are forwarded.
+        const placeholder = () => undefined;
+        subscriptions.set(subscriptionId, placeholder);
+        let unsubscribe: (() => void) | null;
+        try {
+          unsubscribe = activeOwner.subscribe(message.payload, (snapshot) => {
             if (state.kind !== "running" || !subscriptions.has(subscriptionId))
               return;
             post({ type: "snapshot", subscriptionId, snapshot });
-          },
-        );
-        if (unsubscribe) subscriptions.set(subscriptionId, unsubscribe);
+          });
+        } catch (error) {
+          if (subscriptions.get(subscriptionId) === placeholder) {
+            subscriptions.delete(subscriptionId);
+          }
+          throw error;
+        }
+        if (
+          unsubscribe &&
+          state.kind === "running" &&
+          subscriptions.get(subscriptionId) === placeholder
+        ) {
+          subscriptions.set(subscriptionId, unsubscribe);
+        } else {
+          if (subscriptions.get(subscriptionId) === placeholder) {
+            subscriptions.delete(subscriptionId);
+          }
+          unsubscribe?.();
+        }
         return null;
       }
       case "unsubscribe":
