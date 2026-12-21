@@ -109,16 +109,22 @@ describe("withOptimisticChanges", () => {
     const client = withOptimisticChanges(fake.client);
     const mailbox = client.observeMailbox(QUERY);
     let shouldThrow = true;
+    let secondNotified = 0;
     mailbox.subscribe(() => {
       if (shouldThrow) {
         shouldThrow = false;
         throw new Error("subscriber failed");
       }
     });
+    mailbox.subscribe(() => {
+      secondNotified += 1;
+    });
 
-    await expect(client.submitConversations(starCommand(true))).rejects.toThrow(
-      "subscriber failed",
-    );
+    const submitted = client.submitConversations(starCommand(true));
+    expect(secondNotified).toBe(1);
+    expect(mailbox.getSnapshot().data?.conversations[0].starred).toBe(true);
+    fake.admit({ status: "rejected", code: "queue_full" });
+    await submitted;
     expect(mailbox.getSnapshot().data?.conversations[0].starred).toBe(false);
   });
 

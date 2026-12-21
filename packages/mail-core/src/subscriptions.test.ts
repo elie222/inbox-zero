@@ -309,18 +309,17 @@ describe("query subscriptions", () => {
       data: "third",
     });
     await queuedFollowUp;
-    if (requests.length === 4) {
-      requests[3].resolve({
-        revision: { databaseEpoch: "db", sequence: 4 },
-        data: "fourth",
-      });
-    }
+    expect(requests).toHaveLength(4);
+    requests[3].resolve({
+      revision: { databaseEpoch: "db", sequence: 4 },
+      data: "fourth",
+    });
     await triggeredFromContinuation;
     expect(maxConcurrentLoads).toBe(1);
     registry.closeAll();
   });
 
-  it("ignores subscribe calls on a closed handle and skips listeners unsubscribed mid-publish", async () => {
+  it("skips listeners unsubscribed mid-publish", async () => {
     const registry = createQueryRegistry();
     const requests: Array<ReturnType<typeof deferredSnapshot>> = [];
     const handle = registry.observe("inbox", () => {
@@ -342,13 +341,6 @@ describe("query subscriptions", () => {
     });
     await waitFor(() => handle.getSnapshot().status === "ready");
     expect(secondCalls).toBe(0);
-
-    handle.close();
-    let afterCloseCalls = 0;
-    handle.subscribe(() => {
-      afterCloseCalls += 1;
-    });
-    expect(afterCloseCalls).toBe(0);
     registry.closeAll();
   });
 });

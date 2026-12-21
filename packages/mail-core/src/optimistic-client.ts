@@ -38,7 +38,12 @@ export function withOptimisticChanges(client: MailClient): MailClient {
     version++;
     for (const listener of [...listeners]) {
       if (!listeners.has(listener)) continue;
-      listener();
+      try {
+        listener();
+      } catch {
+        // Isolate subscriber errors so one failing listener cannot drop a
+        // submission or block remaining listeners.
+      }
     }
   }
 

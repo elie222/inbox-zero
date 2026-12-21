@@ -207,7 +207,20 @@ export function createMailEngine(input: {
   const idleCatchUpGates = new Map<string, IdleCatchUpGate>();
   const syncLaneStates = new Map<string, SyncLaneState>();
   const accountPurgeEpochs = new Map<string, number>();
-  const purgingAccounts = new Set<string>();
+  const purgingAccountCounts = new Map<string, number>();
+
+  function beginAccountPurge(accountId: string) {
+    purgingAccountCounts.set(
+      accountId,
+      (purgingAccountCounts.get(accountId) ?? 0) + 1,
+    );
+  }
+
+  function endAccountPurge(accountId: string) {
+    const remaining = (purgingAccountCounts.get(accountId) ?? 0) - 1;
+    if (remaining <= 0) purgingAccountCounts.delete(accountId);
+    else purgingAccountCounts.set(accountId, remaining);
+  }
   let nextSyncLaneId = 0;
   const syncLaneErrors: unknown[] = [];
   const remoteSearches = new Map<string, RemoteSearch>();
@@ -373,7 +386,7 @@ export function createMailEngine(input: {
         accountId,
         (accountPurgeEpochs.get(accountId) ?? 0) + 1,
       );
-      purgingAccounts.add(accountId);
+      beginAccountPurge(accountId);
       stopSyncLane(accountId);
       idleCatchUpGates.delete(accountId);
       forgetRemoteSearches(accountId);
@@ -382,7 +395,7 @@ export function createMailEngine(input: {
         await queries.refreshAccount(accountId);
         return revision;
       } finally {
-        purgingAccounts.delete(accountId);
+        endAccountPurge(accountId);
       }
     },
     async retainAccounts(accountIds) {
@@ -397,7 +410,7 @@ export function createMailEngine(input: {
           account.accountId,
           (accountPurgeEpochs.get(account.accountId) ?? 0) + 1,
         );
-        purgingAccounts.add(account.accountId);
+        beginAccountPurge(account.accountId);
         stopSyncLane(account.accountId);
         idleCatchUpGates.delete(account.accountId);
         forgetRemoteSearches(account.accountId);
@@ -405,7 +418,7 @@ export function createMailEngine(input: {
           await store.purgeAccount(account.accountId);
           purgedAccountIds.push(account.accountId);
         } finally {
-          purgingAccounts.delete(account.accountId);
+          endAccountPurge(account.accountId);
         }
       }
       if (purgedAccountIds.length > 0) {
@@ -1139,7 +1152,7 @@ export function createMailEngine(input: {
       const { accountId } = account;
       if (
         closed ||
-        purgingAccounts.has(accountId) ||
+        purgingAccountCounts.has(accountId) ||
         (accountPurgeEpochs.get(accountId) ?? 0) !==
           (purgeEpochsBeforeRead.get(accountId) ?? 0)
       ) {

@@ -128,6 +128,7 @@ type GroupLoadState =
       promise: Promise<void>;
       followUp: Promise<void>;
       resolveFollowUp: () => void;
+      rejectFollowUp: (error: unknown) => void;
     };
 
 function createGroup<T>(
@@ -192,7 +193,7 @@ function createGroup<T>(
       loadState = { status: "idle" };
       return;
     }
-    const { resolveFollowUp } = loadState;
+    const { resolveFollowUp, rejectFollowUp } = loadState;
     if (handles.size === 0) {
       loadState = { status: "idle" };
       resolveFollowUp();
@@ -201,7 +202,7 @@ function createGroup<T>(
     // Start the queued follow-up synchronously before this load's promise
     // resolves so no caller can observe an idle gap and launch a second load.
     const next = startLoad();
-    next.finally(resolveFollowUp);
+    next.then(resolveFollowUp, rejectFollowUp);
   }
 
   // A caller waits for the load in flight plus at most one load that starts
@@ -211,8 +212,10 @@ function createGroup<T>(
     if (loadState.status === "idle") return startLoad();
     if (loadState.status === "loading") {
       let resolveFollowUp!: () => void;
-      const followUp = new Promise<void>((resolve) => {
+      let rejectFollowUp!: (error: unknown) => void;
+      const followUp = new Promise<void>((resolve, reject) => {
         resolveFollowUp = resolve;
+        rejectFollowUp = reject;
       });
       loadState = {
         status: "loading_with_follow_up",
@@ -220,6 +223,7 @@ function createGroup<T>(
         promise: loadState.promise,
         followUp,
         resolveFollowUp,
+        rejectFollowUp,
       };
     }
     return loadState.followUp;
@@ -233,8 +237,14 @@ function createGroup<T>(
       }
     }
     const read = ++latestRead;
+    const loadingState: Extract<GroupLoadState, { status: "loading" }> = {
+      status: "loading",
+      read,
+      promise: Promise.resolve(),
+    };
+    loadState = loadingState;
     const promise = runLoad(read);
-    loadState = { status: "loading", read, promise };
+    loadingState.promise = promise;
     return promise;
   }
 
