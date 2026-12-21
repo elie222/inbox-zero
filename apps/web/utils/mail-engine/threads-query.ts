@@ -47,6 +47,50 @@ export function withoutHiddenDrafts(
   };
 }
 
+/**
+ * The No Reply filter: conversations whose newest message is the account's own.
+ * Where the reply tracker is on, only those it still marks as awaiting an
+ * answer, which leaves out sends that expect none ("Thanks!"). The local check
+ * stays in both cases, so a reply drops the conversation as soon as it syncs,
+ * before the tracker catches up.
+ */
+export function noReplyFilterClauses(
+  awaiting?: { trackingEnabled: boolean; messageIds: string[] } | null,
+): MailPredicate[] {
+  const clauses: MailPredicate[] = [{ kind: "awaiting_reply" }];
+  if (awaiting?.trackingEnabled) {
+    clauses.push({
+      kind: "not",
+      predicate: {
+        kind: "no_matching_message",
+        predicate: {
+          kind: "message",
+          ids: awaiting.messageIds.slice(0, MAX_MESSAGE_PREDICATE_IDS),
+        },
+      },
+    });
+  }
+  return clauses;
+}
+
+/**
+ * Adds clauses to a view's predicate, keeping one flat `all` so the local
+ * store can still start from the view's role or label index.
+ */
+export function withPredicateClauses(
+  predicate: MailPredicate,
+  clauses: MailPredicate[],
+): MailPredicate {
+  if (!clauses.length) return predicate;
+  return {
+    kind: "all",
+    predicates: [
+      ...(predicate.kind === "all" ? predicate.predicates : [predicate]),
+      ...clauses,
+    ],
+  };
+}
+
 /** Gmail leaves Trash and Spam out of a label's view and its count. */
 export function userLabelViewPredicate(labelId: string): MailPredicate {
   return {
@@ -115,6 +159,8 @@ export function threadsQueryToPredicate(
     });
   }
   if (query.toEmail) clauses.push(recipientPredicate(query.toEmail));
+  if (query.ccEmail) clauses.push(ccPredicate(query.ccEmail));
+  if (query.subject) clauses.push(subjectPredicate(query.subject));
   if (query.labelId) {
     const label = gmailTokenToPredicate(query.labelId);
     if (label.kind === "membership" && label.membership === "label") {
@@ -184,6 +230,8 @@ function leafToPredicate(leaf: {
   labelId?: string | null;
   fromEmail?: string | null;
   toEmail?: string | null;
+  ccEmail?: string | null;
+  subject?: string | null;
   isUnread?: true | null;
   inboxSection?: "focused" | "other" | null;
 }): MailPredicate {
@@ -200,7 +248,17 @@ function leafToPredicate(leaf: {
     };
   }
   if (leaf.toEmail) return recipientPredicate(leaf.toEmail);
+  if (leaf.ccEmail) return ccPredicate(leaf.ccEmail);
+  if (leaf.subject) return subjectPredicate(leaf.subject);
   return { kind: "read", value: false };
+}
+
+function ccPredicate(value: string): MailPredicate {
+  return { kind: "address", field: "cc", value, match: "address" };
+}
+
+function subjectPredicate(value: string): MailPredicate {
+  return { kind: "text", field: "subject", value, match: "phrase" };
 }
 
 function recipientPredicate(value: string): MailPredicate {
@@ -387,6 +445,9 @@ function splitFilterToPredicate(
   if (filter.kind === "TO" && filter.value) {
     return recipientPredicate(filter.value);
   }
+  if (filter.kind === "CC" && filter.value) return ccPredicate(filter.value);
+  if (filter.kind === "SUBJECT" && filter.value)
+    return subjectPredicate(filter.value);
   if (
     filter.kind === "CATEGORY" &&
     filter.value &&

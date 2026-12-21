@@ -265,7 +265,7 @@ function UnsubscribeButton<T extends Row>({
     <>
       {isBlock && hasUnsubscribeAccess ? (
         <Tooltip
-          content={t`No unsubscribe link: future emails will be archived automatically`}
+          content={t`No unsubscribe link: blocks the sender, so new mail goes to Trash (Junk Email on Outlook)`}
         >
           {button}
         </Tooltip>

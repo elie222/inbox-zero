@@ -77,6 +77,7 @@ export async function processHistoryForUser({
     emailAccount: validatedEmailAccount,
     hasAutomationRules,
     hasAiAccess: userHasAiAccess,
+    notifyOnly,
   } = validation.data;
 
   Sentry.setTag("emailAccountId", validatedEmailAccount.id);
@@ -168,7 +169,7 @@ export async function processHistoryForUser({
                 })
               : null;
 
-            if (hasExistingRule) {
+            if (hasExistingRule && !notifyOnly) {
               after(() =>
                 runWithBackgroundLoggerFlush({
                   logger,
@@ -214,6 +215,7 @@ export async function processHistoryForUser({
                 },
                 hasAutomationRules,
                 hasAiAccess: userHasAiAccess,
+                notifyOnly,
                 rules: validatedEmailAccount.rules,
                 logger,
               },

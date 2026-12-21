@@ -1,10 +1,13 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { Prisma } from "@/generated/prisma/client";
-import { SnoozedThreadStatus } from "@/generated/prisma/enums";
+import { SnoozeMode, SnoozedThreadStatus } from "@/generated/prisma/enums";
 import prisma from "@/utils/__mocks__/prisma";
 import {
   activatePreparedSnoozedThread,
   cancelSnoozedThreadByClientMutationId,
+  cancelSnoozeDeliveries,
+  claimSnoozePreparation,
+  cancelSnoozedThreads,
   markSnoozedThreadAsExecuting,
   prepareSnoozedThread,
   releaseSnoozedThreadForRetry,
@@ -40,7 +43,7 @@ describe("snoozed thread scheduler", () => {
     prisma.snoozedThread.findMany.mockResolvedValue([]);
     prisma.snoozedThread.findUnique.mockResolvedValue(null);
     prisma.$transaction.mockImplementation(async (operations) =>
-      Promise.all(operations as Promise<unknown>[]),
+      Promise.all(operations as unknown as Promise<unknown>[]),
     );
   });
 
@@ -58,7 +61,12 @@ describe("snoozed thread scheduler", () => {
 
     expect(result).toBe(record);
     expect(prisma.snoozedThread.create).toHaveBeenCalledWith({
-      data: { emailAccountId: "account", scheduledFor, threadId: "thread" },
+      data: {
+        emailAccountId: "account",
+        scheduledFor,
+        threadId: "thread",
+        mode: SnoozeMode.REGARDLESS,
+      },
     });
     expect(publishJSON).not.toHaveBeenCalled();
   });
@@ -77,6 +85,32 @@ describe("snoozed thread scheduler", () => {
       },
       data: { status: SnoozedThreadStatus.CANCELLED },
     });
+  });
+
+  it("cancels only the named reminders of a thread", async () => {
+    prisma.snoozedThread.findMany.mockResolvedValue([
+      { id: "s1", threadId: "t1" },
+    ] as never);
+
+    const cancelled = await cancelSnoozedThreads({
+      emailAccountId: "account-1",
+      threadIds: ["t1"],
+      ids: ["s1"],
+    });
+
+    expect(prisma.snoozedThread.findMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: expect.objectContaining({
+          threadId: { in: ["t1"] },
+          id: { in: ["s1"] },
+        }),
+      }),
+    );
+    expect(prisma.snoozedThread.updateMany).toHaveBeenCalledWith({
+      where: { id: { in: ["s1"] } },
+      data: { status: SnoozedThreadStatus.CANCELLED },
+    });
+    expect(cancelled).toEqual(["t1"]);
   });
 
   it("claims pending work only once", async () => {
@@ -160,7 +194,12 @@ describe("snoozed thread scheduler", () => {
       data: { status: SnoozedThreadStatus.CANCELLED },
     });
     expect(prisma.snoozedThread.create).toHaveBeenCalledWith({
-      data: { emailAccountId: "account", scheduledFor, threadId: "thread" },
+      data: {
+        emailAccountId: "account",
+        scheduledFor,
+        threadId: "thread",
+        mode: SnoozeMode.REGARDLESS,
+      },
     });
     expect(cancelMessages).toHaveBeenCalledWith({
       filter: { label: ["snoozed-thread-old-snooze"] },
@@ -239,7 +278,7 @@ describe("snoozed thread scheduler", () => {
       threadId: "thread",
     } as never;
     const activated = {
-      ...prepared,
+      ...(prepared as object),
       status: SnoozedThreadStatus.PENDING,
     } as never;
     prisma.snoozedThread.findUnique.mockResolvedValue(prepared);
@@ -303,7 +342,7 @@ describe("snoozed thread scheduler", () => {
       threadId: "thread",
     } as never;
     const activated = {
-      ...prepared,
+      ...(prepared as object),
       status: SnoozedThreadStatus.PENDING,
     } as never;
     const conflict = new Prisma.PrismaClientKnownRequestError("conflict", {
@@ -315,7 +354,7 @@ describe("snoozed thread scheduler", () => {
     prisma.$transaction
       .mockRejectedValueOnce(conflict)
       .mockImplementationOnce(async (operations) =>
-        Promise.all(operations as Promise<unknown>[]),
+        Promise.all(operations as unknown as Promise<unknown>[]),
       );
 
     await expect(
@@ -466,5 +505,125 @@ describe("snoozed thread scheduler", () => {
 
     expect(publishJSON).toHaveBeenCalledOnce();
     expect(result).toBe(record);
+  });
+
+  it("parks a Someday snooze with no date and never queues a wake-up", async () => {
+    env.QSTASH_TOKEN = "qstash-token";
+    prisma.snoozedThread.findMany.mockResolvedValue([
+      { id: "old-snooze" },
+    ] as never);
+    prisma.snoozedThread.updateMany.mockResolvedValue({ count: 1 });
+    const record = { id: "someday", scheduledFor: null } as never;
+    prisma.snoozedThread.create.mockResolvedValue(record);
+
+    await scheduleSnoozedThread({
+      emailAccountId: "account",
+      // Ignored: Someday never returns by itself.
+      scheduledFor: new Date("2026-08-17T09:00:00.000Z"),
+      threadId: "thread",
+      mode: SnoozeMode.SOMEDAY,
+    });
+
+    expect(prisma.snoozedThread.create).toHaveBeenCalledWith({
+      data: {
+        emailAccountId: "account",
+        scheduledFor: null,
+        threadId: "thread",
+        mode: SnoozeMode.SOMEDAY,
+      },
+    });
+    expect(publishJSON).not.toHaveBeenCalled();
+    expect(cancelMessages).toHaveBeenCalledWith({
+      filter: { label: ["snoozed-thread-old-snooze"] },
+    });
+  });
+
+  it("stores an only-if-no-reply snooze with its time", async () => {
+    const scheduledFor = new Date("2026-08-17T09:00:00.000Z");
+    prisma.snoozedThread.updateMany.mockResolvedValue({ count: 0 });
+    prisma.snoozedThread.create.mockResolvedValue({
+      id: "snooze",
+      scheduledFor,
+    } as never);
+
+    await scheduleSnoozedThread({
+      emailAccountId: "account",
+      scheduledFor,
+      threadId: "thread",
+      mode: SnoozeMode.IF_NO_REPLY,
+    });
+
+    expect(prisma.snoozedThread.create).toHaveBeenCalledWith({
+      data: {
+        emailAccountId: "account",
+        scheduledFor,
+        threadId: "thread",
+        mode: SnoozeMode.IF_NO_REPLY,
+      },
+    });
+  });
+
+  it("lets a Someday snooze claim its archive although it has no future time", async () => {
+    const now = new Date("2026-08-16T09:00:00.000Z");
+    prisma.snoozedThread.updateMany.mockResolvedValue({ count: 1 });
+
+    await expect(
+      claimSnoozePreparation(
+        { id: "snooze", archiveClaimedAt: null, updatedAt: now },
+        { clientMutationPayloadHash: "hash" },
+        now,
+      ),
+    ).resolves.toBe(now);
+    expect(prisma.snoozedThread.updateMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: expect.objectContaining({
+          OR: [{ scheduledFor: { gt: now } }, { scheduledFor: null }],
+        }),
+      }),
+    );
+  });
+
+  it("accepts a replayed hashless Someday reservation and rejects a changed mode", async () => {
+    const record = {
+      id: "snooze",
+      clientMutationId: "mutation",
+      clientMutationPayloadHash: null,
+      emailAccountId: "account",
+      scheduledFor: null,
+      mode: SnoozeMode.SOMEDAY,
+      status: SnoozedThreadStatus.PREPARING,
+      threadId: "thread",
+    } as never;
+    prisma.snoozedThread.findUnique.mockResolvedValue(record);
+
+    await expect(
+      prepareSnoozedThread({
+        clientMutationId: "mutation",
+        emailAccountId: "account",
+        scheduledFor: null,
+        mode: SnoozeMode.SOMEDAY,
+        threadId: "thread",
+      }),
+    ).resolves.toEqual({ created: false, snoozedThread: record });
+    await expect(
+      prepareSnoozedThread({
+        clientMutationId: "mutation",
+        emailAccountId: "account",
+        scheduledFor: null,
+        mode: SnoozeMode.REGARDLESS,
+        threadId: "thread",
+      }),
+    ).rejects.toThrow("reused with different input");
+  });
+
+  it("drops queued wake-ups only when QStash is configured", async () => {
+    await cancelSnoozeDeliveries(["a"]);
+    expect(cancelMessages).not.toHaveBeenCalled();
+
+    env.QSTASH_TOKEN = "qstash-token";
+    await cancelSnoozeDeliveries(["a"]);
+    expect(cancelMessages).toHaveBeenCalledWith({
+      filter: { label: ["snoozed-thread-a"] },
+    });
   });
 });

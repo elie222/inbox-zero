@@ -51,3 +51,27 @@ describe("engineCommandPayload", () => {
     });
   });
 });
+
+describe("engineCommandPayload for Remind me", () => {
+  it("shows the mode of a dated snooze and no date for Someday", () => {
+    expect(
+      engineCommandPayload({
+        kind: "snooze",
+        untilMs: Date.parse("2026-09-18T12:00:00.000Z"),
+        mode: "if_no_reply",
+      }),
+    ).toEqual({
+      scheduledFor: "2026-09-18T12:00:00.000Z",
+      mode: "if_no_reply",
+    });
+    expect(
+      engineCommandPayload({
+        kind: "snooze",
+        untilMs: Date.parse("2026-09-18T12:00:00.000Z"),
+      }),
+    ).toEqual({ scheduledFor: "2026-09-18T12:00:00.000Z" });
+    expect(
+      engineCommandPayload({ kind: "snooze", untilMs: 1, mode: "someday" }),
+    ).toEqual({ mode: "someday" });
+  });
+});

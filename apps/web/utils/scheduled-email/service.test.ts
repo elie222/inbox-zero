@@ -15,6 +15,7 @@ import {
   processDueScheduledEmails,
   releaseHeldEmail,
   holdEmailForUndo,
+  REPLY_CHECK_RETRY_WINDOW_MS,
 } from "./service";
 import { Prisma, type ScheduledEmail } from "@/generated/prisma/client";
 import type { ParsedMessage } from "@/utils/types";
@@ -409,6 +410,218 @@ describe("scheduled replies", () => {
     });
   });
 
+  describe("cancel if they reply first", () => {
+    const replyInput = {
+      ...input,
+      email: { ...input.email, to: "Client <client@example.com>" },
+    };
+    const claimed = {
+      id: "id",
+      status: "PROCESSING",
+      processingStartedAt: now,
+    };
+    function threadReply(from: string, at = now) {
+      return {
+        id: "m1",
+        threadId: "thread",
+        headers: { from },
+        labelIds: [],
+        internalDate: String(at.getTime()),
+        date: at.toISOString(),
+      } as unknown as ParsedMessage;
+    }
+    function setUp(messages: ParsedMessage[] | Error) {
+      prisma.scheduledEmail.findUnique.mockResolvedValue(
+        row({
+          cancelOnReply: true,
+          payload: replyInput,
+          createdAt: new Date(now.getTime() - 60 * 60 * 1000),
+        }),
+      );
+      prisma.scheduledEmail.updateMany.mockResolvedValue({ count: 1 });
+      prisma.emailAccount.findUniqueOrThrow.mockResolvedValue({
+        email: "me@example.com",
+        account: { provider: "google" },
+      } as never);
+      const provider = createMockEmailProvider();
+      if (messages instanceof Error)
+        vi.mocked(provider.getThreadMessages).mockRejectedValue(messages);
+      else vi.mocked(provider.getThreadMessages).mockResolvedValue(messages);
+      vi.mocked(createEmailProvider).mockResolvedValue(provider);
+    }
+
+    it("stores the option and refuses it on a new email or an immediate send", async () => {
+      prisma.scheduledEmail.findUnique.mockResolvedValue(null);
+      prisma.scheduledEmail.create.mockResolvedValue(row());
+      await scheduleEmail("account", { ...input, cancelOnReply: true }, now);
+      expect(prisma.scheduledEmail.create).toHaveBeenCalledWith({
+        data: expect.objectContaining({ cancelOnReply: true }),
+      });
+      await expect(
+        scheduleEmail(
+          "account",
+          {
+            ...input,
+            threadId: null,
+            clientMutationId: "1b6d4d0e-6a43-4a43-8f5d-3c1f4f0a2b9c",
+            cancelOnReply: true,
+          },
+          now,
+        ),
+      ).rejects.toThrow("replies only");
+      await expect(
+        scheduleEmail(
+          "account",
+          {
+            ...input,
+            sendAt: null,
+            remindAt: null,
+            clientMutationId: "2b6d4d0e-6a43-4a43-8f5d-3c1f4f0a2b9c",
+            cancelOnReply: true,
+          },
+          now,
+        ),
+      ).rejects.toThrow("future");
+    });
+
+    it("cancels instead of sending when a recipient replied before the send", async () => {
+      setUp([threadReply("client@example.com")]);
+      await processScheduledEmail("id", logger, now);
+      expect(executeDurableEmailSend).not.toHaveBeenCalled();
+      expect(prisma.scheduledEmail.updateMany).toHaveBeenLastCalledWith({
+        where: { ...claimed, cancelOnReply: true },
+        data: {
+          status: "CANCELLED",
+          reminderStatus: "CANCELLED",
+          cancelledByReplyAt: now,
+          error: null,
+        },
+      });
+    });
+
+    it("sends when only someone else wrote in the thread", async () => {
+      setUp([threadReply("stranger@example.com")]);
+      vi.mocked(executeDurableEmailSend).mockResolvedValue({
+        status: "terminal",
+        error: "stop here",
+      } as never);
+      await processScheduledEmail("id", logger, now);
+      expect(executeDurableEmailSend).toHaveBeenCalledTimes(1);
+    });
+
+    it("retries on the next run, without moving the send time, when the thread cannot be read", async () => {
+      setUp(new Error("provider down"));
+      await processScheduledEmail("id", logger, now);
+      expect(executeDurableEmailSend).not.toHaveBeenCalled();
+      expect(prisma.scheduledEmail.updateMany).toHaveBeenLastCalledWith({
+        where: claimed,
+        data: {
+          status: "PENDING",
+          error: "Checking for a reply before sending. Retrying shortly.",
+        },
+      });
+    });
+
+    it("blocks for a reconnect when the account's access is gone", async () => {
+      setUp(new Error("invalid_grant"));
+      await processScheduledEmail("id", logger, now);
+      expect(executeDurableEmailSend).not.toHaveBeenCalled();
+      expect(prisma.scheduledEmail.updateMany).toHaveBeenLastCalledWith({
+        where: claimed,
+        data: {
+          status: "BLOCKED_AUTH",
+          error: "Reconnect your email account to send this reply.",
+        },
+      });
+    });
+
+    it("fails when the conversation was deleted", async () => {
+      setUp(new Error("Requested entity was not found."));
+      await processScheduledEmail("id", logger, now);
+      expect(prisma.scheduledEmail.updateMany).toHaveBeenLastCalledWith({
+        where: claimed,
+        data: {
+          status: "FAILED",
+          error:
+            "The conversation no longer exists, so this reply was not sent.",
+        },
+      });
+    });
+
+    it("stops retrying the check half an hour past the send time", async () => {
+      setUp(new Error("provider down"));
+      prisma.scheduledEmail.findUnique.mockResolvedValue(
+        row({
+          cancelOnReply: true,
+          payload: replyInput,
+          sendAt: new Date(now.getTime() - REPLY_CHECK_RETRY_WINDOW_MS - 1),
+          createdAt: new Date(now.getTime() - 2 * 60 * 60 * 1000),
+        }),
+      );
+      await processScheduledEmail("id", logger, now);
+      expect(prisma.scheduledEmail.updateMany).toHaveBeenLastCalledWith({
+        where: claimed,
+        data: {
+          status: "FAILED",
+          error:
+            "Could not check the conversation for a reply, so this reply was not sent. Retry to send it.",
+        },
+      });
+    });
+
+    it("still checks for a reply on a reclaimed row that never reached the send", async () => {
+      setUp([threadReply("client@example.com")]);
+      prisma.scheduledEmail.findUnique.mockResolvedValue(
+        row({
+          cancelOnReply: true,
+          payload: replyInput,
+          status: "PROCESSING",
+          processingStartedAt: new Date(now.getTime() - 10 * 60 * 1000),
+          createdAt: new Date(now.getTime() - 60 * 60 * 1000),
+        }),
+      );
+      await processScheduledEmail("id", logger, now);
+      expect(executeDurableEmailSend).not.toHaveBeenCalled();
+      expect(prisma.scheduledEmail.updateMany).toHaveBeenLastCalledWith({
+        where: { ...claimed, cancelOnReply: true },
+        data: expect.objectContaining({ status: "CANCELLED" }),
+      });
+    });
+
+    it("reconciles a reclaimed send that already went out instead of cancelling on the reply to it", async () => {
+      setUp([threadReply("client@example.com")]);
+      prisma.scheduledEmail.findUnique.mockResolvedValue(
+        row({
+          cancelOnReply: true,
+          payload: replyInput,
+          status: "PROCESSING",
+          processingStartedAt: new Date(now.getTime() - 10 * 60 * 1000),
+          createdAt: new Date(now.getTime() - 60 * 60 * 1000),
+        }),
+      );
+      prisma.emailSendOperation.findUnique.mockResolvedValue({
+        id: "operation",
+      } as never);
+      const sentAt = new Date(now.getTime() - 9 * 60 * 1000);
+      prisma.emailSendOperation.findUniqueOrThrow.mockResolvedValue({
+        processingStartedAt: sentAt,
+      } as never);
+      vi.mocked(executeDurableEmailSend).mockResolvedValue({
+        status: "already_applied",
+        result: {},
+      } as never);
+
+      await processScheduledEmail("id", logger, now);
+
+      // The thread is never read, so the reply cannot cancel it.
+      expect(createEmailProvider).not.toHaveBeenCalled();
+      expect(prisma.scheduledEmail.updateMany).toHaveBeenLastCalledWith({
+        where: claimed,
+        data: expect.objectContaining({ status: "SENT", sentAt }),
+      });
+    });
+  });
+
   it("records the thread a scheduled new message landed in", async () => {
     const sentAt = new Date(now.getTime() - 30_000);
     prisma.scheduledEmail.findUnique.mockResolvedValue(row({ threadId: null }));
@@ -751,6 +964,8 @@ function row(overrides: Partial<ScheduledEmail> = {}): ScheduledEmail {
     reminderStatus: "NONE",
     reminderStartedAt: null,
     heldForUndo: false,
+    cancelOnReply: false,
+    cancelledByReplyAt: null,
     ...overrides,
   };
 }

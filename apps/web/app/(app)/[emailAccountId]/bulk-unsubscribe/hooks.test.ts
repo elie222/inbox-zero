@@ -9,6 +9,7 @@ import type { Row } from "@/app/(app)/[emailAccountId]/bulk-unsubscribe/types";
 import { EMAIL_PROVIDER_RATE_LIMIT_MESSAGE } from "@/utils/error";
 
 const {
+  blockSenderActionMock,
   setSenderStatusActionMock,
   unsubscribeSenderActionMock,
   decrementCreditMock,
@@ -17,8 +18,10 @@ const {
   enqueueThreadMailMutationBatchMock,
   fetchAllSenderThreadsMock,
   toastErrorMock,
+  toastSuccessMock,
   captureExceptionMock,
 } = vi.hoisted(() => ({
+  blockSenderActionMock: vi.fn(),
   setSenderStatusActionMock: vi.fn(),
   unsubscribeSenderActionMock: vi.fn(),
   decrementCreditMock: vi.fn(),
@@ -27,12 +30,17 @@ const {
   enqueueThreadMailMutationBatchMock: vi.fn(),
   fetchAllSenderThreadsMock: vi.fn(),
   toastErrorMock: vi.fn(),
+  toastSuccessMock: vi.fn(),
   captureExceptionMock: vi.fn(),
 }));
 
 vi.mock("@/utils/actions/unsubscriber", () => ({
   setSenderStatusAction: setSenderStatusActionMock,
   unsubscribeSenderAction: unsubscribeSenderActionMock,
+}));
+
+vi.mock("@/utils/actions/block", () => ({
+  blockSenderAction: blockSenderActionMock,
 }));
 
 vi.mock("@/utils/actions/premium", () => ({
@@ -73,7 +81,7 @@ vi.mock("@/utils/error", async (importOriginal) => {
 });
 
 vi.mock("@/components/Toast", () => ({
-  toastSuccess: vi.fn(),
+  toastSuccess: toastSuccessMock,
   toastError: vi.fn(),
 }));
 
@@ -117,6 +125,9 @@ describe("bulk unsubscribe hooks", () => {
       data: { autoArchived: true },
     });
     decrementCreditMock.mockResolvedValue(undefined);
+    blockSenderActionMock.mockResolvedValue({
+      data: { id: "b1", value: SENDER, kind: "address", movesTo: "trash" },
+    });
     queueArchiveSendersMock.mockResolvedValue(1);
     addToArchiveSenderThreadQueueMock.mockResolvedValue(undefined);
     enqueueThreadMailMutationBatchMock.mockResolvedValue({
@@ -354,6 +365,36 @@ describe("bulk unsubscribe hooks", () => {
       );
     });
 
+    it("blocks senders without an automatic unsubscribe link instead of auto archiving them", async () => {
+      const { result } = renderHook(() =>
+        useBulkUnsubscribe({
+          ...sharedHookArgs,
+          filter: "all",
+          onDeselectItem: vi.fn(),
+        }),
+      );
+
+      await act(async () => {
+        await result.current.onBulkUnsubscribe([
+          getRow({ name: "nolink@example.com" }),
+        ]);
+      });
+
+      expect(blockSenderActionMock).toHaveBeenCalledWith(EMAIL_ACCOUNT_ID, {
+        value: "nolink@example.com",
+        kind: "address",
+      });
+      expect(setSenderStatusActionMock).toHaveBeenCalledWith(EMAIL_ACCOUNT_ID, {
+        senderEmail: "nolink@example.com",
+        status: NewsletterStatus.UNSUBSCRIBED,
+      });
+      expect(setSenderStatusActionMock).not.toHaveBeenCalledWith(
+        EMAIL_ACCOUNT_ID,
+        expect.objectContaining({ status: NewsletterStatus.AUTO_ARCHIVED }),
+      );
+      expect(decrementCreditMock).not.toHaveBeenCalled();
+    });
+
     it("counts a sender that rejects automatic unsubscribe as a failure without reporting it", async () => {
       unsubscribeSenderActionMock.mockResolvedValue({
         data: { unsubscribe: { success: false } },
@@ -505,16 +546,41 @@ describe("bulk unsubscribe hooks", () => {
         await result.current.onUnsubscribe();
       });
 
+      // The same Block as the mail screen, not an auto-archive filter.
+      expect(blockSenderActionMock).toHaveBeenCalledWith(EMAIL_ACCOUNT_ID, {
+        value: SENDER,
+        kind: "address",
+      });
+      expect(setSenderStatusActionMock).toHaveBeenCalledTimes(1);
       expect(setSenderStatusActionMock).toHaveBeenCalledWith(EMAIL_ACCOUNT_ID, {
         senderEmail: SENDER,
-        status: NewsletterStatus.AUTO_ARCHIVED,
-        labelId: undefined,
-        labelName: undefined,
+        status: NewsletterStatus.UNSUBSCRIBED,
       });
+      expect(decrementCreditMock).not.toHaveBeenCalled();
       expect(unsubscribeSenderActionMock).not.toHaveBeenCalled();
       expect(queueArchiveSendersMock).toHaveBeenCalledWith({
         senders: [SENDER],
       });
+      expect(toastSuccessMock).toHaveBeenCalledWith({
+        description: "Sender blocked. New mail goes to Trash.",
+      });
+    });
+
+    it("reports a failed block instead of marking the sender handled", async () => {
+      blockSenderActionMock.mockResolvedValue({
+        serverError: "Couldn't create the filter",
+      });
+      const { result } = renderHook(() =>
+        useUnsubscribe({ item: getRow(), ...sharedHookArgs }),
+      );
+
+      await act(async () => {
+        await result.current.onUnsubscribe();
+      });
+
+      expect(setSenderStatusActionMock).not.toHaveBeenCalled();
+      expect(queueArchiveSendersMock).not.toHaveBeenCalled();
+      expect(toastSuccessMock).not.toHaveBeenCalled();
     });
 
     it("does nothing without unsubscribe access", async () => {

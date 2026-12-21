@@ -3,6 +3,11 @@ import { createEmailProvider } from "@/utils/email/provider";
 import { resolveMcpEmailAccount } from "@/utils/mcp/account-selection";
 import { createTestLogger } from "@/__tests__/helpers";
 import type { ParsedMessage } from "@/utils/types";
+import { followMutedLabelChange } from "@/utils/mute/mute";
+import {
+  clearRemindersLeavingInbox,
+  restoreRemindersReturningToInbox,
+} from "@/utils/snooze/reminder-label";
 import {
   createDraftForMcp,
   createLabelForMcp,
@@ -22,6 +27,11 @@ vi.mock("server-only", () => ({}));
 vi.mock("@/utils/email/provider");
 vi.mock("@/utils/mcp/account-selection", () => ({
   resolveMcpEmailAccount: vi.fn(),
+}));
+vi.mock("@/utils/mute/mute", () => ({ followMutedLabelChange: vi.fn() }));
+vi.mock("@/utils/snooze/reminder-label", () => ({
+  clearRemindersLeavingInbox: vi.fn(),
+  restoreRemindersReturningToInbox: vi.fn(),
 }));
 
 const logger = createTestLogger();
@@ -250,6 +260,71 @@ describe("MCP email tools", () => {
     expect(result.failed).toEqual([
       { threadId: "thread-2", error: "Thread not found" },
     ]);
+  });
+
+  it("ends the Reminder mark on archive and restores it on unarchive", async () => {
+    vi.mocked(createEmailProvider).mockResolvedValue({
+      archiveThread: vi
+        .fn()
+        .mockResolvedValueOnce(undefined)
+        .mockRejectedValueOnce(new Error("Thread not found")),
+      unarchiveThread: vi.fn().mockResolvedValue(undefined),
+    } as never);
+
+    await updateThreadsForMcp({
+      userId: "user_1",
+      threadIds: ["thread-1", "thread-2"],
+      action: "archive",
+      logger,
+    });
+    expect(clearRemindersLeavingInbox).toHaveBeenCalledWith(
+      expect.objectContaining({
+        emailAccountId: "account_1",
+        threadIds: ["thread-1"],
+      }),
+    );
+    expect(restoreRemindersReturningToInbox).not.toHaveBeenCalled();
+    expect(followMutedLabelChange).not.toHaveBeenCalled();
+
+    vi.mocked(clearRemindersLeavingInbox).mockClear();
+    await updateThreadsForMcp({
+      userId: "user_1",
+      threadIds: ["thread-1"],
+      action: "unarchive",
+      logger,
+    });
+    expect(restoreRemindersReturningToInbox).toHaveBeenCalledWith(
+      expect.objectContaining({ threadIds: ["thread-1"] }),
+    );
+    expect(clearRemindersLeavingInbox).not.toHaveBeenCalled();
+  });
+
+  it("records a mute when the Muted label is added or removed", async () => {
+    vi.mocked(createEmailProvider).mockResolvedValue({
+      getLabels: vi.fn().mockResolvedValue([
+        { id: "lbl_muted", name: "Inbox Zero/Muted", type: "user" },
+        { id: "lbl_vip", name: "VIP", type: "user" },
+      ]),
+      getThreadMessages: vi.fn().mockResolvedValue([message({ id: "msg-1" })]),
+      labelMessage: vi.fn().mockResolvedValue({}),
+      removeThreadLabels: vi.fn().mockResolvedValue(undefined),
+    } as never);
+
+    await updateThreadsForMcp({
+      userId: "user_1",
+      threadIds: ["thread-1"],
+      addLabelIds: ["lbl_muted"],
+      removeLabelIds: ["lbl_vip", "lbl_gone"],
+      logger,
+    });
+
+    expect(followMutedLabelChange).toHaveBeenCalledWith({
+      emailAccountId: "account_1",
+      threadIds: ["thread-1"],
+      added: [{ name: "Inbox Zero/Muted" }],
+      removed: [{ name: "VIP" }],
+    });
+    expect(clearRemindersLeavingInbox).not.toHaveBeenCalled();
   });
 
   it("rejects updateThreadsForMcp when no action or label changes are provided", async () => {

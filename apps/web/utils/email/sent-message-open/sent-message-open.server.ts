@@ -83,6 +83,7 @@ export async function withSentMessageOpenTracking({
         token,
         emailAccountId,
         threadId: threadId || undefined,
+        ...sentMessageOpenDetails(email),
       },
     });
   } catch (error) {
@@ -181,6 +182,29 @@ export async function sendHtmlEmailWithOpenTracking({
     logger,
   });
   return result;
+}
+
+const SUBJECT_MAX_LENGTH = 500;
+const RECIPIENTS_MAX_LENGTH = 2000;
+
+/**
+ * The subject and the To and Cc recipients, for the Recent Opens feed. Bcc is
+ * left out: an open can't be put down to one recipient anyway, and a stored
+ * Bcc list would show who was copied in secret.
+ */
+export function sentMessageOpenDetails(email: {
+  subject?: string | null;
+  to?: string | null;
+  cc?: string | null;
+}) {
+  const recipients = [email.to, email.cc]
+    .map((field) => field?.trim())
+    .filter(Boolean)
+    .join(", ");
+  return {
+    subject: (email.subject ?? "").slice(0, SUBJECT_MAX_LENGTH),
+    recipients: recipients.slice(0, RECIPIENTS_MAX_LENGTH),
+  };
 }
 
 function sentMessageOpenTokenMac(payload: Buffer) {

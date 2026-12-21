@@ -177,6 +177,8 @@ const CONTENT_FILTER_KINDS = new Set<MailSplitFilterKind>([
   MailSplitFilterKind.CATEGORY,
   MailSplitFilterKind.FROM,
   MailSplitFilterKind.TO,
+  MailSplitFilterKind.CC,
+  MailSplitFilterKind.SUBJECT,
 ]);
 
 /**

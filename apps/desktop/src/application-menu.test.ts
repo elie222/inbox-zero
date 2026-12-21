@@ -213,4 +213,36 @@ describe("desktop application menu", () => {
     forward?.click?.({} as never, window as never, {} as never);
     expect(contents.navigationHistory.goForward).toHaveBeenCalledOnce();
   });
+
+  // The mail screen binds Cmd+/ (pop out draft and search) and Ctrl+/ (copy
+  // page link); a menu accelerator on either would take the key first.
+  it.each([
+    "darwin",
+    "win32",
+    "linux",
+  ] as const)("leaves the slash keys to the mail screen on %s", (platform) => {
+    configureDesktopApplicationMenu({
+      checkForUpdates: vi.fn(),
+      createWindow: vi.fn(),
+      getActiveContents: vi.fn(),
+      openSettings: vi.fn(),
+      recordDiagnostics: vi.fn(),
+      platform,
+    });
+
+    const template: MenuItemConstructorOptions[] =
+      Menu.buildFromTemplate.mock.results[0].value;
+    const accelerators: string[] = [];
+    const collect = (items: MenuItemConstructorOptions[]) => {
+      for (const item of items) {
+        if (typeof item.accelerator === "string")
+          accelerators.push(item.accelerator);
+        if (Array.isArray(item.submenu)) collect(item.submenu);
+      }
+    };
+    collect(template);
+
+    expect(accelerators.length).toBeGreaterThan(0);
+    expect(accelerators.filter((key) => key.endsWith("/"))).toEqual([]);
+  });
 });

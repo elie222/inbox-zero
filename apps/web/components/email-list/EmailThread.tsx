@@ -9,11 +9,13 @@ import {
 } from "react";
 import { isSendCommandFor } from "@/app/(app)/[emailAccountId]/compose/queued-reply";
 import { useHotkeys } from "react-hotkeys-hook";
+import { useReaderCommands } from "@/components/email-list/reader-commands";
 import { isTypingTarget } from "@/lib/shortcuts/registry";
 import { ChevronsDownUpIcon, ChevronsUpDownIcon } from "lucide-react";
 import { Tooltip } from "@/components/Tooltip";
 import type { ThreadMessage } from "@/components/email-list/types";
 import { EmailMessage } from "@/components/email-list/EmailMessage";
+import { LinksAndAttachmentsDialog } from "@/components/email-list/LinksAndAttachmentsDialog";
 import { useAccount } from "@/providers/EmailAccountProvider";
 import { useReplyDrafts } from "@/hooks/useReplyDrafts";
 import { ThreadDeliveryStatus } from "@/components/email-list/ThreadDeliveryStatus";
@@ -33,6 +35,11 @@ import { internalDateToDate } from "@/utils/date";
 import { GmailLabel } from "@/utils/gmail/label";
 import { useSentMessageOpens } from "@/hooks/useSentMessageOpens";
 import type { OutgoingThreadMessage } from "@/utils/mail-engine/conversation-thread";
+import {
+  InstantReplyBar,
+  type InstantReplyMode,
+} from "@/components/email-list/InstantReplyBar";
+import { extractEmailAddress } from "@/utils/email";
 
 const NO_OUTGOING: OutgoingThreadMessage[] = [];
 // A send that never reaches the thread, or a body that never measures, must not
@@ -47,6 +54,8 @@ export function EmailThread({
   refetch,
   showReplyButton,
   autoOpenReplyForMessageId,
+  autoOpenReplyAll = false,
+  autoOpenReplyRequestId,
   autoOpenForwardForMessageId,
   topRightComponent,
   onSendSuccess,
@@ -57,6 +66,7 @@ export function EmailThread({
   renderToolbar,
   renderMessageMenu,
   enableMessageNavigation = false,
+  instantReply,
 }: {
   messages: ThreadMessage[];
   missingBodyIds?: Set<string>;
@@ -67,6 +77,8 @@ export function EmailThread({
   refetch: () => void;
   showReplyButton: boolean;
   autoOpenReplyForMessageId?: string;
+  autoOpenReplyAll?: boolean;
+  autoOpenReplyRequestId?: number;
   autoOpenForwardForMessageId?: string;
   topRightComponent?: React.ReactNode;
   onSendSuccess?: (
@@ -81,6 +93,11 @@ export function EmailThread({
   withHeader?: boolean;
   enableMessageNavigation?: boolean;
   renderMessageMenu?: (message: ThreadMessage) => ReactNode;
+  /** Instant Reply's suggestions under a conversation that waits for the user. */
+  instantReply?: {
+    enabled: boolean;
+    onUse: (text: string, mode: InstantReplyMode) => void;
+  };
   renderToolbar?: (controls: {
     allExpanded: boolean;
     canExpand: boolean;
@@ -216,6 +233,8 @@ export function EmailThread({
     messageId: string;
     mode: ReplyDraftMode;
     version: number;
+    /** The reply request current when it was recovered; a later one wins. */
+    replyRequestId: number | undefined;
   }>();
   useEffect(() => {
     const messageId = autoOpenForwardForMessageId ?? autoOpenReplyForMessageId;
@@ -255,15 +274,21 @@ export function EmailThread({
   };
   const hasLocalDraft = (message: ThreadMessage) =>
     Boolean(localDraftModeFor(message));
-  const allExpanded = organizedMessages.every(({ message, draftMessages }) =>
-    expanded(
-      message.id,
-      autoOpenReplyForMessageId === message.id ||
-        autoOpenForwardForMessageId === message.id ||
-        recoveredReply?.messageId === message.id ||
-        draftMessages.length > 0 ||
-        hasLocalDraft(message),
-    ),
+  const isAutoExpanded = (id: string) => {
+    const organized = organizedMessages.find(
+      ({ message }) => message.id === id,
+    );
+    return Boolean(
+      organized &&
+        (autoOpenReplyForMessageId === id ||
+          autoOpenForwardForMessageId === id ||
+          recoveredReply?.messageId === id ||
+          organized.draftMessages.length > 0 ||
+          hasLocalDraft(organized.message)),
+    );
+  };
+  const allExpanded = organizedMessages.every(({ message }) =>
+    expanded(message.id, isAutoExpanded(message.id)),
   );
 
   const toggleAll = () =>
@@ -345,6 +370,10 @@ export function EmailThread({
     ? selectedMessageId
     : lastMessageId;
   const threadRef = useRef<HTMLDivElement>(null);
+  const [linksMessageId, setLinksMessageId] = useState<string>();
+  const linksMessage = organizedMessages.find(
+    ({ message }) => message.id === linksMessageId,
+  )?.message;
   const selectRelativeMessage = (direction: -1 | 1, fromId = selectedId) => {
     const currentIndex = organizedMessages.findIndex(
       ({ message }) => message.id === fromId,
@@ -364,6 +393,20 @@ export function EmailThread({
     element?.focus({ preventScroll: true });
     element?.scrollIntoView({ block: "nearest" });
   };
+  useReaderCommands(enableMessageNavigation, (command) => {
+    if (command === "nextMessage") selectRelativeMessage(1);
+    else if (command === "previousMessage") selectRelativeMessage(-1);
+    else if (command === "expandAllMessages") toggleAll();
+    else if (command === "openLinksAndAttachments")
+      setLinksMessageId(selectedId);
+    else if (selectedId && organizedMessages.length > 1)
+      setExpansionOverrides((previous) =>
+        new Map(previous).set(
+          selectedId,
+          !expanded(selectedId, isAutoExpanded(selectedId)),
+        ),
+      );
+  });
   useHotkeys(
     "arrowup,arrowdown",
     (event) => selectRelativeMessage(event.key === "ArrowUp" ? -1 : 1),
@@ -383,6 +426,32 @@ export function EmailThread({
             ),
           )),
     },
+  );
+
+  // Offered only while nothing is being written in the conversation and its
+  // newest message is someone else's.
+  const latestEntry = organizedMessages.at(-1);
+  const latestReceived =
+    latestEntry &&
+    !latestEntry.outgoing &&
+    latestEntry.draftMessages.length === 0 &&
+    !isDraftMessage(latestEntry.message) &&
+    !latestEntry.message.labelIds?.includes(GmailLabel.SENT) &&
+    // Newsletters never get suggestions, so they are not even asked for.
+    !latestEntry.message.headers["list-unsubscribe"] &&
+    extractEmailAddress(latestEntry.message.headers.from).toLowerCase() !==
+      userEmail?.toLowerCase()
+      ? latestEntry.message
+      : undefined;
+  const showInstantReplies = Boolean(
+    instantReply?.enabled &&
+      threadId &&
+      latestReceived &&
+      !activeComposeMessageId &&
+      !draftsLoading &&
+      !draftSaving &&
+      unsentLocalDrafts.length === 0 &&
+      !organizedMessages.some(({ draftMessages }) => draftMessages.length),
   );
 
   return (
@@ -456,7 +525,8 @@ export function EmailThread({
             else if (autoOpenReplyForMessageId === message.id)
               autoOpenMode = "reply";
             const recoveredMode =
-              recoveredReply?.messageId === message.id
+              recoveredReply?.messageId === message.id &&
+              recoveredReply.replyRequestId === autoOpenReplyRequestId
                 ? recoveredReply.mode
                 : undefined;
             const defaultComposeMode =
@@ -490,6 +560,14 @@ export function EmailThread({
                   setActiveCompose({ threadId, messageId: message.id })
                 }
                 defaultComposeMode={defaultComposeMode}
+                defaultReplyAll={
+                  autoOpenReplyAll && autoOpenMode === "reply" && !recoveredMode
+                }
+                replyRequestId={
+                  autoOpenMode === "reply" && !recoveredMode
+                    ? autoOpenReplyRequestId
+                    : undefined
+                }
                 draftMessages={draftMessages}
                 expanded={expanded(
                   message.id,
@@ -561,6 +639,14 @@ export function EmailThread({
             );
           })}
         </ul>
+        {showInstantReplies && instantReply && latestReceived && (
+          <InstantReplyBar
+            emailAccountId={emailAccountId}
+            threadId={threadId}
+            messageId={latestReceived.id}
+            onUse={instantReply.onUse}
+          />
+        )}
         {threadId && (
           <ThreadDeliveryStatus
             emailAccountId={emailAccountId}
@@ -577,8 +663,15 @@ export function EmailThread({
                 messageId,
                 mode,
                 version: (previous?.version ?? 0) + 1,
+                replyRequestId: autoOpenReplyRequestId,
               }));
             }}
+          />
+        )}
+        {linksMessage && (
+          <LinksAndAttachmentsDialog
+            message={linksMessage}
+            onClose={() => setLinksMessageId(undefined)}
           />
         )}
       </div>

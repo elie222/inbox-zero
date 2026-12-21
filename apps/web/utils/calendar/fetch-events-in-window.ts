@@ -1,10 +1,15 @@
 import {
   type CalendarConnectionForProvider,
+  calendarConnectionProviderSelect,
   createCalendarEventProvidersFromConnections,
   getConnectedCalendarConnections,
 } from "@/utils/calendar/event-provider";
-import type { CalendarEvent } from "@/utils/calendar/event-types";
+import type {
+  CalendarEvent,
+  CalendarEventProvider,
+} from "@/utils/calendar/event-types";
 import type { Logger } from "@/utils/logger";
+import prisma from "@/utils/prisma";
 
 export interface CalendarEventsInWindow {
   /**
@@ -142,6 +147,167 @@ export async function fetchCalendarEventsInWindow({
   });
 
   return { events: filteredEvents, complete };
+}
+
+export type CalendarEventWithCalendar = CalendarEvent & {
+  /** Inbox Zero's id for the calendar, as list_calendars and the settings use. */
+  calendarId: string;
+  calendarName: string;
+};
+
+export interface EnabledCalendarEventsInWindow {
+  /** How many switched-on calendars the fetch tried to read. */
+  calendarCount: number;
+  /**
+   * False when no calendar is switched on in the calendar settings (or no
+   * connection has calendars yet), so an empty list says nothing about the
+   * user's time.
+   */
+  calendarsEnabled: boolean;
+  /**
+   * False only when something was missed: a connection that cannot be read,
+   * a calendar fetch that failed, or a calendar that hit the result cap.
+   */
+  complete: boolean;
+  events: CalendarEventWithCalendar[];
+  /**
+   * Switched-on calendars that could not be read, by Inbox Zero's id.
+   * disconnected is true for one whose connection was lost or has no
+   * refresh token, which only reconnecting it fixes.
+   */
+  failedCalendars: {
+    calendarId: string;
+    name: string;
+    disconnected?: true;
+  }[];
+}
+
+/**
+ * Fetches events from every calendar the user switched on in the calendar
+ * settings, not only each connection's primary calendar, merged and sorted by
+ * start time. Each event names the calendar it came from. A calendar that
+ * fails is skipped and marks the result incomplete. A calendar whose
+ * connection was lost stays switched on, so it is reported as failed rather
+ * than left out without a word.
+ */
+export async function fetchEnabledCalendarEventsInWindow({
+  emailAccountId,
+  timeMin,
+  timeMax,
+  maxResultsPerCalendar,
+  logger,
+}: {
+  emailAccountId: string;
+  timeMin: Date;
+  timeMax?: Date;
+  maxResultsPerCalendar: number;
+  logger: Logger;
+}): Promise<EnabledCalendarEventsInWindow> {
+  const connections = await prisma.calendarConnection.findMany({
+    where: { emailAccountId },
+    select: {
+      ...calendarConnectionProviderSelect,
+      isConnected: true,
+      calendars: {
+        where: { isEnabled: true },
+        orderBy: [{ primary: "desc" }, { name: "asc" }],
+        select: { id: true, calendarId: true, name: true },
+      },
+    },
+  });
+
+  type Target = {
+    provider: CalendarEventProvider | null;
+    disconnected: boolean;
+    calendar: { id: string; calendarId: string; name: string };
+  };
+  const targets = connections.flatMap((connection): Target[] => {
+    if (connection.calendars.length === 0) return [];
+    // A lost connection is never asked for events; its calendars are named.
+    const disconnected = !connection.isConnected || !connection.refreshToken;
+    const [provider] = disconnected
+      ? []
+      : createCalendarEventProvidersFromConnections({
+          connections: [connection],
+          emailAccountId,
+          logger,
+        });
+    // A connection that cannot be read still counts against completeness,
+    // and each of its calendars is reported as unread.
+    return connection.calendars.map((calendar) => ({
+      provider: provider ?? null,
+      disconnected,
+      calendar,
+    }));
+  });
+
+  const calendarsEnabled = targets.length > 0;
+  let complete = true;
+  const failedIds = new Set<string>();
+  const markFailed = (calendar: Target["calendar"]) => {
+    complete = false;
+    failedIds.add(calendar.id);
+  };
+  // Each calendar is read on its own, so one that fails hides no other.
+  const results = await Promise.all(
+    targets.map(
+      async ({ provider, calendar }): Promise<CalendarEventWithCalendar[]> => {
+        if (!provider) {
+          markFailed(calendar);
+          return [];
+        }
+        try {
+          const events = await provider.fetchEvents({
+            calendarId: calendar.calendarId,
+            timeMin,
+            timeMax,
+            maxResults: maxResultsPerCalendar,
+          });
+          if (events.length >= maxResultsPerCalendar) complete = false;
+          return events.map((event) => ({
+            ...event,
+            calendarId: calendar.id,
+            calendarName: calendar.name,
+          }));
+        } catch (error) {
+          markFailed(calendar);
+          logger.warn("Failed calendar event fetch", {
+            calendarId: calendar.id,
+            error,
+          });
+          return [];
+        }
+      },
+    ),
+  );
+
+  // A meeting shared between two of the user's calendars comes back from
+  // both; the first calendar (primary first) keeps it.
+  const seen = new Set<string>();
+  const events = results
+    .flat()
+    .filter((event) => !isCancelledEventTitle(event.title))
+    .filter((event) => {
+      const key = `${event.id}:${event.startTime.getTime()}`;
+      if (seen.has(key)) return false;
+      seen.add(key);
+      return true;
+    })
+    .sort((a, b) => a.startTime.getTime() - b.startTime.getTime());
+
+  return {
+    events,
+    complete,
+    calendarsEnabled,
+    calendarCount: targets.length,
+    failedCalendars: targets
+      .filter(({ calendar }) => failedIds.has(calendar.id))
+      .map(({ calendar, disconnected }) => ({
+        calendarId: calendar.id,
+        name: calendar.name,
+        ...(disconnected ? { disconnected: true as const } : {}),
+      })),
+  };
 }
 
 // Some clients keep a cancelled event on the calendar with a renamed title

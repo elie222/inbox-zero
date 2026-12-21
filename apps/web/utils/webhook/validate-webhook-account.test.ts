@@ -55,6 +55,7 @@ describe("validateWebhookAccount", () => {
       timezone: null,
       calendarBookingLink: null,
       watchEmailsSubscriptionHistory: [],
+      mailNotificationMode: null,
       account: {
         provider: "google",
         access_token: "access-token",
@@ -225,6 +226,76 @@ describe("validateWebhookAccount", () => {
     });
   });
 
+  describe("when the notification mode notifies about all or split mail", () => {
+    it("keeps an account without AI access watched for notifications", async () => {
+      const emailAccount = createMockEmailAccount({
+        mailNotificationMode: "ALL",
+      });
+
+      vi.mocked(isPremiumRecord).mockReturnValue(true);
+      vi.mocked(hasAiAccess).mockReturnValue(false);
+
+      const result = await validateWebhookAccount(emailAccount, logger);
+
+      expect(unwatchEmails).not.toHaveBeenCalled();
+      expect(result.success).toBe(true);
+      if (result.success) {
+        expect(result.data).toMatchObject({
+          hasAiAccess: false,
+          notifyOnly: true,
+        });
+      }
+    });
+
+    it("processes an account with no rules and no filing for notifications", async () => {
+      const emailAccount = createMockEmailAccount({
+        rules: [],
+        mailNotificationMode: "SPLITS",
+      });
+
+      vi.mocked(isPremiumRecord).mockReturnValue(true);
+      vi.mocked(hasAiAccess).mockReturnValue(true);
+
+      const result = await validateWebhookAccount(emailAccount, logger);
+
+      expect(result.success).toBe(true);
+      if (result.success) {
+        expect(result.data).toMatchObject({
+          hasAutomationRules: false,
+          hasAiAccess: true,
+          notifyOnly: true,
+        });
+      }
+    });
+
+    it("still stops for High priority, which needs the assistant", async () => {
+      const emailAccount = createMockEmailAccount({
+        rules: [],
+        mailNotificationMode: "HIGH_PRIORITY",
+      });
+
+      vi.mocked(isPremiumRecord).mockReturnValue(true);
+      vi.mocked(hasAiAccess).mockReturnValue(true);
+
+      const result = await validateWebhookAccount(emailAccount, logger);
+
+      expect(result.success).toBe(false);
+    });
+
+    it("does not unwatch it during a rate-limit skip", async () => {
+      const emailAccount = createMockEmailAccount({
+        mailNotificationMode: "ALL",
+      });
+
+      vi.mocked(isPremiumRecord).mockReturnValue(true);
+      vi.mocked(hasAiAccess).mockReturnValue(false);
+
+      await cleanupWebhookAccountOnRateLimitSkip(emailAccount, logger);
+
+      expect(unwatchEmails).not.toHaveBeenCalled();
+    });
+  });
+
   describe("when account has no automation rules", () => {
     it("should return failure", async () => {
       const emailAccount = createMockEmailAccount({
@@ -241,6 +312,62 @@ describe("validateWebhookAccount", () => {
       if (!result.success) {
         expect(await result.response.json()).toEqual({ ok: true });
       }
+    });
+
+    it("processes it for notifications only while a conversation is muted", async () => {
+      // Default notification mode (High priority), no rules, no filing.
+      const emailAccount = createMockEmailAccount({ rules: [] });
+      vi.mocked(isPremiumRecord).mockReturnValue(true);
+      vi.mocked(hasAiAccess).mockReturnValue(true);
+      vi.mocked(prisma.mutedThread.findFirst).mockResolvedValueOnce({
+        id: "muted-1",
+      } as never);
+
+      const result = await validateWebhookAccount(emailAccount, logger);
+
+      expect(result.success).toBe(true);
+      if (result.success)
+        expect(result.data).toMatchObject({
+          hasAutomationRules: false,
+          notifyOnly: true,
+        });
+    });
+
+    it("keeps a pending only-if-no-reply reminder or cancel-on-reply send watched without AI", async () => {
+      const emailAccount = createMockEmailAccount({ rules: [] });
+      vi.mocked(isPremiumRecord).mockReturnValue(true);
+      vi.mocked(hasAiAccess).mockReturnValue(false);
+      vi.mocked(prisma.scheduledEmail.findFirst).mockResolvedValueOnce({
+        id: "send-1",
+      } as never);
+
+      const result = await validateWebhookAccount(emailAccount, logger);
+
+      expect(unwatchEmails).not.toHaveBeenCalled();
+      expect(result.success).toBe(true);
+      if (result.success) expect(result.data.notifyOnly).toBe(true);
+      expect(prisma.snoozedThread.findFirst).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: expect.objectContaining({
+            status: "PENDING",
+            mode: "IF_NO_REPLY",
+          }),
+        }),
+      );
+    });
+
+    it("should succeed without rules when a conversation was moved to Important or Other", async () => {
+      const emailAccount = createMockEmailAccount({ rules: [] });
+      vi.mocked(isPremiumRecord).mockReturnValue(true);
+      vi.mocked(hasAiAccess).mockReturnValue(true);
+      vi.mocked(prisma.splitThreadOverride.findFirst).mockResolvedValueOnce({
+        threadId: "t1",
+      } as never);
+
+      const result = await validateWebhookAccount(emailAccount, logger);
+
+      expect(result.success).toBe(true);
+      if (result.success) expect(result.data.hasAutomationRules).toBe(false);
     });
 
     it("should succeed when filing is enabled with a prompt but no rules", async () => {
@@ -347,6 +474,7 @@ describe("validateWebhookAccount", () => {
           emailAccount,
           hasAutomationRules: true,
           hasAiAccess: true,
+          notifyOnly: false,
         });
       }
     });

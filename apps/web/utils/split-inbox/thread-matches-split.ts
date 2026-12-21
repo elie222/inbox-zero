@@ -1,7 +1,9 @@
 import { internalDateToDate } from "@/utils/date";
 import {
+  matchesCcFilter,
   matchesRecipientFilter,
   matchesSenderFilter,
+  matchesSubjectFilter,
 } from "@/utils/split-inbox/sender-filter";
 import type { ParsedMessage } from "@/utils/types";
 import {
@@ -16,7 +18,8 @@ import type {
 type SplitMessage = Pick<
   ParsedMessage,
   "labelIds" | "headers" | "internalDate"
->;
+> &
+  Partial<Pick<ParsedMessage, "inboxSection">>;
 
 type MatchableSplit = Pick<MailSplit, "matchAll" | "filters">;
 
@@ -77,6 +80,20 @@ function matchesMessage(
   )
     return false;
   if (query.toEmail && !matchesRecipientFilter(message.headers, query.toEmail))
+    return false;
+  if (query.ccEmail && !matchesCcFilter(message.headers, query.ccEmail))
+    return false;
+  if (
+    query.subject &&
+    !matchesSubjectFilter(message.headers.subject, query.subject)
+  )
+    return false;
+  // Only Outlook messages carry a section; Gmail splits never ask for one.
+  if (
+    query.inboxSection &&
+    message.inboxSection != null &&
+    message.inboxSection !== query.inboxSection
+  )
     return false;
   if (query.before) {
     const timestamp = internalDateToDate(message.internalDate, {

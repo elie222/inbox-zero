@@ -8,6 +8,7 @@ import { getMailSettings } from "@/utils/split-inbox/settings.server";
 import { createMailSplitOrThrow } from "@/utils/split-inbox/splits.server";
 import {
   availableLibraryFilters,
+  createdLabelFilters,
   findLibrarySplit,
   SPLIT_LIBRARY,
 } from "@/utils/split-inbox/split-library";
@@ -57,6 +58,7 @@ export async function getMailSplitPresets({
         matchAll: entry.matchAll ?? true,
         filters,
         createsSystemType: entry.createsSystemType ?? null,
+        createsLabel: entry.createsLabel ?? null,
         added: !!split,
         splitId: split?.id ?? null,
       },
@@ -89,10 +91,19 @@ export async function createMailSplitFromPreset({
     });
     return;
   }
+  let filters = preset.filters;
+  if (preset.createsLabel && !filters.length) {
+    const entry = SPLIT_LIBRARY.find((item) => item.name === preset.presetId);
+    const label =
+      (await emailProvider.getLabelByName(preset.createsLabel)) ??
+      (await emailProvider.createLabel(preset.createsLabel));
+    filters = entry ? createdLabelFilters(entry, label.id) : [];
+    if (!filters.length) throw new SafeError("Split preset not available");
+  }
   await createMailSplitOrThrow({
     emailAccountId,
     name: preset.name,
-    filters: preset.filters,
+    filters,
     matchAll: preset.matchAll,
   });
 }

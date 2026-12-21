@@ -35,6 +35,7 @@ async function getEmailAccount({
       calendarBookingLink: true,
       draftDocsUrls: true,
       signature: true,
+      instantIntroText: true,
       includeReferralSignature: true,
       includeSentWithSignature: true,
       sentMessageOpenTrackingEnabled: true,
@@ -45,6 +46,7 @@ async function getEmailAccount({
       followUpAwaitingReplyDays: true,
       followUpNeedsReplyDays: true,
       followUpAutoDraftEnabled: true,
+      followUpReminderMode: true,
       digestSendEmail: true,
     },
   });

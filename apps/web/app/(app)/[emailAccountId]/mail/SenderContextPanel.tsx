@@ -6,13 +6,16 @@ import { Trans, useLingui } from "@lingui/react/macro";
 import {
   Building2Icon,
   ExternalLinkIcon,
+  MessagesSquareIcon,
   type LucideIcon,
   SparklesIcon,
   UsersIcon,
   WalletCardsIcon,
   XIcon,
 } from "lucide-react";
+import { parseAsString, useQueryStates } from "nuqs";
 import { usePublicContactContext } from "@/app/(app)/[emailAccountId]/mail/use-public-contact-context";
+import { useSenderRecentConversations } from "@/app/(app)/[emailAccountId]/mail/use-sender-recent-conversations";
 import { LoadingContent } from "@/components/LoadingContent";
 import { Avatar, AvatarFallback } from "@/components/ui/avatar";
 import { Badge } from "@/components/ui/badge";
@@ -27,9 +30,13 @@ import {
 import type { PublicContactContextUnavailableReason } from "@/utils/ai/public-contact-context";
 import type { PublicContactContext } from "@/utils/ai/public-contact-context-schema";
 import { getSWRFetchErrorMessage } from "@/providers/swr-error";
+import { useAccount } from "@/providers/EmailAccountProvider";
+import { formatShortDate } from "@/utils/date";
 
 type SenderContextPanelProps = {
   messageId: string;
+  /** The conversation being read, left out of Recent conversations. */
+  threadId?: string;
   senderName: string;
   senderEmail: string;
   /**
@@ -43,6 +50,7 @@ type SenderContextPanelProps = {
 /** Who a sender is, from public sources: role, company, and where that came from. */
 export function SenderContextPanel({
   messageId,
+  threadId,
   senderName,
   senderEmail,
   variant,
@@ -85,6 +93,10 @@ export function SenderContextPanel({
           />
         )}
       </LoadingContent>
+      <RecentConversations
+        excludeThreadId={threadId}
+        senderEmail={senderEmail}
+      />
     </div>
   );
 
@@ -197,6 +209,96 @@ function PublicContext({ context }: { context: PublicContactContext }) {
         </div>
       </section>
     </div>
+  );
+}
+
+/** Superhuman's contact pane lists the latest conversations with the sender. */
+function RecentConversations({
+  senderEmail,
+  excludeThreadId,
+}: {
+  senderEmail: string;
+  excludeThreadId?: string;
+}) {
+  const { t, i18n } = useLingui();
+  const { emailAccountId } = useAccount();
+  const { conversations, isLoading, error } = useSenderRecentConversations({
+    senderEmail,
+    excludeThreadId,
+  });
+  const [openThread, setOpenThread] = useQueryStates({
+    "thread-id": parseAsString,
+    "thread-account-id": parseAsString,
+  });
+
+  return (
+    <section className="mt-6 border-border border-t pt-5">
+      <h3 className="font-medium text-foreground text-xs uppercase tracking-wide">
+        <Trans>Recent conversations</Trans>
+      </h3>
+      <div className="mt-3">
+        {isLoading && !conversations.length ? (
+          <div className="space-y-2">
+            <Skeleton className="h-10 w-full" />
+            <Skeleton className="h-10 w-full" />
+          </div>
+        ) : conversations.length ? (
+          <ul className="space-y-1">
+            {conversations.map((conversation) => (
+              <li key={conversation.threadId}>
+                <button
+                  className="flex w-full items-start gap-2 rounded-md px-2 py-1.5 text-left transition-colors hover:bg-muted"
+                  onClick={() =>
+                    setOpenThread(
+                      {
+                        "thread-id": conversation.threadId,
+                        // In All accounts the open conversation names its
+                        // account; this sender's mail is in this one.
+                        "thread-account-id": openThread["thread-account-id"]
+                          ? emailAccountId
+                          : null,
+                      },
+                      { history: "push" },
+                    )
+                  }
+                  type="button"
+                >
+                  <MessagesSquareIcon className="mt-0.5 size-3.5 shrink-0 text-muted-foreground" />
+                  <span className="min-w-0 flex-1">
+                    <span className="flex items-baseline gap-2">
+                      <span className="min-w-0 flex-1 truncate text-foreground text-sm">
+                        {conversation.subject?.trim() || t`(no subject)`}
+                      </span>
+                      {conversation.date ? (
+                        <span className="shrink-0 text-muted-foreground text-xs">
+                          {formatShortDate(conversation.date, {
+                            lowercase: true,
+                            locale: i18n.locale,
+                          })}
+                        </span>
+                      ) : null}
+                    </span>
+                    {conversation.snippet ? (
+                      <span className="line-clamp-1 text-muted-foreground text-xs">
+                        {conversation.snippet}
+                      </span>
+                    ) : null}
+                  </span>
+                </button>
+              </li>
+            ))}
+          </ul>
+        ) : (
+          <p className="px-2 text-muted-foreground text-xs">
+            {error ? (
+              <Trans>Couldn't load conversations with this sender.</Trans>
+            ) : (
+              <Trans>No other conversations with this sender.</Trans>
+            )}
+          </p>
+        )}
+      </div>
+    </section>
   );
 }
 

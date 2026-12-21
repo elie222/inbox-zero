@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { createTestLogger } from "@/__tests__/helpers";
+import { getCalendarClientWithRefresh } from "@/utils/calendar/client";
 import { GoogleCalendarEventProvider } from "@/utils/calendar/providers/google-events";
 
 const calendarMocks = vi.hoisted(() => ({
@@ -15,6 +16,46 @@ vi.mock("@/utils/calendar/client", () => ({
 describe("GoogleCalendarEventProvider", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+  });
+
+  it("sets up one client for calendars read at the same time", async () => {
+    calendarMocks.list.mockResolvedValue({ data: { items: [] } });
+    const provider = createProvider();
+
+    await Promise.all([
+      provider.fetchEvents({ calendarId: "primary" }),
+      provider.fetchEvents({ calendarId: "team@group.calendar.google.com" }),
+    ]);
+
+    expect(getCalendarClientWithRefresh).toHaveBeenCalledTimes(1);
+    expect(calendarMocks.list).toHaveBeenCalledTimes(2);
+  });
+
+  it("sets the client up again after a failed setup", async () => {
+    calendarMocks.list.mockResolvedValue({ data: { items: [] } });
+    vi.mocked(getCalendarClientWithRefresh).mockRejectedValueOnce(
+      new Error("invalid_grant"),
+    );
+    const provider = createProvider();
+
+    await expect(provider.fetchEvents({})).rejects.toThrow("invalid_grant");
+    await expect(provider.fetchEvents({})).resolves.toEqual([]);
+
+    expect(getCalendarClientWithRefresh).toHaveBeenCalledTimes(2);
+  });
+
+  it("reads a secondary calendar when given its ID, the primary one otherwise", async () => {
+    calendarMocks.list.mockResolvedValue({ data: { items: [] } });
+    const provider = createProvider();
+
+    await provider.fetchEvents({
+      calendarId: "team@group.calendar.google.com",
+    });
+    await provider.fetchEvents({});
+
+    expect(
+      calendarMocks.list.mock.calls.map(([args]) => args.calendarId),
+    ).toEqual(["team@group.calendar.google.com", "primary"]);
   });
 
   it("parses the organizer and declined attendees when fetching events", async () => {
@@ -61,6 +102,21 @@ describe("GoogleCalendarEventProvider", () => {
         ],
       }),
     );
+  });
+
+  it("reads the primary calendar unless a calendar id is given", async () => {
+    calendarMocks.list.mockResolvedValue({ data: { items: [] } });
+    const provider = createProvider();
+
+    await provider.fetchEvents({ timeMin: new Date("2026-05-04T00:00:00Z") });
+    await provider.fetchEvents({
+      calendarId: "team@group.calendar.google.com",
+      timeMin: new Date("2026-05-04T00:00:00Z"),
+    });
+
+    expect(
+      calendarMocks.list.mock.calls.map(([args]) => args.calendarId),
+    ).toEqual(["primary", "team@group.calendar.google.com"]);
   });
 
   it("marks all-day events, which Google sends with a date and no time", async () => {

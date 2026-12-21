@@ -20,6 +20,7 @@ import {
   unsubscribeSenderAction,
 } from "@/utils/actions/unsubscriber";
 import { decrementUnsubscribeCreditAction } from "@/utils/actions/premium";
+import { blockSenderAction } from "@/utils/actions/block";
 import { NewsletterStatus } from "@/generated/prisma/enums";
 import {
   assertActionSucceeded,
@@ -261,7 +262,46 @@ async function unsubscribeAndArchive({
   return true;
 }
 
-async function blockSender({
+/**
+ * For a sender with no unsubscribe link: the same Block as the mail screen's
+ * Command K (a provider filter into Trash or Junk Email, listed under Blocked
+ * Senders), not an auto-archive filter. The sender is then shown with the
+ * unsubscribed ones, and mail already received is archived as before. Unlike
+ * an unsubscribe it uses no unsubscribe credit.
+ */
+async function blockSenderWithoutLink({
+  sender,
+  emailAccountId,
+  queueArchiveSenders,
+}: {
+  sender: string;
+  emailAccountId: string;
+  queueArchiveSenders: QueueArchiveSendersFn;
+}) {
+  const blockResult = await blockSenderAction(emailAccountId, {
+    value: sender,
+    kind: "address",
+  });
+  assertActionSucceeded(blockResult);
+  const statusResult = await setSenderStatusAction(emailAccountId, {
+    senderEmail: sender,
+    status: NewsletterStatus.UNSUBSCRIBED,
+  });
+  assertActionSucceeded(statusResult);
+  await queueArchiveSenders({ senders: [sender] });
+  return blockResult?.data;
+}
+
+function getBlockedToast(
+  i18n: I18n,
+  blocked: { movesTo: "trash" | "junk" } | undefined,
+) {
+  return blocked?.movesTo === "junk"
+    ? i18n._(msg`Sender blocked. New mail goes to Junk Email.`)
+    : i18n._(msg`Sender blocked. New mail goes to Trash.`);
+}
+
+async function autoArchiveSender({
   sender,
   emailAccountId,
   labelId,
@@ -309,7 +349,7 @@ export function useUnsubscribe<T extends Row>({
   posthog: PostHog;
   refetchPremium: () => Promise<UserResponse | null | undefined>;
 }) {
-  const { t } = useLingui();
+  const { t, i18n } = useLingui();
   const analytics = useProductAnalytics("bulk_unsubscribe");
   const [unsubscribeLoading, setUnsubscribeLoading] = useState(false);
   const { queueArchiveSenders } = useArchiveSenderQueueActions(emailAccountId);
@@ -357,7 +397,7 @@ export function useUnsubscribe<T extends Row>({
         await mutate();
       } else {
         if (!userFacingUnsubscribeLink) {
-          await blockSender({
+          const blocked = await blockSenderWithoutLink({
             sender: item.name,
             emailAccountId,
             queueArchiveSenders,
@@ -365,11 +405,8 @@ export function useUnsubscribe<T extends Row>({
           analytics.captureAction("unsubscribe_sender_completed", {
             outcome: "blocked_sender",
           });
-          toastSuccess({
-            description: t`Sender blocked. Future emails will be archived.`,
-          });
+          toastSuccess({ description: getBlockedToast(i18n, blocked) });
           await mutate();
-          await refreshPremium(refetchPremium);
           return;
         }
 
@@ -426,6 +463,7 @@ export function useUnsubscribe<T extends Row>({
     queueArchiveSenders,
     archiveOnUnsubscribe,
     t,
+    i18n,
   ]);
 
   return {
@@ -493,14 +531,10 @@ export function useBulkUnsubscribe<T extends Row>({
         filter,
         onDeselectItem,
         newStatus: NewsletterStatus.UNSUBSCRIBED,
-        getNewStatus: (item) =>
-          getAutomaticUnsubscribeLink(item.unsubscribeLink)
-            ? NewsletterStatus.UNSUBSCRIBED
-            : NewsletterStatus.AUTO_ARCHIVED,
         ...messages,
         processItem: async (item) => {
           if (!getAutomaticUnsubscribeLink(item.unsubscribeLink)) {
-            await blockSender({
+            await blockSenderWithoutLink({
               sender: item.name,
               emailAccountId,
               queueArchiveSenders,
@@ -577,7 +611,7 @@ async function autoArchive({
   queueArchiveSenders: QueueArchiveSendersFn;
   i18n: I18n;
 }) {
-  await blockSender({
+  await autoArchiveSender({
     sender: name,
     emailAccountId,
     labelId,
@@ -753,7 +787,7 @@ export function useBulkAutoArchive<T extends Row>({
             other: "# senders",
           })}`,
         processItem: async (item) => {
-          await blockSender({
+          await autoArchiveSender({
             sender: item.name,
             emailAccountId,
             queueArchiveSenders,
@@ -1147,7 +1181,7 @@ export function useBulkUnsubscribeShortcuts<T extends Row>({
   emailAccountId: string;
   userEmail: string;
 }) {
-  const { t } = useLingui();
+  const { t, i18n } = useLingui();
   const { queueArchiveSenders } = useArchiveSenderQueueActions(emailAccountId);
   const [archiveOnUnsubscribe] = useArchiveOnUnsubscribe();
 
@@ -1206,16 +1240,13 @@ export function useBulkUnsubscribeShortcuts<T extends Row>({
           );
 
           if (!userFacingUnsubscribeLink) {
-            await blockSender({
+            const blocked = await blockSenderWithoutLink({
               sender: item.name,
               emailAccountId,
               queueArchiveSenders,
             });
-            toastSuccess({
-              description: t`Sender blocked. Future emails will be archived.`,
-            });
+            toastSuccess({ description: getBlockedToast(i18n, blocked) });
             await mutate();
-            await refreshPremium(refetchPremium);
             return;
           }
 
@@ -1269,6 +1300,7 @@ export function useBulkUnsubscribeShortcuts<T extends Row>({
     queueArchiveSenders,
     archiveOnUnsubscribe,
     t,
+    i18n,
   ]);
 }
 

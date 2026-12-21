@@ -7,6 +7,8 @@ import {
   enforceConfiguredReasoningRetention,
   enforceDraftSentTextRetention,
 } from "@/utils/privacy/reasoning-retention";
+import { enforceThreadSummaryRetention } from "@/utils/thread-summary/retention";
+import { enforceSentMessageOpenDetailsRetention } from "@/utils/email/sent-message-open/retention";
 
 export const maxDuration = 300;
 
@@ -33,16 +35,26 @@ export const POST = withError("cron/reasoning-retention", async (request) => {
 });
 
 async function runReasoningRetention(request: RequestWithLogger) {
-  const [reasoning, draftSentText] = await Promise.all([
-    enforceConfiguredReasoningRetention({
-      days: env.REASONING_RETENTION_DAYS,
-      logger: request.logger,
-    }),
-    enforceDraftSentTextRetention({
-      days: env.DRAFT_SENT_TEXT_RETENTION_DAYS,
-      logger: request.logger,
-    }),
-  ]);
+  const [reasoning, draftSentText, threadSummaries, sentMessageOpens] =
+    await Promise.all([
+      enforceConfiguredReasoningRetention({
+        days: env.REASONING_RETENTION_DAYS,
+        logger: request.logger,
+      }),
+      enforceDraftSentTextRetention({
+        days: env.DRAFT_SENT_TEXT_RETENTION_DAYS,
+        logger: request.logger,
+      }),
+      // Auto Summarize's stored AI summaries of email content.
+      enforceThreadSummaryRetention({ logger: request.logger }),
+      // Recent Opens' stored subjects and recipients.
+      enforceSentMessageOpenDetailsRetention({ logger: request.logger }),
+    ]);
 
-  return NextResponse.json({ reasoning, draftSentText });
+  return NextResponse.json({
+    reasoning,
+    draftSentText,
+    threadSummaries,
+    sentMessageOpens,
+  });
 }

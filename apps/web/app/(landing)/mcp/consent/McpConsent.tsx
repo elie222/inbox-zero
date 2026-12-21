@@ -10,6 +10,7 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { updateMcpServerAccessAction } from "@/utils/actions/api-key";
 import { getActionErrorMessage } from "@/utils/error";
 import { redirectToSafeUrl } from "@/utils/redirect";
+import { permissionLabel } from "@/app/(landing)/mcp/consent/permission-label";
 
 const client = createAuthClient({
   plugins: [oauthProviderClient()],
@@ -125,23 +126,4 @@ export function McpConsent({
       </Card>
     </main>
   );
-}
-
-function permissionLabel(scope: string, mailboxTools: boolean) {
-  switch (scope) {
-    case "mcp:read":
-      return mailboxTools
-        ? "Read and search mail (required)"
-        : "View rules and statistics (required)";
-    case "mcp:write":
-      return mailboxTools
-        ? "Create drafts, organize mail, and manage rules"
-        : "Manage rules, including rules that act on your mail";
-    case "mcp:send":
-      return "Send email";
-    case "offline_access":
-      return "Stay connected when you are away";
-    default:
-      return scope;
-  }
 }

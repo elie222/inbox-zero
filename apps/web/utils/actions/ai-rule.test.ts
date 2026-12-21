@@ -152,6 +152,18 @@ describe("runRulesAction", () => {
     );
   });
 
+  it("refuses a message from another thread before running any rule", async () => {
+    const result = await runRulesAction("account-1", {
+      messageId: "message-1",
+      threadId: "thread-other",
+      isTest: false,
+    });
+
+    expect(result?.serverError).toContain("not in the given thread");
+    expect(prisma.executedRule.findMany).not.toHaveBeenCalled();
+    expect(runRulesMock).not.toHaveBeenCalled();
+  });
+
   it("does not flush logger for non-test runs", async () => {
     const result = await runRulesAction("account-1", {
       messageId: "message-1",

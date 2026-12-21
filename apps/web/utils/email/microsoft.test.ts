@@ -993,6 +993,34 @@ describe("OutlookProvider.removeThreadLabels", () => {
   });
 });
 
+describe("OutlookProvider.prepareMessageReads", () => {
+  it("loads the folder IDs before it starts on the categories", async () => {
+    const provider = new OutlookProvider({} as never, createTestLogger());
+    const calls: string[] = [];
+    getFolderIdsMock.mockImplementation(async () => {
+      calls.push("folders:start");
+      await Promise.resolve();
+      calls.push("folders:end");
+      return {};
+    });
+    vi.spyOn(outlookMessageModule, "getCategoryMap").mockImplementation(
+      async () => {
+        calls.push("categories");
+        return new Map();
+      },
+    );
+
+    await provider.prepareMessageReads();
+
+    expect(calls).toEqual(["folders:start", "folders:end", "categories"]);
+    expect(getFolderIdsMock).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.anything(),
+      { includeDrafts: false },
+    );
+  });
+});
+
 describe("OutlookProvider.getMessagesBatch", () => {
   it("fills the folder and category caches once before fetching", async () => {
     const provider = new OutlookProvider({} as never, createTestLogger());
@@ -1382,6 +1410,50 @@ describe("OutlookProvider.getThreadsWithQuery", () => {
         .sort();
     expect(await ids("@rakazo.com")).toEqual(["cc", "to"]);
     expect(await ids("hello@rakazo.com")).toEqual(["cc"]);
+  });
+
+  it("keeps only mail matching the subject and Cc filters, scanned locally", async () => {
+    const message = (id: string, subject: string, cc?: string) => {
+      const result = createMessage({
+        id,
+        conversationId: id,
+        parentFolderId: "inbox-folder-id",
+      });
+      result.subject = subject;
+      result.toRecipients = [{ emailAddress: { address: "me@example.com" } }];
+      result.ccRecipients = cc ? [{ emailAddress: { address: cc } }] : [];
+      return result;
+    };
+    // A fresh client per query: the provider narrows the page it was given.
+    const clientFor = () =>
+      createMockOutlookClient([], {
+        responsesByApiPath: {
+          "/me/messages": {
+            value: [
+              message("hit", "Your Invoice for May", "Billing@Example.org"),
+              message("no-cc", "Invoice"),
+              message("other", "Lunch", "billing@example.org"),
+            ],
+          },
+        },
+      });
+    let client = clientFor();
+    const ids = async (query: { subject?: string; ccEmail?: string }) => {
+      client = clientFor();
+      return (
+        await new OutlookProvider(client).getThreadsWithQuery({
+          query: { type: "inbox", ...query },
+        })
+      ).threads
+        .map((thread) => thread.id)
+        .sort();
+    };
+    expect(await ids({ subject: "invoice" })).toEqual(["hit", "no-cc"]);
+    expect(await ids({ ccEmail: "@example.org" })).toEqual(["hit", "other"]);
+    expect(
+      await ids({ subject: "invoice", ccEmail: "billing@example.org" }),
+    ).toEqual(["hit"]);
+    expect(client.getRequestLog()[0].filter ?? "").not.toContain("subject");
   });
 
   it.each([

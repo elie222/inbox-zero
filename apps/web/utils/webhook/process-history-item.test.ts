@@ -26,15 +26,30 @@ import { sendMobilePushNotification } from "@/utils/mobile-push";
 import { processFilingReply } from "@/utils/drive/handle-filing-reply";
 import { getFilebotEmail } from "@/utils/filebot/is-filebot-email";
 import { SafeError } from "@/utils/error";
+import { cancelRemindersAnsweredByReply } from "@/utils/snooze/reply";
+import { clearRemindersAnsweredByUser } from "@/utils/snooze/reminder-label";
+import { cancelScheduledEmailsOnReply } from "@/utils/scheduled-email/cancel-on-reply";
+import { settleAwaitingReplyOnInbound } from "@/utils/follow-up/inbound-reply";
 
 vi.mock("@/utils/prisma", () => ({
   default: {
     executedRule: {
       findFirst: vi.fn().mockResolvedValue(null),
     },
+    // The notification mode; null falls back to High priority.
+    emailAccount: {
+      findUnique: vi.fn().mockResolvedValue(null),
+    },
     newsletter: {
       findFirst: vi.fn().mockResolvedValue(null),
       findMany: vi.fn().mockResolvedValue([]),
+      findUnique: vi.fn().mockResolvedValue(null),
+    },
+    mutedThread: {
+      findMany: vi.fn().mockResolvedValue([]),
+      deleteMany: vi.fn().mockResolvedValue({ count: 0 }),
+    },
+    splitThreadOverride: {
       findUnique: vi.fn().mockResolvedValue(null),
     },
   },
@@ -71,6 +86,24 @@ vi.mock("@/utils/mobile-push", () => ({
   sendMobilePushNotification: vi.fn().mockResolvedValue(undefined),
 }));
 
+vi.mock("@/utils/snooze/reply", () => ({
+  cancelRemindersAnsweredByReply: vi.fn().mockResolvedValue({
+    cancelledIds: [],
+  }),
+}));
+
+vi.mock("@/utils/snooze/reminder-label", () => ({
+  clearRemindersAnsweredByUser: vi.fn().mockResolvedValue([]),
+}));
+
+vi.mock("@/utils/scheduled-email/cancel-on-reply", () => ({
+  cancelScheduledEmailsOnReply: vi.fn().mockResolvedValue([]),
+}));
+
+vi.mock("@/utils/follow-up/inbound-reply", () => ({
+  settleAwaitingReplyOnInbound: vi.fn().mockResolvedValue("none"),
+}));
+
 const logger = createTestLogger();
 
 describe("Provider Edge Cases", () => {
@@ -103,6 +136,141 @@ describe("Provider Edge Cases", () => {
     logger,
   };
 
+  it("keeps new mail in a conversation the user moved to Other out of Important", async () => {
+    vi.mocked(prisma.splitThreadOverride.findUnique).mockResolvedValueOnce({
+      important: false,
+    } as never);
+    const message = getMockParsedMessage({
+      internalDate: String(Date.now() - 60_000),
+      labelIds: ["INBOX", "IMPORTANT"],
+    });
+    const provider = createMockEmailProvider();
+
+    await processHistoryItem(
+      { messageId: message.id, message },
+      { ...baseOptions, provider, isNewMessage: true },
+    );
+
+    expect(provider.setMessagesImportance).toHaveBeenCalledWith(
+      [message.id],
+      false,
+    );
+  });
+
+  it("leaves Outlook updates and the user's sent mail out of a moved conversation's split", async () => {
+    vi.mocked(prisma.splitThreadOverride.findUnique).mockResolvedValue({
+      important: true,
+    } as never);
+    const message = getMockParsedMessage({
+      internalDate: String(Date.now() - 60_000),
+      labelIds: ["INBOX"],
+      inboxSection: "other",
+    });
+
+    // The user moved the message to Other in Outlook itself.
+    const updated = createMockEmailProvider({
+      isSentMessage: vi.fn().mockReturnValue(false),
+    });
+    await processHistoryItem(
+      { messageId: message.id, message },
+      { ...baseOptions, provider: updated, isNewMessage: false },
+    );
+    expect(updated.setMessagesImportance).not.toHaveBeenCalled();
+
+    // The user's own reply in the conversation.
+    const sent = createMockEmailProvider({
+      isSentMessage: vi.fn().mockReturnValue(true),
+    });
+    await processHistoryItem(
+      { messageId: message.id, message },
+      { ...baseOptions, provider: sent, isNewMessage: true },
+    );
+    expect(sent.setMessagesImportance).not.toHaveBeenCalled();
+    vi.mocked(prisma.splitThreadOverride.findUnique).mockReset();
+  });
+
+  it("cancels scheduled sends on reply without AI access, and survives a failure", async () => {
+    const message = getMockParsedMessage({
+      internalDate: String(Date.now() - 60_000),
+    });
+    const provider = createMockEmailProvider();
+    vi.mocked(cancelScheduledEmailsOnReply).mockRejectedValueOnce(
+      new Error("db down"),
+    );
+    await processHistoryItem(
+      { messageId: message.id, message },
+      { ...baseOptions, provider, hasAiAccess: false },
+    );
+    expect(cancelScheduledEmailsOnReply).toHaveBeenCalledWith(
+      expect.objectContaining({
+        emailAccountId: baseOptions.emailAccount.id,
+        ownerEmail: baseOptions.emailAccount.email,
+        threadId: message.threadId,
+        message,
+      }),
+    );
+    expect(sendOtpPushNotification).toHaveBeenCalledTimes(1);
+  });
+
+  it("settles Awaiting Reply on a reply without AI access, telling it the rules will not run", async () => {
+    const message = getMockParsedMessage({
+      internalDate: String(Date.now() - 60_000),
+    });
+    const provider = createMockEmailProvider();
+    await processHistoryItem(
+      { messageId: message.id, message },
+      { ...baseOptions, provider, hasAiAccess: false },
+    );
+    expect(settleAwaitingReplyOnInbound).toHaveBeenCalledWith(
+      expect.objectContaining({
+        emailAccountId: baseOptions.emailAccount.id,
+        threadId: message.threadId,
+        conversationRulesRun: false,
+      }),
+    );
+  });
+
+  it("tells the settle step when the conversation-status rules run next", async () => {
+    const message = getMockParsedMessage({
+      internalDate: String(Date.now() - 60_000),
+    });
+    const provider = createMockEmailProvider();
+    await processHistoryItem(
+      { messageId: message.id, message },
+      {
+        ...baseOptions,
+        provider,
+        hasAiAccess: true,
+        hasAutomationRules: true,
+      },
+    );
+    expect(settleAwaitingReplyOnInbound).toHaveBeenCalledWith(
+      expect.objectContaining({ conversationRulesRun: true }),
+    );
+    expect(runRules).toHaveBeenCalledTimes(1);
+  });
+
+  it("skips the copy an Outlook reminder put in the Inbox", async () => {
+    vi.mocked(settleAwaitingReplyOnInbound).mockResolvedValueOnce(
+      "reminder-copy",
+    );
+    const message = getMockParsedMessage({
+      internalDate: String(Date.now() - 60_000),
+    });
+    const provider = createMockEmailProvider();
+    await processHistoryItem(
+      { messageId: message.id, message },
+      {
+        ...baseOptions,
+        provider,
+        hasAiAccess: true,
+        hasAutomationRules: true,
+      },
+    );
+    expect(runRules).not.toHaveBeenCalled();
+    expect(sendOtpPushNotification).not.toHaveBeenCalled();
+  });
+
   it.each([
     ["older than 24 hours", -24 * 60 * 60 * 1000 - 1, false],
     ["exactly 24 hours", -24 * 60 * 60 * 1000, true],
@@ -133,10 +301,133 @@ describe("Provider Edge Cases", () => {
       shouldProcess ? 1 : 0,
     );
     expect(runRules).toHaveBeenCalledTimes(shouldProcess ? 1 : 0);
+    expect(cancelScheduledEmailsOnReply).toHaveBeenCalledTimes(
+      shouldProcess ? 1 : 0,
+    );
     if (!shouldProcess) {
       expect(processAttachmentsForFiling).not.toHaveBeenCalled();
       expect(categorizeSender).not.toHaveBeenCalled();
     }
+  });
+
+  describe("muted conversations", () => {
+    const mutedAt = new Date("2024-01-01T00:59:30Z");
+
+    it("files away a reply and skips rules and pushes", async () => {
+      vi.mocked(prisma.mutedThread.findMany).mockResolvedValueOnce([
+        { threadId: "thread-muted", mutedAt } as never,
+      ]);
+      const message = getMockParsedMessage({
+        threadId: "thread-muted",
+        labelIds: ["INBOX", "UNREAD"],
+        internalDate: String(Date.now() - 1000),
+      });
+      const provider = createMockEmailProvider({
+        getLabelByName: vi
+          .fn()
+          .mockResolvedValue({ id: "Label_muted", name: "Inbox Zero/Muted" }),
+      });
+      await processHistoryItem(
+        { messageId: message.id, message },
+        {
+          ...baseOptions,
+          provider,
+          hasAutomationRules: true,
+          hasAiAccess: true,
+          isNewMessage: true,
+        },
+      );
+      expect(provider.labelMessage).toHaveBeenCalledWith({
+        messageId: message.id,
+        labelId: "Label_muted",
+        labelName: "Inbox Zero/Muted",
+      });
+      expect(provider.archiveMessages).toHaveBeenCalledWith([message.id]);
+      expect(provider.markMessagesReadState).toHaveBeenCalledWith(
+        [message.id],
+        true,
+      );
+      expect(sendOtpPushNotification).not.toHaveBeenCalled();
+      expect(runRules).not.toHaveBeenCalled();
+    });
+
+    it("leaves a filed reply the user put back alone on an Outlook update", async () => {
+      vi.mocked(prisma.mutedThread.findMany).mockResolvedValueOnce([
+        { threadId: "thread-muted", mutedAt } as never,
+      ]);
+      // Outlook reports categories by name when it has no id for them.
+      const message = getMockParsedMessage({
+        threadId: "thread-muted",
+        labelIds: ["INBOX", "UNREAD", "Inbox Zero/Muted"],
+        internalDate: String(Date.now() - 1000),
+      });
+      const provider = createMockEmailProvider({
+        name: "microsoft",
+        getLabelByName: vi.fn().mockResolvedValue({
+          id: "category-muted",
+          name: "Inbox Zero/Muted",
+        }),
+      });
+      await processHistoryItem(
+        { messageId: message.id, message },
+        {
+          ...baseOptions,
+          provider,
+          hasAutomationRules: true,
+          hasAiAccess: true,
+          isNewMessage: false,
+        },
+      );
+      expect(provider.archiveMessages).not.toHaveBeenCalled();
+      expect(provider.markMessagesReadState).not.toHaveBeenCalled();
+      expect(provider.labelMessage).not.toHaveBeenCalled();
+      // Still a reply to a muted conversation: no rules, no pushes.
+      expect(runRules).not.toHaveBeenCalled();
+      expect(sendOtpPushNotification).not.toHaveBeenCalled();
+    });
+
+    it("processes the mail normally when the mute check fails", async () => {
+      vi.mocked(prisma.mutedThread.findMany).mockRejectedValueOnce(
+        new Error("database unavailable"),
+      );
+      const message = getMockParsedMessage({
+        internalDate: String(Date.now() - 1000),
+      });
+      const provider = createMockEmailProvider();
+      await processHistoryItem(
+        { messageId: message.id, message },
+        {
+          ...baseOptions,
+          provider,
+          hasAutomationRules: true,
+          hasAiAccess: true,
+        },
+      );
+      expect(runRules).toHaveBeenCalledTimes(1);
+    });
+
+    it("leaves mail that arrived before the mute alone", async () => {
+      vi.mocked(prisma.mutedThread.findMany).mockResolvedValueOnce([
+        { threadId: "thread-muted", mutedAt } as never,
+      ]);
+      const message = getMockParsedMessage({
+        threadId: "thread-muted",
+        labelIds: ["INBOX"],
+        internalDate: String(mutedAt.getTime() - 1000),
+      });
+      const provider = createMockEmailProvider();
+      await processHistoryItem(
+        { messageId: message.id, message },
+        {
+          ...baseOptions,
+          provider,
+          hasAutomationRules: true,
+          hasAiAccess: true,
+        },
+      );
+      expect(provider.archiveMessages).not.toHaveBeenCalled();
+      expect(runRules).toHaveBeenCalledTimes(1);
+    });
   });
 
   it("still handles old filebot replies", async () => {
@@ -165,6 +456,113 @@ describe("Provider Edge Cases", () => {
       { ...baseOptions, provider },
     );
     expect(handleOutboundMessage).toHaveBeenCalled();
+  });
+
+  describe("Remind me", () => {
+    it("cancels only-if-no-reply reminders when someone else replies, even without AI", async () => {
+      const message = getMockParsedMessage({
+        internalDate: String(Date.now() - 60_000),
+      });
+      const provider = createMockEmailProvider({
+        isSentMessage: vi.fn().mockReturnValue(false),
+      });
+
+      await processHistoryItem(
+        { messageId: message.id, message },
+        { ...baseOptions, provider, hasAiAccess: false },
+      );
+
+      expect(cancelRemindersAnsweredByReply).toHaveBeenCalledWith(
+        expect.objectContaining({
+          emailAccountId: baseOptions.emailAccount.id,
+          threadId: message.threadId,
+          receivedAt: new Date(Date.now() - 60_000),
+        }),
+      );
+      expect(clearRemindersAnsweredByUser).not.toHaveBeenCalled();
+    });
+
+    it("still cancels them for a reply caught up after a day", async () => {
+      const message = getMockParsedMessage({
+        internalDate: String(Date.now() - 48 * 60 * 60 * 1000),
+      });
+      const provider = createMockEmailProvider({
+        isSentMessage: vi.fn().mockReturnValue(false),
+      });
+
+      await processHistoryItem(
+        { messageId: message.id, message },
+        { ...baseOptions, provider },
+      );
+
+      expect(cancelRemindersAnsweredByReply).toHaveBeenCalled();
+    });
+
+    it("keeps processing when cancelling a reminder fails", async () => {
+      vi.mocked(cancelRemindersAnsweredByReply).mockRejectedValueOnce(
+        new Error("db down"),
+      );
+      const message = getMockParsedMessage({
+        internalDate: String(Date.now() - 60_000),
+      });
+      const provider = createMockEmailProvider({
+        isSentMessage: vi.fn().mockReturnValue(false),
+      });
+
+      await processHistoryItem(
+        { messageId: message.id, message },
+        { ...baseOptions, provider },
+      );
+
+      expect(sendOtpPushNotification).toHaveBeenCalled();
+    });
+
+    it("clears the Reminder mark when the user replies, and keeps the reminder", async () => {
+      const message = getMockParsedMessage({
+        internalDate: String(Date.now() - 60_000),
+      });
+      const provider = createMockEmailProvider({
+        isSentMessage: vi.fn().mockReturnValue(true),
+      });
+
+      await processHistoryItem(
+        { messageId: message.id, message },
+        { ...baseOptions, provider },
+      );
+
+      expect(clearRemindersAnsweredByUser).toHaveBeenCalledWith(
+        expect.objectContaining({
+          emailAccountId: baseOptions.emailAccount.id,
+          threadId: message.threadId,
+          sentAt: new Date(Number(message.internalDate)),
+        }),
+      );
+      expect(cancelRemindersAnsweredByReply).not.toHaveBeenCalled();
+      expect(handleOutboundMessage).toHaveBeenCalled();
+    });
+
+    it("fences an 'updated' delivery of an earlier sent message on its send time", async () => {
+      // On Outlook, labelling the user's own sent message as the reminder
+      // returns fires an "updated" notification for that message. Its send
+      // time is before the return, so the mark it just got must stay.
+      const sentBeforeReturn = Date.now() - 2 * 60 * 60 * 1000;
+      const message = getMockParsedMessage({
+        internalDate: String(sentBeforeReturn),
+        labelIds: ["SENT", "label-reminder"],
+      });
+      const provider = createMockEmailProvider({
+        isSentMessage: vi.fn().mockReturnValue(true),
+      });
+
+      await processHistoryItem(
+        { messageId: message.id, message },
+        { ...baseOptions, provider, isNewMessage: false },
+      );
+
+      expect(clearRemindersAnsweredByUser).toHaveBeenCalledWith(
+        expect.objectContaining({ sentAt: new Date(sentBeforeReturn) }),
+      );
+    });
   });
 
   describe("To Reply arrival alerts", () => {
@@ -296,6 +694,104 @@ describe("Provider Edge Cases", () => {
       await processArrival();
       expect(sendMobilePushNotification).not.toHaveBeenCalled();
       expect(runRules).not.toHaveBeenCalled();
+    });
+
+    it("alerts for any new email in All, even without AI access", async () => {
+      vi.mocked(prisma.emailAccount.findUnique).mockResolvedValueOnce({
+        mailNotificationMode: "ALL",
+        mailSplits: [],
+      } as never);
+      const message = getMockParsedMessage({
+        id: "plain-arrival",
+        threadId: "provider-conversation",
+        labelIds: ["INBOX", "UNREAD"],
+        internalDate: String(Date.now() - 60_000),
+      });
+      await processHistoryItem(
+        { messageId: message.id, message },
+        {
+          ...baseOptions,
+          provider: createMockEmailProvider({
+            isSentMessage: vi.fn().mockReturnValue(false),
+          }),
+          hasAutomationRules: true,
+          hasAiAccess: false,
+          isNewMessage: true,
+        },
+      );
+      expect(runRules).not.toHaveBeenCalled();
+      expect(sendMobilePushNotification).toHaveBeenCalledOnce();
+      expect(
+        vi.mocked(sendMobilePushNotification).mock.calls[0][0].notification.data
+          ?.type,
+      ).toBe("new_mail");
+    });
+
+    it("alerts once in All for an account with no rules, running nothing else", async () => {
+      vi.mocked(prisma.emailAccount.findUnique).mockResolvedValueOnce({
+        mailNotificationMode: "ALL",
+        mailSplits: [],
+      } as never);
+      const message = getMockParsedMessage({
+        id: "no-rules-arrival",
+        threadId: "provider-conversation",
+        labelIds: ["INBOX", "UNREAD"],
+        internalDate: String(Date.now() - 60_000),
+      });
+      await processHistoryItem(
+        { messageId: message.id, message },
+        {
+          ...baseOptions,
+          emailAccount: {
+            ...getDefaultEmailAccount(),
+            autoCategorizeSenders: true,
+          },
+          provider: createMockEmailProvider({
+            isSentMessage: vi.fn().mockReturnValue(false),
+          }),
+          hasAutomationRules: false,
+          hasAiAccess: true,
+          notifyOnly: true,
+          isNewMessage: true,
+        },
+      );
+      expect(runRules).not.toHaveBeenCalled();
+      expect(categorizeSender).not.toHaveBeenCalled();
+      expect(sendMobilePushNotification).toHaveBeenCalledOnce();
+    });
+
+    it("leaves sent mail alone for an account watched only for notifications", async () => {
+      const message = getMockParsedMessage({
+        internalDate: String(Date.now() - 60_000),
+      });
+      await processHistoryItem(
+        { messageId: message.id, message },
+        {
+          ...baseOptions,
+          provider: createMockEmailProvider({
+            isSentMessage: vi.fn().mockReturnValue(true),
+          }),
+          hasAiAccess: true,
+          notifyOnly: true,
+          isNewMessage: true,
+        },
+      );
+      expect(handleOutboundMessage).not.toHaveBeenCalled();
+      expect(sendMobilePushNotification).not.toHaveBeenCalled();
+      // A reminder the account returned is still cleared by the user's reply.
+      expect(clearRemindersAnsweredByUser).toHaveBeenCalledWith(
+        expect.objectContaining({ threadId: message.threadId }),
+      );
+    });
+
+    it("sends no To Reply alert when notifications are off", async () => {
+      vi.mocked(prisma.emailAccount.findUnique).mockResolvedValueOnce({
+        mailNotificationMode: "OFF",
+        mailSplits: [],
+      } as never);
+      await processArrival();
+      expect(runRules).toHaveBeenCalledOnce();
+      expect(sendMobilePushNotification).not.toHaveBeenCalled();
     });
 
     it("continues processing when push delivery throws", async () => {

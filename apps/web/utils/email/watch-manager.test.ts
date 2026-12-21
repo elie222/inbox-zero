@@ -10,6 +10,7 @@ import {
 } from "@/utils/error-messages";
 import { fetchGoogleOpenIdProfile } from "@/utils/gmail/oauth";
 import { logErrorWithDedupe } from "@/utils/log-error-with-dedupe";
+import { hasAiAccess } from "@/utils/premium";
 import {
   ensureEmailAccountsWatched,
   stopWatchingEmailAccount,
@@ -60,6 +61,7 @@ describe("ensureEmailAccountsWatched", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     vi.useRealTimers();
+    vi.mocked(hasAiAccess).mockReturnValue(true);
     vi.mocked(cleanupInvalidTokens).mockResolvedValue(undefined);
     vi.mocked(fetchGoogleOpenIdProfile).mockResolvedValue({
       email: "account@example.com",
@@ -228,6 +230,37 @@ describe("ensureEmailAccountsWatched", () => {
         emailAccountId: "email-account-id",
       }),
     );
+  });
+
+  it("keeps watching an account without AI access whose notifications are All or Split", async () => {
+    vi.mocked(hasAiAccess).mockReturnValue(false);
+    const watchEmails = vi.fn().mockResolvedValue({
+      expirationDate: new Date(Date.now() + 3_600_000),
+    });
+    vi.mocked(createEmailProvider).mockResolvedValue({
+      name: "google",
+      getAccessToken: () => "access-token",
+      watchEmails,
+    } as any);
+
+    for (const mailNotificationMode of [
+      "ALL",
+      "SPLITS",
+      "HIGH_PRIORITY",
+      null,
+    ]) {
+      vi.mocked(prisma.emailAccount.findMany).mockResolvedValueOnce([
+        {
+          ...getWatchedEmailAccount({
+            watchEmailsExpirationDate: new Date(Date.now() + 3_600_000),
+          }),
+          mailNotificationMode,
+        },
+      ] as any);
+      await ensureEmailAccountsWatched({ userIds: null, logger });
+    }
+
+    expect(watchEmails).toHaveBeenCalledTimes(2);
   });
 
   it("does not touch the watch lapsed error when the watch was already healthy", async () => {

@@ -37,6 +37,13 @@ export type InboxZeroDesktopApi = {
     options?: { callbackPath?: string },
   ) => Promise<void>;
   supportsNoMatchingMessage?: boolean;
+  /** The local mail engine can filter to conversations awaiting a reply. */
+  supportsAwaitingReply?: boolean;
+  /**
+   * The local mail engine passes a reminder's mode (only if no reply,
+   * Someday) to the server. Older engines drop it.
+   */
+  supportsSnoozeModes?: boolean;
   mailEngine?: (payload: unknown) => Promise<unknown>;
   mailEngineSubscribe?: (input: unknown) => Promise<unknown>;
   mailEngineUnsubscribe?: (subscriptionId: string) => Promise<unknown>;

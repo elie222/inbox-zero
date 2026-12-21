@@ -1,5 +1,6 @@
 import { z } from "zod";
 import {
+  isValidSubjectFilter,
   MAX_SPLIT_FILTERS,
   mailSplitFiltersSchema,
 } from "@/utils/split-inbox/split-filters";
@@ -11,6 +12,12 @@ import { microsoftGraphPageTokenSchema } from "@/utils/outlook/page-token";
 import { senderFilterSchema } from "@/utils/split-inbox/sender-filter";
 import { createSearchParams } from "@/utils/url";
 
+const subjectFilterSchema = z
+  .string()
+  .trim()
+  .min(1)
+  .refine(isValidSubjectFilter, "Enter subject text without quotes");
+
 /**
  * One branch of a "match any" split. Leaves are single conditions, so the
  * provider can OR them without having to interpret a nested expression.
@@ -20,6 +27,8 @@ const threadsQueryLeaf = z
     labelId: z.string().trim().min(1).nullish(),
     fromEmail: z.string().trim().min(1).nullish(),
     toEmail: senderFilterSchema.nullish(),
+    ccEmail: senderFilterSchema.nullish(),
+    subject: subjectFilterSchema.nullish(),
     isUnread: z.literal(true).nullish(),
     before: z.coerce.date().nullish(),
     inboxSection: z.enum(["focused", "other"]).nullish(),
@@ -59,6 +68,10 @@ export const threadsQuery = z
     fromEmail: z.string().nullish(),
     /** Addressed to this address or @domain, in To or Cc. */
     toEmail: senderFilterSchema.nullish(),
+    /** This address or @domain is in Cc. */
+    ccEmail: senderFilterSchema.nullish(),
+    /** The subject contains this text, case-insensitively. */
+    subject: subjectFilterSchema.nullish(),
     limit: z.coerce.number().max(100).nullish(),
     type: z.string().nullish(),
     folderId: z.string().nullish(), // For Outlook
@@ -91,6 +104,8 @@ export const threadsQuery = z
         !query.q &&
         !query.fromEmail &&
         !query.toEmail &&
+        !query.ccEmail &&
+        !query.subject &&
         !query.labelId &&
         !query.labelIds?.length &&
         !query.excludeLabelNames?.length &&

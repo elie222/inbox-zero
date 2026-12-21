@@ -107,6 +107,92 @@ describe("Squire email editor", () => {
     expect(value.preservedBlockIds).toEqual([]);
   });
 
+  it("reads the message text without the signature or quote", async () => {
+    const { handle } = await renderEditor({
+      initialHtml: "<div>First line</div><div><br></div><div>Second</div>",
+      preservedBlocks: [SIGNATURE, QUOTE],
+    });
+    expect(handle().getBodyText()).toBe("First line\n\nSecond");
+
+    fireEvent.click(
+      screen.getByRole("button", { name: "Show signature and quoted message" }),
+    );
+    expect(handle().getBodyText()).toBe("First line\n\nSecond");
+  });
+
+  it("replaces the message above a shown signature, undoably", async () => {
+    const { handle, textbox } = await renderEditor({
+      initialHtml: "<div>Old draft</div>",
+      preservedBlocks: [SIGNATURE],
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Show signature" }));
+
+    act(() => {
+      handle().replaceBody(
+        "<div>New reply</div><div><br></div><div>Thanks</div>",
+      );
+    });
+
+    expect(textbox().textContent).toContain("New reply");
+    expect(textbox().textContent).not.toContain("Old draft");
+    expect(textbox().querySelector("[data-smartmail]")).toBeTruthy();
+    expect(handle().getValue().editableHtml).toContain("Example Person");
+
+    act(() => {
+      fireEvent.keyDown(textbox(), { key: "z", ctrlKey: true });
+    });
+    expect(textbox().textContent).toContain("Old draft");
+    expect(textbox().textContent).not.toContain("New reply");
+  });
+
+  it("sanitizes HTML that replaces the message", async () => {
+    const { handle, textbox } = await renderEditor({ initialHtml: "" });
+
+    act(() => {
+      handle().replaceBody(
+        '<div>Hi<img src="x" onerror="alert(1)"><script>alert(2)</script><a href="javascript:alert(3)">x</a></div>',
+      );
+    });
+
+    expect(textbox().innerHTML).not.toContain("onerror");
+    expect(textbox().innerHTML).not.toContain("<script");
+    expect(textbox().innerHTML).not.toContain("javascript:");
+    expect(textbox().textContent).toContain("Hi");
+  });
+
+  it("replaces a captured selection after focus has moved away", async () => {
+    const { handle, textbox } = await renderEditor({
+      initialHtml: "<div>Please reply expeditiously today</div>",
+    });
+    const text = textbox().querySelector("div")?.firstChild as Text;
+    const range = document.createRange();
+    range.setStart(text, "Please reply ".length);
+    range.setEnd(text, "Please reply expeditiously".length);
+    act(() => {
+      textbox().focus();
+      const selection = window.getSelection();
+      selection?.removeAllRanges();
+      selection?.addRange(range);
+      fireEvent.keyUp(textbox(), { key: "Shift" });
+    });
+
+    const captured = handle().captureSelection();
+    expect(captured?.text).toBe("expeditiously");
+    window.getSelection()?.removeAllRanges();
+
+    act(() => {
+      if (captured) handle().replaceSelection(captured, "quickly");
+    });
+    expect(textbox().textContent?.replace(/\u00a0/gu, " ")).toContain(
+      "Please reply quickly today",
+    );
+  });
+
+  it("captures nothing when no text is selected", async () => {
+    const { handle } = await renderEditor({ initialHtml: "<div>Hello</div>" });
+    expect(handle().captureSelection()).toBeNull();
+  });
+
   it("keeps the signature when undo goes back past expanding it", async () => {
     const { handle, textbox, onStateChange } = await renderEditor({
       preservedBlocks: [SIGNATURE],
@@ -745,6 +831,247 @@ describe("Squire email editor", () => {
       fireEvent.keyDown(textbox(), { key: "Escape" });
     });
     expect(onSlashTrigger).toHaveBeenLastCalledWith(null);
+  });
+
+  it("opens the snippet picker from a semicolon at the start of a word", async () => {
+    const onSlashTrigger = vi.fn();
+    const { handle } = await renderEditor({ onSlashTrigger });
+
+    await act(async () => {
+      handle().insertText("Hi ;sig");
+    });
+
+    expect(onSlashTrigger).toHaveBeenLastCalledWith(
+      expect.objectContaining({ character: ";", query: "sig" }),
+    );
+    act(() => {
+      expect(handle().replaceSlashTrigger("<b>Snippet</b>")).toBe(true);
+    });
+    expect(handle().getValue().editableHtml).not.toContain(";sig");
+  });
+
+  it("leaves semicolons in prose and winks alone", async () => {
+    const onSlashTrigger = vi.fn();
+    const { handle } = await renderEditor({ onSlashTrigger });
+
+    await act(async () => {
+      handle().insertText("first; second ;)");
+    });
+
+    expect(onSlashTrigger).not.toHaveBeenCalledWith(
+      expect.objectContaining({ query: expect.any(String) }),
+    );
+  });
+
+  it("suggests emoji for a colon and a name, and inserts one on Enter", async () => {
+    const { handle, textbox } = await renderEditor({});
+
+    await act(async () => {
+      handle().insertText("Thanks :thumbs");
+    });
+
+    const picker = screen.getByRole("listbox", { name: "Emoji" });
+    expect(picker.textContent).toContain(":thumbsup:");
+    const enter = new KeyboardEvent("keydown", {
+      bubbles: true,
+      cancelable: true,
+      key: "Enter",
+    });
+    await act(async () => {
+      textbox().dispatchEvent(enter);
+    });
+
+    expect(enter.defaultPrevented).toBe(true);
+    expect(textbox().textContent).toMatch(/Thanks[\s\u00a0]👍/u);
+    expect(textbox().textContent).not.toContain(":thumbs");
+    expect(screen.queryByRole("listbox", { name: "Emoji" })).toBeNull();
+  });
+
+  it("never treats times or words before a colon as emoji names", async () => {
+    const { handle } = await renderEditor({});
+
+    for (const text of ["Meet at 10:30", " Re:ab", " :)", " :a"]) {
+      await act(async () => {
+        handle().insertText(text);
+      });
+      expect(screen.queryByRole("listbox", { name: "Emoji" })).toBeNull();
+    }
+  });
+
+  it("turns a finished :name: into its emoji", async () => {
+    const { handle, textbox } = await renderEditor({});
+
+    await act(async () => {
+      handle().insertText("Done :tada:");
+    });
+    await act(async () => {
+      await Promise.resolve();
+    });
+
+    expect(textbox().textContent).toMatch(/Done[\s\u00a0]🎉/u);
+    expect(textbox().textContent).not.toContain(":tada:");
+  });
+
+  it("closes the emoji list on Escape and keeps the typed text", async () => {
+    const { handle, textbox } = await renderEditor({});
+
+    await act(async () => {
+      handle().insertText(":smi");
+    });
+    act(() => {
+      fireEvent.keyDown(textbox(), { key: "Escape" });
+    });
+
+    expect(screen.queryByRole("listbox", { name: "Emoji" })).toBeNull();
+    expect(textbox().textContent).toContain(":smi");
+  });
+
+  it("applies Superhuman's formatting keys to the selection", async () => {
+    const { handle, textbox } = await renderEditor({});
+    await act(async () => {
+      handle().insertText("Line");
+    });
+    const selectAll = () => {
+      const selection = window.getSelection();
+      selection?.selectAllChildren(textbox().firstElementChild as Element);
+    };
+
+    selectAll();
+    act(() => {
+      fireEvent.keyDown(textbox(), { key: "X", ctrlKey: true, shiftKey: true });
+    });
+    expect(textbox().querySelector("s")?.textContent).toBe("Line");
+
+    act(() => {
+      fireEvent.keyDown(textbox(), {
+        code: "Digit7",
+        ctrlKey: true,
+        key: "&",
+        shiftKey: true,
+      });
+    });
+    expect(textbox().querySelector("ol li")).toBeTruthy();
+    act(() => {
+      fireEvent.keyDown(textbox(), {
+        code: "Digit7",
+        ctrlKey: true,
+        key: "&",
+        shiftKey: true,
+      });
+    });
+    expect(textbox().querySelector("ol")).toBeNull();
+
+    act(() => {
+      fireEvent.keyDown(textbox(), {
+        code: "Digit9",
+        ctrlKey: true,
+        key: "(",
+        shiftKey: true,
+      });
+    });
+    expect(textbox().querySelector("blockquote")).toBeTruthy();
+    act(() => {
+      fireEvent.keyDown(textbox(), {
+        code: "Digit9",
+        ctrlKey: true,
+        key: "(",
+        shiftKey: true,
+      });
+    });
+    expect(textbox().querySelector("blockquote")).toBeNull();
+  });
+
+  it("colours the selection from the keyboard palette", async () => {
+    const { handle, textbox } = await renderEditor({});
+    await act(async () => {
+      handle().insertText("Alert");
+    });
+    window
+      .getSelection()
+      ?.selectAllChildren(textbox().firstElementChild as Element);
+
+    act(() => {
+      fireEvent.keyDown(textbox(), { key: "o", ctrlKey: true });
+    });
+    expect(screen.getByRole("listbox", { name: "Text color" })).toBeTruthy();
+    act(() => {
+      fireEvent.keyDown(textbox(), { key: "3" });
+    });
+
+    expect(screen.queryByRole("listbox", { name: "Text color" })).toBeNull();
+    const span = textbox().querySelector<HTMLElement>("span[style]");
+    expect(span?.textContent).toBe("Alert");
+    expect(span?.style.color).toBe("rgb(220, 38, 38)");
+  });
+
+  it("adds lines above the message as one undoable step", async () => {
+    const onHistoryChange = vi.fn();
+    const { handle, textbox } = await renderEditor({ onHistoryChange });
+    await act(async () => {
+      handle().insertText("Body text");
+    });
+
+    act(() => {
+      expect(handle().prependHtml("<div>Intro line</div>")).toBe(true);
+    });
+    expect(textbox().firstElementChild?.textContent).toBe("Intro line");
+    expect(handle().getValue().editableHtml).toContain("Body text");
+
+    await act(async () => {
+      fireEvent.keyDown(textbox(), { key: "z", ctrlKey: true });
+    });
+    expect(textbox().textContent).not.toContain("Intro line");
+    expect(textbox().textContent).toContain("Body text");
+    expect(onHistoryChange).toHaveBeenLastCalledWith("undo");
+
+    await act(async () => {
+      fireEvent.keyDown(textbox(), { key: "y", ctrlKey: true });
+    });
+    expect(textbox().firstElementChild?.textContent).toBe("Intro line");
+    expect(onHistoryChange).toHaveBeenLastCalledWith("redo");
+  });
+
+  it("removes the leading line as one undoable step", async () => {
+    const onHistoryChange = vi.fn();
+    const historyDuringState: boolean[] = [];
+    let editorHandle: (() => EmailEditorHandle) | undefined;
+    const { handle, textbox } = await renderEditor({
+      onHistoryChange,
+      onStateChange: () => {
+        if (editorHandle)
+          historyDuringState.push(editorHandle().isChangingHistory());
+      },
+    });
+    editorHandle = handle;
+    await act(async () => {
+      handle().insertText("Body text");
+    });
+    act(() => {
+      handle().prependHtml("<div>Intro line</div><div><br></div>");
+    });
+    expect(handle().getLeadingHtml()).toBe("<div>Intro line</div>");
+    expect(handle().isChangingHistory()).toBe(false);
+
+    // A line that differs is left alone.
+    act(() => {
+      expect(handle().removeLeadingLine("Other line")).toBe(false);
+    });
+    act(() => {
+      expect(handle().removeLeadingLine("Intro line")).toBe(true);
+    });
+    expect(textbox().textContent).not.toContain("Intro line");
+    expect(textbox().firstElementChild?.textContent).toBe("Body text");
+    expect(handle().getLeadingHtml()).toContain("Body text");
+
+    historyDuringState.length = 0;
+    await act(async () => {
+      fireEvent.keyDown(textbox(), { key: "z", ctrlKey: true });
+    });
+    expect(textbox().firstElementChild?.textContent).toBe("Intro line");
+    expect(onHistoryChange).toHaveBeenLastCalledWith("undo");
+    // The state change an undo causes reports that it came from history.
+    expect(historyDuringState).toContain(true);
+    expect(handle().isChangingHistory()).toBe(false);
   });
 
   it("treats a host with a port as a web address", async () => {

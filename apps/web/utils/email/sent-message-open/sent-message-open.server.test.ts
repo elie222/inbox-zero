@@ -41,8 +41,43 @@ describe("withSentMessageOpenTracking", () => {
         token: result.token,
         emailAccountId: "account-1",
         threadId: "thread-1",
+        subject: "Hi",
+        recipients: "a@example.com",
       },
     });
+  });
+
+  it("never stores Bcc recipients", async () => {
+    const { sentMessageOpenDetails } = await import(
+      "./sent-message-open.server"
+    );
+    const email = {
+      to: "ada@example.com",
+      bcc: "secret@example.com",
+      subject: "Plans",
+    };
+    expect(sentMessageOpenDetails(email).recipients).toBe("ada@example.com");
+  });
+
+  it("keeps the To and Cc recipients and the subject for the Recent Opens feed", async () => {
+    const { sentMessageOpenDetails } = await import(
+      "./sent-message-open.server"
+    );
+
+    expect(
+      sentMessageOpenDetails({
+        to: "Ada <ada@example.com>",
+        cc: " bo@example.com ",
+        subject: "Plans",
+      }),
+    ).toEqual({
+      subject: "Plans",
+      recipients: "Ada <ada@example.com>, bo@example.com",
+    });
+    expect(
+      sentMessageOpenDetails({ to: "a@example.com", subject: "x".repeat(600) })
+        .subject,
+    ).toHaveLength(500);
   });
 
   it("leaves the email unchanged when tracking is disabled", async () => {

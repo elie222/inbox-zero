@@ -139,6 +139,25 @@ export function compilePredicate(
         sql: `${alias}.has_attachments = ?`,
         bindings: [predicate.value ? 1 : 0],
       };
+    case "awaiting_reply": {
+      // Mirrors conversationAwaitsReply: the newest message that is not a
+      // draft, in Trash or in Spam decides, ties going to the higher id. The
+      // (account, conversation, received) index answers it per conversation.
+      const latest = `${alias}_latest`;
+      return {
+        sql: `COALESCE((
+          SELECT ${latest}.in_sent FROM effective_messages ${latest}
+          WHERE ${latest}.account_id = ${alias}.account_id
+            AND ${latest}.conversation_id = ${alias}.conversation_id
+            AND ${latest}.in_draft = 0
+            AND ${latest}.in_trash = 0
+            AND ${latest}.in_spam = 0
+          ORDER BY ${latest}.received_at_ms DESC, ${latest}.message_id DESC
+          LIMIT 1
+        ), 0) = 1`,
+        bindings: [],
+      };
+    }
     case "message":
       if (predicate.ids.length === 0) return { sql: "0=1", bindings: [] };
       return {

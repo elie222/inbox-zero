@@ -19,6 +19,7 @@ export function useSenderCommands(
   const senderActions = useUnsubscribeSender(message);
   const {
     canManageAutoArchive,
+    canUnsubscribe,
     isAutoArchived,
     isAutoArchiveStatusLoading,
     isUpdatingAutoArchive,
@@ -31,6 +32,7 @@ export function useSenderCommands(
     () =>
       canManageAutoArchive
         ? {
+            canUnsubscribe,
             emailAccountId,
             isAutoArchived,
             isAutoArchiveDisabled:
@@ -44,6 +46,7 @@ export function useSenderCommands(
         : null,
     [
       canManageAutoArchive,
+      canUnsubscribe,
       isUnsubscribeDisabled,
       unsubscribeLabel,
       emailAccountId,

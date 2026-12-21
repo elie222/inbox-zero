@@ -18,6 +18,7 @@ import {
   InboxIcon,
   MailsIcon,
   SlidersHorizontalIcon,
+  EyeIcon,
 } from "lucide-react";
 import { env } from "@/env";
 import type { Command } from "@/lib/commands/types";
@@ -66,6 +67,16 @@ export function useCommandPaletteCommands({
         action: () => {
           openSettings();
         },
+      },
+      {
+        id: "settings-recent-opens",
+        label: t`Recent Opens`,
+        description: t`Who opened the emails you sent`,
+        icon: EyeIcon,
+        section: "settings",
+        priority: 3,
+        keywords: ["recent opens", "read status", "opened", "tracking"],
+        action: () => router.push(prefixPath(emailAccountId, "/recent-opens")),
       },
       ...(env.NEXT_PUBLIC_MAIL_APP_ENABLED
         ? [

@@ -19,6 +19,7 @@ import {
   DialogTrigger,
 } from "@/components/ui/dialog";
 import { Input } from "@/components/Input";
+import { Select } from "@/components/Select";
 import { Toggle } from "@/components/Toggle";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Badge } from "@/components/Badge";
@@ -33,9 +34,11 @@ import {
   scanFollowUpRemindersAction,
 } from "@/utils/actions/follow-up-reminders";
 import {
+  type FollowUpReminderModeInput,
   type SaveFollowUpSettingsBody,
   type SaveFollowUpSettingsFormInput,
   DEFAULT_FOLLOW_UP_DAYS,
+  resolveAutoReminderSettings,
 } from "@/utils/actions/follow-up-reminders.validation";
 import { toast } from "sonner";
 import { toastError, toastSuccess } from "@/components/Toast";
@@ -162,6 +165,7 @@ export function FollowUpSettingsDialogContent({
       followUpAwaitingReplyDays={data.followUpAwaitingReplyDays}
       followUpNeedsReplyDays={data.followUpNeedsReplyDays}
       followUpAutoDraftEnabled={data.followUpAutoDraftEnabled ?? false}
+      followUpReminderMode={data.followUpReminderMode ?? "OFF"}
       showChannelsHint={showChannelsHint}
       onSuccess={(saved) => {
         mutate({ ...data, ...saved });
@@ -177,6 +181,7 @@ function FollowUpSettingsDialog({
   followUpAwaitingReplyDays,
   followUpNeedsReplyDays,
   followUpAutoDraftEnabled,
+  followUpReminderMode,
   showChannelsHint,
   onSuccess,
 }: {
@@ -185,6 +190,7 @@ function FollowUpSettingsDialog({
   followUpAwaitingReplyDays: number | null | undefined;
   followUpNeedsReplyDays: number | null | undefined;
   followUpAutoDraftEnabled: boolean;
+  followUpReminderMode: FollowUpReminderModeInput;
   showChannelsHint: boolean;
   onSuccess: (saved: SaveFollowUpSettingsBody) => void;
 }) {
@@ -206,6 +212,7 @@ function FollowUpSettingsDialog({
       followUpAutoDraftEnabled: autoDraftDisabled
         ? false
         : followUpAutoDraftEnabled,
+      followUpReminderMode,
     },
   });
 
@@ -218,7 +225,19 @@ function FollowUpSettingsDialog({
     {
       onSuccess: ({ input }) => {
         toastSuccess({ description: t`Settings saved!` });
-        onSuccess(input);
+        // The server saves the days and mode together, the same way.
+        const reminders = resolveAutoReminderSettings({
+          days: input.followUpAwaitingReplyDays,
+          requestedMode: input.followUpReminderMode,
+          storedMode: followUpReminderMode,
+        });
+        onSuccess({
+          ...input,
+          ...(reminders.error === undefined && {
+            followUpAwaitingReplyDays: reminders.days,
+            followUpReminderMode: reminders.mode,
+          }),
+        });
       },
       onError: (error) => {
         toastError({
@@ -261,6 +280,7 @@ function FollowUpSettingsDialog({
       followUpAutoDraftEnabled: autoDraftDisabled
         ? false
         : formData.followUpAutoDraftEnabled,
+      followUpReminderMode: formData.followUpReminderMode,
     });
   };
 
@@ -310,6 +330,23 @@ function FollowUpSettingsDialog({
           max={90}
           step={0.001}
           rightText={t`days`}
+        />
+
+        <Select
+          label={t`Auto Reminders`}
+          explainText={t`Brings a sent conversation back to the top of your inbox, unread, when nobody replies within the days above. Weekdays only.`}
+          options={[
+            { value: "OFF", label: t`Off: label only` },
+            {
+              value: "AI",
+              label: t`AI: conversations that need a reply`,
+            },
+            {
+              value: "EXTERNAL",
+              label: t`All external recipients`,
+            },
+          ]}
+          {...register("followUpReminderMode")}
         />
 
         {!autoDraftDisabled && (

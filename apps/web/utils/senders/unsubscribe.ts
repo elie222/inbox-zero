@@ -7,6 +7,7 @@ import { browserUnsubscribe } from "@/utils/senders/browser-unsubscribe";
 import type { Logger } from "@/utils/logger";
 import type { EmailProvider } from "@/utils/email/types";
 import { findAutoArchiveFilters } from "@/utils/senders/filters";
+import { withoutBlockFilters } from "@/utils/senders/block";
 import {
   extractEmailOrThrow,
   upsertSenderRecord,
@@ -88,7 +89,12 @@ export async function setSenderStatusWithAutoArchive({
 
   // Deliberately not `getEmailFilters`, which returns [] on provider errors so
   // the stats page still renders. Here that would read as "no filter exists".
-  const filters = prefetchedFilters ?? (await emailProvider.getFiltersList());
+  // A recorded block's filter stays: turning auto archive off, Approve or
+  // Resubscribe must not quietly lift a block the user still sees listed.
+  const filters = await withoutBlockFilters(
+    prefetchedFilters ?? (await emailProvider.getFiltersList()),
+    { emailAccountId, provider: emailProvider.name },
+  );
   const existingFilters = findAutoArchiveFilters(
     filters,
     senderEmail,

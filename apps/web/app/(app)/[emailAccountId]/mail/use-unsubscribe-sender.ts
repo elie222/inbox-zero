@@ -3,12 +3,16 @@
 import { useLingui } from "@lingui/react/macro";
 import { useCallback, useState } from "react";
 import useSWR from "swr";
+import { useSetAtom } from "jotai";
 import { toast } from "sonner";
+import { useBlockSenders } from "@/app/(app)/[emailAccountId]/mail/use-block-senders";
 import { usePremiumModal } from "@/app/(app)/premium/PremiumModal";
 import type { NewsletterStatsResponse } from "@/app/api/user/stats/newsletters/route";
+import { useBlockedSenders } from "@/hooks/useBlockedSenders";
 import { usePremium } from "@/hooks/usePremium";
 import { useAccount } from "@/providers/EmailAccountProvider";
 import { useArchiveSenderQueueActions } from "@/store/archive-sender-queue";
+import { senderFollowUpAtom } from "@/store/command-palette";
 import { decrementUnsubscribeCreditAction } from "@/utils/actions/premium";
 import {
   setSenderStatusAction,
@@ -26,7 +30,9 @@ import {
   getUserFacingUnsubscribeLink,
 } from "@/utils/parse/unsubscribe";
 import type { ParsedMessage } from "@/utils/types";
+import { findBlockForSender } from "@/utils/senders/block-target";
 import { createSearchParams } from "@/utils/url";
+import { randomUuid } from "@/utils/uuid";
 
 /**
  * Sender actions shared by the mail list and reader.
@@ -37,6 +43,9 @@ import { createSearchParams } from "@/utils/url";
  *
  * A one-click header is unsubscribed server-side and the sender is marked; when
  * that fails, or when the sender only offers a mailto, the user gets the link.
+ * A sender with no unsubscribe link is blocked instead (a provider filter, see
+ * utils/senders/block). Either way Command K then offers Superhuman's
+ * follow-up: Mark Done all, Trash all, or keep the conversations.
  */
 export function useUnsubscribeSender(
   message: Pick<ParsedMessage, "headers" | "threadId"> | null,
@@ -51,6 +60,9 @@ export function useUnsubscribeSender(
     enabled: boolean;
   } | null>(null);
   const [isUpdatingAutoArchive, setIsUpdatingAutoArchive] = useState(false);
+  const [isBlocking, setIsBlocking] = useState(false);
+  const setSenderFollowUp = useSetAtom(senderFollowUpAtom);
+  const { blockSenders } = useBlockSenders();
 
   const listUnsubscribeHeader = message?.headers["list-unsubscribe"] ?? null;
   const from = message?.headers.from ?? "";
@@ -101,6 +113,56 @@ export function useUnsubscribeSender(
   const isAutoArchiveStatusLoading = Boolean(
     senderEmail && !senderStats && updatedAutoArchiveEnabled === undefined,
   );
+  const { data: blockedSendersData } = useBlockedSenders(emailAccountId, {
+    enabled: Boolean(senderEmail),
+  });
+  const isBlockStatusLoading = Boolean(senderEmail && !blockedSendersData);
+  const isBlocked = Boolean(
+    senderEmail &&
+      blockedSendersData &&
+      findBlockForSender(blockedSendersData.blockedSenders, senderEmail),
+  );
+
+  const offerFollowUp = useCallback(
+    (outcome: "unsubscribed" | "page" | "blocked") => {
+      if (!senderEmail) return;
+      setSenderFollowUp({
+        kind: "unsubscribe",
+        id: randomUuid(),
+        emailAccountId,
+        sender: senderEmail,
+        senderName,
+        outcome,
+      });
+    },
+    [emailAccountId, senderEmail, senderName, setSenderFollowUp],
+  );
+
+  // Superhuman's Cmd+U on a sender with nothing to unsubscribe from: a real
+  // block, so new mail never reaches the inbox (Gmail: Trash, Outlook: Junk).
+  const onBlockSender = useCallback(async () => {
+    if (!senderEmail || isBlocking || isBlocked || isBlockStatusLoading) return;
+    setIsBlocking(true);
+    try {
+      const blocked = await blockSenders({
+        emailAccountId,
+        kind: "address",
+        values: [canonicalSenderEmail],
+      });
+      if (blocked) offerFollowUp("blocked");
+    } finally {
+      setIsBlocking(false);
+    }
+  }, [
+    blockSenders,
+    canonicalSenderEmail,
+    emailAccountId,
+    isBlocked,
+    isBlockStatusLoading,
+    isBlocking,
+    offerFollowUp,
+    senderEmail,
+  ]);
 
   const onToggleAutoArchive = useCallback(async () => {
     if (!senderEmail || isAutoArchiveStatusLoading || isUpdatingAutoArchive)
@@ -186,8 +248,7 @@ export function useUnsubscribeSender(
     )
       return;
     if (!canUnsubscribe) {
-      if (isAutoArchiveStatusLoading) return;
-      if (!isAutoArchived) await onToggleAutoArchive();
+      await onBlockSender();
       return;
     }
     if (!userFacingLink) return;
@@ -203,6 +264,7 @@ export function useUnsubscribeSender(
 
     if (!httpLink) {
       openUnsubscribePage(userFacingLink);
+      offerFollowUp("page");
       return;
     }
 
@@ -233,7 +295,7 @@ export function useUnsubscribeSender(
 
     toast.success(t`Unsubscribed from ${senderName}`, { id: toastId });
 
-    queueArchiveSenders({ senders: [senderEmail] }).catch(() => {});
+    offerFollowUp("unsubscribed");
 
     // Metering happens after the fact, and neither half changes what the user
     // just saw: a failure here must not read as a failed unsubscribe.
@@ -243,10 +305,9 @@ export function useUnsubscribeSender(
   }, [
     canUnsubscribe,
     isSenderStatsLoading,
-    isAutoArchiveStatusLoading,
     isUpdatingAutoArchive,
-    isAutoArchived,
-    onToggleAutoArchive,
+    offerFollowUp,
+    onBlockSender,
     emailAccountId,
     hasUnsubscribeAccess,
     httpLink,
@@ -257,18 +318,18 @@ export function useUnsubscribeSender(
     senderName,
     unsubscribeLink,
     userFacingLink,
-    queueArchiveSenders,
     t,
   ]);
 
   return {
     isUnsubscribeDisabled:
       isUpdatingAutoArchive ||
+      isBlocking ||
       (isSenderStatsLoading && !httpLink) ||
-      (!canUnsubscribe && (isAutoArchiveStatusLoading || isAutoArchived)),
+      (!canUnsubscribe && (isBlockStatusLoading || isBlocked)),
     unsubscribeLabel: canUnsubscribe
       ? t`Unsubscribe`
-      : isAutoArchived
+      : isBlocked
         ? t`Sender blocked`
         : t`Block sender`,
     canUnsubscribe,

@@ -155,6 +155,13 @@ describe("mcp-server", () => {
     ).toMatchObject({
       annotations: { readOnlyHint: false, destructiveHint: true },
     });
+    expect(
+      registerTool.mock.calls.find(
+        ([name]) => name === "get_smart_send_time",
+      )?.[1],
+    ).toMatchObject({
+      annotations: { readOnlyHint: true, destructiveHint: false },
+    });
     expect(handleRequest).toHaveBeenCalledWith(request);
     expect(response).toBeInstanceOf(Response);
   });
@@ -196,8 +203,10 @@ describe("mcp-server", () => {
       );
     });
 
-    it("limits the server to accounts, rules, and stats when mailbox tools are off", async () => {
+    it("keeps only tools that never touch the mailbox when mailbox tools are off", async () => {
       env.MCP_MAILBOX_TOOLS_ENABLED = false;
+      // The whole list, so any other tool advertised with the flag off fails
+      // here, not only the ones a hand-picked deny list remembers.
       expect(await registered()).toEqual([
         "list_email_accounts",
         "list_rules",
@@ -207,7 +216,53 @@ describe("mcp-server", () => {
         "delete_rule",
         "get_stats_by_period",
         "get_response_time_stats",
+        "list_splits",
+        "create_split",
+        "update_split",
+        "delete_split",
+        "add_senders_to_split",
+        "list_categories",
+        "set_sender_category",
+        "list_cold_emails",
+        "list_follow_ups",
+        "get_follow_up_settings",
+        "update_follow_up_settings",
+        "list_knowledge",
+        "create_knowledge",
+        "update_knowledge",
+        "delete_knowledge",
+        "list_rule_history",
+        "list_learned_patterns",
+        "add_learned_pattern",
+        "remove_learned_pattern",
+        "get_assistant_settings",
+        "update_assistant_settings",
+        "get_digest_settings",
+        "update_digest_settings",
+        "list_calendars",
+        "toggle_calendar",
+        "list_booking_links",
+        "create_booking_link",
+        "update_booking_link",
+        "delete_booking_link",
+        "update_availability",
+        "get_meeting_brief_settings",
+        "update_meeting_brief_settings",
+        "get_notification_settings",
+        "update_notification_settings",
       ]);
+    });
+
+    it("offers the calendar tools only with the mailbox tools", async () => {
+      const tools = await registered();
+      expect(tools).toContain("get_free_slots");
+      expect(tools).toContain("create_calendar_event");
+      expect(tools).toContain("list_upcoming_events");
+    });
+
+    it("lists recent opens when the mailbox tools are on", async () => {
+      const tools = await registered();
+      expect(tools).toContain("list_recent_opens");
     });
 
     it("drops the mail client tools when the mail app is off", async () => {
@@ -215,6 +270,8 @@ describe("mcp-server", () => {
       const tools = await registered();
       expect(tools).toContain("search_inbox");
       expect(tools).toContain("create_draft");
+      expect(tools).toContain("archive_older_than");
+      expect(tools).toContain("summarize_thread");
       expect(tools).not.toContain("open_mail");
       expect(tools).not.toContain("save_mail_draft");
       expect(tools).not.toContain("send_mail");
@@ -271,6 +328,22 @@ describe("MCP tool permissions and rule writes", () => {
     expect(registration?.[1]._meta.ui.visibility).toEqual(["app"]);
   });
 
+  it("marks create_calendar_event destructive, as its invitations leave at once", async () => {
+    await getTool("create_calendar_event", ["mcp:read", "mcp:send"]);
+    const registration = registerTool.mock.calls.find(
+      ([name]) => name === "create_calendar_event",
+    );
+    expect(registration?.[1].annotations.destructiveHint).toBe(true);
+  });
+
+  it("tells clients how muting works", async () => {
+    await getTool("mute_threads", ["mcp:read", "mcp:write"]);
+    const call = mcpServerConstructor.mock.calls.at(-1) as unknown as
+      | [unknown, { instructions: string }]
+      | undefined;
+    const options = call?.[1];
+    expect(options?.instructions).toContain("mute_threads");
+  });
   it.each([
     "create_draft",
     "create_rule",

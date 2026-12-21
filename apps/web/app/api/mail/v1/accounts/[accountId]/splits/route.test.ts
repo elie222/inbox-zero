@@ -33,6 +33,12 @@ const draft = { name: "Unread", filters: [{ kind: "UNREAD", value: null }] };
 const saved = { id: "split-1", ...draft, order: 1, matchAll: true };
 const handlers = [POST, PATCH, DELETE, reorder, presets];
 
+function runInteractiveTransactions() {
+  prisma.$transaction.mockImplementation(((
+    run: (tx: typeof prisma) => unknown,
+  ) => run(prisma)) as never);
+}
+
 describe("mail v1 split routes", () => {
   beforeEach(() => {
     vi.clearAllMocks();
@@ -50,7 +56,12 @@ describe("mail v1 split routes", () => {
           { id: "receipt-1", name: "Receipt", type: "user" },
         ]),
     } as never);
-    prisma.$transaction.mockResolvedValue([[], { count: 1 }] as never);
+    // Lock, the write, then the Split-mode notification fallback.
+    prisma.$transaction.mockResolvedValue([
+      [],
+      { count: 1 },
+      { count: 0 },
+    ] as never);
   });
 
   it.each(
@@ -102,6 +113,9 @@ describe("mail v1 split routes", () => {
   });
 
   it("updates using the path ID rather than a body ID", async () => {
+    // An update reads and writes inside one interactive transaction.
+    runInteractiveTransactions();
+    prisma.mailSplit.updateMany.mockResolvedValue({ count: 1 });
     const response = await PATCH(
       request("PATCH", { ...draft, id: "foreign-split" }),
       context(),
@@ -230,12 +244,8 @@ describe("mail v1 split routes", () => {
   });
 
   it("rejects updating another account's split with the web not-found error", async () => {
-    prisma.$transaction.mockResolvedValue([
-      [],
-      { count: 0 },
-      { count: 0 },
-      0,
-    ] as never);
+    runInteractiveTransactions();
+    prisma.mailSplit.updateMany.mockResolvedValue({ count: 0 });
     const response = await PATCH(
       request("PATCH", draft),
       context("acc-1", "foreign-split"),
@@ -249,6 +259,7 @@ describe("mail v1 split routes", () => {
         where: { emailAccountId: "acc-1", id: "foreign-split" },
       }),
     );
+    expect(prisma.mailSplitFilter.deleteMany).not.toHaveBeenCalled();
   });
 
   it.each([

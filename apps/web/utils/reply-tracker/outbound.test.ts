@@ -103,6 +103,99 @@ describe("handleOutboundReply", () => {
     expect(clearOutboundThreadStatusLock).not.toHaveBeenCalled();
   });
 
+  it("tracks a conversation with an external recipient without AI in Auto Reminders' external mode", async () => {
+    const message = getMockMessage({
+      id: "sent-msg-1",
+      threadId: "thread1",
+      from: emailAccount.email,
+      to: "client@other-company.example",
+    });
+    prisma.emailAccount.findUnique.mockResolvedValue({
+      followUpReminderMode: "EXTERNAL",
+      followUpAwaitingReplyDays: 3,
+    } as any);
+    prisma.rule.findMany.mockResolvedValue([]);
+    provider.getThreadMessages.mockResolvedValue([message]);
+
+    await handleOutboundReply({
+      emailAccount,
+      message: message as any,
+      provider: provider as any,
+      logger,
+    });
+
+    expect(aiDetermineThreadStatus).not.toHaveBeenCalled();
+    expect(applyThreadStatusLabel).toHaveBeenCalledWith(
+      expect.objectContaining({ systemType: SystemType.AWAITING_REPLY }),
+    );
+    expect(updateThreadTrackers).toHaveBeenCalledWith(
+      expect.objectContaining({ status: SystemType.AWAITING_REPLY }),
+    );
+    expect(markOutboundThreadStatusProcessed).toHaveBeenCalled();
+  });
+
+  it("does not mark an older sent message awaiting when the other side has since replied, in external mode", async () => {
+    const message = {
+      ...getMockMessage({
+        id: "sent-msg-1",
+        threadId: "thread1",
+        from: emailAccount.email,
+        to: "client@other-company.example",
+      }),
+      internalDate: "1700000000000",
+    };
+    const reply = {
+      ...getMockMessage({
+        id: "reply-msg-2",
+        threadId: "thread1",
+        from: "client@other-company.example",
+        to: emailAccount.email,
+      }),
+      internalDate: "1700000600000",
+    };
+    prisma.emailAccount.findUnique.mockResolvedValue({
+      followUpReminderMode: "EXTERNAL",
+      followUpAwaitingReplyDays: 3,
+    } as any);
+    prisma.rule.findMany.mockResolvedValue([]);
+    provider.getThreadMessages.mockResolvedValue([reply, message]);
+
+    await handleOutboundReply({
+      emailAccount,
+      message: message as any,
+      provider: provider as any,
+      logger,
+    });
+
+    expect(applyThreadStatusLabel).not.toHaveBeenCalled();
+    expect(updateThreadTrackers).not.toHaveBeenCalled();
+    expect(markOutboundThreadStatusProcessed).toHaveBeenCalled();
+  });
+
+  it("leaves a conversation inside the user's own domain to the AI in external mode", async () => {
+    const message = getMockMessage({
+      id: "sent-msg-1",
+      threadId: "thread1",
+      from: "me@company.example",
+      to: "colleague@company.example",
+    });
+    prisma.emailAccount.findUnique.mockResolvedValue({
+      followUpReminderMode: "EXTERNAL",
+      followUpAwaitingReplyDays: 3,
+    } as any);
+    prisma.rule.findMany.mockResolvedValue([]);
+
+    await handleOutboundReply({
+      emailAccount: getEmailAccount({ email: "me@company.example" }),
+      message: message as any,
+      provider: provider as any,
+      logger,
+    });
+
+    expect(applyThreadStatusLabel).not.toHaveBeenCalled();
+    expect(acquireOutboundThreadStatusLock).not.toHaveBeenCalled();
+  });
+
   it("should return early if outbound tracking is disabled", async () => {
     const message = getMockMessage({ id: "sent-msg-1", threadId: "thread1" });
 

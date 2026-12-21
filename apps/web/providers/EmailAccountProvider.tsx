@@ -183,6 +183,11 @@ export function EmailAccountScopeProvider({
   );
 }
 
+/** The current account, or undefined outside an account provider. */
+export function useOptionalAccount() {
+  return useContext(EmailAccountContext);
+}
+
 export function useAccount() {
   const context = useContext(EmailAccountContext);
 

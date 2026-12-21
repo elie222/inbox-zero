@@ -349,6 +349,74 @@
   z-index: 100;
 }
 
+.inlinePopup {
+  display: flex;
+  flex-direction: column;
+  min-width: 12rem;
+  max-width: calc(100vw - 1rem);
+  padding: 0.25rem;
+  color: hsl(var(--popover-foreground, 222 47% 11%));
+  background: hsl(var(--popover, 0 0% 100%));
+  border: 1px solid hsl(var(--border, 214 32% 91%));
+  border-radius: 0.5rem;
+  box-shadow: 0 3px 10px rgb(0 0 0 / 14%);
+}
+
+.inlinePopupItem {
+  display: flex;
+  gap: 0.5rem;
+  align-items: center;
+  padding: 0.25rem 0.5rem;
+  font-size: 0.875rem;
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+  background: transparent;
+  border: 0;
+  border-radius: 0.375rem;
+}
+
+.inlinePopupItem:hover,
+.inlinePopupItemActive {
+  background: hsl(var(--accent, 210 40% 96%));
+}
+
+.inlinePopupEmoji {
+  width: 1.25rem;
+  font-size: 1.125rem;
+  text-align: center;
+}
+
+.colorPalette {
+  flex-direction: row;
+  gap: 0.125rem;
+  min-width: 0;
+}
+
+.colorSwatch {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 1.75rem;
+  height: 1.75rem;
+  padding: 0;
+  cursor: pointer;
+  background: transparent;
+  border: 0;
+  border-radius: 0.375rem;
+}
+
+.colorSwatch:hover {
+  background: hsl(var(--accent, 210 40% 96%));
+}
+
+.colorSwatchDot {
+  width: 1rem;
+  height: 1rem;
+  border: 1px solid rgb(0 0 0 / 15%);
+  border-radius: 9999px;
+}
+
 @media (max-width: 640px) {
   .toolbarButton {
     min-width: 2.25rem;

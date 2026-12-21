@@ -17,6 +17,7 @@ export type MailSplit = {
   matchAll: boolean;
   filters: MailSplitFilter[];
   hideFromAll?: boolean;
+  hideWhenEmpty?: boolean;
 };
 
 type QuerySplit = Pick<MailSplit, "matchAll" | "filters"> & { name?: string };
@@ -161,6 +162,12 @@ function matchAllQuery(split: QuerySplit, now: Date): ThreadsQuery {
       case MailSplitFilterKind.TO:
         query.toEmail = requireValue(filter, split, "recipient");
         break;
+      case MailSplitFilterKind.CC:
+        query.ccEmail = requireValue(filter, split, "Cc recipient");
+        break;
+      case MailSplitFilterKind.SUBJECT:
+        query.subject = requireValue(filter, split, "subject");
+        break;
       case MailSplitFilterKind.OLDER_THAN: {
         const before = olderThanDate(
           requireValue(filter, split, "age"),
@@ -203,6 +210,10 @@ function matchAnyQuery(split: QuerySplit, now: Date): ThreadsQuery {
         return { fromEmail: requireValue(filter, split, "sender") };
       case MailSplitFilterKind.TO:
         return { toEmail: requireValue(filter, split, "recipient") };
+      case MailSplitFilterKind.CC:
+        return { ccEmail: requireValue(filter, split, "Cc recipient") };
+      case MailSplitFilterKind.SUBJECT:
+        return { subject: requireValue(filter, split, "subject") };
       case MailSplitFilterKind.OLDER_THAN:
         return {
           before: olderThanDate(requireValue(filter, split, "age"), split, now),

@@ -1,27 +1,47 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
-import { SnoozedThreadStatus } from "@/generated/prisma/enums";
 import { snoozeThreadsBody } from "@/utils/actions/snooze.validation";
 import { withEmailAccount, withEmailProvider } from "@/utils/middleware";
-import prisma from "@/utils/prisma";
+import {
+  listSnoozedThreadsWithDetails,
+  reminderCursorSchema,
+} from "@/utils/snooze/list";
+import { toSnoozeMode } from "@/utils/snooze/mode";
 import { snoozeThreads } from "@/utils/snooze/snooze";
 import { unsnoozeThreads } from "@/utils/snooze/unsnooze";
 
+const listSnoozedThreadsQuery = z.object({
+  after: reminderCursorSchema.optional(),
+});
+
 const unsnoozeThreadsBody = z.object({
   threadIds: z.array(z.string().min(1).max(512)).min(1).max(100),
+  ids: z.array(z.string().min(1).max(512)).min(1).max(100).optional(),
 });
 
 export type SnoozedThreadsResponse = Awaited<
-  ReturnType<typeof listSnoozedThreads>
+  ReturnType<typeof listSnoozedThreadsWithDetails>
 >;
 export type SnoozeThreadsResponse = Awaited<ReturnType<typeof snoozeThreads>>;
 export type UnsnoozeThreadsResponse = Awaited<
   ReturnType<typeof unsnoozeThreads>
 >;
 
-export const GET = withEmailAccount("user/snoozed-threads", async (request) =>
-  NextResponse.json(await listSnoozedThreads(request.auth.emailAccountId)),
-);
+// The reminders live in our database, so listing them must not depend on the
+// mailbox: a provider that is rate limited or failing only drops the details.
+export const GET = withEmailAccount("user/snoozed-threads", async (request) => {
+  const { after } = listSnoozedThreadsQuery.parse({
+    after: new URL(request.url).searchParams.get("after") ?? undefined,
+  });
+  return NextResponse.json(
+    (await listSnoozedThreadsWithDetails({
+      emailAccountId: request.auth.emailAccountId,
+      userId: request.auth.userId,
+      logger: request.logger,
+      after,
+    })) satisfies SnoozedThreadsResponse,
+  );
+});
 
 export const POST = withEmailProvider(
   "user/snoozed-threads/create",
@@ -30,9 +50,10 @@ export const POST = withEmailProvider(
     const result = await snoozeThreads({
       emailAccountId: request.auth.emailAccountId,
       logger: request.logger,
+      mode: toSnoozeMode(body.mode),
       ownerEmail: request.auth.email,
       provider: request.emailProvider,
-      snoozedUntil: body.snoozedUntil,
+      snoozedUntil: body.snoozedUntil ?? null,
       threadIds: body.threadIds,
     });
     return NextResponse.json(result satisfies SnoozeThreadsResponse);
@@ -48,43 +69,8 @@ export const DELETE = withEmailProvider(
       logger: request.logger,
       provider: request.emailProvider,
       threadIds: body.threadIds,
+      snoozedThreadIds: body.ids,
     });
     return NextResponse.json(result satisfies UnsnoozeThreadsResponse);
   },
 );
-
-async function listSnoozedThreads(emailAccountId: string) {
-  const rows = await prisma.snoozedThread.findMany({
-    where: {
-      emailAccountId,
-      OR: [
-        {
-          status: {
-            in: [SnoozedThreadStatus.PENDING, SnoozedThreadStatus.EXECUTING],
-          },
-        },
-        {
-          status: SnoozedThreadStatus.PREPARING,
-          // Older workers could archive before this receipt tracked dispatch.
-          OR: [{ archiveStarted: true }, { clientMutationPayloadHash: null }],
-        },
-      ],
-    },
-    orderBy: { scheduledFor: "asc" },
-    select: {
-      id: true,
-      threadId: true,
-      scheduledFor: true,
-      status: true,
-    },
-  });
-
-  return {
-    threads: rows.map((row) => ({
-      id: row.id,
-      threadId: row.threadId,
-      scheduledFor: row.scheduledFor.toISOString(),
-      status: row.status,
-    })),
-  };
-}

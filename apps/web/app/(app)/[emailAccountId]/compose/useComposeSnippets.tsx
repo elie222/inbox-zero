@@ -1,6 +1,12 @@
 "use client";
 
-import { useCallback, useRef, useState, type RefObject } from "react";
+import {
+  type FormEvent,
+  useCallback,
+  useRef,
+  useState,
+  type RefObject,
+} from "react";
 import { createPortal } from "react-dom";
 import { BracesIcon } from "lucide-react";
 import { Trans, useLingui } from "@lingui/react/macro";
@@ -8,19 +14,24 @@ import type {
   EmailEditorHandle,
   EmailEditorSlashTrigger,
 } from "@inboxzero/email-editor/web";
+import type { GetSnippetsResponse } from "@/app/api/user/snippets/route";
 import { SnippetForm } from "@/components/snippets/SnippetForm";
 import {
   SnippetPicker,
   type SnippetPickerRef,
 } from "@/components/snippets/SnippetPicker";
+import { toastError } from "@/components/Toast";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
   DialogContent,
   DialogDescription,
+  DialogFooter,
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
 import {
   Popover,
   PopoverContent,
@@ -28,30 +39,65 @@ import {
 } from "@/components/ui/popover";
 import { Tooltip } from "@/components/Tooltip";
 import { useSnippets } from "@/hooks/useSnippets";
+import { useAccount } from "@/providers/EmailAccountProvider";
 import {
+  expandSnippetContent,
+  findUnfilledSnippetVariables,
+  formatSnippetDate,
+  normalizeSnippetVariableName,
+  type SnippetCustomValues,
+  type SnippetVariables,
   snippetContentToHtml,
   snippetVariablesFromRecipient,
+  snippetVariablesFromSender,
 } from "@/utils/snippets/expand-snippet";
 import {
   normalizeSnippetQuery,
   type SnippetMatchItem,
 } from "@/utils/snippets/match-snippets";
+import { attachSnippetFiles } from "@/utils/snippets/snippet-attachment-client";
 import type { CreateSnippetBody } from "@/utils/actions/snippet.validation";
 
-const EMPTY_SNIPPETS: SnippetMatchItem[] = [];
+type ComposeSnippet = GetSnippetsResponse["snippets"][number];
+
+/** Subject and recipients a snippet brings into the draft. */
+export type SnippetDraftDefaults = {
+  subject?: string;
+  to?: string;
+  cc?: string;
+  bcc?: string;
+};
+
+const EMPTY_SNIPPETS: ComposeSnippet[] = [];
 
 export function useComposeSnippets({
   editorRef,
   to,
+  senderName,
+  onApplyDefaults,
+  onAttachFiles,
 }: {
   editorRef: RefObject<EmailEditorHandle | null>;
   to?: string;
+  /** The sending account's name, for {my_first_name}. */
+  senderName?: string | null;
+  onApplyDefaults?: (defaults: SnippetDraftDefaults) => void;
+  onAttachFiles?: (files: File[]) => void | Promise<void>;
 }) {
-  const { t } = useLingui();
+  const { t, i18n } = useLingui();
+  const { emailAccountId } = useAccount();
   const { data, mutate } = useSnippets();
   const snippets = data?.snippets ?? EMPTY_SNIPPETS;
-  const toRef = useRef(to);
-  toRef.current = to;
+  const latest = useRef({
+    onApplyDefaults,
+    onAttachFiles,
+    senderName,
+    snippets,
+    to,
+  });
+  latest.current = { onApplyDefaults, onAttachFiles, senderName, snippets, to };
+  // Snippet files still being fetched, so a send can wait for them.
+  const pendingFileLoadsRef = useRef(0);
   const [pickerOpen, setPickerOpen] = useState(false);
   const [pickerQuery, setPickerQuery] = useState("");
   const [formState, setFormState] = useState<{
@@ -62,24 +108,97 @@ export function useComposeSnippets({
   const closeForm = useCallback(() => {
     setFormState({ insertOnCreate: false, open: false });
   }, []);
+  const [variablePrompt, setVariablePrompt] = useState<{
+    names: string[];
+    snippet: ComposeSnippet;
+    variables: SnippetVariables;
+  } | null>(null);
 
   const [slashTrigger, setSlashTrigger] =
     useState<EmailEditorSlashTrigger | null>(null);
   const slashPickerRef = useRef<SnippetPickerRef>(null);
 
-  const snippetHtml = useCallback(
-    (snippet: SnippetMatchItem) =>
-      snippetContentToHtml(
-        snippet.content,
-        snippetVariablesFromRecipient(toRef.current),
+  const variablesFor = useCallback(
+    (snippet: ComposeSnippet): SnippetVariables => ({
+      // A snippet that brings its own To speaks to that person when the
+      // draft has nobody yet.
+      ...snippetVariablesFromRecipient(
+        latest.current.to?.trim() ? latest.current.to : (snippet.to ?? ""),
       ),
-    [],
+      ...snippetVariablesFromSender(latest.current.senderName),
+      date: formatSnippetDate(new Date(), i18n.locale),
+    }),
+    [i18n.locale],
   );
-  const insertSnippet = useCallback(
-    (snippet: SnippetMatchItem) => {
-      editorRef.current?.insertHtml(snippetHtml(snippet));
+
+  // Body at the caret, then subject and recipients, then the files, which
+  // load in the background like files picked from disk.
+  const finishSnippet = useCallback(
+    (
+      snippet: ComposeSnippet,
+      variables: SnippetVariables,
+      custom: SnippetCustomValues,
+      insert: (html: string) => void,
+    ) => {
+      insert(snippetContentToHtml(snippet.content, variables, custom));
+      const defaults: SnippetDraftDefaults = {
+        subject: snippet.subject
+          ? expandSnippetContent(snippet.subject, variables, custom)
+          : undefined,
+        to: snippet.to ?? undefined,
+        cc: snippet.cc ?? undefined,
+        bcc: snippet.bcc ?? undefined,
+      };
+      if (Object.values(defaults).some(Boolean))
+        latest.current.onApplyDefaults?.(defaults);
+
+      const attach = latest.current.onAttachFiles;
+      if (!attach) return;
+      attachSnippetFiles({
+        emailAccountId,
+        snippetId: snippet.id,
+        attachments: snippet.attachments ?? [],
+        pending: pendingFileLoadsRef,
+        attach,
+      }).catch((error: Error) => {
+        toastError({
+          title: t`The snippet's files could not be attached`,
+          description: error.message,
+        });
+      });
     },
-    [editorRef, snippetHtml],
+    [emailAccountId, t],
+  );
+
+  const applySnippet = useCallback(
+    (
+      picked: SnippetMatchItem | ComposeSnippet,
+      insert: (html: string) => void,
+      beforePrompt?: () => void,
+    ) => {
+      const snippet =
+        latest.current.snippets.find((item) => item.id === picked.id) ??
+        (picked as ComposeSnippet);
+      const variables = variablesFor(snippet);
+      const names = findUnfilledSnippetVariables(
+        [snippet.content, snippet.subject],
+        variables,
+      );
+      if (!names.length) {
+        finishSnippet(snippet, variables, {}, insert);
+        return;
+      }
+      beforePrompt?.();
+      setVariablePrompt({ names, snippet, variables });
+    },
+    [finishSnippet, variablesFor],
+  );
+
+  const insertAtCaret = useCallback(
+    (html: string) => {
+      editorRef.current?.insertHtml(html);
+    },
+    [editorRef],
   );
 
   const openCreate = useCallback(
@@ -126,7 +245,15 @@ export function useComposeSnippets({
                 );
               }}
               onSelectSnippet={(snippet) => {
-                editorRef.current?.replaceSlashTrigger(snippetHtml(snippet));
+                applySnippet(
+                  snippet,
+                  (html) => {
+                    // The trigger is already gone when values were asked for.
+                    if (!editorRef.current?.replaceSlashTrigger(html))
+                      insertAtCaret(html);
+                  },
+                  () => editorRef.current?.replaceSlashTrigger(""),
+                );
               }}
               query={slashTrigger.query}
               ref={slashPickerRef}
@@ -169,7 +296,7 @@ export function useComposeSnippets({
             }}
             onSelectSnippet={(snippet) => {
               setPickerOpen(false);
-              insertSnippet(snippet);
+              applySnippet(snippet, insertAtCaret);
             }}
             query={pickerQuery}
             snippets={snippets}
@@ -183,7 +310,7 @@ export function useComposeSnippets({
         open={formState.open}
       >
         <DialogContent
-          className="max-w-lg"
+          className="max-h-[85vh] max-w-lg overflow-y-auto"
           data-snippet-picker=""
           onEscapeKeyDown={(event) => event.stopPropagation()}
         >
@@ -199,7 +326,8 @@ export function useComposeSnippets({
             closeDialog={closeForm}
             initialValues={formState.defaults}
             onCreated={(snippet) => {
-              if (formState.insertOnCreate) insertSnippet(snippet);
+              if (formState.insertOnCreate)
+                applySnippet(snippet, insertAtCaret);
             }}
             refetch={() => {
               mutate();
@@ -207,12 +335,105 @@ export function useComposeSnippets({
           />
         </DialogContent>
       </Dialog>
+      <SnippetVariablesDialog
+        names={variablePrompt?.names ?? []}
+        onCancel={() => {
+          setVariablePrompt(null);
+          editorRef.current?.focus();
+        }}
+        onSubmit={(values) => {
+          const prompt = variablePrompt;
+          setVariablePrompt(null);
+          if (!prompt) return;
+          finishSnippet(
+            prompt.snippet,
+            prompt.variables,
+            values,
+            insertAtCaret,
+          );
+        }}
+        open={Boolean(variablePrompt)}
+        shortcut={variablePrompt?.snippet.shortcut ?? ""}
+      />
     </>
   );
 
   return {
     onSlashKeyDown,
     onSlashTrigger: setSlashTrigger,
+    openPicker: useCallback(() => setPickerOpen(true), []),
+    pendingFileLoadsRef,
     toolbar,
   };
+}
+
+/** Asks for the values of a snippet's variables before it is inserted. */
+function SnippetVariablesDialog({
+  names,
+  onCancel,
+  onSubmit,
+  open,
+  shortcut,
+}: {
+  names: string[];
+  onCancel: () => void;
+  onSubmit: (values: SnippetCustomValues) => void;
+  open: boolean;
+  shortcut: string;
+}) {
+  const { t } = useLingui();
+  const submit = (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    event.stopPropagation();
+    const form = new FormData(event.currentTarget);
+    const values: SnippetCustomValues = {};
+    for (const name of names) {
+      values[normalizeSnippetVariableName(name)] = String(form.get(name) ?? "");
+    }
+    onSubmit(values);
+  };
+
+  return (
+    <Dialog
+      onOpenChange={(next) => {
+        if (!next) onCancel();
+      }}
+      open={open}
+    >
+      <DialogContent
+        className="max-w-md"
+        data-snippet-picker=""
+        onEscapeKeyDown={(event) => event.stopPropagation()}
+      >
+        <DialogHeader>
+          <DialogTitle>
+            <Trans>Fill in /{shortcut}</Trans>
+          </DialogTitle>
+          <DialogDescription>
+            <Trans>
+              These values go into the snippet where it is inserted.
+            </Trans>
+          </DialogDescription>
+        </DialogHeader>
+        <form className="space-y-3" onSubmit={submit}>
+          {names.map((name, index) => (
+            <div className="space-y-1" key={name}>
+              <Label htmlFor={`snippet-variable-${index}`}>{name}</Label>
+              <Input
+                autoFocus={index === 0}
+                id={`snippet-variable-${index}`}
+                name={name}
+              />
+            </div>
+          ))}
+          <DialogFooter>
+            <Button onClick={onCancel} type="button" variant="outline">
+              {t`Cancel`}
+            </Button>
+            <Button type="submit">{t`Insert`}</Button>
+          </DialogFooter>
+        </form>
+      </DialogContent>
+    </Dialog>
+  );
 }

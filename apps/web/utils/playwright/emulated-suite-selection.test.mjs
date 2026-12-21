@@ -444,8 +444,10 @@ describe("emulated Playwright suite selection", () => {
     );
 
     expect(selection.runFullSuite).toBe(false);
+    // The mail screen's calendar panel imports the hook too.
     expect(selection.targetFiles).toEqual([
       "__tests__/playwright/emulated/calendars",
+      "__tests__/playwright/emulated/mail",
       "__tests__/playwright/emulated/meetings",
     ]);
   });

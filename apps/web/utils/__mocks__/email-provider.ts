@@ -49,6 +49,11 @@ export const createMockEmailProvider = (
   getLabelByName: vi.fn().mockResolvedValue(null),
   getMessageByRfc822MessageId: vi.fn().mockResolvedValue(null),
   getMessageSource: vi.fn().mockResolvedValue(Buffer.from("")),
+  getMessageSourcePrefix: vi.fn().mockResolvedValue({
+    source: Buffer.from(""),
+    sizeBytes: 0,
+    truncated: false,
+  }),
   getFolders: vi.fn().mockResolvedValue([]),
   getFolderCounts: vi.fn().mockResolvedValue([]),
   getSendAsAddresses: vi.fn().mockResolvedValue([]),
@@ -88,10 +93,17 @@ export const createMockEmailProvider = (
   archiveMessage: vi.fn().mockResolvedValue(undefined),
   archiveMessages: vi.fn().mockResolvedValue(undefined),
   unarchiveMessages: vi.fn().mockResolvedValue(undefined),
+  listInboxMessageRefs: vi.fn().mockResolvedValue({ messages: [] }),
+  setMessagesImportance: vi.fn().mockResolvedValue(undefined),
+  setSenderImportance: vi.fn().mockResolvedValue(undefined),
   trashMessages: vi.fn().mockResolvedValue(undefined),
   untrashMessages: vi.fn().mockResolvedValue(undefined),
   trashThread: vi.fn().mockResolvedValue(undefined),
   unarchiveThread: vi.fn().mockResolvedValue(undefined),
+  returnSentConversationToInbox: vi
+    .fn()
+    .mockResolvedValue({ surfaced: true, method: "label" }),
+  getMessageTimesFromSender: vi.fn().mockResolvedValue([]),
   untrashThread: vi.fn().mockResolvedValue(undefined),
   bulkArchiveFromSenders: vi.fn().mockResolvedValue(undefined),
   bulkArchiveSenderOrThrow: vi.fn().mockResolvedValue(0),
@@ -132,6 +144,8 @@ export const createMockEmailProvider = (
   createFilter: vi.fn().mockResolvedValue({}),
   deleteFilter: vi.fn().mockResolvedValue({}),
   createAutoArchiveFilter: vi.fn().mockResolvedValue({}),
+  createBlockFilter: vi.fn().mockResolvedValue({ filterId: "filter-1" }),
+  hasFilter: vi.fn().mockResolvedValue(true),
   getMessagesWithPagination: vi
     .fn()
     .mockResolvedValue({ messages: [], nextPageToken: undefined }),

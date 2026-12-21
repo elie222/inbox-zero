@@ -41,6 +41,8 @@ export const MailReaderPane = memo(function MailReaderPane({
   onDelete,
   onLabel,
   onMove,
+  onToggleMute,
+  isMuted,
   onTranslate,
   onComment,
   onPrint,
@@ -67,6 +69,8 @@ export const MailReaderPane = memo(function MailReaderPane({
   onDelete: () => void;
   onLabel?: () => void;
   onMove?: () => void;
+  onToggleMute?: () => void;
+  isMuted?: boolean;
   onTranslate?: () => void;
   onComment?: () => void;
   onPrint?: () => void;
@@ -145,6 +149,8 @@ export const MailReaderPane = memo(function MailReaderPane({
                 onDelete={onDelete}
                 onLabel={onLabel}
                 onMove={onMove}
+                onToggleMute={onToggleMute}
+                isMuted={isMuted}
                 onTranslate={onTranslate}
                 onComment={onComment}
                 onPrint={onPrint}

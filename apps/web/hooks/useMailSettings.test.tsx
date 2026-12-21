@@ -11,8 +11,11 @@ const settings: MailSettingsResponse = {
   expandedPreview: false,
   bundleInbox: false,
   groupBySender: true,
+  autoSummarize: true,
+  instantReply: true,
   defaultSplitId: null,
   setup: "DONE",
+  remoteImages: "ALWAYS",
   splits: [
     {
       id: "split-1",
@@ -21,6 +24,8 @@ const settings: MailSettingsResponse = {
       matchAll: true,
       bundleInInbox: false,
       hideFromAll: false,
+      hideWhenEmpty: false,
+      notify: false,
       filters: [{ kind: "UNREAD", value: null }],
     },
   ],

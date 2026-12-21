@@ -43,6 +43,10 @@ export const Tooltip = ({
     <ShadcnTooltip open={isOpen} onOpenChange={setIsOpen}>
       <TooltipTrigger
         asChild
+        // Names the control's shortcut for the "Next time press" hint.
+        data-shortcut-id={
+          shortcuts?.length ? shortcutIdOf(shortcuts[0]) : undefined
+        }
         onPointerDown={(event) => {
           isTouch.current = event.pointerType === "touch";
         }}
@@ -67,6 +71,10 @@ export const Tooltip = ({
     </ShadcnTooltip>
   );
 };
+
+function shortcutIdOf(item: ShortcutTooltipItem) {
+  return typeof item === "string" ? item : item.id;
+}
 
 const CONTROLS =
   'button, a[href], input, select, textarea, [role="button"], [role="checkbox"], [role="switch"], [role="menuitem"], [role="tab"]';

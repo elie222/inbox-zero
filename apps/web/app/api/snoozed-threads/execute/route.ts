@@ -34,6 +34,16 @@ export const POST = withError(
     }
     if (
       snoozedThread.status === SnoozedThreadStatus.PENDING &&
+      !snoozedThread.scheduledFor
+    ) {
+      // Someday reminders have no wake-up time and never return by themselves.
+      return new Response("Snoozed thread has no wake-up time", {
+        status: 200,
+      });
+    }
+    if (
+      snoozedThread.status === SnoozedThreadStatus.PENDING &&
+      snoozedThread.scheduledFor &&
       snoozedThread.scheduledFor.getTime() > Date.now()
     ) {
       return new Response("Snoozed thread retry is scheduled", { status: 200 });

@@ -7,6 +7,23 @@ import {
   operationKeySchema,
 } from "./identities";
 
+/**
+ * When a snoozed conversation returns: `regardless` at its time, `if_no_reply`
+ * at its time unless someone else replied first, `someday` never by itself.
+ */
+export const snoozeModeSchema = z.enum([
+  "regardless",
+  "if_no_reply",
+  "someday",
+]);
+export type SnoozeMode = z.infer<typeof snoozeModeSchema>;
+
+/**
+ * `someday` snoozes have no date. Locally they keep this far-future time so
+ * the conversation stays out of the inbox and in the snoozed mailbox.
+ */
+export const SOMEDAY_UNTIL_MS = Date.UTC(9999, 11, 31);
+
 export const metadataChangeSchema = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("archive") }),
   z.object({ kind: z.literal("unarchive") }),
@@ -25,6 +42,8 @@ export const metadataChangeSchema = z.discriminatedUnion("kind", [
   z.object({
     kind: z.literal("snooze"),
     untilMs: z.number().int().nonnegative(),
+    /** Absent means `regardless`, the behaviour before modes existed. */
+    mode: snoozeModeSchema.optional(),
   }),
   z.object({
     kind: z.literal("discard_draft"),

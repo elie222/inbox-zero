@@ -55,11 +55,23 @@ export const inboxZeroLabels = {
     colorName: "purple",
     messageListVisibility: messageVisibility.show,
   },
+  /** Marks a conversation a reminder brought back, until it is archived or answered. */
+  reminder: {
+    name: `${PARENT_LABEL}/Reminder`,
+    colorName: "purple",
+    messageListVisibility: messageVisibility.show,
+  },
 } as const;
 
 export type InboxZeroLabel = keyof typeof inboxZeroLabels;
 
 export const FOLLOW_UP_LABEL = "Follow-up";
+
+/**
+ * The app's own Reminder label. Namespaced so a user's label named "Reminder"
+ * is never taken for it.
+ */
+export const REMINDER_LABEL = inboxZeroLabels.reminder.name;
 
 export function getLabelColor(name: string) {
   const colorName = getDefaultLabelColorName(name);

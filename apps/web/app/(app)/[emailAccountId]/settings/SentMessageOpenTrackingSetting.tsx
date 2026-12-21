@@ -1,7 +1,9 @@
 "use client";
 
 import { Trans, useLingui } from "@lingui/react/macro";
+import Link from "next/link";
 import { useCallback } from "react";
+import { Button } from "@/components/ui/button";
 import { useAction } from "next-safe-action/hooks";
 import { Switch } from "@/components/ui/switch";
 import { LoadingContent } from "@/components/LoadingContent";
@@ -17,11 +19,15 @@ import {
 import { useEmailAccountFull } from "@/hooks/useEmailAccountFull";
 import { createSettingActionErrorHandler } from "@/utils/actions/error-handling";
 import { updateSentMessageOpenTrackingAction } from "@/utils/actions/email-account";
+import { prefixPath } from "@/utils/path";
 
 export function SentMessageOpenTrackingSetting({
   emailAccountId,
+  onChange,
 }: {
   emailAccountId: string;
+  /** Called once the new setting is saved. */
+  onChange?: (enabled: boolean) => void;
 }) {
   const { t } = useLingui();
   const { data, isLoading, error, mutate } =
@@ -30,8 +36,9 @@ export function SentMessageOpenTrackingSetting({
   const { execute, isExecuting } = useAction(
     updateSentMessageOpenTrackingAction.bind(null, emailAccountId),
     {
-      onSuccess: () => {
+      onSuccess: ({ input }) => {
         mutate();
+        onChange?.(input.enabled);
       },
       onError: createSettingActionErrorHandler({
         mutate,
@@ -89,6 +96,13 @@ export function SentMessageOpenTrackingSetting({
               </ItemDescription>
             </ItemContent>
             <ItemActions>
+              {data.sentMessageOpenTrackingEnabled ? (
+                <Button asChild size="sm" variant="outline">
+                  <Link href={prefixPath(emailAccountId, "/recent-opens")}>
+                    <Trans>Recent Opens</Trans>
+                  </Link>
+                </Button>
+              ) : null}
               <Switch
                 aria-label={t`Toggle read status`}
                 checked={data.sentMessageOpenTrackingEnabled}

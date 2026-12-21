@@ -20,12 +20,13 @@ export function SelectAllCheckbox({
   const allSelected = threadCount > 0 && selectedCount === threadCount;
 
   return (
+    // The box selects the loaded conversations. ⌘⇧A ("Select all") also
+    // covers those not loaded yet, so its hint isn't shown here.
     <Tooltip
-      content={allSelected ? t`Deselect all conversations` : undefined}
-      shortcuts={
+      content={
         allSelected
-          ? undefined
-          : [{ id: "selectAll", label: t`Select all conversations` }]
+          ? t`Deselect all conversations`
+          : t`Select the loaded conversations`
       }
     >
       <Checkbox

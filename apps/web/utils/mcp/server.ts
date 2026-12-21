@@ -72,34 +72,60 @@ import {
   unsnoozeThreadsForMcp,
   unsnoozeThreadsInputShape,
 } from "@/utils/mcp/workflow-tools";
+import {
+  accountSelector,
+  mailboxDestructiveAnnotations,
+  mailboxReadAnnotations,
+  mailboxWriteAnnotations,
+  type McpToolContext,
+  type McpToolResultData,
+  readOnlyAnnotations,
+  settingsDestructiveAnnotations,
+} from "@/utils/mcp/tools/context";
+import {
+  aiComposeToolsInstructions,
+  registerAiComposeTools,
+} from "@/utils/mcp/tools/ai-compose-tools";
+import {
+  assistantToolsInstructions,
+  registerAssistantTools,
+} from "@/utils/mcp/tools/assistant-tools";
+import {
+  blockToolsInstructions,
+  registerBlockTools,
+} from "@/utils/mcp/tools/block-tools";
+import {
+  composeToolsInstructions,
+  registerComposeTools,
+} from "@/utils/mcp/tools/compose-tools";
+import {
+  calendarToolsInstructions,
+  registerCalendarTools,
+} from "@/utils/mcp/tools/calendar-tools";
+import {
+  organizeToolsInstructions,
+  registerOrganizeTools,
+} from "@/utils/mcp/tools/organize-tools";
+import {
+  registerTriageTools,
+  triageToolsInstructions,
+} from "@/utils/mcp/tools/triage-tools";
+import {
+  muteToolsInstructions,
+  registerMuteTools,
+} from "@/utils/mcp/tools/mute-tools";
+import { registerBulkTools } from "@/utils/mcp/tools/bulk-tools";
+import { registerSplitsNotifyTools } from "@/utils/mcp/tools/splits-notify-tools";
+import { registerReaderTools } from "@/utils/mcp/tools/reader-tools";
+import { registerDisplayTools } from "@/utils/mcp/tools/display-tools";
+import {
+  registerSendingTools,
+  sendingToolsInstructions,
+} from "@/utils/mcp/tools/sending-tools";
+
+import type { SnoozeModeName } from "@/utils/snooze/mode";
 
 const logger = createScopedLogger("mcp-server");
-type ToolResultData = Record<string, unknown>;
-const readOnlyAnnotations = {
-  readOnlyHint: true,
-  destructiveHint: false,
-  openWorldHint: false,
-};
-const ruleWriteAnnotations = {
-  readOnlyHint: false,
-  destructiveHint: true,
-  openWorldHint: true,
-};
-const destructiveAnnotations = {
-  readOnlyHint: false,
-  destructiveHint: true,
-  openWorldHint: false,
-};
-const mailboxReadAnnotations = {
-  readOnlyHint: true,
-  destructiveHint: false,
-  openWorldHint: true,
-};
-const mailboxWriteAnnotations = {
-  readOnlyHint: false,
-  destructiveHint: false,
-  openWorldHint: true,
-};
 
 export async function handleMcpServerRequest(
   request: Request,
@@ -122,9 +148,26 @@ export async function handleMcpServerRequest(
   const server = new McpServer(
     { name: `${BRAND_NAME} MCP`, version: "1.0.0" },
     {
-      instructions: env.MCP_MAILBOX_TOOLS_ENABLED
-        ? "Use list_email_accounts when targeting a specific inbox. Browse and search mail with list_threads, search_inbox, and read_thread; organize with update_threads, labels, snooze, and sender tools; manage drafts without sending unless explicitly confirmed with send_email or schedule_email. These tools accept emailAccountId or emailAddress and default to the first linked account."
-        : "Use list_email_accounts when targeting a specific inbox. Rule and stats tools accept emailAccountId or emailAddress and default to the first linked account.",
+      instructions: [
+        env.MCP_MAILBOX_TOOLS_ENABLED
+          ? "Use list_email_accounts when targeting a specific inbox. Browse and search mail with list_threads, search_inbox, and read_thread; organize with update_threads, labels, snooze, and sender tools; manage drafts without sending unless explicitly confirmed with send_email or schedule_email. These tools accept emailAccountId or emailAddress and default to the first linked account."
+          : "Use list_email_accounts when targeting a specific inbox. Rule and stats tools accept emailAccountId or emailAddress and default to the first linked account.",
+        ...(env.MCP_MAILBOX_TOOLS_ENABLED
+          ? [
+              triageToolsInstructions,
+              muteToolsInstructions,
+              composeToolsInstructions,
+              blockToolsInstructions,
+              aiComposeToolsInstructions,
+              sendingToolsInstructions,
+              calendarToolsInstructions,
+            ]
+          : []),
+        organizeToolsInstructions,
+        assistantToolsInstructions,
+      ]
+        .filter(Boolean)
+        .join(" "),
     },
   );
 
@@ -132,7 +175,7 @@ export async function handleMcpServerRequest(
     (
       name: string,
       required: (typeof MCP_SCOPES)[number],
-      handler: (args: Record<string, unknown>) => Promise<ToolResultData>,
+      handler: (args: Record<string, unknown>) => Promise<McpToolResultData>,
     ) =>
     async (args: Record<string, unknown>) => {
       try {
@@ -404,7 +447,10 @@ export async function handleMcpServerRequest(
         title: "Delete draft",
         description: "Permanently delete a saved mailbox draft by draftId.",
         inputSchema: deleteDraftInputShape,
-        annotations: { ...ruleWriteAnnotations, title: "Delete draft" },
+        annotations: {
+          ...mailboxDestructiveAnnotations,
+          title: "Delete draft",
+        },
       },
       runTool("delete_draft", "mcp:write", async (args) =>
         deleteDraftForMcp({
@@ -461,7 +507,8 @@ export async function handleMcpServerRequest(
       "list_snoozed_threads",
       {
         title: "List snoozed threads",
-        description: "List currently snoozed threads and when they return.",
+        description:
+          "List currently snoozed threads, when they return (null for Someday) and their mode (regardless, if_no_reply or someday).",
         inputSchema: mcpAccountSelectorShape,
         annotations: { ...readOnlyAnnotations, title: "List snoozed threads" },
       },
@@ -478,7 +525,7 @@ export async function handleMcpServerRequest(
       {
         title: "Snooze threads",
         description:
-          "Snooze one or more threads until a future ISO-8601 timestamp (archives them until they return).",
+          "Snooze one or more threads until a future ISO-8601 timestamp (archives them until they return). mode if_no_reply returns them only if nobody else replied first; mode someday parks them with no date.",
         inputSchema: snoozeThreadsInputShape,
         annotations: { ...mailboxWriteAnnotations, title: "Snooze threads" },
       },
@@ -488,7 +535,10 @@ export async function handleMcpServerRequest(
           threadIds: Array.isArray(args.threadIds)
             ? args.threadIds.map(String)
             : [],
-          snoozedUntil: String(args.snoozedUntil),
+          snoozedUntil: args.snoozedUntil
+            ? String(args.snoozedUntil)
+            : undefined,
+          mode: args.mode as SnoozeModeName | undefined,
           ...accountSelector(args),
           logger: toolLogger,
         }),
@@ -499,7 +549,8 @@ export async function handleMcpServerRequest(
       "unsnooze_threads",
       {
         title: "Unsnooze threads",
-        description: "Cancel snooze and return snoozed threads to the inbox.",
+        description:
+          "Cancel snooze and return snoozed threads to the inbox. Pass the reminder ids from list_snoozed_threads as snoozedThreadIds so a reminder set since is not removed. Threads in failedThreadIds still have their reminder, because another snooze change was running or the mailbox refused. To retry, read list_snoozed_threads again and pass the ids of the reminders you still mean to remove.",
         inputSchema: unsnoozeThreadsInputShape,
         annotations: { ...mailboxWriteAnnotations, title: "Unsnooze threads" },
       },
@@ -509,6 +560,9 @@ export async function handleMcpServerRequest(
           threadIds: Array.isArray(args.threadIds)
             ? args.threadIds.map(String)
             : [],
+          snoozedThreadIds: Array.isArray(args.snoozedThreadIds)
+            ? args.snoozedThreadIds.map(String)
+            : undefined,
           ...accountSelector(args),
           logger: toolLogger,
         }),
@@ -560,7 +614,7 @@ export async function handleMcpServerRequest(
           "Unsubscribe from a sender, set up auto-archive, approve the sender, or bulk-archive existing inbox emails from that sender.",
         inputSchema: manageSenderInputShape,
         annotations: {
-          ...ruleWriteAnnotations,
+          ...mailboxDestructiveAnnotations,
           title: "Manage sender",
         },
       },
@@ -678,7 +732,7 @@ export async function handleMcpServerRequest(
         description:
           "Send an email immediately using the connected account's mcp:send permission. Confirm recipients, subject, and body with the user before calling. Pass a mutationId and reuse it with the same content when retrying, so a retry does not send twice.",
         inputSchema: sendEmailInputShape,
-        annotations: { ...ruleWriteAnnotations, title: "Send email" },
+        annotations: { ...mailboxDestructiveAnnotations, title: "Send email" },
       },
       runTool("send_email", "mcp:send", async (args) =>
         sendEmailForMcp({
@@ -706,9 +760,12 @@ export async function handleMcpServerRequest(
       {
         title: "Schedule email",
         description:
-          "Schedule an email to be sent at a future ISO-8601 timestamp (with an optional follow-up reminder). Requires mcp:send permission. Confirm recipients, content, and send time with the user before calling.",
+          "Schedule an email to be sent at a future ISO-8601 timestamp (with an optional follow-up reminder). For a reply, cancelIfReply calls the send off if a recipient writes first. Requires mcp:send permission. Confirm recipients, content, and send time with the user before calling.",
         inputSchema: scheduleEmailInputShape,
-        annotations: { ...ruleWriteAnnotations, title: "Schedule email" },
+        annotations: {
+          ...mailboxDestructiveAnnotations,
+          title: "Schedule email",
+        },
       },
       runTool("schedule_email", "mcp:send", async (args) =>
         scheduleEmailForMcp({
@@ -725,6 +782,7 @@ export async function handleMcpServerRequest(
             typeof args.replyToMessageId === "string"
               ? args.replyToMessageId
               : undefined,
+          cancelIfReply: args.cancelIfReply === true,
           mutationId:
             typeof args.mutationId === "string" ? args.mutationId : undefined,
           ...accountSelector(args),
@@ -741,7 +799,7 @@ export async function handleMcpServerRequest(
           "Cancel a pending scheduled email by ID before it is sent. Requires mcp:send permission.",
         inputSchema: cancelScheduledEmailInputShape,
         annotations: {
-          ...destructiveAnnotations,
+          ...settingsDestructiveAnnotations,
           title: "Cancel scheduled email",
         },
       },
@@ -822,7 +880,7 @@ export async function handleMcpServerRequest(
         ...mcpAccountSelectorShape,
         rule: ruleRequestBodySchema,
       },
-      annotations: { ...ruleWriteAnnotations, title: "Create rule" },
+      annotations: { ...mailboxDestructiveAnnotations, title: "Create rule" },
     },
     runTool("create_rule", "mcp:write", async (args) => {
       const emailAccount = await resolveMcpEmailAccount({
@@ -876,7 +934,7 @@ export async function handleMcpServerRequest(
         id: z.string(),
         rule: ruleRequestBodySchema,
       },
-      annotations: { ...ruleWriteAnnotations, title: "Update rule" },
+      annotations: { ...mailboxDestructiveAnnotations, title: "Update rule" },
     },
     runTool("update_rule", "mcp:write", async (args) => {
       const emailAccount = await resolveMcpEmailAccount({
@@ -944,7 +1002,7 @@ export async function handleMcpServerRequest(
         ...mcpAccountSelectorShape,
         id: z.string(),
       },
-      annotations: { ...destructiveAnnotations, title: "Delete rule" },
+      annotations: { ...settingsDestructiveAnnotations, title: "Delete rule" },
     },
     runTool("delete_rule", "mcp:write", async (args) => {
       const emailAccount = await resolveMcpEmailAccount({
@@ -1052,6 +1110,32 @@ export async function handleMcpServerRequest(
     }),
   );
 
+  const toolContext: McpToolContext = {
+    server,
+    userId,
+    scopes: session.scopes,
+    logger: toolLogger,
+    runTool,
+  };
+  if (env.MCP_MAILBOX_TOOLS_ENABLED) {
+    registerTriageTools(toolContext);
+    registerComposeTools(toolContext);
+    registerMuteTools(toolContext);
+    registerReaderTools(toolContext);
+    registerSendingTools(toolContext);
+    // Free times show calendar content and a new event emails its guests,
+    // so, like list_upcoming_events and the invitation answer, they come
+    // only with the mailbox tools the consent screen describes.
+    registerCalendarTools(toolContext);
+  }
+  registerAiComposeTools(toolContext);
+  registerOrganizeTools(toolContext);
+  registerBlockTools(toolContext);
+  registerAssistantTools(toolContext);
+  registerBulkTools(toolContext);
+  registerSplitsNotifyTools(toolContext);
+  registerDisplayTools(toolContext);
+
   registerMailClient(server, session, toolLogger);
 
   const transport = new WebStandardStreamableHTTPServerTransport({
@@ -1064,7 +1148,7 @@ export async function handleMcpServerRequest(
   return transport.handleRequest(request);
 }
 
-function createToolResult(data: ToolResultData) {
+function createToolResult(data: McpToolResultData) {
   return {
     content: [{ type: "text" as const, text: JSON.stringify(data, null, 2) }],
     structuredContent: data,
@@ -1091,16 +1175,7 @@ function assertMcpScope(
     throw new Error(`Missing required permission: ${required}`);
 }
 
-function accountSelector(args: Record<string, unknown>) {
-  return {
-    emailAccountId:
-      typeof args.emailAccountId === "string" ? args.emailAccountId : undefined,
-    emailAddress:
-      typeof args.emailAddress === "string" ? args.emailAddress : undefined,
-  };
-}
-
-function emailAccountLogFields(data: ToolResultData) {
+function emailAccountLogFields(data: McpToolResultData) {
   const emailAccount = data.emailAccount;
   if (
     !emailAccount ||

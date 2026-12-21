@@ -13,6 +13,8 @@ describe("ensureAllMailSplit", () => {
       matchAll: true,
       bundleInInbox: false,
       hideFromAll: false,
+      hideWhenEmpty: false,
+      notify: false,
       filters: [{ kind: "UNREAD" as const, value: null }],
     };
     expect(ensureAllMailSplit([unread])).toEqual([
@@ -23,6 +25,8 @@ describe("ensureAllMailSplit", () => {
         matchAll: true,
         bundleInInbox: false,
         hideFromAll: false,
+        hideWhenEmpty: false,
+        notify: false,
         filters: [],
       },
       unread,
@@ -38,6 +42,8 @@ describe("ensureAllMailSplit", () => {
         matchAll: true,
         bundleInInbox: false,
         hideFromAll: false,
+        hideWhenEmpty: false,
+        notify: false,
         filters: [],
       },
     ];

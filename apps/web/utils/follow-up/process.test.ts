@@ -28,8 +28,12 @@ vi.mock("@/utils/prisma", () => ({
       findFirst: vi.fn().mockResolvedValue(null),
       create: vi.fn().mockResolvedValue({ id: "tracker-1" }),
       update: vi.fn().mockResolvedValue({ id: "tracker-1" }),
+      updateMany: vi.fn().mockResolvedValue({ count: 0 }),
     },
     messagingChannel: {
+      findMany: vi.fn().mockResolvedValue([]),
+    },
+    mutedThread: {
       findMany: vi.fn().mockResolvedValue([]),
     },
     rule: {
@@ -1812,5 +1816,240 @@ describe("processAllFollowUpReminders", () => {
       errors: 0,
       rateLimited: 1,
     });
+  });
+});
+
+describe("processAccountFollowUps - Auto Reminders", () => {
+  // Wednesday 16 Dec 2026, 10:00 UTC, and Saturday 19 Dec 2026.
+  const WEDNESDAY = new Date("2026-12-16T10:00:00Z");
+  const SATURDAY = new Date("2026-12-19T10:00:00Z");
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    envMock.NEXT_PUBLIC_AUTO_DRAFT_DISABLED = false;
+    vi.mocked(getFollowUpNotificationChannels).mockResolvedValue([]);
+    vi.mocked(prisma.threadTracker.findMany).mockResolvedValue([]);
+    vi.mocked(prisma.threadTracker.findFirst).mockResolvedValue(null);
+    vi.mocked(prisma.threadTracker.create).mockResolvedValue({
+      id: "tracker-1",
+    } as never);
+    vi.mocked(prisma.rule.findUnique).mockResolvedValue(null);
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(WEDNESDAY);
+  });
+
+  function awaitingProvider(
+    message: ReturnType<typeof mockMessage> = mockAwaitingMessage(
+      "msg-1",
+      OLD_DATE,
+    ),
+  ) {
+    return createMockProvider({
+      getThreadsWithLabel: vi
+        .fn()
+        .mockResolvedValue([{ id: "thread-1", messages: [], snippet: "" }]),
+      getLatestMessageInThread: vi.fn().mockResolvedValue(message),
+      returnSentConversationToInbox: vi
+        .fn()
+        .mockResolvedValue({ surfaced: true, method: "copied" }),
+      removeThreadLabel: vi.fn(),
+    });
+  }
+
+  async function run(provider: EmailProvider, mode: "OFF" | "AI" | "EXTERNAL") {
+    vi.mocked(createEmailProvider).mockResolvedValue(provider);
+    await processAccountFollowUps({
+      emailAccount: createMockAccount({
+        followUpReminderMode: mode,
+        followUpAutoDraftEnabled: false,
+      } as never),
+      logger,
+    });
+  }
+
+  function ledgerTracker(overrides: Record<string, unknown> = {}) {
+    return {
+      id: "tracker-old",
+      threadId: "thread-1",
+      messageId: "msg-1",
+      sentAt: new Date(Number(OLD_DATE)),
+      type: ThreadTrackerType.AWAITING,
+      resolved: false,
+      followUpAppliedAt: new Date("2026-12-15T10:00:00Z"),
+      reminderReturnedAt: null,
+      reminderReturnAttempts: 1,
+      ...overrides,
+    };
+  }
+
+  it.each([
+    "AI",
+    "EXTERNAL",
+  ] as const)("returns an unanswered sent conversation to the inbox and records it, in %s mode", async (mode) => {
+    const provider = awaitingProvider();
+    await run(provider, mode);
+
+    expect(applyFollowUpLabel).toHaveBeenCalled();
+    expect(provider.returnSentConversationToInbox).toHaveBeenCalledWith(
+      "thread-1",
+    );
+    expect(prisma.threadTracker.update).toHaveBeenCalledWith({
+      where: { id: "tracker-1" },
+      data: {
+        reminderReturnAttempts: { increment: 1 },
+        reminderReturnedAt: WEDNESDAY,
+      },
+    });
+  });
+
+  it("leaves a muted conversation alone: no label, draft or return", async () => {
+    vi.mocked(prisma.mutedThread.findMany).mockResolvedValueOnce([
+      { threadId: "thread-1" },
+    ] as never);
+    const provider = awaitingProvider();
+    await run(provider, "EXTERNAL");
+
+    expect(prisma.mutedThread.findMany).toHaveBeenCalledWith({
+      where: {
+        emailAccountId: expect.any(String),
+        threadId: { in: ["thread-1"] },
+      },
+      select: { threadId: true },
+    });
+    expect(applyFollowUpLabel).not.toHaveBeenCalled();
+    expect(provider.returnSentConversationToInbox).not.toHaveBeenCalled();
+  });
+
+  it("only labels when Auto Reminders are off", async () => {
+    const provider = awaitingProvider();
+    await run(provider, "OFF");
+
+    expect(applyFollowUpLabel).toHaveBeenCalled();
+    expect(provider.returnSentConversationToInbox).not.toHaveBeenCalled();
+  });
+
+  it("holds reminders until a weekday", async () => {
+    vi.setSystemTime(SATURDAY);
+    const provider = awaitingProvider();
+    await run(provider, "AI");
+
+    expect(applyFollowUpLabel).not.toHaveBeenCalled();
+    expect(provider.returnSentConversationToInbox).not.toHaveBeenCalled();
+  });
+
+  it("records a failed return as an attempt only, so a later run retries it", async () => {
+    const provider = awaitingProvider();
+    vi.mocked(provider.returnSentConversationToInbox).mockRejectedValue(
+      new Error("Graph 503"),
+    );
+    await run(provider, "AI");
+
+    expect(applyFollowUpLabel).toHaveBeenCalled();
+    expect(prisma.threadTracker.update).toHaveBeenCalledWith({
+      where: { id: "tracker-1" },
+      data: { reminderReturnAttempts: { increment: 1 } },
+    });
+  });
+
+  it("does not count a return that surfaced nothing as returned", async () => {
+    const provider = awaitingProvider();
+    vi.mocked(provider.returnSentConversationToInbox).mockResolvedValue({
+      surfaced: false,
+      method: "none",
+    });
+    await run(provider, "AI");
+
+    expect(prisma.threadTracker.update).toHaveBeenCalledWith({
+      where: { id: "tracker-1" },
+      data: { reminderReturnAttempts: { increment: 1 } },
+    });
+  });
+
+  it("retries an earlier failed return without labelling or notifying again", async () => {
+    vi.mocked(prisma.threadTracker.findMany).mockResolvedValue([
+      ledgerTracker(),
+    ] as never);
+    const provider = awaitingProvider();
+    await run(provider, "AI");
+
+    expect(applyFollowUpLabel).not.toHaveBeenCalled();
+    expect(provider.returnSentConversationToInbox).toHaveBeenCalledWith(
+      "thread-1",
+    );
+    expect(prisma.threadTracker.update).toHaveBeenCalledWith({
+      where: { id: "tracker-old" },
+      data: {
+        reminderReturnAttempts: { increment: 1 },
+        reminderReturnedAt: WEDNESDAY,
+      },
+    });
+  });
+
+  it.each([
+    [
+      "was never tried (from before Auto Reminders)",
+      { reminderReturnAttempts: 0 },
+    ],
+    ["has used its attempts", { reminderReturnAttempts: 3 }],
+    ["already came back", { reminderReturnedAt: new Date() }],
+    ["was answered", { resolved: true }],
+  ])("does not retry a reminder that %s", async (_label, overrides) => {
+    vi.mocked(prisma.threadTracker.findMany).mockResolvedValue([
+      ledgerTracker(overrides),
+    ] as never);
+    const provider = awaitingProvider();
+    await run(provider, "AI");
+
+    expect(provider.returnSentConversationToInbox).not.toHaveBeenCalled();
+  });
+
+  it("does not return a conversation whose last message is someone else's", async () => {
+    const provider = awaitingProvider(mockMessage("msg-1", OLD_DATE));
+    await run(provider, "AI");
+
+    expect(provider.returnSentConversationToInbox).not.toHaveBeenCalled();
+  });
+
+  it("in EXTERNAL mode, settles an answered conversation instead of labelling and notifying", async () => {
+    vi.mocked(getFollowUpNotificationChannels).mockResolvedValue([
+      { id: "channel-1" } as never,
+    ]);
+    const provider = awaitingProvider(mockMessage("msg-reply", OLD_DATE));
+    await run(provider, "EXTERNAL");
+
+    expect(applyFollowUpLabel).not.toHaveBeenCalled();
+    expect(sendFollowUpNotification).not.toHaveBeenCalled();
+    expect(provider.returnSentConversationToInbox).not.toHaveBeenCalled();
+    expect(prisma.threadTracker.updateMany).toHaveBeenCalledWith({
+      where: {
+        emailAccountId: "account-1",
+        threadId: "thread-1",
+        type: ThreadTrackerType.AWAITING,
+        resolved: false,
+      },
+      data: { resolved: true },
+    });
+    expect(provider.removeThreadLabel).toHaveBeenCalledWith(
+      "thread-1",
+      "awaiting-label",
+    );
+  });
+
+  it("in EXTERNAL mode, still follows up when the AI marked their message as awaiting", async () => {
+    vi.mocked(prisma.threadTracker.findFirst).mockResolvedValue({
+      id: "tracker-ai",
+    } as never);
+    const provider = awaitingProvider(mockMessage("msg-reply", OLD_DATE));
+    await run(provider, "EXTERNAL");
+
+    expect(applyFollowUpLabel).toHaveBeenCalled();
+  });
+
+  it("keeps upstream behaviour in AI mode: an inbound latest message is still followed up", async () => {
+    const provider = awaitingProvider(mockMessage("msg-reply", OLD_DATE));
+    await run(provider, "AI");
+
+    expect(applyFollowUpLabel).toHaveBeenCalled();
+    expect(prisma.threadTracker.updateMany).not.toHaveBeenCalled();
   });
 });

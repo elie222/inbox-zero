@@ -1,12 +1,24 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { createTestLogger, getRule } from "@/__tests__/helpers";
 import { getMockParsedMessage } from "@/__tests__/mocks/email-provider.mock";
-import { ExecutedRuleStatus, SystemType } from "@/generated/prisma/enums";
+import {
+  ActionType,
+  ExecutedRuleStatus,
+  MailNotificationMode,
+  SystemType,
+} from "@/generated/prisma/enums";
 import { sendMobilePushNotification } from "@/utils/mobile-push";
-import { sendToReplyPushNotification } from "./to-reply-push";
+import { getNotificationDecisionSettings } from "@/utils/notifications/notification-settings";
+import {
+  sendNewMailPushNotification,
+  sendToReplyPushNotification,
+} from "./to-reply-push";
 
 vi.mock("server-only", () => ({}));
 
+vi.mock("@/utils/notifications/notification-settings", () => ({
+  getNotificationDecisionSettings: vi.fn(),
+}));
 vi.mock("@/utils/mobile-push", () => ({
   sendMobilePushNotification: vi.fn().mockResolvedValue(undefined),
 }));
@@ -252,5 +264,165 @@ describe("sendToReplyPushNotification", () => {
     );
     await expect(sendToReplyPushNotification(options)).resolves.toBeUndefined();
     expect(sendMobilePushNotification).toHaveBeenCalledOnce();
+  });
+});
+
+describe("sendNewMailPushNotification", () => {
+  const provider = { getMessage: vi.fn() };
+  const newsletter = {
+    rule: { ...getRule("Newsletter"), systemType: SystemType.NEWSLETTER },
+    status: ExecutedRuleStatus.APPLIED,
+    createdAt: now,
+  };
+  const inboxMessage = {
+    ...options.message,
+    labelIds: ["INBOX", "UNREAD"],
+  };
+  const mode = (
+    value: MailNotificationMode | null,
+    notifySplits: Awaited<
+      ReturnType<typeof getNotificationDecisionSettings>
+    >["notifySplits"] = [],
+  ) =>
+    vi.mocked(getNotificationDecisionSettings).mockResolvedValue({
+      mode: value,
+      notifySplits,
+    });
+  const send = (
+    overrides: Partial<Parameters<typeof sendNewMailPushNotification>[0]> = {},
+  ) =>
+    sendNewMailPushNotification({
+      ...options,
+      message: inboxMessage,
+      provider,
+      ...overrides,
+    });
+  const sentType = () =>
+    vi.mocked(sendMobilePushNotification).mock.calls[0]?.[0].notification.data
+      ?.type;
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    vi.mocked(sendMobilePushNotification).mockResolvedValue(undefined);
+  });
+
+  it("keeps the To Reply alert in High priority, the default mode", async () => {
+    mode(MailNotificationMode.HIGH_PRIORITY);
+    await send();
+    expect(sentType()).toBe("to_reply");
+  });
+
+  it("sends nothing for other mail in High priority", async () => {
+    mode(MailNotificationMode.HIGH_PRIORITY);
+    await send({ results: [newsletter] });
+    expect(sendMobilePushNotification).not.toHaveBeenCalled();
+  });
+
+  it("alerts for a rule that marks the mail important", async () => {
+    mode(MailNotificationMode.HIGH_PRIORITY);
+    await send({
+      results: [
+        {
+          ...newsletter,
+          actionItems: [
+            { id: "a1", type: ActionType.LABEL, labelId: "IMPORTANT" },
+          ],
+        },
+      ],
+    });
+    expect(sentType()).toBe("to_reply");
+  });
+
+  it("alerts for every new email in All, even when no rules ran", async () => {
+    mode(MailNotificationMode.ALL);
+    await send({ results: [] });
+    expect(sentType()).toBe("new_mail");
+  });
+
+  it("keeps the To Reply alert when no mode was ever picked", async () => {
+    mode(null);
+    await send();
+    expect(sentType()).toBe("to_reply");
+    vi.mocked(sendMobilePushNotification).mockClear();
+    await send({ results: [newsletter] });
+    expect(sendMobilePushNotification).not.toHaveBeenCalled();
+  });
+
+  it("sends nothing in All for mail a rule archived", async () => {
+    mode(MailNotificationMode.ALL);
+    provider.getMessage.mockResolvedValue({
+      ...inboxMessage,
+      labelIds: ["UNREAD"],
+    });
+    await send({
+      results: [
+        {
+          ...newsletter,
+          actionItems: [{ id: "a1", type: ActionType.ARCHIVE }],
+        },
+      ],
+    });
+    expect(provider.getMessage).toHaveBeenCalledWith("message-1");
+    expect(sendMobilePushNotification).not.toHaveBeenCalled();
+  });
+
+  it("sends nothing in All for mail that never reached the inbox", async () => {
+    mode(MailNotificationMode.ALL);
+    await send({ results: [], message: { ...inboxMessage, labelIds: [] } });
+    expect(sendMobilePushNotification).not.toHaveBeenCalled();
+  });
+
+  it("sends nothing when notifications are off", async () => {
+    mode(MailNotificationMode.OFF);
+    await send();
+    expect(sendMobilePushNotification).not.toHaveBeenCalled();
+  });
+
+  it("matches the chosen splits against the message as the rules left it", async () => {
+    mode(MailNotificationMode.SPLITS, [
+      { matchAll: true, filters: [{ kind: "LABEL", value: "Label_9" }] },
+    ]);
+    provider.getMessage.mockResolvedValue({
+      ...inboxMessage,
+      labelIds: ["INBOX", "Label_9"],
+    });
+    await send({
+      results: [
+        {
+          ...newsletter,
+          actionItems: [
+            { id: "a1", type: ActionType.LABEL, labelId: "Label_9" },
+          ],
+        },
+      ],
+    });
+    expect(provider.getMessage).toHaveBeenCalledWith("message-1");
+    expect(sentType()).toBe("new_mail");
+  });
+
+  it("does not alert for mail outside the chosen splits", async () => {
+    mode(MailNotificationMode.SPLITS, [
+      {
+        matchAll: true,
+        filters: [{ kind: "FROM", value: "@billing.example.com" }],
+      },
+    ]);
+    await send({ results: [] });
+    expect(provider.getMessage).not.toHaveBeenCalled();
+    expect(sendMobilePushNotification).not.toHaveBeenCalled();
+  });
+
+  it("skips old mail before reading the settings", async () => {
+    mode(MailNotificationMode.ALL);
+    await send({ now: new Date(now.getTime() + 60 * 60 * 1000) });
+    expect(getNotificationDecisionSettings).not.toHaveBeenCalled();
+    expect(sendMobilePushNotification).not.toHaveBeenCalled();
+  });
+
+  it("contains a settings failure", async () => {
+    vi.mocked(getNotificationDecisionSettings).mockRejectedValue(
+      new Error("db down"),
+    );
+    await expect(send()).resolves.toBeUndefined();
   });
 });

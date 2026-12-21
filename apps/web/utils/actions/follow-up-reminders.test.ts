@@ -55,6 +55,67 @@ describe("updateFollowUpSettingsAction", () => {
     });
   });
 
+  it("saves the Auto Reminders mode and starts the awaiting days when they are off", async () => {
+    await updateFollowUpSettingsAction("account-1", {
+      followUpAwaitingReplyDays: null,
+      followUpNeedsReplyDays: null,
+      followUpAutoDraftEnabled: false,
+      followUpReminderMode: "AI",
+    });
+
+    expect(prisma.emailAccount.update).toHaveBeenCalledWith({
+      where: { id: "account-1" },
+      data: {
+        followUpAwaitingReplyDays: 3,
+        followUpNeedsReplyDays: null,
+        followUpAutoDraftEnabled: false,
+        followUpReminderMode: "AI",
+      },
+    });
+  });
+
+  it("switches Auto Reminders off with the awaiting days when the days are cleared and no mode is named", async () => {
+    prisma.emailAccount.findUnique.mockResolvedValue({
+      email: "user@example.com",
+      account: { userId: "user-1", provider: "google" },
+      followUpReminderMode: "AI",
+    } as any);
+
+    await updateFollowUpSettingsAction("account-1", {
+      followUpAwaitingReplyDays: null,
+      followUpNeedsReplyDays: 5,
+      followUpAutoDraftEnabled: false,
+    });
+
+    expect(prisma.emailAccount.update).toHaveBeenCalledWith({
+      where: { id: "account-1" },
+      data: {
+        followUpAwaitingReplyDays: null,
+        followUpNeedsReplyDays: 5,
+        followUpAutoDraftEnabled: false,
+        followUpReminderMode: "OFF",
+      },
+    });
+  });
+
+  it("refuses to clear the days while keeping Auto Reminders on", async () => {
+    prisma.emailAccount.findUnique.mockResolvedValue({
+      email: "user@example.com",
+      account: { userId: "user-1", provider: "google" },
+      followUpReminderMode: "EXTERNAL",
+    } as any);
+
+    const result = await updateFollowUpSettingsAction("account-1", {
+      followUpAwaitingReplyDays: null,
+      followUpNeedsReplyDays: null,
+      followUpAutoDraftEnabled: false,
+      followUpReminderMode: "EXTERNAL",
+    });
+
+    expect(result?.serverError).toContain("Auto Reminders need");
+    expect(prisma.emailAccount.update).not.toHaveBeenCalled();
+  });
+
   it("preserves stored follow-up auto-draft preference when drafting is disabled", async () => {
     envMock.NEXT_PUBLIC_AUTO_DRAFT_DISABLED = true;
 

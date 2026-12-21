@@ -51,11 +51,13 @@ export function engineCommandPayload(change: Record<string, unknown> | null) {
   if (change.kind === "set_read") return { read: change.read };
   if (change.kind === "set_starred") return { starred: change.starred };
   if (change.kind === "snooze") {
+    if (change.mode === "someday") return { mode: "someday" };
     return {
       scheduledFor:
         typeof change.untilMs === "number"
           ? new Date(change.untilMs).toISOString()
           : undefined,
+      ...(typeof change.mode === "string" && { mode: change.mode }),
     };
   }
   if (change.kind === "set_membership") {

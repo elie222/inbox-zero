@@ -21,6 +21,7 @@ import { ApiKeysSection } from "@/app/(app)/[emailAccountId]/settings/ApiKeysSec
 import { McpSection } from "@/app/(app)/[emailAccountId]/settings/McpSection";
 import { EmailOtpSection } from "@/app/(app)/settings/EmailOtpSection";
 import { AppearanceSection } from "@/app/(app)/settings/AppearanceSection";
+import { KeyboardHintsSection } from "@/app/(app)/settings/KeyboardHintsSection";
 import { LanguageSection } from "@/app/(app)/settings/LanguageSection";
 import { TeamSection } from "@/app/(app)/settings/TeamSection";
 import { BillingSection } from "@/app/(app)/[emailAccountId]/settings/BillingSection";
@@ -180,6 +181,8 @@ export function SettingsContent() {
           <EmailOtpSection hasMultipleAccounts={emailAccounts.length > 1} />
           <ItemSeparator />
           <AppearanceSection />
+          <ItemSeparator />
+          <KeyboardHintsSection />
           <ItemSeparator />
           <LanguageSection />
           <Item size="sm">

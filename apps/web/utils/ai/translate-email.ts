@@ -94,8 +94,15 @@ function formatTextsForPrompt(texts: string[]) {
   return texts
     .map(
       (text, index) => `<text index="${index}">
-${text}
+${escapeTextTags(text)}
 </text>`,
     )
     .join("\n\n");
+}
+
+// Email text is untrusted. Escaping only the wrapper's own tag keeps a crafted
+// "</text>" from closing its entry, while every other character, markup
+// included, reaches the model as written so its formatting survives.
+function escapeTextTags(text: string) {
+  return text.replace(/<(\/?)(text)(?=[\s>/]|$)/gi, "&lt;$1$2");
 }

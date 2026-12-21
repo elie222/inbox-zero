@@ -1,6 +1,11 @@
 "use client";
 
-import { AlertCircleIcon, ClockIcon, LoaderCircleIcon } from "lucide-react";
+import {
+  AlertCircleIcon,
+  ClockIcon,
+  LoaderCircleIcon,
+  MessageSquareReplyIcon,
+} from "lucide-react";
 import { Trans, useLingui } from "@lingui/react/macro";
 import type { I18n } from "@lingui/core";
 import { msg } from "@lingui/core/macro";
@@ -55,6 +60,11 @@ export function ScheduledEmailList() {
                   >
                     <StatusIcon status={row.status} />
                     {statusLabel(row, i18n)}
+                    {row.status === "PENDING" && row.cancelOnReply && (
+                      <span className="text-muted-foreground">
+                        <Trans>· Cancels if they reply first</Trans>
+                      </span>
+                    )}
                   </p>
                   <div className="flex shrink-0 gap-2">
                     {["PENDING", "BLOCKED_AUTH", "FAILED"].includes(
@@ -99,6 +109,8 @@ function StatusIcon({ status }: { status: ScheduledEmail["status"] }) {
   if (status === "PROCESSING")
     return <LoaderCircleIcon className="size-3.5 animate-spin" />;
   if (status === "PENDING") return <ClockIcon className="size-3.5" />;
+  if (status === "CANCELLED")
+    return <MessageSquareReplyIcon className="size-3.5" />;
   return <AlertCircleIcon className="size-3.5 text-destructive" />;
 }
 
@@ -112,6 +124,8 @@ function statusLabel(row: ScheduledEmail, i18n: I18n) {
       return i18n._(msg`Couldn't confirm delivery`);
     case "BLOCKED_AUTH":
       return i18n._(msg`Reconnect your account to send this`);
+    case "CANCELLED":
+      return i18n._(msg`Cancelled because they replied`);
     default:
       return i18n._(msg`Needs attention`);
   }

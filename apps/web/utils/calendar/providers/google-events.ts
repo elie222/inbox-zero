@@ -36,15 +36,24 @@ export class GoogleCalendarEventProvider implements CalendarEventProvider {
     this.logger = logger;
   }
 
-  private async getClient(): Promise<calendar_v3.Calendar> {
-    return getCalendarClientWithRefresh({
+  // Calls on one provider share one client, so calendars of an expired
+  // connection read together refresh its token once. The client's auth holds
+  // the refresh token and renews itself later. A failed setup is not kept.
+  private clientPromise?: Promise<calendar_v3.Calendar>;
+
+  private getClient(): Promise<calendar_v3.Calendar> {
+    this.clientPromise ??= getCalendarClientWithRefresh({
       accessToken: this.connection.accessToken,
       refreshToken: this.connection.refreshToken,
       expiresAt: this.connection.expiresAt,
       emailAccountId: this.connection.emailAccountId,
       connectionId: this.connection.connectionId,
       logger: this.logger,
+    }).catch((error) => {
+      this.clientPromise = undefined;
+      throw error;
     });
+    return this.clientPromise;
   }
 
   async fetchEventsWithAttendee({
@@ -83,10 +92,12 @@ export class GoogleCalendarEventProvider implements CalendarEventProvider {
   }
 
   async fetchEvents({
+    calendarId = "primary",
     timeMin = new Date(),
     timeMax,
     maxResults,
   }: {
+    calendarId?: string;
     timeMin?: Date;
     timeMax?: Date;
     maxResults?: number;
@@ -97,7 +108,7 @@ export class GoogleCalendarEventProvider implements CalendarEventProvider {
 
     this.logger.info("Starting Google calendar events request");
     const response = await client.events.list({
-      calendarId: "primary",
+      calendarId,
       timeMin: timeMin?.toISOString(),
       timeMax: timeMax?.toISOString(),
       maxResults: maxResults || 10,

@@ -18,7 +18,15 @@ async function getData({ emailAccountId }: { emailAccountId: string }) {
       content: true,
       id: true,
       shortcut: true,
+      subject: true,
+      to: true,
+      cc: true,
+      bcc: true,
       updatedAt: true,
+      attachments: {
+        orderBy: { createdAt: "asc" },
+        select: { id: true, filename: true, mimeType: true, size: true },
+      },
     },
   });
 

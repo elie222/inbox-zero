@@ -2,8 +2,11 @@ import { setupI18n } from "@lingui/core";
 import { describe, expect, it, vi } from "vitest";
 import {
   buildSnoozeCommandPalette,
+  DEFAULT_SNOOZE_MODE,
   getSnoozePresets,
+  isSnoozeModeToggleKey,
   parseSnoozeDate,
+  toggleSnoozeMode,
 } from "./snooze-command-palette";
 
 const i18n = setupI18n({ locale: "en", messages: { en: {} } });
@@ -27,7 +30,48 @@ describe("buildSnoozeCommandPalette", () => {
       ["End of week", "Fri, Aug 21 at 9:00 AM"],
       ["This weekend", "Sat, Aug 22 at 9:00 AM"],
       ["Next week", "Mon, Aug 24 at 9:00 AM"],
+      ["Someday", "No date"],
     ]);
+  });
+
+  it("offers plain timed reminders only where the desktop engine drops the mode", () => {
+    const onSnooze = vi.fn();
+    const commands = buildSnoozeCommandPalette({
+      i18n,
+      now: new Date(2026, 7, 18, 10),
+      mode: "if_no_reply",
+      supportsModes: false,
+      onSnooze,
+      query: "",
+    });
+
+    expect(commands.map((command) => command.label)).not.toContain("Someday");
+    commands[0].action?.();
+    expect(onSnooze).toHaveBeenCalledWith(expect.any(Date), "regardless");
+  });
+
+  it.each([
+    "if_no_reply",
+    "regardless",
+  ] as const)("passes the %s mode on for a typed duration", (mode) => {
+    const now = new Date(2026, 7, 18, 10);
+    const onSnooze = vi.fn();
+    const commands = buildSnoozeCommandPalette({
+      i18n,
+      now,
+      mode,
+      onSnooze,
+      query: "2h",
+    });
+
+    expect(commands.map((command) => command.id)).toEqual([
+      "mail-snooze-duration",
+    ]);
+    commands[0].action?.();
+    expect(onSnooze).toHaveBeenCalledWith(
+      new Date(now.getTime() + 2 * 60 * 60 * 1000),
+      mode,
+    );
   });
 
   it.each([
@@ -51,6 +95,7 @@ describe("buildSnoozeCommandPalette", () => {
     command?.action();
     expect(onSnooze).toHaveBeenCalledWith(
       new Date(now.getTime() + hours * 60 * 60 * 1000),
+      "if_no_reply",
     );
     expect(now).toEqual(new Date(2026, 7, 18, 23, 45));
   });
@@ -106,7 +151,10 @@ describe("buildSnoozeCommandPalette", () => {
 
     expect(commands.length).toBeGreaterThan(0);
     commands[0]?.action();
-    expect(onSnooze).toHaveBeenCalledWith(new Date(2026, 7, 19, 9));
+    expect(onSnooze).toHaveBeenCalledWith(
+      new Date(2026, 7, 19, 9),
+      "if_no_reply",
+    );
   });
 
   it("matches words within preset labels", () => {
@@ -132,7 +180,10 @@ describe("buildSnoozeCommandPalette", () => {
     });
     expect(weekendCommands).toHaveLength(1);
     weekendCommands[0]?.action();
-    expect(onSnooze).toHaveBeenCalledWith(new Date(2026, 7, 22, 9));
+    expect(onSnooze).toHaveBeenCalledWith(
+      new Date(2026, 7, 22, 9),
+      "if_no_reply",
+    );
   });
 
   it("uses the next Monday preset date for an exact next week query", () => {
@@ -146,7 +197,10 @@ describe("buildSnoozeCommandPalette", () => {
 
     expect(commands).toHaveLength(1);
     commands[0]?.action();
-    expect(onSnooze).toHaveBeenCalledWith(new Date(2026, 7, 24, 9));
+    expect(onSnooze).toHaveBeenCalledWith(
+      new Date(2026, 7, 24, 9),
+      "if_no_reply",
+    );
   });
 
   it.each([
@@ -171,7 +225,10 @@ describe("buildSnoozeCommandPalette", () => {
     const command = commands.find((command) => command.label === label);
     expect(command).toBeDefined();
     command?.action();
-    expect(onSnooze).toHaveBeenCalledWith(new Date(2026, 7, until, 9));
+    expect(onSnooze).toHaveBeenCalledWith(
+      new Date(2026, 7, until, 9),
+      "if_no_reply",
+    );
   });
 
   it.each([
@@ -195,7 +252,10 @@ describe("buildSnoozeCommandPalette", () => {
     expect(commands).toHaveLength(1);
     expect(commands[0]?.label).toBe("In 2 hours");
     commands[0]?.action();
-    expect(onSnooze).toHaveBeenCalledWith(new Date(2026, 7, 19, 1, 45));
+    expect(onSnooze).toHaveBeenCalledWith(
+      new Date(2026, 7, 19, 1, 45),
+      "if_no_reply",
+    );
   });
 
   it("shows typed durations in the app locale even when they match a preset", () => {
@@ -220,7 +280,10 @@ describe("buildSnoozeCommandPalette", () => {
 
     expect(command.label).toBe("In 5 minutes");
     command.action();
-    expect(onSnooze).toHaveBeenCalledWith(new Date(2026, 7, 18, 11, 3, 30));
+    expect(onSnooze).toHaveBeenCalledWith(
+      new Date(2026, 7, 18, 11, 3, 30),
+      "if_no_reply",
+    );
   });
 
   it("turns natural language into one actionable result", () => {
@@ -235,7 +298,10 @@ describe("buildSnoozeCommandPalette", () => {
     expect(commands).toHaveLength(1);
     expect(commands[0]?.label).toContain("Sun, Aug 16 at 3:00 PM");
     commands[0]?.action();
-    expect(onSnooze).toHaveBeenCalledWith(new Date(2026, 7, 16, 15));
+    expect(onSnooze).toHaveBeenCalledWith(
+      new Date(2026, 7, 16, 15),
+      "if_no_reply",
+    );
   });
 
   it("defaults date-only input to 9am", () => {
@@ -263,5 +329,94 @@ describe("buildSnoozeCommandPalette", () => {
 
     expect(parseSnoozeDate("not a date", now)).toBeNull();
     expect(parseSnoozeDate("yesterday", now)).toBeNull();
+  });
+});
+
+describe("Remind me modes", () => {
+  const now = new Date(2026, 7, 18, 10);
+
+  it("defaults to only returning when nobody replied, like Superhuman", () => {
+    expect(DEFAULT_SNOOZE_MODE).toBe("if_no_reply");
+  });
+
+  it("switches between only if no reply and regardless", () => {
+    expect(toggleSnoozeMode("if_no_reply")).toBe("regardless");
+    expect(toggleSnoozeMode("regardless")).toBe("if_no_reply");
+  });
+
+  it("passes the chosen mode with a dated preset", () => {
+    const onSnooze = vi.fn();
+    const commands = buildSnoozeCommandPalette({
+      i18n,
+      now,
+      mode: "regardless",
+      onSnooze,
+      query: "tomorrow",
+    });
+    commands[0]?.action();
+    expect(onSnooze).toHaveBeenCalledWith(
+      new Date(2026, 7, 19, 9),
+      "regardless",
+    );
+  });
+
+  it("passes the chosen mode with a typed date", () => {
+    const onSnooze = vi.fn();
+    const [command] = buildSnoozeCommandPalette({
+      i18n,
+      now,
+      mode: "regardless",
+      onSnooze,
+      query: "friday at 4pm",
+    });
+    command?.action();
+    expect(onSnooze).toHaveBeenCalledWith(
+      new Date(2026, 7, 21, 16),
+      "regardless",
+    );
+  });
+
+  it("parks a conversation with no date from Someday", () => {
+    const onSnooze = vi.fn();
+    const commands = buildSnoozeCommandPalette({
+      i18n,
+      now,
+      mode: "regardless",
+      onSnooze,
+      query: "some",
+    });
+    expect(commands.map((command) => command.id)).toEqual([
+      "mail-snooze-someday",
+    ]);
+    commands[0]?.action();
+    expect(onSnooze).toHaveBeenCalledWith(null, "someday");
+  });
+
+  it("hides Someday when the query asks for something else", () => {
+    const commands = buildSnoozeCommandPalette({
+      i18n,
+      now,
+      onSnooze: vi.fn(),
+      query: "next week",
+    });
+    expect(commands.map((command) => command.id)).not.toContain(
+      "mail-snooze-someday",
+    );
+  });
+
+  it("treats plain and shifted Tab as the toggle, never a modified Tab", () => {
+    const key = (overrides: Partial<KeyboardEvent> = {}) => ({
+      key: "Tab",
+      metaKey: false,
+      ctrlKey: false,
+      altKey: false,
+      ...overrides,
+    });
+    expect(isSnoozeModeToggleKey(key())).toBe(true);
+    expect(isSnoozeModeToggleKey(key({ shiftKey: true }))).toBe(true);
+    expect(isSnoozeModeToggleKey(key({ ctrlKey: true }))).toBe(false);
+    expect(isSnoozeModeToggleKey(key({ altKey: true }))).toBe(false);
+    expect(isSnoozeModeToggleKey(key({ metaKey: true }))).toBe(false);
+    expect(isSnoozeModeToggleKey(key({ key: "Enter" }))).toBe(false);
   });
 });

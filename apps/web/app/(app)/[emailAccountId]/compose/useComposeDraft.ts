@@ -72,6 +72,7 @@ export function useComposeDraft({
   pendingRecipientsRef,
   sendAt,
   remindAt,
+  cancelOnReply,
 }: {
   emailAccountId: string;
   accountProvider: string;
@@ -90,6 +91,7 @@ export function useComposeDraft({
   pendingRecipientsRef: RefObject<Record<ComposeRecipientField, string>>;
   sendAt: string;
   remindAt: string;
+  cancelOnReply: boolean;
 }) {
   const { t, i18n } = useLingui();
   const [requestId] = useState(
@@ -114,6 +116,7 @@ export function useComposeDraft({
   const getDraftContent = (options?: {
     sendAt?: string;
     remindAt?: string;
+    cancelOnReply?: boolean;
   }): ReplyDraftContent | undefined => {
     if (!editorRef.current)
       return lastDraftContent.current
@@ -147,6 +150,7 @@ export function useComposeDraft({
       attachments: attachmentsRef.current.flatMap(toAttachmentReference),
       sendAt: options?.sendAt ?? sendAt,
       remindAt: options?.remindAt ?? remindAt,
+      cancelOnReply: options?.cancelOnReply ?? cancelOnReply,
     };
     lastDraftContent.current = content;
     return content;
@@ -304,7 +308,11 @@ export function useComposeDraft({
   const { stop: stopProviderAutosave, resume: resumeProviderAutosave } =
     providerAutosave;
   const captureDraft = useCallback(
-    (options?: { sendAt?: string; remindAt?: string }) => {
+    (options?: {
+      sendAt?: string;
+      remindAt?: string;
+      cancelOnReply?: boolean;
+    }) => {
       captureLocalDraft(options);
       providerAutosave.capture();
     },

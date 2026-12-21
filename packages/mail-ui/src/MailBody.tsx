@@ -17,6 +17,13 @@ const BODY_TYPE = { fontSize: "14.5px", lineHeight: 1.65 } as const;
 
 export const EMAIL_DOCUMENT_MARKER = "inbox-zero-email-document";
 
+/**
+ * Set by the host on an ancestor while it has something highlighted in the
+ * conversation (a suggested reply, a link, a date). Enter and F inside a
+ * message then go to the host instead of replying or forwarding.
+ */
+export const READER_CLAIMS_KEYS_ATTRIBUTE = "data-reader-claims-keys";
+
 export type MailPlainTextSegment =
   | { type: "text"; text: string }
   | { type: "link"; text: string; href: string };
@@ -522,6 +529,18 @@ function useMailHtmlFrame(
         (key === "f" && Boolean(forward)) ||
         (isNavigationKey && Boolean(navigate));
       if (event.defaultPrevented || event.isComposing) return;
+      if (
+        (event.key === "Enter" || key === "f") &&
+        !event.altKey &&
+        !event.ctrlKey &&
+        !event.metaKey &&
+        !event.shiftKey &&
+        iframe.closest(`[${READER_CLAIMS_KEYS_ATTRIBUTE}]`)
+      ) {
+        event.preventDefault();
+        forwardShortcut(event);
+        return;
+      }
       const target = event.target as HTMLElement | null;
       if (
         target?.closest?.(

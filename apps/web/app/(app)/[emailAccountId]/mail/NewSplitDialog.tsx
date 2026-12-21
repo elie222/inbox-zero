@@ -27,11 +27,13 @@ import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import {
   MAX_SPLIT_FILTERS,
+  MAX_SUBJECT_FILTER_LENGTH,
   type MailSplitFilterDraft,
 } from "@/utils/split-inbox/split-filters";
 import { OLDER_THAN_OPTIONS } from "@/utils/split-inbox/split-query";
 import {
   availableLibraryFilters,
+  createdLabelFilters,
   findLibrarySplit as findMatchingLibrarySplit,
   libraryDefinition,
   SPLIT_LIBRARY,
@@ -46,6 +48,8 @@ const FIELDS = [
   { kind: MailSplitFilterKind.LABEL, label: msg`Has label` },
   { kind: MailSplitFilterKind.FROM, label: msg`From` },
   { kind: MailSplitFilterKind.TO, label: msg`Sent to` },
+  { kind: MailSplitFilterKind.CC, label: msg`Cc` },
+  { kind: MailSplitFilterKind.SUBJECT, label: msg`Subject` },
   { kind: MailSplitFilterKind.CATEGORY, label: msg`In category` },
   { kind: MailSplitFilterKind.UNREAD, label: msg`Is unread` },
   { kind: MailSplitFilterKind.STARRED, label: msg`Is starred` },
@@ -64,7 +68,19 @@ export type ExistingSplit = {
   id: string;
   name: string;
   matchAll: boolean;
+  hideWhenEmpty?: boolean;
   filters: { kind: MailSplitFilterKind; value: string | null }[];
+};
+
+/**
+ * Conditions to open the builder with, such as the current search turned into
+ * a split. `skipped` names the parts of the source no split condition can hold.
+ */
+export type SplitDraft = {
+  name: string;
+  matchAll: boolean;
+  filters: MailSplitFilterDraft[];
+  skipped: string[];
 };
 
 export type NewSplitDialogProps = {
@@ -76,16 +92,20 @@ export type NewSplitDialogProps = {
   existingSplits: ExistingSplit[];
   /** Set when the dialog was opened to change a split rather than add one. */
   editing: ExistingSplit | null;
+  /** Opens the builder holding these conditions instead of the library. */
+  draft?: SplitDraft | null;
   supportsStarred: boolean;
   onCreate: (split: {
     name: string;
     matchAll: boolean;
+    hideWhenEmpty: boolean;
     filters: MailSplitFilterDraft[];
   }) => Promise<boolean>;
   onUpdate: (split: {
     id: string;
     name: string;
     matchAll: boolean;
+    hideWhenEmpty: boolean;
     filters: MailSplitFilterDraft[];
   }) => Promise<boolean>;
   onDelete: (id: string) => Promise<boolean>;
@@ -100,6 +120,8 @@ export type NewSplitDialogProps = {
     systemType: SystemType,
     enabled: boolean,
   ) => Promise<boolean>;
+  /** Creates a label the app applies itself; resolves to its id. */
+  onCreateLabel?: (name: string) => Promise<string | null>;
 };
 
 const EXAMPLES = [
@@ -116,6 +138,7 @@ export function NewSplitDialog({
   categories,
   existingSplits,
   editing,
+  draft,
   supportsStarred,
   onCreate,
   onUpdate,
@@ -124,6 +147,7 @@ export function NewSplitDialog({
   onEdit,
   onDescribe,
   onToggleSystemType,
+  onCreateLabel,
 }: NewSplitDialogProps) {
   const { t, i18n } = useLingui();
   const [mode, setMode] = useState<"library" | "build" | "describe">("library");
@@ -131,6 +155,8 @@ export function NewSplitDialog({
   const [detail, setDetail] = useState<SplitLibraryEntry | null>(null);
   const [conditions, setConditions] = useState<MailSplitFilterDraft[]>([]);
   const [matchAll, setMatchAll] = useState(true);
+  const [hideWhenEmpty, setHideWhenEmpty] = useState(false);
+  const [skipped, setSkipped] = useState<string[]>([]);
   const [name, setName] = useState("");
   const [prompt, setPrompt] = useState("");
   const [isBusy, setIsBusy] = useState(false);
@@ -220,17 +246,28 @@ export function NewSplitDialog({
         editing.filters.map(({ kind, value }) => ({ kind, value })),
       );
       setMatchAll(editing.matchAll);
+      setHideWhenEmpty(editing.hideWhenEmpty ?? false);
       setName(editing.name);
+      setSkipped([]);
+    } else if (draft) {
+      setMode("build");
+      setConditions(draft.filters);
+      setMatchAll(draft.matchAll);
+      setHideWhenEmpty(false);
+      setName(draft.name);
+      setSkipped(draft.skipped);
     } else {
       setMode("library");
       setCategory(YOUR_SPLITS);
       setConditions([]);
       setMatchAll(true);
+      setHideWhenEmpty(false);
       setName("");
+      setSkipped([]);
     }
     setDetail(null);
     setPrompt("");
-  }, [editing, open]);
+  }, [draft, editing, open]);
 
   const describedName = useMemo(
     () =>
@@ -277,6 +314,7 @@ export function NewSplitDialog({
       const payload = {
         name: name.trim() || describedName,
         matchAll,
+        hideWhenEmpty,
         filters: conditions,
       };
       const saved = editing
@@ -301,13 +339,23 @@ export function NewSplitDialog({
         await onToggleSystemType(entry.createsSystemType, !existing);
         return;
       }
-      if (existing) await onDelete(existing.id);
-      else
-        await onCreate({
-          name: entry.name,
-          matchAll: entry.matchAll ?? true,
-          filters,
-        });
+      if (existing) {
+        await onDelete(existing.id);
+        return;
+      }
+      let splitFilters = filters;
+      if (entry.createsLabel && !filters.length) {
+        // The label does not exist until the first reminder returns.
+        const labelId = await onCreateLabel?.(entry.createsLabel);
+        if (!labelId) return;
+        splitFilters = createdLabelFilters(entry, labelId);
+      }
+      await onCreate({
+        name: entry.name,
+        matchAll: entry.matchAll ?? true,
+        hideWhenEmpty: false,
+        filters: splitFilters,
+      });
     } finally {
       setIsBusy(false);
     }
@@ -330,6 +378,8 @@ export function NewSplitDialog({
       setIsBusy(false);
     }
   };
+
+  const skippedText = skipped.join(" ");
 
   const title =
     mode === "build"
@@ -622,6 +672,18 @@ export function NewSplitDialog({
               ))}
             </div>
 
+            {skipped.length ? (
+              <p
+                role="note"
+                className="mt-3 rounded-lg border border-border bg-muted px-3 py-2 text-muted-foreground text-xs leading-relaxed"
+              >
+                <Trans>
+                  A split can&apos;t hold these parts of the search, so they
+                  were left out: {skippedText}
+                </Trans>
+              </p>
+            ) : null}
+
             <button
               type="button"
               disabled={conditions.length >= MAX_SPLIT_FILTERS}
@@ -637,6 +699,16 @@ export function NewSplitDialog({
               <PlusIcon className="size-3.5" />
               <Trans>Add condition</Trans>
             </button>
+
+            <label className="mt-3 flex items-center gap-2 text-muted-foreground text-xs">
+              <input
+                type="checkbox"
+                checked={hideWhenEmpty}
+                onChange={(event) => setHideWhenEmpty(event.target.checked)}
+                className="size-3.5 accent-primary"
+              />
+              <Trans>Hide this split when it&apos;s empty</Trans>
+            </label>
           </div>
         ) : (
           <div className="flex min-h-0 flex-1 flex-col p-3.5">
@@ -880,9 +952,11 @@ function ConditionRow({
   onRemove: () => void;
 }) {
   const { t, i18n } = useLingui();
-  const takesFreeText =
+  const takesAddress =
     condition.kind === MailSplitFilterKind.FROM ||
-    condition.kind === MailSplitFilterKind.TO;
+    condition.kind === MailSplitFilterKind.TO ||
+    condition.kind === MailSplitFilterKind.CC;
+  const takesSubject = condition.kind === MailSplitFilterKind.SUBJECT;
   const takesNoValue =
     condition.kind === MailSplitFilterKind.UNREAD ||
     condition.kind === MailSplitFilterKind.STARRED;
@@ -906,13 +980,26 @@ function ConditionRow({
 
       {takesNoValue ? (
         <div className="min-w-0 flex-1" />
-      ) : takesFreeText ? (
+      ) : takesSubject ? (
+        <Input
+          value={condition.value ?? ""}
+          onChange={(event) => onChangeValue(event.target.value)}
+          placeholder={t`Words in the subject`}
+          aria-label={t`Subject contains`}
+          maxLength={MAX_SUBJECT_FILTER_LENGTH}
+          className="h-8 min-w-0 flex-1 text-xs"
+        />
+      ) : takesAddress ? (
         <Input
           value={condition.value ?? ""}
           onChange={(event) => onChangeValue(event.target.value)}
           placeholder={t`name@company.com or @company.com`}
           aria-label={
-            condition.kind === MailSplitFilterKind.TO ? t`Recipient` : t`Sender`
+            condition.kind === MailSplitFilterKind.TO
+              ? t`Recipient`
+              : condition.kind === MailSplitFilterKind.CC
+                ? t`Cc recipient`
+                : t`Sender`
           }
           className="h-8 min-w-0 flex-1 text-xs"
         />
@@ -993,6 +1080,14 @@ function conditionLabel(
     case MailSplitFilterKind.TO: {
       const recipient = condition.value;
       return recipient ? i18n._(msg`To ${recipient}`) : i18n._(msg`Sent to`);
+    }
+    case MailSplitFilterKind.CC: {
+      const recipient = condition.value;
+      return recipient ? i18n._(msg`Cc ${recipient}`) : i18n._(msg`Cc`);
+    }
+    case MailSplitFilterKind.SUBJECT: {
+      const text = condition.value;
+      return text ? i18n._(msg`Subject “${text}”`) : i18n._(msg`Subject`);
     }
     case MailSplitFilterKind.OLDER_THAN: {
       const age = condition.value
