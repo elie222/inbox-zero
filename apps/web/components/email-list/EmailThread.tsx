@@ -9,6 +9,7 @@ import {
 } from "react";
 import { isSendCommandFor } from "@/app/(app)/[emailAccountId]/compose/queued-reply";
 import { useHotkeys } from "react-hotkeys-hook";
+import { useReaderCommands } from "@/components/email-list/reader-commands";
 import { isTypingTarget } from "@/lib/shortcuts/registry";
 import { ChevronsDownUpIcon, ChevronsUpDownIcon } from "lucide-react";
 import { Tooltip } from "@/components/Tooltip";
@@ -47,6 +48,8 @@ export function EmailThread({
   refetch,
   showReplyButton,
   autoOpenReplyForMessageId,
+  autoOpenReplyAll = false,
+  autoOpenReplyRequestId,
   autoOpenForwardForMessageId,
   topRightComponent,
   onSendSuccess,
@@ -67,6 +70,8 @@ export function EmailThread({
   refetch: () => void;
   showReplyButton: boolean;
   autoOpenReplyForMessageId?: string;
+  autoOpenReplyAll?: boolean;
+  autoOpenReplyRequestId?: number;
   autoOpenForwardForMessageId?: string;
   topRightComponent?: React.ReactNode;
   onSendSuccess?: (
@@ -216,6 +221,8 @@ export function EmailThread({
     messageId: string;
     mode: ReplyDraftMode;
     version: number;
+    /** The reply request current when it was recovered; a later one wins. */
+    replyRequestId: number | undefined;
   }>();
   useEffect(() => {
     const messageId = autoOpenForwardForMessageId ?? autoOpenReplyForMessageId;
@@ -255,15 +262,21 @@ export function EmailThread({
   };
   const hasLocalDraft = (message: ThreadMessage) =>
     Boolean(localDraftModeFor(message));
-  const allExpanded = organizedMessages.every(({ message, draftMessages }) =>
-    expanded(
-      message.id,
-      autoOpenReplyForMessageId === message.id ||
-        autoOpenForwardForMessageId === message.id ||
-        recoveredReply?.messageId === message.id ||
-        draftMessages.length > 0 ||
-        hasLocalDraft(message),
-    ),
+  const isAutoExpanded = (id: string) => {
+    const organized = organizedMessages.find(
+      ({ message }) => message.id === id,
+    );
+    return Boolean(
+      organized &&
+        (autoOpenReplyForMessageId === id ||
+          autoOpenForwardForMessageId === id ||
+          recoveredReply?.messageId === id ||
+          organized.draftMessages.length > 0 ||
+          hasLocalDraft(organized.message)),
+    );
+  };
+  const allExpanded = organizedMessages.every(({ message }) =>
+    expanded(message.id, isAutoExpanded(message.id)),
   );
 
   const toggleAll = () =>
@@ -364,6 +377,18 @@ export function EmailThread({
     element?.focus({ preventScroll: true });
     element?.scrollIntoView({ block: "nearest" });
   };
+  useReaderCommands(enableMessageNavigation, (command) => {
+    if (command === "nextMessage") selectRelativeMessage(1);
+    else if (command === "previousMessage") selectRelativeMessage(-1);
+    else if (command === "expandAllMessages") toggleAll();
+    else if (selectedId && organizedMessages.length > 1)
+      setExpansionOverrides((previous) =>
+        new Map(previous).set(
+          selectedId,
+          !expanded(selectedId, isAutoExpanded(selectedId)),
+        ),
+      );
+  });
   useHotkeys(
     "arrowup,arrowdown",
     (event) => selectRelativeMessage(event.key === "ArrowUp" ? -1 : 1),
@@ -456,7 +481,8 @@ export function EmailThread({
             else if (autoOpenReplyForMessageId === message.id)
               autoOpenMode = "reply";
             const recoveredMode =
-              recoveredReply?.messageId === message.id
+              recoveredReply?.messageId === message.id &&
+              recoveredReply.replyRequestId === autoOpenReplyRequestId
                 ? recoveredReply.mode
                 : undefined;
             const defaultComposeMode =
@@ -490,6 +516,14 @@ export function EmailThread({
                   setActiveCompose({ threadId, messageId: message.id })
                 }
                 defaultComposeMode={defaultComposeMode}
+                defaultReplyAll={
+                  autoOpenReplyAll && autoOpenMode === "reply" && !recoveredMode
+                }
+                replyRequestId={
+                  autoOpenMode === "reply" && !recoveredMode
+                    ? autoOpenReplyRequestId
+                    : undefined
+                }
                 draftMessages={draftMessages}
                 expanded={expanded(
                   message.id,
@@ -577,6 +611,7 @@ export function EmailThread({
                 messageId,
                 mode,
                 version: (previous?.version ?? 0) + 1,
+                replyRequestId: autoOpenReplyRequestId,
               }));
             }}
           />

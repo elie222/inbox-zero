@@ -44,7 +44,12 @@ vi.mock("@/components/Tooltip", () => ({
   Tooltip: ({ children }: { children: React.ReactNode }) => children,
 }));
 vi.mock("@/components/email-list/EmailContents", () => ({
-  HtmlEmail: () => null,
+  // Stands in for Enter inside the HTML body, which calls onReplyMessage.
+  HtmlEmail: ({ onReplyMessage }: { onReplyMessage?: () => void }) => (
+    <button onClick={() => onReplyMessage?.()} type="button">
+      Enter in body
+    </button>
+  ),
   PlainEmail: ({ text }: { text: string }) => <p>{text}</p>,
 }));
 vi.mock("@/components/email-list/EmailAttachments", () => ({
@@ -444,6 +449,74 @@ describe("EmailMessage reply all", () => {
     expect(composer.dataset.cc).toBe("sam@example.com");
   });
 
+  it("applies the reader's Reply all after a Reply opened here", () => {
+    const message = messageWithOthers();
+    const view = (replyRequestId?: number) => (
+      <EmailMessage
+        defaultComposeMode={replyRequestId ? "reply" : undefined}
+        defaultReplyAll={Boolean(replyRequestId)}
+        expanded
+        message={message}
+        onSendSuccess={vi.fn()}
+        refetch={vi.fn()}
+        replyRequestId={replyRequestId}
+        showReplyButton
+      />
+    );
+    const { rerender } = render(view());
+    fireEvent.click(screen.getByRole("button", { name: "Reply" }));
+    expect(screen.getByTestId("composer").dataset.cc).toBe("sam@example.com");
+
+    rerender(view(1));
+
+    expect(screen.getByTestId("composer").dataset.cc).toBe(
+      "sam@example.com, alex@example.com",
+    );
+  });
+
+  it("reopens a dismissed reply when the reader asks again", () => {
+    const message = messageWithOthers();
+    const view = (replyRequestId: number) => (
+      <EmailMessage
+        defaultComposeMode="reply"
+        defaultReplyAll
+        expanded
+        message={message}
+        onSendSuccess={vi.fn()}
+        refetch={vi.fn()}
+        replyRequestId={replyRequestId}
+        showReplyButton
+      />
+    );
+    const { rerender } = render(view(1));
+    fireEvent.click(screen.getByRole("button", { name: "Discard draft" }));
+    expect(screen.queryByTestId("composer")).toBeNull();
+
+    rerender(view(2));
+
+    expect(screen.getByTestId("composer").dataset.cc).toBe(
+      "sam@example.com, alex@example.com",
+    );
+  });
+
+  it("replies to everyone from Enter inside the HTML body", () => {
+    render(
+      <EmailMessage
+        expanded
+        message={{ ...messageWithOthers(), textHtml: "<p>Body</p>" }}
+        onSendSuccess={vi.fn()}
+        refetch={vi.fn()}
+        showReplyButton
+      />,
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "Enter in body" }));
+
+    expect(screen.getByTestId("composer").dataset.cc).toBe(
+      "sam@example.com, alex@example.com",
+    );
+  });
+
   it("is not offered when the user is the only other recipient", () => {
     render(
       <EmailMessage
@@ -550,6 +623,18 @@ describe("EmailMessage forward", () => {
     expect(composer.dataset.forwardedAttachments).toBe("report.pdf");
   });
 });
+
+function messageWithOthers() {
+  const message = createMessage("message-1");
+  return {
+    ...message,
+    headers: {
+      ...message.headers,
+      to: "user@example.com, Alex Kim <alex@example.com>",
+      cc: "sam@example.com",
+    },
+  };
+}
 
 function createMessage(id: string) {
   return {

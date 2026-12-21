@@ -7,6 +7,7 @@ import { msg } from "@lingui/core/macro";
 import { Trans, useLingui } from "@lingui/react/macro";
 import { getMailSidebarRowPresentation } from "@inboxzero/mail-ui/MailSidebarRow";
 import {
+  AlarmClockIcon,
   ArchiveIcon,
   BellIcon,
   ChevronRightIcon,
@@ -15,6 +16,7 @@ import {
   FolderIcon,
   InboxIcon,
   type LucideIcon,
+  MailsIcon,
   MegaphoneIcon,
   MessagesSquareIcon,
   PenLineIcon,
@@ -117,9 +119,18 @@ type SystemItem = {
 };
 
 export const MAIL_SCHEDULED_TYPE = "scheduled";
+/** Snoozed conversations, which Superhuman calls reminders. */
+export const MAIL_REMINDERS_TYPE = "snoozed";
 
 /** Everything the inbox isn't. Visited rarely enough to stay behind a toggle. */
 export const MAILBOX_ITEMS: SystemItem[] = [
+  {
+    name: "Starred",
+    label: msg`Starred`,
+    type: "starred",
+    countId: null,
+    Icon: StarIcon,
+  },
   {
     name: "Drafts",
     label: msg`Drafts`,
@@ -135,18 +146,18 @@ export const MAILBOX_ITEMS: SystemItem[] = [
     Icon: SendIcon,
   },
   {
-    name: "Archived",
-    label: msg`Archived`,
+    name: "Done",
+    label: msg`Done`,
     type: "archive",
     countId: null,
     Icon: ArchiveIcon,
   },
   {
-    name: "Starred",
-    label: msg`Starred`,
-    type: "starred",
+    name: "Reminders",
+    label: msg`Reminders`,
+    type: MAIL_REMINDERS_TYPE,
     countId: null,
-    Icon: StarIcon,
+    Icon: AlarmClockIcon,
   },
   {
     name: "Scheduled",
@@ -154,6 +165,13 @@ export const MAILBOX_ITEMS: SystemItem[] = [
     type: MAIL_SCHEDULED_TYPE,
     countId: null,
     Icon: Clock3Icon,
+  },
+  {
+    name: "All Mail",
+    label: msg`All Mail`,
+    type: "all",
+    countId: null,
+    Icon: MailsIcon,
   },
   {
     name: "Spam",

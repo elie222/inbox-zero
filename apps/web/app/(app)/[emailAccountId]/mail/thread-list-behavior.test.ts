@@ -1,11 +1,15 @@
 import { setupI18n } from "@lingui/core";
 import { describe, expect, it } from "vitest";
 import {
+  didUserMoveOnDuringAction,
   getComposeTargetMessageId,
   getActiveThreadIndex,
   getSearchFocus,
   groupThreadsByDate,
   getNextThreadAfterRemoval,
+  getPreviousThreadAfterRemoval,
+  getRemovedOpenThreadKey,
+  shouldMoveToPreviousAfterRemoval,
   resolveThreadActionTargets,
   scrollElementIntoContainer,
   shouldPrefetchMoreThreads,
@@ -515,5 +519,227 @@ describe("getComposeTargetMessageId", () => {
 
   it("waits for a message when the thread has not loaded", () => {
     expect(getComposeTargetMessageId([])).toBeUndefined();
+  });
+});
+
+describe("getPreviousThreadAfterRemoval", () => {
+  it("has nothing above the first conversation, so the removal's choice stays", () => {
+    expect(
+      getPreviousThreadAfterRemoval({
+        threadIds: ["a", "b", "c"],
+        currentThreadIndex: 0,
+        removedThreadIds: ["a"],
+      }),
+    ).toBeNull();
+  });
+
+  it("skips removed conversations and indexes the shortened list", () => {
+    expect(
+      getPreviousThreadAfterRemoval({
+        threadIds: ["a", "b", "c", "d"],
+        currentThreadIndex: 3,
+        removedThreadIds: ["b", "c", "d"],
+      }),
+    ).toEqual({ id: "a", index: 0 });
+    expect(
+      getPreviousThreadAfterRemoval({
+        threadIds: ["a", "b", "c", "d"],
+        currentThreadIndex: 3,
+        removedThreadIds: ["a", "d"],
+      }),
+    ).toEqual({ id: "c", index: 1 });
+  });
+
+  it("starts from the open conversation's row when it is listed", () => {
+    expect(
+      getPreviousThreadAfterRemoval({
+        threadIds: ["a", "b", "c", "d"],
+        currentThreadId: "c",
+        currentThreadIndex: 0,
+        removedThreadIds: ["c"],
+      }),
+    ).toEqual({ id: "b", index: 1 });
+  });
+
+  it("falls back to the last focused row when the open conversation has left the list", () => {
+    expect(
+      getPreviousThreadAfterRemoval({
+        threadIds: ["a", "b", "d"],
+        currentThreadId: "c",
+        currentThreadIndex: 2,
+        removedThreadIds: ["c"],
+      }),
+    ).toEqual({ id: "b", index: 1 });
+    expect(
+      getPreviousThreadAfterRemoval({
+        threadIds: ["a", "b"],
+        currentThreadId: "c",
+        currentThreadIndex: 2,
+        removedThreadIds: ["c"],
+      }),
+    ).toEqual({ id: "b", index: 1 });
+  });
+});
+
+describe("getRemovedOpenThreadKey", () => {
+  it("names the open conversation when the action removes it", () => {
+    expect(
+      getRemovedOpenThreadKey({
+        openThreadKey: "b",
+        removedThreadIds: ["a", "b"],
+      }),
+    ).toBe("b");
+  });
+
+  it("ignores an open conversation the selection leaves alone", () => {
+    expect(
+      getRemovedOpenThreadKey({
+        openThreadKey: "c",
+        removedThreadIds: ["a", "b"],
+      }),
+    ).toBeNull();
+    expect(
+      getRemovedOpenThreadKey({ openThreadKey: null, removedThreadIds: ["a"] }),
+    ).toBeNull();
+  });
+});
+
+describe("didUserMoveOnDuringAction", () => {
+  it("counts a row cursor move while no reader is open", () => {
+    expect(
+      didUserMoveOnDuringAction({
+        openThreadKeyBefore: null,
+        openThreadKeyAfter: null,
+        focusMovesBefore: 3,
+        focusMovesAfter: 4,
+        listViewBefore: "inbox",
+        listViewAfter: "inbox",
+      }),
+    ).toBe(true);
+  });
+
+  it("stays put when nothing changed while no reader is open", () => {
+    expect(
+      didUserMoveOnDuringAction({
+        openThreadKeyBefore: null,
+        openThreadKeyAfter: null,
+        focusMovesBefore: 3,
+        focusMovesAfter: 3,
+        listViewBefore: "inbox",
+        listViewAfter: "inbox",
+      }),
+    ).toBe(false);
+  });
+
+  it("counts opening, closing or switching the reader", () => {
+    for (const [before, after] of [
+      [null, "a"],
+      ["a", null],
+      ["a", "b"],
+    ] as const) {
+      expect(
+        didUserMoveOnDuringAction({
+          openThreadKeyBefore: before,
+          openThreadKeyAfter: after,
+          focusMovesBefore: 0,
+          focusMovesAfter: 0,
+          listViewBefore: "inbox",
+          listViewAfter: "inbox",
+        }),
+      ).toBe(true);
+    }
+  });
+
+  it("counts going to another mailbox while no reader is open", () => {
+    expect(
+      didUserMoveOnDuringAction({
+        openThreadKeyBefore: null,
+        openThreadKeyAfter: null,
+        focusMovesBefore: 0,
+        focusMovesAfter: 0,
+        listViewBefore: '{"labelId":"L"}',
+        listViewAfter: '{"type":"inbox"}',
+      }),
+    ).toBe(true);
+  });
+
+  it("ignores a cursor move that leaves the open reader in place", () => {
+    expect(
+      didUserMoveOnDuringAction({
+        openThreadKeyBefore: "a",
+        openThreadKeyAfter: "a",
+        focusMovesBefore: 0,
+        focusMovesAfter: 2,
+        listViewBefore: "inbox",
+        listViewAfter: "inbox",
+      }),
+    ).toBe(false);
+  });
+
+  it("keeps a closed list's J/K move when combined with the previous-row step", () => {
+    const userMovedOn = didUserMoveOnDuringAction({
+      openThreadKeyBefore: null,
+      openThreadKeyAfter: null,
+      focusMovesBefore: 0,
+      focusMovesAfter: 1,
+      listViewBefore: "inbox",
+      listViewAfter: "inbox",
+    });
+    expect(
+      shouldMoveToPreviousAfterRemoval({
+        queuedThreadKeys: ["b"],
+        removedOpenThreadKey: null,
+        userMovedOn,
+      }),
+    ).toBe(false);
+  });
+});
+
+describe("shouldMoveToPreviousAfterRemoval", () => {
+  it("moves on once the removal went through and the user stayed put", () => {
+    expect(
+      shouldMoveToPreviousAfterRemoval({
+        queuedThreadKeys: ["b"],
+        removedOpenThreadKey: "b",
+        userMovedOn: false,
+      }),
+    ).toBe(true);
+    expect(
+      shouldMoveToPreviousAfterRemoval({
+        queuedThreadKeys: ["b"],
+        removedOpenThreadKey: null,
+        userMovedOn: false,
+      }),
+    ).toBe(true);
+  });
+
+  it("keeps a closed list's focus when the removal is rejected", () => {
+    expect(
+      shouldMoveToPreviousAfterRemoval({
+        queuedThreadKeys: [],
+        removedOpenThreadKey: null,
+        userMovedOn: false,
+      }),
+    ).toBe(false);
+  });
+
+  it("stays with an open conversation whose removal failed", () => {
+    expect(
+      shouldMoveToPreviousAfterRemoval({
+        queuedThreadKeys: ["a"],
+        removedOpenThreadKey: "b",
+        userMovedOn: false,
+      }),
+    ).toBe(false);
+  });
+
+  it("leaves a conversation the user opened while the removal was pending", () => {
+    expect(
+      shouldMoveToPreviousAfterRemoval({
+        queuedThreadKeys: ["b"],
+        removedOpenThreadKey: "b",
+        userMovedOn: true,
+      }),
+    ).toBe(false);
   });
 });

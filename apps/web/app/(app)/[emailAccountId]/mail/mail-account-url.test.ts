@@ -1,5 +1,8 @@
 import { describe, expect, it } from "vitest";
-import { getMailAccountUrl } from "@/app/(app)/[emailAccountId]/mail/mail-account-url";
+import {
+  getMailAccountUrl,
+  parseInboxView,
+} from "@/app/(app)/[emailAccountId]/mail/mail-account-url";
 
 describe("getMailAccountUrl", () => {
   it("clears account-scoped selections while preserving shared mail preferences", () => {
@@ -28,5 +31,20 @@ describe("getMailAccountUrl", () => {
 
   it("switches accounts without adding an empty query string", () => {
     expect(getMailAccountUrl("next-account", "")).toBe("/next-account/mail");
+  });
+});
+
+describe("parseInboxView", () => {
+  it("carries the list filter into a reused inbox", () => {
+    expect(parseInboxView("?type=inbox&filter=unread")).toEqual({
+      type: "inbox",
+      q: null,
+      split: null,
+      filter: "unread",
+    });
+  });
+
+  it("clears the reused inbox's filter when the view has none", () => {
+    expect(parseInboxView("?split=other").filter).toBeNull();
   });
 });

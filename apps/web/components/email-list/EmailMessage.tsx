@@ -61,7 +61,7 @@ import {
   useTranslateThread,
 } from "@/app/(app)/[emailAccountId]/mail/use-thread-translation";
 
-type ComposeSession = { id: number; mode: ReplyDraftMode };
+type ComposeSession = { id: number; mode: ReplyDraftMode; replyAll: boolean };
 
 export function EmailMessage({
   message,
@@ -71,6 +71,8 @@ export function EmailMessage({
   refetch,
   showReplyButton,
   defaultComposeMode,
+  defaultReplyAll = false,
+  replyRequestId,
   hideComposer,
   onStartCompose,
   draftMessages,
@@ -102,6 +104,13 @@ export function EmailMessage({
   refetch: () => void;
   showReplyButton: boolean;
   defaultComposeMode?: ReplyDraftMode;
+  /** A reply opened by `defaultComposeMode` goes to everyone. */
+  defaultReplyAll?: boolean;
+  /**
+   * The reader's latest reply request for this message. A new one opens the
+   * reply again in its mode, even after the user closed or changed it here.
+   */
+  replyRequestId?: number;
   hideComposer?: boolean;
   onStartCompose?: () => void;
   expanded: boolean;
@@ -218,6 +227,10 @@ export function EmailMessage({
   }>();
   const clearPendingQuote = useCallback(() => setPendingQuote(undefined), []);
   const [replyAll, setReplyAll] = useState(false);
+  // Reply all from the reader's default (Enter) sets no state of its own, so a
+  // restored composer needs the effective value carried in its session.
+  const effectiveReplyAll =
+    replyAll || (composeOverride === null && defaultReplyAll);
 
   const onReply = useCallback(
     (quote?: string) => {
@@ -245,10 +258,25 @@ export function EmailMessage({
     },
     [onExpand, onStartCompose, serverDrafts, setDraftDismissed],
   );
-  const onReplyAll = useCallback(() => {
-    onReply();
-    setReplyAll(true);
-  }, [onReply]);
+  const onReplyAll = useCallback(
+    (quote?: string) => {
+      onReply(quote);
+      setReplyAll(true);
+    },
+    [onReply],
+  );
+  // The request this message mounted with is already its default compose mode.
+  const handledReplyRequestId = useRef(replyRequestId);
+  useEffect(() => {
+    if (
+      replyRequestId === undefined ||
+      replyRequestId === handledReplyRequestId.current
+    )
+      return;
+    handledReplyRequestId.current = replyRequestId;
+    if (defaultReplyAll) onReplyAll();
+    else onReply();
+  }, [defaultReplyAll, onReply, onReplyAll, replyRequestId]);
   const onForward = useCallback(() => {
     onStartCompose?.();
     composeSessionRef.current += 1;
@@ -273,14 +301,16 @@ export function EmailMessage({
     const composeSession = {
       id: composeSessionRef.current,
       mode: composeMode,
+      replyAll: effectiveReplyAll,
     };
     onCloseCompose();
     return composeSession;
-  }, [composeMode, onCloseCompose]);
+  }, [composeMode, effectiveReplyAll, onCloseCompose]);
 
   const onRestoreCompose = useCallback((composeSession: ComposeSession) => {
     if (composeSessionRef.current !== composeSession.id) return;
     composeSessionRef.current += 1;
+    setReplyAll(composeSession.replyAll);
     setComposeOverride(composeSession.mode);
   }, []);
   const onCloseComposeAfterSend = useCallback(() => {
@@ -288,15 +318,17 @@ export function EmailMessage({
       undoSendSessionRef.current = {
         id: composeSessionRef.current,
         mode: composeMode,
+        replyAll: effectiveReplyAll,
       };
     }
     onCloseCompose();
-  }, [composeMode, onCloseCompose]);
+  }, [composeMode, effectiveReplyAll, onCloseCompose]);
   const onRestoreComposeAfterSend = useCallback(() => {
     const session = undoSendSessionRef.current;
     if (!session) return;
     composeSessionRef.current += 1;
     setComposerKey((key) => key + 1);
+    setReplyAll(session.replyAll);
     setComposeOverride(session.mode);
   }, []);
 
@@ -314,13 +346,14 @@ export function EmailMessage({
         return;
       event.preventDefault();
       event.stopPropagation();
+      // Enter replies to everyone, as in Superhuman; R replies to the sender.
       if (event.key === "Enter" && expanded && showReplyButton) {
-        onReply(getSelectedText(event.currentTarget));
+        onReplyAll(getSelectedText(event.currentTarget));
       } else {
         onToggle?.();
       }
     },
-    [expanded, onReply, onToggle, showReplyButton],
+    [expanded, onReplyAll, onToggle, showReplyButton],
   );
 
   return (
@@ -414,7 +447,8 @@ export function EmailMessage({
             (message.textHtml ? (
               <HtmlEmail
                 onForwardMessage={showReplyButton ? onForward : undefined}
-                onReplyMessage={showReplyButton ? onReply : undefined}
+                // Enter in the body replies to everyone, as Enter on the row does.
+                onReplyMessage={showReplyButton ? onReplyAll : undefined}
                 onNavigateMessage={onNavigateMessage}
                 onFocusMessage={onSelect}
                 emailAccountId={emailAccountId}
@@ -455,10 +489,12 @@ export function EmailMessage({
               }
               onQuoteInserted={clearPendingQuote}
               onStartDiscard={() => {
+                const restoredReplyAll = effectiveReplyAll;
                 closeMailboxDraft(sessionMessageId);
                 return {
                   id: composeSessionRef.current,
                   mode: "reply" as const,
+                  replyAll: restoredReplyAll,
                 };
               }}
               refetch={refetch}
@@ -473,7 +509,7 @@ export function EmailMessage({
               draftSessionMessageId={composerSessionMessageId}
               message={message}
               replyAnchor={replyAnchor}
-              replyAll={replyAll}
+              replyAll={effectiveReplyAll}
               onCloseCompose={onCloseComposeAfterSend}
               onRestore={onRestoreComposeAfterSend}
               onRestoreCompose={onRestoreCompose}
@@ -715,7 +751,7 @@ function MessageHeader({
                 {canReplyAll && (
                   <Tooltip content="Reply all">
                     <Button
-                      onClick={compose(onReplyAll)}
+                      onClick={compose(() => onReplyAll())}
                       size="iconXs"
                       variant="ghostMuted"
                     >

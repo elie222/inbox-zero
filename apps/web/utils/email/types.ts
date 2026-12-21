@@ -451,6 +451,12 @@ export interface EmailProvider {
     folderName: string,
   ): Promise<void>;
   readonly name: "google" | "microsoft";
+  /**
+   * Loads what every message read shares (Outlook's folder IDs and
+   * categories) once, so reads started in parallel afterwards don't each
+   * fetch it.
+   */
+  prepareMessageReads?(): Promise<void>;
   removeDraftAttachment(
     draftId: string,
     attachmentId: string,

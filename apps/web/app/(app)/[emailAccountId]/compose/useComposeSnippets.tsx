@@ -213,6 +213,7 @@ export function useComposeSnippets({
   return {
     onSlashKeyDown,
     onSlashTrigger: setSlashTrigger,
+    openPicker: useCallback(() => setPickerOpen(true), []),
     toolbar,
   };
 }

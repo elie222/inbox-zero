@@ -32,7 +32,7 @@ test("archives a selected conversation and restores it with undo", async ({
       .getByRole("button", { name: "Mark as read" })
       .or(page.getByRole("button", { name: "Mark as unread" })),
   ).toBeVisible();
-  await page.getByRole("button", { name: "Archive", exact: true }).click();
+  await page.getByRole("button", { name: "Mark done", exact: true }).click();
 
   await expect(archiveConversation).toHaveCount(0);
   await expectEngineMutation(page, emailAccountId, "archive", ARCHIVE_THREAD);
@@ -74,7 +74,7 @@ test("returns to the same list when E has no other conversation to open", async 
     // Search still matches the conversation after it leaves the inbox.
     await result.click();
     await expect(
-      reader.getByRole("button", { name: /^Move to inbox/i }),
+      reader.getByRole("button", { name: /^Mark not done/i }),
     ).toBeVisible();
     const threadUrl = page.url();
     await page.keyboard.press("Shift+Slash");
@@ -141,7 +141,7 @@ test("shows a queue_full toast when a second archive cannot be admitted", async 
   try {
     await expect(first).toBeVisible();
     await first.getByRole("checkbox").click();
-    await page.getByRole("button", { name: "Archive", exact: true }).click();
+    await page.getByRole("button", { name: "Mark done", exact: true }).click();
     await expect(first).toHaveCount(0);
     await expect
       .poll(() =>
@@ -156,7 +156,7 @@ test("shows a queue_full toast when a second archive cannot be admitted", async 
 
     await expect(second).toBeVisible();
     await second.getByRole("checkbox").click();
-    await page.getByRole("button", { name: "Archive", exact: true }).click();
+    await page.getByRole("button", { name: "Mark done", exact: true }).click();
     await expect(second).toBeVisible();
     await expect(
       page.locator("[data-sonner-toast]").filter({
@@ -355,7 +355,9 @@ test("advances the split reader after archiving an open conversation", async ({
     await expect
       .poll(() => new URL(page.url()).searchParams.get("thread-id"))
       .not.toBeNull();
-    await expect(page.getByRole("button", { name: /^Archive/ })).toBeVisible();
+    await expect(
+      page.getByRole("button", { name: /^Mark done/ }),
+    ).toBeVisible();
     await capturePlaywrightCheckpoint(
       page,
       testInfo,
@@ -392,7 +394,7 @@ test("archives two selected conversations and restores both with undo", async ({
   await first.getByRole("checkbox").click();
   await second.getByRole("checkbox").click();
   await expect(page.getByText("2 selected", { exact: true })).toBeVisible();
-  await page.getByRole("button", { name: "Archive", exact: true }).click();
+  await page.getByRole("button", { name: "Mark done", exact: true }).click();
   await expect(first).toHaveCount(0);
   await expect(second).toHaveCount(0);
   await expectEngineMutation(page, emailAccountId, "archive", FIRST_THREAD);

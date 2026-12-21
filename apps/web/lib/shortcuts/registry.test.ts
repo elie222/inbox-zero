@@ -71,16 +71,65 @@ describe("shortcut registry", () => {
     expect(formatShortcutKeys(getShortcut("sendAndMarkDone"))).toBe("⌘⇧↵");
     expect(formatShortcutKeys(getShortcut("sendLater"))).toBe("⌘⇧L");
     expect(formatShortcutKeys(getShortcut("remindMe"))).toBe("⌘⇧H");
-    expect(formatShortcutKeys(getShortcut("attachFiles"))).toBe("⌘⇧U");
+    expect(formatShortcutKeys(getShortcut("attachFiles"))).toBe("⌘⇧A");
     expect(formatShortcutKeys(getShortcut("discardDraft"))).toBe("⌘⇧,");
-    expect(formatShortcutKeys(getShortcut("backToApp"))).toBe("G A");
+    expect(formatShortcutKeys(getShortcut("backToApp"))).toBe("G Z");
     expect(formatShortcutKeys(getShortcut("delete"))).toBe("#");
-    expect(formatShortcutKeys(getShortcut("markUnread"))).toBe("U");
+    expect(formatShortcutKeys(getShortcut("toggleRead"))).toBe("U");
     expect(formatShortcutKeys(getShortcut("move"))).toBe("V");
     expect(formatShortcutKeys(getShortcut("toggleLayout"))).toBe("⇧V");
     expect(formatShortcutKeys(getShortcut("markSpam"))).toBe("!");
     expect(formatShortcutKeys(getShortcut("openExternal"))).toBe("G G");
     expect(formatShortcutKeys(getShortcut("forward"))).toBe("F");
+  });
+
+  // Superhuman's keys, so muscle memory carries over.
+  it.each([
+    ["goToInbox", "G I"],
+    ["goToStarred", "G S"],
+    ["goToDrafts", "G D"],
+    ["goToSent", "G T"],
+    ["goToDone", "G E"],
+    ["goToReminders", "G H"],
+    ["goToSpam", "G !"],
+    ["goToTrash", "G #"],
+    ["goToAllMail", "G A"],
+    ["goToLabel", "G L"],
+    ["goToSnippets", "G ;"],
+    ["goToOther", "G O"],
+    ["goToScheduled", "G U"],
+    ["archive", "E"],
+    ["markNotDone", "⇧E"],
+    ["snooze", "H"],
+    ["unsubscribe", "⌘U"],
+    ["removeLabel", "Y"],
+    ["removeAllLabels", "⇧Y"],
+    ["expandMessage", "O"],
+    ["expandAllMessages", "⇧O"],
+    ["nextMessage", "N"],
+    ["filterUnread", "⇧U"],
+    ["filterStarred", "⇧S"],
+    ["filterImportant", "⇧I"],
+    ["composePopOut", "⇧C"],
+    ["focusTo", "⌘⇧O"],
+    ["focusCc", "⌘⇧C"],
+    ["focusBcc", "⌘⇧B"],
+    ["focusFrom", "⌘⇧F"],
+    ["focusSubject", "⌘⇧S"],
+    ["focusBody", "⌘⇧M"],
+    ["moveToBcc", "⌘⇧I"],
+    ["insertSnippet", "⌘;"],
+    ["switchToDraft", "⌘D"],
+    ["popOutDraft", "⌘⇧P"],
+    ["copyPageLink", "⌃/"],
+  ] as const)("binds %s to Superhuman's %s", (id, keys) => {
+    vi.spyOn(window.navigator, "userAgent", "get").mockReturnValue("Macintosh");
+    expect(formatShortcutKeys(getShortcut(id))).toBe(keys);
+  });
+
+  it("keeps Inbox Zero's own features off Superhuman's keys", () => {
+    expect(formatShortcutKeys(getShortcut("toggleAutoArchive"))).toBe("⇧A");
+    expect(formatShortcutKeys(getShortcut("copyEmail"))).toBe("⇧D");
   });
 
   it.each([
@@ -106,7 +155,7 @@ describe("shortcut registry", () => {
       "enter",
     ]);
     expect(getShortcutKeyLabels("sendLater")).toEqual(["⌘", "shift", "L"]);
-    expect(getShortcutKeyLabels("backToApp")).toEqual(["G", "A"]);
+    expect(getShortcutKeyLabels("goToAllMail")).toEqual(["G", "A"]);
   });
 });
 
@@ -198,7 +247,7 @@ describe("createSequencePrefixTracker", () => {
     tracker.start("g");
     now = SEQUENCE_TIMEOUT_MS - 1;
 
-    expect(tracker.pendingPrefix()).toBe("g");
+    expect(tracker.pending()?.prefix).toBe("g");
   });
 
   it("drops the prefix once the window closes", () => {
@@ -208,7 +257,34 @@ describe("createSequencePrefixTracker", () => {
     tracker.start("g");
     now = SEQUENCE_TIMEOUT_MS;
 
-    expect(tracker.pendingPrefix()).toBeNull();
+    expect(tracker.pending()).toBeNull();
+  });
+
+  it("clears an expired prefix instead of hiding it", () => {
+    let now = 0;
+    const tracker = createSequencePrefixTracker<{ target: object }>(() => now);
+
+    tracker.start("g", { target: {} });
+    expect(tracker.pending()?.context).not.toBeNull();
+    now = SEQUENCE_TIMEOUT_MS;
+
+    expect(tracker.pending()).toBeNull();
+    // Turning the clock back shows the expiry cleared the prefix rather than
+    // filtering it out on each read.
+    now = 0;
+    expect(tracker.pending()).toBeNull();
+  });
+
+  it("drops the stored context with an abandoned or restarted prefix", () => {
+    const tracker = createSequencePrefixTracker<string>();
+
+    tracker.start("g", "first");
+    tracker.clear();
+    expect(tracker.pending()).toBeNull();
+
+    tracker.start("g", "second");
+    tracker.start("g");
+    expect(tracker.pending()).toEqual({ prefix: "g", context: null });
   });
 
   it("drops the prefix when the sequence is abandoned", () => {
@@ -217,21 +293,20 @@ describe("createSequencePrefixTracker", () => {
     tracker.start("g");
     tracker.clear();
 
-    expect(tracker.pendingPrefix()).toBeNull();
+    expect(tracker.pending()).toBeNull();
   });
 
-  it("marks the press that completed the sequence", () => {
-    const tracker = createSequencePrefixTracker();
-    const completing = new KeyboardEvent("keydown", { key: "a" });
+  it("reads the prefix and its context at one moment", () => {
+    // Each clock read moves past the window's last millisecond.
+    const reads = [0, SEQUENCE_TIMEOUT_MS - 1, SEQUENCE_TIMEOUT_MS];
+    const tracker = createSequencePrefixTracker<string>(
+      () => reads.shift() ?? SEQUENCE_TIMEOUT_MS,
+    );
 
-    tracker.start("g");
-    tracker.resolve(completing);
+    tracker.start("g", "keydown");
 
-    expect(tracker.pendingPrefix()).toBeNull();
-    expect(tracker.wasResolvedBy(completing)).toBe(true);
-    expect(
-      tracker.wasResolvedBy(new KeyboardEvent("keydown", { key: "a" })),
-    ).toBe(false);
+    expect(tracker.pending()).toEqual({ prefix: "g", context: "keydown" });
+    expect(tracker.pending()).toBeNull();
   });
 });
 
@@ -245,7 +320,7 @@ describe("buildShortcutPaletteCommands", () => {
     expect(rest).toEqual([]);
     expect(command).toMatchObject({
       id: "archive",
-      label: "Archive",
+      label: "Mark done",
       section: "actions",
       shortcut: "E",
     });
@@ -301,7 +376,7 @@ function buildEntry(overrides: Partial<ShortcutEntry>): ShortcutEntry {
     id: "test",
     keys: ["t"],
     scope: "mail",
-    group: "Triage",
+    group: "Conversations",
     label: msg`Test`,
     ...overrides,
   };
