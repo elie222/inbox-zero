@@ -193,6 +193,28 @@ describe("generateBookableSlots", () => {
     expect(slots).toEqual([{ startTime, endTime: end }]);
   });
 
+  it.each([
+    ["2026-10-25", ["00:15", "00:40", "01:15", "01:40", "02:05", "02:30"]],
+    ["2026-03-29", ["00:25", "00:50", "01:05", "01:30", "01:55", "02:20"]],
+  ] as const)("keeps 25-minute slots bookable across the London clock change on %s", (day, expected) => {
+    const input = {
+      now: `${day}T00:00:00Z`,
+      timezone: "Europe/London",
+      start: `${day}T00:10:00Z`,
+      end: `${day}T03:00:00Z`,
+      rules: [{ weekday: 0, startMinutes: 0, endMinutes: 4 * 60 }],
+      policy: { ...policy, durationMinutes: 25, slotIntervalMinutes: 25 },
+    };
+
+    const slots = generateBookableSlots(input);
+    expect(slots.map((slot) => slot.startTime.slice(11, 16))).toEqual(expected);
+    for (const slot of slots) {
+      expect(
+        validateSelectedSlot({ ...input, selectedStartTime: slot.startTime }),
+      ).toEqual({ valid: true, slot });
+    }
+  });
+
   it("uses timezone-local weekdays across DST changes", () => {
     const slots = generateBookableSlots({
       now: "2026-03-01T00:00:00.000Z",

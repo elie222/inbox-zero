@@ -88,23 +88,22 @@ export function generateBookableSlots(
   for (const window of windows) {
     const windowStart = parseDate(window.startTime, "window.startTime");
     const windowEnd = parseDate(window.endTime, "window.endTime");
-    const rawFirst = new Date(
-      Math.max(windowStart.getTime(), rangeStart.getTime()),
+    const first = Math.max(
+      windowStart.getTime(),
+      rangeStart.getTime(),
+      earliestStart,
     );
-    const firstStart = roundUpToLocalIntervalGrid({
-      date: rawFirst,
-      timezone: input.timezone,
-      intervalMinutes: input.policy.slotIntervalMinutes,
-    }).getTime();
-    const lastEnd = Math.min(windowEnd.getTime(), rangeEnd.getTime());
+    const last = Math.min(
+      Math.min(windowEnd.getTime(), rangeEnd.getTime()) - durationMs,
+      latestStart,
+    );
 
-    for (
-      let slotStartMs = firstStart;
-      slotStartMs + durationMs <= lastEnd;
-      slotStartMs += intervalMs
-    ) {
-      if (slotStartMs < earliestStart || slotStartMs > latestStart) continue;
-
+    for (const slotStartMs of localGridStarts(
+      first,
+      last,
+      intervalMs,
+      input.timezone,
+    )) {
       const slotEndMs = slotStartMs + durationMs;
       slots.push({
         startTime: new Date(slotStartMs).toISOString(),
@@ -312,34 +311,41 @@ function isAlignedToAvailabilityGrid({
   });
 }
 
-function roundUpToLocalIntervalGrid({
-  date,
-  timezone,
-  intervalMinutes,
-}: {
-  date: Date;
-  timezone: string;
-  intervalMinutes: number;
-}) {
-  const { dateKey, msAfterMidnight } = getLocalDayPosition(date, timezone);
-  const intervalMs = minutesToMs(intervalMinutes);
-  const nextMs = Math.ceil(msAfterMidnight / intervalMs) * intervalMs;
+function* localGridStarts(
+  first: number,
+  last: number,
+  intervalMs: number,
+  timezone: string,
+): Generator<number> {
+  if (first > last) return;
 
-  // Preserve the occurrence of a repeated wall-clock time during a DST fold.
-  const candidate = addMilliseconds(date, nextMs - msAfterMidnight);
-  const position = getLocalDayPosition(candidate, timezone);
-  if (position.dateKey === dateKey && position.msAfterMidnight === nextMs) {
-    return candidate;
+  // Each availability window covers one local day. A clock change shifts
+  // the grid's UTC origin, even for intervals that do not divide an hour.
+  const origin = first - localTimeOfDayMs(new Date(first), timezone);
+  const lastOrigin = last - localTimeOfDayMs(new Date(last), timezone);
+  let end = last;
+  if (origin !== lastOrigin) {
+    // Find the first instant on the new grid without scanning every minute.
+    let low = first;
+    let high = last;
+    while (high - low > 1) {
+      const mid = low + Math.floor((high - low) / 2);
+      if (mid - localTimeOfDayMs(new Date(mid), timezone) === origin) {
+        low = mid;
+      } else {
+        high = mid;
+      }
+    }
+    end = low;
   }
 
-  const dayOffset = Math.floor(nextMs / minutesToMs(24 * 60));
-  const minutesAfterMidnight = (nextMs % minutesToMs(24 * 60)) / minutesToMs(1);
-
-  return zonedDateTimeToUtc(
-    addDaysToDateKey(dateKey, dayOffset),
-    minutesAfterMidnight,
-    timezone,
-  );
+  const start = origin + Math.ceil((first - origin) / intervalMs) * intervalMs;
+  for (let time = start; time <= end; time += intervalMs) {
+    yield time;
+  }
+  if (end < last) {
+    yield* localGridStarts(end + 1, last, intervalMs, timezone);
+  }
 }
 
 function isAlignedToLocalIntervalGrid({
@@ -351,18 +357,15 @@ function isAlignedToLocalIntervalGrid({
   timezone: string;
   intervalMinutes: number;
 }) {
-  const { msAfterMidnight } = getLocalDayPosition(date, timezone);
-  return msAfterMidnight % minutesToMs(intervalMinutes) === 0;
+  return localTimeOfDayMs(date, timezone) % minutesToMs(intervalMinutes) === 0;
 }
 
-function getLocalDayPosition(date: Date, timezone: string) {
+function localTimeOfDayMs(date: Date, timezone: string) {
   const parts = getZonedParts(date, timezone);
-  return {
-    dateKey: formatDateKey(parts.year, parts.month, parts.day),
-    msAfterMidnight:
-      ((parts.hour * 60 + parts.minute) * 60 + parts.second) * 1000 +
-      date.getUTCMilliseconds(),
-  };
+  return (
+    ((parts.hour * 60 + parts.minute) * 60 + parts.second) * 1000 +
+    date.getUTCMilliseconds()
+  );
 }
 
 function validatePolicy(policy: BookingPolicy) {
