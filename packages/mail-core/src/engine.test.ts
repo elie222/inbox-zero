@@ -722,6 +722,261 @@ describe("mail engine changes read across a command", () => {
     expect(applied).toEqual([["msg-2"], ["msg-1", "msg-2"]]);
     await engine.close();
   });
+
+  it("does not start a sync lane for an account purged while readAccountSyncStates is in flight", async () => {
+    let releaseAccounts!: (accounts: AccountSyncState[]) => void;
+    let readCalls = 0;
+    let discoverCalls = 0;
+    const store = {
+      ...idleCatchUpStore([]),
+      readAccountSyncStates() {
+        readCalls += 1;
+        if (readCalls > 1) return Promise.resolve([]);
+        return new Promise<AccountSyncState[]>((resolve) => {
+          releaseAccounts = resolve;
+        });
+      },
+      async purgeAccount() {
+        return { databaseEpoch: "test", sequence: 1 };
+      },
+    } as unknown as MailStore;
+    const engine = createMailEngine({
+      store,
+      source: {
+        ...idleSource(),
+        async discoverScopes() {
+          discoverCalls += 1;
+          return { status: "ok", value: { scopes: [], nextPage: null } };
+        },
+      },
+      executor: idleExecutor(),
+      runtime: createHostRuntime({ nowMs: () => 1000 }),
+    });
+
+    const run = engine.runUntil(5000);
+    await waitUntil(() => Boolean(releaseAccounts));
+    await engine.purgeAccount("acc-1");
+    releaseAccounts([
+      {
+        accountId: "acc-1",
+        generation: "g1",
+        assistantCursor: null,
+        streams: [],
+        stream: null,
+      },
+    ]);
+    await run;
+
+    expect(discoverCalls).toBe(0);
+    await engine.close();
+  });
+
+  it("does not let a stopped sync lane clear a newer lane's backoff retry state", async () => {
+    let nowMs = 1000;
+    let accountPresent = true;
+    let attempt = 0;
+    let releaseFirstLane!: () => void;
+    const store = {
+      ...idleCatchUpStore([]),
+      async readAccountSyncStates() {
+        if (!accountPresent) return [];
+        return [
+          {
+            accountId: "acc-1",
+            generation: "g1",
+            assistantCursor: null,
+            streams: [
+              {
+                accountId: "acc-1",
+                streamId: "primary",
+                generation: "g1",
+                checkpoint: "c1",
+              },
+            ],
+            stream: {
+              accountId: "acc-1",
+              streamId: "primary",
+              generation: "g1",
+              checkpoint: "c1",
+            },
+          },
+        ];
+      },
+      async purgeAccount() {
+        accountPresent = false;
+        return { databaseEpoch: "test", sequence: 1 };
+      },
+    } as unknown as MailStore;
+    const engine = createMailEngine({
+      store,
+      source: {
+        ...idleSource(),
+        async discoverScopes() {
+          attempt += 1;
+          if (attempt === 1) {
+            await new Promise<void>((resolve) => {
+              releaseFirstLane = resolve;
+            });
+            return { status: "ok", value: { scopes: [], nextPage: null } };
+          }
+          throw new Error("provider boom");
+        },
+      },
+      executor: idleExecutor(),
+      runtime: createHostRuntime({ nowMs: () => nowMs }),
+    });
+
+    // Start lane 1 and suspend inside discoverScopes.
+    const firstRun = engine.runUntil(nowMs + 50);
+    await waitUntil(() => attempt === 1);
+    // Purge stops lane 1; immediately re-add account and start lane 2 which fails into backoff.
+    await engine.purgeAccount("acc-1");
+    accountPresent = true;
+    await expect(engine.runUntil(nowMs + 50)).rejects.toThrow("provider boom");
+    // Release lane 1's underlying promise so any stale settlement handlers run.
+    releaseFirstLane();
+    await firstRun;
+
+    // Lane 2's backoff (1000ms) must still be intact; a run before retryAtMs must not start attempt 3.
+    nowMs += 200;
+    await engine.runUntil(nowMs + 50);
+    expect(attempt).toBe(2);
+    await engine.close();
+  });
+
+  it("does not let a stale pre-purge search job settle a newly created search", async () => {
+    let releaseSearch1!: () => void;
+    let searchCalls = 0;
+    const hydratedCalls: number[] = [];
+    const jobs: Array<{
+      kind: "search";
+      jobId: string;
+      attemptId: string;
+      accountId: string;
+      session: { accountId: string; generation: string };
+      predicate: ConversationQuery["predicate"];
+      page: string | null;
+    }> = [];
+    const store = {
+      ...idleCatchUpStore([]),
+      async readAccountSyncStates() {
+        return [];
+      },
+      async readMailboxView() {
+        return {
+          revision: { databaseEpoch: "test", sequence: 1 },
+          view: {
+            conversations: [],
+            counts: {
+              matchingConversations: 0,
+              unreadConversations: 0,
+              extent: "complete_scope",
+            },
+            nextPage: null,
+            coverage: [],
+            connection: "ready",
+          },
+        };
+      },
+      async enqueueSearch(input: {
+        accountId: string;
+        predicate: ConversationQuery["predicate"];
+        page: string | null;
+      }) {
+        jobs.push({
+          kind: "search",
+          jobId: `job-${jobs.length + 1}`,
+          attemptId: `attempt-${jobs.length + 1}`,
+          accountId: input.accountId,
+          session: { accountId: input.accountId, generation: "g1" },
+          predicate: input.predicate,
+          page: input.page,
+        });
+        return { databaseEpoch: "test", sequence: 1 };
+      },
+      async claimWork() {
+        return jobs.shift() ?? null;
+      },
+      async enqueueHydration(input: { keys: unknown[] }) {
+        hydratedCalls.push(input.keys.length);
+        return { databaseEpoch: "test", sequence: 1 };
+      },
+      async completeJob() {
+        return { databaseEpoch: "test", sequence: 1 };
+      },
+      async purgeAccount() {
+        jobs.length = 0;
+        return { databaseEpoch: "test", sequence: 1 };
+      },
+    } as unknown as MailStore;
+    const engine = createMailEngine({
+      store,
+      source: {
+        ...idleSource(),
+        async search() {
+          searchCalls += 1;
+          if (searchCalls === 1) {
+            await new Promise<void>((resolve) => {
+              releaseSearch1 = resolve;
+            });
+            return {
+              status: "ok",
+              value: {
+                matches: [{ accountId: "acc-1", messageId: "stale-msg" }],
+                nextPage: null,
+              },
+            };
+          }
+          return {
+            status: "ok",
+            value: { matches: [], nextPage: null },
+          };
+        },
+      },
+      executor: idleExecutor(),
+      runtime: createHostRuntime({ nowMs: () => 1000 }),
+    });
+
+    const query: ConversationQuery = {
+      accountIds: ["acc-1"],
+      predicate: { kind: "text", text: "invoice" },
+      order: "newest_first",
+      pageSize: 20,
+      after: null,
+    };
+
+    const handle1 = engine.observeMailbox(query);
+    await waitForReady(handle1);
+    expect(handle1.getSnapshot().data?.searchStatus).toBe("loading");
+
+    // Start runUntil so job1 is claimed and suspended at await source.search(...)
+    const run = engine.runUntil(2000);
+    await waitUntil(() => searchCalls === 1);
+
+    // Purge account while job1 is in flight, then open a fresh search for the same query.
+    await engine.purgeAccount("acc-1");
+    handle1.close();
+    const handle2 = engine.observeMailbox(query);
+    await waitForReady(handle2);
+    expect(handle2.getSnapshot().data?.searchStatus).toBe("loading");
+
+    // Pause job2 by draining jobs so only job1 finishes right now.
+    const savedJob2 = jobs.splice(0);
+    releaseSearch1();
+    await run;
+
+    // Stale job1 must NOT have hydrated stale matches or marked handle2 ready.
+    expect(hydratedCalls).toEqual([]);
+    expect(handle2.getSnapshot().data?.searchStatus).toBe("loading");
+
+    // Now let job2 actually run and settle handle2.
+    jobs.push(...savedJob2);
+    await engine.runUntil(2000);
+    expect(searchCalls).toBe(2);
+    expect(handle2.getSnapshot().data?.searchStatus).toBe("ready");
+    handle2.close();
+    await engine.close();
+  });
 });
 
 function inboxQuery(): ConversationQuery {

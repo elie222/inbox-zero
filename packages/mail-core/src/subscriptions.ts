@@ -119,6 +119,17 @@ type MutableHandle<T> = {
   close(): void;
 };
 
+type GroupLoadState =
+  | { status: "idle" }
+  | { status: "loading"; read: number; promise: Promise<void> }
+  | {
+      status: "loading_with_follow_up";
+      read: number;
+      promise: Promise<void>;
+      followUp: Promise<void>;
+      resolveFollowUp: () => void;
+    };
+
 function createGroup<T>(
   load: () => Promise<{ revision: LocalRevision; data: T }>,
   onEmpty: () => void,
@@ -127,15 +138,13 @@ function createGroup<T>(
 ): QueryGroup<T> {
   const handles = new Set<MutableHandle<T>>();
   let latestRead = 0;
-  let inFlight: Promise<void> | null = null;
-  let followUp: Promise<void> | null = null;
+  let loadState: GroupLoadState = { status: "idle" };
   let publishedData: string | null = null;
   // A late observer of a loaded query starts from its last ready snapshot
   // instead of waiting for its own read.
   let settled: QuerySnapshot<T> | null = null;
 
-  async function runLoad() {
-    const read = ++latestRead;
+  async function runLoad(read: number) {
     try {
       const loaded = await load();
       if (read !== latestRead) return;
@@ -161,6 +170,7 @@ function createGroup<T>(
       if (read !== latestRead) return;
       // A late observer should load rather than start in the error state.
       settled = null;
+      publishedData = null;
       for (const handle of handles) {
         const current = handle.getSnapshot();
         handle.publish({
@@ -171,32 +181,61 @@ function createGroup<T>(
           error: { code: "unavailable", retryable: true },
         });
       }
+    } finally {
+      finishLoad(read);
     }
+  }
+
+  function finishLoad(read: number) {
+    if (loadState.status === "idle" || loadState.read !== read) return;
+    if (loadState.status === "loading") {
+      loadState = { status: "idle" };
+      return;
+    }
+    const { resolveFollowUp } = loadState;
+    if (handles.size === 0) {
+      loadState = { status: "idle" };
+      resolveFollowUp();
+      return;
+    }
+    // Start the queued follow-up synchronously before this load's promise
+    // resolves so no caller can observe an idle gap and launch a second load.
+    const next = startLoad();
+    next.finally(resolveFollowUp);
   }
 
   // A caller waits for the load in flight plus at most one load that starts
   // after its request, never for refreshes requested later.
-  async function refresh() {
-    if (handles.size === 0) return;
-    if (!inFlight) return startLoad();
-    followUp ??= inFlight.then(() => {
-      followUp = null;
-      return handles.size > 0 ? startLoad() : undefined;
-    });
-    return followUp;
+  function refresh(): Promise<void> {
+    if (handles.size === 0) return Promise.resolve();
+    if (loadState.status === "idle") return startLoad();
+    if (loadState.status === "loading") {
+      let resolveFollowUp!: () => void;
+      const followUp = new Promise<void>((resolve) => {
+        resolveFollowUp = resolve;
+      });
+      loadState = {
+        status: "loading_with_follow_up",
+        read: loadState.read,
+        promise: loadState.promise,
+        followUp,
+        resolveFollowUp,
+      };
+    }
+    return loadState.followUp;
   }
 
-  function startLoad() {
+  function startLoad(): Promise<void> {
     for (const handle of handles) {
       const current = handle.getSnapshot();
       if (current.status === "loading" && !current.refreshing) {
         handle.publish({ ...current, refreshing: true });
       }
     }
-    inFlight = runLoad().finally(() => {
-      inFlight = null;
-    });
-    return inFlight;
+    const read = ++latestRead;
+    const promise = runLoad(read);
+    loadState = { status: "loading", read, promise };
+    return promise;
   }
 
   return {
@@ -243,9 +282,13 @@ function createHandle<T>(seed: QuerySnapshot<T> | null): MutableHandle<T> {
       if (closed) return;
       if (snapshotEquals(snapshot, next)) return;
       snapshot = next;
-      for (const listener of listeners) listener();
+      for (const listener of [...listeners]) {
+        if (closed || !listeners.has(listener)) continue;
+        listener();
+      }
     },
     subscribe(listener) {
+      if (closed) return () => undefined;
       listeners.add(listener);
       return () => listeners.delete(listener);
     },
