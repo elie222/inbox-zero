@@ -392,22 +392,15 @@ export async function archiveThread({
     return;
   }
 
-  // Check if the destination folder exists (only for custom folders, well-known names can be trusted and used directly)
-  const wellKnownFolders = Object.keys(WELL_KNOWN_FOLDERS);
-  if (!wellKnownFolders.includes(folderId.toLowerCase())) {
-    try {
-      await client.getClient().api(`/me/mailFolders/${folderId}`).get();
-    } catch (error) {
-      logger.warn(
-        "Custom destination folder not found, skipping archive operation",
-        {
-          folderId,
-          threadId,
-          error,
-        },
-      );
-      return;
-    }
+  const customFolder = !Object.keys(WELL_KNOWN_FOLDERS).includes(
+    folderId.toLowerCase(),
+  );
+  if (customFolder) {
+    // A failed lookup must not mark a rule as executed or create a replacement folder.
+    await client
+      .getClient()
+      .api(`/me/mailFolders/${encodeURIComponent(folderId)}`)
+      .get();
   }
 
   // In Outlook, archiving is moving to a folder
@@ -430,10 +423,11 @@ export async function archiveThread({
       folderId,
       logger,
       filterError: error,
+      customFolder,
     });
   }
 
-  const archivePromise = runThreadMessageMutation({
+  await runThreadMessageMutation({
     messageIds: messages.map((message) => message.id),
     threadId,
     logger,
@@ -447,42 +441,22 @@ export async function archiveThread({
       ),
     failureMessage: "Failed to move message to folder",
     continueOnError: true,
+    throwIfAllFail: customFolder,
   });
 
-  const publishPromise = publishArchive({
-    ownerEmail,
-    threadId,
-    actionSource,
-    timestamp: Date.now(),
-  });
-
-  const [archiveResult, publishResult] = await Promise.allSettled([
-    archivePromise,
-    publishPromise,
-  ]);
-
-  // Handle publish errors as non-fatal (just log)
-  if (publishResult.status === "rejected") {
-    logger.error("Failed to publish action to move thread to folder", {
-      folderId,
+  try {
+    await publishArchive({
+      ownerEmail,
       threadId,
-      error: publishResult.reason,
+      actionSource,
+      timestamp: Date.now(),
     });
-  }
-
-  // Handle archive errors
-  if (archiveResult.status === "rejected") {
-    const error = archiveResult.reason;
-    if (error.message?.includes("Requested entity was not found")) {
-      logger.warn("Thread not found", { threadId, userEmail: ownerEmail });
-      return { status: 404, message: "Thread not found" };
-    }
-    logger.error("Failed to move thread to folder", {
+  } catch (error) {
+    logger.error("Failed to publish action to move thread to folder", {
       folderId,
       threadId,
       error,
     });
-    throw error;
   }
 
   return { status: 200 };
@@ -765,6 +739,7 @@ async function archiveThreadWithFallback({
   actionSource,
   folderId,
   logger,
+  customFolder,
   filterError,
 }: {
   client: OutlookClient;
@@ -773,6 +748,7 @@ async function archiveThreadWithFallback({
   actionSource: TinybirdEmailAction["actionSource"];
   folderId: string;
   logger: Logger;
+  customFolder: boolean;
   filterError: unknown;
 }) {
   logger.warn("Filter failed, trying alternative approach", {
@@ -794,6 +770,7 @@ async function archiveThreadWithFallback({
               .post({ destinationId: folderId }),
           logger,
         ),
+      throwIfAllFail: customFolder,
       noMessagesMessage:
         "No messages found for conversationId, skipping folder move",
     });
