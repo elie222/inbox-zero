@@ -52,7 +52,7 @@ export function createMenuBarHandoff({
   const executable = path.join(bundle, "Contents", "MacOS", HELPER_NAME);
   const handoffUrl = new URL("/api/mobile-auth/handoff", origin);
   let queue = Promise.resolve();
-  let handledSession: string | undefined;
+  let handoffState: HandoffState = { kind: "idle" };
 
   return () => {
     queue = queue.then(reconcile);
@@ -72,14 +72,22 @@ export function createMenuBarHandoff({
         return;
 
       const desktopSession = await readDesktopSession();
-      if (desktopSession && handledSession === desktopSession.fingerprint)
+      if (
+        desktopSession &&
+        handoffState.kind === "handled" &&
+        handoffState.fingerprint === desktopSession.fingerprint
+      )
         return;
-      handledSession = undefined;
+      handoffState = {
+        kind: "reconciling",
+        fingerprint: desktopSession?.fingerprint ?? null,
+      };
 
       if (!desktopSession) {
         stage = "disconnecting helper session";
         if ((await runCommand("--auth-disconnect", "")) !== 0)
           throw new Error("Helper disconnect failed");
+        handoffState = { kind: "idle" };
         return;
       }
       const { fingerprint, cookieHeader } = desktopSession;
@@ -87,7 +95,10 @@ export function createMenuBarHandoff({
       stage = "checking helper session";
       const status = await runCommand("--auth-status", fingerprint);
       if (status === 3) {
-        handledSession = fingerprint;
+        handoffState =
+          (await readDesktopSession())?.fingerprint === fingerprint
+            ? { kind: "handled", fingerprint }
+            : { kind: "idle" };
         return;
       }
       if (status === 0) {
@@ -112,14 +123,22 @@ export function createMenuBarHandoff({
         signal: AbortSignal.timeout(10_000),
       });
       if (response.status === 401 || response.status === 403) {
-        if ((await readDesktopSession())?.fingerprint !== fingerprint) return;
+        if ((await readDesktopSession())?.fingerprint !== fingerprint) {
+          handoffState = { kind: "idle" };
+          return;
+        }
         stage = "disconnecting helper session";
         if ((await runCommand("--auth-disconnect", "")) !== 0)
           throw new Error("Helper disconnect failed");
-        if (response.status === 403) {
-          handledSession = fingerprint;
+        if (
+          response.status === 403 &&
+          (await readDesktopSession())?.fingerprint === fingerprint
+        ) {
+          handoffState = { kind: "handled", fingerprint };
           onIneligibleSession(bundle);
+          return;
         }
+        handoffState = { kind: "idle" };
         return;
       }
       if (!response.ok) {
@@ -138,7 +157,10 @@ export function createMenuBarHandoff({
       )
         throw new Error("Invalid handoff response");
 
-      if ((await readDesktopSession())?.fingerprint !== fingerprint) return;
+      if ((await readDesktopSession())?.fingerprint !== fingerprint) {
+        handoffState = { kind: "idle" };
+        return;
+      }
       stage = "redeeming handoff";
       if (
         (await runCommand(
@@ -156,6 +178,7 @@ export function createMenuBarHandoff({
       stage = "opening helper";
       await openHelper(fingerprint);
     } catch (error) {
+      handoffState = { kind: "idle" };
       // HTTP bodies, paths, and subprocess output may contain private data.
       onFailure(
         error instanceof InvalidHelperSignature
@@ -166,9 +189,15 @@ export function createMenuBarHandoff({
   }
 
   async function openHelper(fingerprint: string) {
-    if ((await readDesktopSession())?.fingerprint !== fingerprint) return;
+    if ((await readDesktopSession())?.fingerprint !== fingerprint) {
+      handoffState = { kind: "idle" };
+      return;
+    }
     if (await openPath(bundle)) throw new Error("Could not open helper");
-    handledSession = fingerprint;
+    handoffState =
+      (await readDesktopSession())?.fingerprint === fingerprint
+        ? { kind: "handled", fingerprint }
+        : { kind: "idle" };
   }
 
   async function readDesktopSession() {
@@ -224,6 +253,11 @@ export function createMenuBarHandoff({
     }
   }
 }
+
+type HandoffState =
+  | { kind: "idle" }
+  | { kind: "reconciling"; fingerprint: string | null }
+  | { kind: "handled"; fingerprint: string };
 
 class InvalidHelperSignature extends Error {}
 

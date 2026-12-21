@@ -172,11 +172,11 @@ export async function processHistoryForUser(
         });
 
         if (historyResult.status === "expired") {
-          await updateLastSyncedHistoryId({
+          const cursorAdvanced = await updateLastSyncedHistoryId({
             emailAccountId: validatedEmailAccount.id,
             lastSyncedHistoryId: historyId,
           });
-          if (catchUpToken) {
+          if (catchUpToken && cursorAdvanced) {
             await clearGmailHistoryCatchUp({
               emailAccountId: validatedEmailAccount.id,
               token: catchUpToken,
@@ -414,13 +414,13 @@ async function updateLastSyncedHistoryId({
 }: {
   emailAccountId: string;
   lastSyncedHistoryId?: string | null;
-}) {
-  if (!lastSyncedHistoryId) return;
+}): Promise<boolean> {
+  if (!lastSyncedHistoryId) return false;
 
   // Use conditional update: only set if new value > current value (or current is null)
   // This prevents race conditions where slower webhook processors with older
   // history IDs could overwrite progress from faster processors with newer IDs
-  await prisma.$executeRaw`
+  const updatedRows = await prisma.$executeRaw`
     UPDATE "EmailAccount"
     SET "lastSyncedHistoryId" = ${lastSyncedHistoryId}, "updatedAt" = NOW()
     WHERE id = ${emailAccountId}
@@ -429,6 +429,7 @@ async function updateLastSyncedHistoryId({
       OR CAST("lastSyncedHistoryId" AS NUMERIC) < CAST(${lastSyncedHistoryId} AS NUMERIC)
     )
   `;
+  return updatedRows > 0;
 }
 
 const isInboxOrSentMessage = (message: {

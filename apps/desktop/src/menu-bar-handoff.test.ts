@@ -228,6 +228,19 @@ describe.skipIf(process.platform === "win32")(
       expect(fixture.openPath).not.toHaveBeenCalled();
     });
 
+    it("does not report an ineligible session if the desktop switches away during disconnect", async () => {
+      const fixture = await makeFixture();
+      fixture.fetch.mockResolvedValueOnce(new Response(null, { status: 403 }));
+      fixture.verifyHelper
+        .mockResolvedValueOnce(undefined)
+        .mockImplementationOnce(async () => {
+          fixture.setSession("second-session");
+        });
+      await fixture.connect();
+      expect(fixture.onIneligibleSession).not.toHaveBeenCalled();
+      expect(fixture.openPath).not.toHaveBeenCalled();
+    });
+
     it("terminates a stuck helper command and lets the next operation proceed", async () => {
       const fixture = await makeFixture(2500);
       await writeFile(
