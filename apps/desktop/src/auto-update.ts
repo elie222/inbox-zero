@@ -25,6 +25,7 @@ type UpdateState =
       version: string;
       percent: number;
       downloadId: number;
+      dialogPromise: Promise<boolean> | null;
     }
   | {
       status: "ready";
@@ -182,14 +183,17 @@ async function runManualUpdateCheck(
     }
 
     if (!result.isUpdateAvailable) {
-      if (getUpdateState().status === "checking_manual") {
-        transitionUpdateState({ status: "idle" });
+      try {
+        await dialog.showMessageBox({
+          type: "info",
+          message: "You're up to date",
+          detail: `Inbox Zero ${app.getVersion()} is the latest version.`,
+        });
+      } finally {
+        if (getUpdateState().status === "checking_manual") {
+          transitionUpdateState({ status: "idle" });
+        }
       }
-      await dialog.showMessageBox({
-        type: "info",
-        message: "You're up to date",
-        detail: `Inbox Zero ${app.getVersion()} is the latest version.`,
-      });
       return true;
     }
 
@@ -203,34 +207,54 @@ async function runManualUpdateCheck(
       version,
       percent,
       downloadId,
+      dialogPromise: null,
     });
     observeDownload(result, () => handleDownloadFailure(downloadId));
     onDownloadProgress?.({ version, percent });
 
     if (showsProgressInApp()) return true;
-    return showDownloadingDialog(version);
+    return await showDownloadingDialog(version);
   } catch (error) {
-    if (getUpdateState().status === "checking_manual") {
-      transitionUpdateState({ status: "idle" });
-    }
     logDesktopUpdateError(error);
-    await dialog.showMessageBox({
-      type: "error",
-      message: "Couldn't check for updates",
-      detail: "Please try again later.",
-    });
+    try {
+      await dialog.showMessageBox({
+        type: "error",
+        message: "Couldn't check for updates",
+        detail: "Please try again later.",
+      });
+    } finally {
+      if (getUpdateState().status === "checking_manual") {
+        transitionUpdateState({ status: "idle" });
+      }
+    }
     return false;
   }
 }
 
-async function showDownloadingDialog(version: string): Promise<boolean> {
-  await dialog.showMessageBox({
-    type: "info",
-    message: `Downloading Inbox Zero ${version}`,
-    detail:
-      "You can keep using Inbox Zero. Restart to Update will appear in the app menu when it's ready.",
-  });
-  return true;
+function showDownloadingDialog(version: string): Promise<boolean> {
+  if (updateState.status === "downloading" && updateState.dialogPromise) {
+    return updateState.dialogPromise;
+  }
+  const dialogPromise = dialog
+    .showMessageBox({
+      type: "info",
+      message: `Downloading Inbox Zero ${version}`,
+      detail:
+        "You can keep using Inbox Zero. Restart to Update will appear in the app menu when it's ready.",
+    })
+    .then(() => true)
+    .finally(() => {
+      if (
+        updateState.status === "downloading" &&
+        updateState.dialogPromise === dialogPromise
+      ) {
+        transitionUpdateState({ ...updateState, dialogPromise: null });
+      }
+    });
+  if (updateState.status === "downloading") {
+    transitionUpdateState({ ...updateState, dialogPromise });
+  }
+  return dialogPromise;
 }
 
 async function promptReadyUpdate(

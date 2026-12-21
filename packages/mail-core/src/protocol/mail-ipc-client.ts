@@ -274,15 +274,21 @@ function pushSource<T>(
             return;
           }
           state.settlePending = null;
-          accept(requestKey, next as QuerySnapshot<T>);
-          resolve();
+          try {
+            accept(requestKey, next as QuerySnapshot<T>);
+          } finally {
+            resolve();
+          }
         },
         () => {
-          if (state.status === "subscribed" && state.subscriptionId === id) {
-            state.settlePending = null;
-            fail();
+          try {
+            if (state.status === "subscribed" && state.subscriptionId === id) {
+              state.settlePending = null;
+              fail();
+            }
+          } finally {
+            resolve();
           }
-          resolve();
         },
       );
     });
@@ -302,12 +308,14 @@ function pushSource<T>(
   };
 }
 
+type SubscribingRoute = {
+  status: "subscribing";
+  onSnapshot: (snapshot: unknown) => void;
+  onError: () => void;
+};
+
 type RouteState =
-  | {
-      status: "subscribing";
-      onSnapshot: (snapshot: unknown) => void;
-      onError: () => void;
-    }
+  | SubscribingRoute
   | {
       status: "active";
       onSnapshot: (snapshot: unknown) => void;
@@ -317,6 +325,7 @@ type RouteState =
       // defer transport.unsubscribe until subscribe resolves so host ordering
       // cannot leak an active subscription.
       status: "cancelling";
+      from: SubscribingRoute;
     };
 
 type RouterState =
@@ -329,7 +338,12 @@ type RouterState =
 
 function createPushRouter(transport: MailIpcPushTransport) {
   const routes = new Map<string, RouteState>();
-  const stopListening = transport.onSnapshot((event) => {
+  let state: RouterState = {
+    status: "open",
+    routes,
+    stopListening: () => undefined,
+  };
+  state.stopListening = transport.onSnapshot((event) => {
     if (state.status !== "open") return;
     const entry = state.routes.get(event.subscriptionId);
     if (
@@ -339,7 +353,6 @@ function createPushRouter(transport: MailIpcPushTransport) {
       entry.onSnapshot(event.snapshot);
     }
   });
-  let state: RouterState = { status: "open", routes, stopListening };
 
   const transition = (next: RouterState) => {
     state = next;
@@ -357,11 +370,12 @@ function createPushRouter(transport: MailIpcPushTransport) {
     ) {
       if (state.status !== "open") return;
       // Routed before subscribing so the host's first snapshot is never lost.
-      state.routes.set(subscriptionId, {
+      const entry: SubscribingRoute = {
         status: "subscribing",
         onSnapshot,
         onError,
-      });
+      };
+      state.routes.set(subscriptionId, entry);
       transport
         .subscribe({ subscriptionId, request })
         .then((response) => {
@@ -373,31 +387,45 @@ function createPushRouter(transport: MailIpcPushTransport) {
             return;
           }
           const current = state.routes.get(subscriptionId);
-          if (!current || current.status === "cancelling") {
-            state.routes.delete(subscriptionId);
-            if (ok) {
+          if (current !== entry) {
+            const cancelledThis =
+              current?.status === "cancelling" && current.from === entry;
+            if (cancelledThis) {
+              state.routes.delete(subscriptionId);
+            }
+            if (ok && (!current || cancelledThis)) {
               transport.unsubscribe(subscriptionId).catch(() => undefined);
             }
             return;
           }
           if (!ok) {
             state.routes.delete(subscriptionId);
-            if (current.status === "subscribing") current.onError();
+            entry.onError();
             return;
           }
-          if (current.status === "subscribing") {
-            state.routes.set(subscriptionId, {
-              status: "active",
-              onSnapshot: current.onSnapshot,
-            });
-          }
+          state.routes.set(subscriptionId, {
+            status: "active",
+            onSnapshot: entry.onSnapshot,
+          });
         })
         .catch(() => {
-          if (state.status !== "open") return;
+          if (state.status !== "open") {
+            transport.unsubscribe(subscriptionId).catch(() => undefined);
+            return;
+          }
           const current = state.routes.get(subscriptionId);
-          state.routes.delete(subscriptionId);
-          if (current?.status === "subscribing") {
-            current.onError();
+          const cancelledThis =
+            current?.status === "cancelling" && current.from === entry;
+          if (!current || current === entry || cancelledThis) {
+            // Best-effort host cleanup in case transport.subscribe registered
+            // before its response rejected.
+            transport.unsubscribe(subscriptionId).catch(() => undefined);
+          }
+          if (current === entry) {
+            state.routes.delete(subscriptionId);
+            entry.onError();
+          } else if (cancelledThis) {
+            state.routes.delete(subscriptionId);
           }
         });
     },
@@ -406,7 +434,7 @@ function createPushRouter(transport: MailIpcPushTransport) {
       const entry = state.routes.get(subscriptionId);
       if (!entry) return;
       if (entry.status === "subscribing") {
-        state.routes.set(subscriptionId, { status: "cancelling" });
+        state.routes.set(subscriptionId, { status: "cancelling", from: entry });
         return;
       }
       if (entry.status === "active") {
