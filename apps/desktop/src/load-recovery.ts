@@ -189,9 +189,10 @@ export function installDesktopLoadRecovery(
         phase.timer = setTimeout(retryLoad, 0);
         return;
       }
-      if (!isSameDocument) {
-        // Disarm app watchdogs as soon as an external navigation starts so a
-        // slow OAuth redirect cannot be stopped before it commits.
+      if (!isSameDocument && phase.kind !== "booted") {
+        // Disarm active app watchdogs as soon as an external navigation starts
+        // so a slow OAuth redirect cannot be stopped before it commits, without
+        // un-booting a ready page if `will-navigate` cancels the external open.
         transition({ kind: "idle" });
       }
     },

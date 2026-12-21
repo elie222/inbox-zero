@@ -290,19 +290,24 @@ export function createDesktopMailProcessOwner(input: {
       return { running: true, restarts, child };
     },
     async close() {
+      if (state.kind === "closed") return state.done;
       const running = currentChild();
       subscriptions.clear();
-      transition({ kind: "closed" });
-      if (!running) return;
-      // Wipe deletes the database files next, so the child must be gone.
-      await withTimeout(
-        running.ready.then(() =>
-          call(running, (id) => ({ type: "close", id })),
-        ),
-        CLOSE_TIMEOUT_MS,
-      ).catch(() => undefined);
-      running.child.kill();
-      await running.exited;
+      const done = running
+        ? (async () => {
+            // Wipe deletes the database files next, so the child must be gone.
+            await withTimeout(
+              running.ready.then(() =>
+                call(running, (id) => ({ type: "close", id })),
+              ),
+              CLOSE_TIMEOUT_MS,
+            ).catch(() => undefined);
+            running.child.kill();
+            await running.exited;
+          })()
+        : Promise.resolve();
+      transition({ kind: "closed", done });
+      await done;
     },
   };
 }
@@ -312,7 +317,7 @@ type OwnerState =
   | { kind: "starting"; child: RunningChild }
   | { kind: "ready"; child: RunningChild }
   | { kind: "restarting"; timer: ReturnType<typeof setTimeout> }
-  | { kind: "closed" };
+  | { kind: "closed"; done: Promise<void> };
 
 type ChildChannel = {
   child: MailChildProcess;

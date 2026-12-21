@@ -200,7 +200,7 @@ describe("worker startup diagnostics", () => {
       id: "obs-1",
       type: "observe",
       handleId: "h-1",
-      kind: "counts",
+      kind: "mailboxCounts",
       args: [{}],
     });
     const restartWhileClosing = host.handle({
