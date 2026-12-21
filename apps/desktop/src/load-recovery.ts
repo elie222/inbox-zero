@@ -189,10 +189,11 @@ export function installDesktopLoadRecovery(
         phase.timer = setTimeout(retryLoad, 0);
         return;
       }
-      if (!isSameDocument && phase.kind !== "booted") {
-        // Disarm active app watchdogs as soon as an external navigation starts
-        // so a slow OAuth redirect cannot be stopped before it commits, without
-        // un-booting a ready page if `will-navigate` cancels the external open.
+      if (!isSameDocument && phase.kind === "navigating") {
+        // Disarm the app navigation timeout when a pending app load redirects
+        // to an external origin (e.g. OAuth) before commit. Keep
+        // `booting`/`booted` intact until `did-navigate` commits in case
+        // `will-navigate` cancels the external navigation.
         transition({ kind: "idle" });
       }
     },
