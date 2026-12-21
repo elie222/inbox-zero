@@ -225,6 +225,190 @@ describe("createMailIpcClient", () => {
     expect(listener).toHaveBeenCalledTimes(2);
     await client.close?.();
   });
+
+  it("removes the route when subscribe fails so late snapshots are ignored", async () => {
+    let listener:
+      | ((event: { subscriptionId: string; snapshot: unknown }) => void)
+      | null = null;
+    const client = createMailIpcClient(vi.fn(), {
+      requestId: () => "sub-fail",
+      push: {
+        async subscribe() {
+          return { status: "invalid" };
+        },
+        async unsubscribe() {
+          return { status: "ok" };
+        },
+        onSnapshot(next) {
+          listener = next;
+          return () => {
+            listener = null;
+          };
+        },
+      },
+    });
+
+    const handle = client.observeMailbox({
+      accountIds: ["acc-1"],
+      predicate: { kind: "role", role: "inbox" },
+      order: "newest_first",
+      pageSize: 25,
+      after: null,
+    });
+    const onChange = vi.fn();
+    handle.subscribe(onChange);
+
+    await vi.waitFor(() => {
+      expect(handle.getSnapshot().status).toBe("error");
+    });
+    onChange.mockClear();
+
+    listener?.({
+      subscriptionId: "sub-fail",
+      snapshot: snapshotWithConversations(1),
+    });
+    expect(handle.getSnapshot().status).toBe("error");
+    expect(onChange).not.toHaveBeenCalled();
+    await client.close?.();
+  });
+
+  it("unsubscribes after an in-flight subscribe resolves when closed early", async () => {
+    const subscriptions = new Map<string, unknown>();
+    const pendingSubscribes = new Map<string, () => void>();
+    const unsubscribed: string[] = [];
+
+    const client = createMailIpcClient(vi.fn(), {
+      requestId: () => "sub-early-close",
+      push: {
+        subscribe(input) {
+          return new Promise((resolve) => {
+            pendingSubscribes.set(input.subscriptionId, () => {
+              subscriptions.set(input.subscriptionId, input.request);
+              resolve({ status: "ok" });
+            });
+          });
+        },
+        async unsubscribe(subscriptionId) {
+          unsubscribed.push(subscriptionId);
+          subscriptions.delete(subscriptionId);
+          return { status: "ok" };
+        },
+        onSnapshot() {
+          return () => undefined;
+        },
+      },
+    });
+
+    const handle = client.observeMailbox({
+      accountIds: ["acc-1"],
+      predicate: { kind: "role", role: "inbox" },
+      order: "newest_first",
+      pageSize: 25,
+      after: null,
+    });
+
+    // Close before transport.subscribe resolves on the host.
+    handle.close();
+    expect(unsubscribed).toEqual([]);
+
+    // Host finishes registering the subscription; client must follow up with unsubscribe.
+    pendingSubscribes.get("sub-early-close")?.();
+    await vi.waitFor(() => {
+      expect(unsubscribed).toEqual(["sub-early-close"]);
+      expect(subscriptions.size).toBe(0);
+    });
+    await client.close?.();
+  });
+
+  it("unsubscribes a replaced in-flight subscription once its subscribe resolves", async () => {
+    const subscriptions = new Map<string, unknown>();
+    const pendingSubscribes = new Map<string, () => void>();
+    const unsubscribed: string[] = [];
+    let counter = 0;
+
+    const client = createMailIpcClient(vi.fn(), {
+      requestId: () => `sub-${++counter}`,
+      push: {
+        subscribe(input) {
+          return new Promise((resolve) => {
+            pendingSubscribes.set(input.subscriptionId, () => {
+              subscriptions.set(input.subscriptionId, input.request);
+              resolve({ status: "ok" });
+            });
+          });
+        },
+        async unsubscribe(subscriptionId) {
+          unsubscribed.push(subscriptionId);
+          subscriptions.delete(subscriptionId);
+          return { status: "ok" };
+        },
+        onSnapshot() {
+          return () => undefined;
+        },
+      },
+    });
+
+    const handle = client.observeMailboxWindow?.({
+      accountIds: ["acc-1"],
+      predicate: { kind: "role", role: "inbox" },
+      order: "newest_first",
+      pageSize: 25,
+      after: null,
+    });
+    if (!handle) throw new Error("missing mailbox window handle");
+
+    // Replace the first subscription before its subscribe RPC finishes.
+    const [firstId] = [...pendingSubscribes.keys()];
+    expect(firstId).toBeDefined();
+    const loadMore = handle.loadMore();
+    const secondId = [...pendingSubscribes.keys()].find((id) => id !== firstId);
+    expect(secondId).toBeDefined();
+    expect(unsubscribed).toEqual([]);
+
+    pendingSubscribes.get(firstId!)?.();
+    pendingSubscribes.get(secondId!)?.();
+
+    await vi.waitFor(() => {
+      expect(unsubscribed).toEqual([firstId]);
+      expect([...subscriptions.keys()]).toEqual([secondId]);
+    });
+
+    handle.close();
+    await loadMore;
+    await vi.waitFor(() => {
+      expect(subscriptions.size).toBe(0);
+    });
+    await client.close?.();
+  });
+
+  it("does not subscribe new observations after client.close()", async () => {
+    const subscribe = vi.fn(async () => ({ status: "ok" }));
+    const client = createMailIpcClient(vi.fn(), {
+      requestId: () => "sub-after-close",
+      push: {
+        subscribe,
+        async unsubscribe() {
+          return { status: "ok" };
+        },
+        onSnapshot() {
+          return () => undefined;
+        },
+      },
+    });
+
+    await client.close?.();
+    const handle = client.observeMailbox({
+      accountIds: ["acc-1"],
+      predicate: { kind: "role", role: "inbox" },
+      order: "newest_first",
+      pageSize: 25,
+      after: null,
+    });
+
+    expect(subscribe).not.toHaveBeenCalled();
+    expect(handle.getSnapshot().status).toBe("loading");
+    handle.close();
+  });
 });
 
 function snapshotWithConversations(count: number) {

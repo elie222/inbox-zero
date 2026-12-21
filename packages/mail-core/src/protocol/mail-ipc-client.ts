@@ -185,18 +185,30 @@ function observeSnapshot<T>(
     });
   };
 
+  if (context.push.isClosed()) {
+    const initialSnapshot = observation.snapshot as QuerySnapshot<T>;
+    return {
+      refresh: () => Promise.resolve(),
+      getSnapshot: () => initialSnapshot,
+      subscribe: () => () => undefined,
+      close: () => undefined,
+    };
+  }
+
   const source = pushSource(context, method, payload, accept, fail);
 
   const handle: RefreshableQueryHandle<T> = {
     refresh: source.refresh,
     getSnapshot: () => snapshot,
     subscribe: (listener) => {
+      if (closed) return () => undefined;
       listeners.add(listener);
       return () => {
         listeners.delete(listener);
       };
     },
     close: () => {
+      if (closed) return;
       closed = true;
       listeners.clear();
       source.close();
@@ -211,6 +223,15 @@ function observeSnapshot<T>(
 
 type SnapshotSource = { refresh(): Promise<void>; close(): void };
 
+type SourceState =
+  | { status: "idle" }
+  | {
+      status: "subscribed";
+      subscriptionId: string;
+      settlePending: (() => void) | null;
+    }
+  | { status: "closed" };
+
 function pushSource<T>(
   context: ObservationContext,
   method: string,
@@ -219,34 +240,48 @@ function pushSource<T>(
   fail: () => void,
 ): SnapshotSource {
   const router = context.push;
-  let closed = false;
-  let subscriptionId: string | null = null;
-  let settlePending: (() => void) | null = null;
+  let state: SourceState = { status: "idle" };
+
+  const transition = (next: SourceState) => {
+    state = next;
+  };
 
   // A changed payload (loadMore) replaces the subscription; the promise
   // settles once the host delivers its first snapshot, or when it is
   // replaced or closed first.
   const refresh = () => {
-    if (closed) return Promise.resolve();
-    const previous = subscriptionId;
-    settlePending?.();
+    if (state.status === "closed" || router.isClosed()) {
+      return Promise.resolve();
+    }
+    if (state.status === "subscribed") {
+      state.settlePending?.();
+      router.unsubscribe(state.subscriptionId);
+    }
     const request = payload();
     const requestKey = JSON.stringify(request);
     const id = context.requestId();
-    subscriptionId = id;
-    if (previous) router.unsubscribe(previous);
     return new Promise<void>((resolve) => {
-      settlePending = resolve;
+      transition({
+        status: "subscribed",
+        subscriptionId: id,
+        settlePending: resolve,
+      });
       router.subscribe(
         id,
         context.envelope(method, request),
         (next) => {
-          if (id !== subscriptionId) return;
+          if (state.status !== "subscribed" || state.subscriptionId !== id) {
+            return;
+          }
+          state.settlePending = null;
           accept(requestKey, next as QuerySnapshot<T>);
           resolve();
         },
         () => {
-          if (id === subscriptionId) fail();
+          if (state.status === "subscribed" && state.subscriptionId === id) {
+            state.settlePending = null;
+            fail();
+          }
           resolve();
         },
       );
@@ -257,43 +292,138 @@ function pushSource<T>(
   return {
     refresh,
     close() {
-      closed = true;
-      settlePending?.();
-      settlePending = null;
-      if (subscriptionId) router.unsubscribe(subscriptionId);
-      subscriptionId = null;
+      if (state.status === "closed") return;
+      if (state.status === "subscribed") {
+        state.settlePending?.();
+        router.unsubscribe(state.subscriptionId);
+      }
+      transition({ status: "closed" });
     },
   };
 }
 
+type RouteState =
+  | {
+      status: "subscribing";
+      onSnapshot: (snapshot: unknown) => void;
+      onError: () => void;
+    }
+  | {
+      status: "active";
+      onSnapshot: (snapshot: unknown) => void;
+    }
+  | {
+      // Unsubscribe requested while transport.subscribe is still in flight;
+      // defer transport.unsubscribe until subscribe resolves so host ordering
+      // cannot leak an active subscription.
+      status: "cancelling";
+    };
+
+type RouterState =
+  | {
+      status: "open";
+      routes: Map<string, RouteState>;
+      stopListening: () => void;
+    }
+  | { status: "closed" };
+
 function createPushRouter(transport: MailIpcPushTransport) {
-  const routes = new Map<string, (snapshot: unknown) => void>();
+  const routes = new Map<string, RouteState>();
   const stopListening = transport.onSnapshot((event) => {
-    routes.get(event.subscriptionId)?.(event.snapshot);
+    if (state.status !== "open") return;
+    const entry = state.routes.get(event.subscriptionId);
+    if (
+      entry &&
+      (entry.status === "subscribing" || entry.status === "active")
+    ) {
+      entry.onSnapshot(event.snapshot);
+    }
   });
+  let state: RouterState = { status: "open", routes, stopListening };
+
+  const transition = (next: RouterState) => {
+    state = next;
+  };
+
   return {
+    isClosed() {
+      return state.status === "closed";
+    },
     subscribe(
       subscriptionId: string,
       request: unknown,
       onSnapshot: (snapshot: unknown) => void,
       onError: () => void,
     ) {
+      if (state.status !== "open") return;
       // Routed before subscribing so the host's first snapshot is never lost.
-      routes.set(subscriptionId, onSnapshot);
+      state.routes.set(subscriptionId, {
+        status: "subscribing",
+        onSnapshot,
+        onError,
+      });
       transport
         .subscribe({ subscriptionId, request })
         .then((response) => {
-          if ((response as { status?: string })?.status !== "ok") onError();
+          const ok = (response as { status?: string })?.status === "ok";
+          if (state.status !== "open") {
+            if (ok) {
+              transport.unsubscribe(subscriptionId).catch(() => undefined);
+            }
+            return;
+          }
+          const current = state.routes.get(subscriptionId);
+          if (!current || current.status === "cancelling") {
+            state.routes.delete(subscriptionId);
+            if (ok) {
+              transport.unsubscribe(subscriptionId).catch(() => undefined);
+            }
+            return;
+          }
+          if (!ok) {
+            state.routes.delete(subscriptionId);
+            if (current.status === "subscribing") current.onError();
+            return;
+          }
+          if (current.status === "subscribing") {
+            state.routes.set(subscriptionId, {
+              status: "active",
+              onSnapshot: current.onSnapshot,
+            });
+          }
         })
-        .catch(onError);
+        .catch(() => {
+          if (state.status !== "open") return;
+          const current = state.routes.get(subscriptionId);
+          state.routes.delete(subscriptionId);
+          if (current?.status === "subscribing") {
+            current.onError();
+          }
+        });
     },
     unsubscribe(subscriptionId: string) {
-      routes.delete(subscriptionId);
-      transport.unsubscribe(subscriptionId).catch(() => undefined);
+      if (state.status !== "open") return;
+      const entry = state.routes.get(subscriptionId);
+      if (!entry) return;
+      if (entry.status === "subscribing") {
+        state.routes.set(subscriptionId, { status: "cancelling" });
+        return;
+      }
+      if (entry.status === "active") {
+        state.routes.delete(subscriptionId);
+        transport.unsubscribe(subscriptionId).catch(() => undefined);
+      }
     },
     close() {
-      routes.clear();
-      stopListening();
+      if (state.status !== "open") return;
+      for (const [subscriptionId, entry] of state.routes) {
+        if (entry.status === "active") {
+          transport.unsubscribe(subscriptionId).catch(() => undefined);
+        }
+      }
+      state.routes.clear();
+      state.stopListening();
+      transition({ status: "closed" });
     },
   };
 }
