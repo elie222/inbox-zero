@@ -481,6 +481,60 @@ describe("scheduled replies", () => {
     );
   });
 
+  it("never reverts a reclaimed stale PROCESSING lease to PENDING on retry", async () => {
+    const staleStartedAt = new Date(now.getTime() - 10 * 60_000);
+    prisma.scheduledEmail.findUnique.mockResolvedValue(
+      row({
+        status: "PROCESSING",
+        processingStartedAt: staleStartedAt,
+        executionQueuedAt: staleStartedAt,
+      }),
+    );
+    prisma.scheduledEmail.updateMany.mockResolvedValue({ count: 1 });
+    prisma.emailAccount.findUniqueOrThrow.mockResolvedValue({
+      account: { provider: "google" },
+    } as never);
+    prisma.emailSendOperation.findUnique.mockResolvedValue(null);
+    vi.mocked(executeDurableEmailSend).mockResolvedValue({ status: "retry" });
+
+    await processScheduledEmail("id", logger, now);
+
+    // Only the initial claim updateMany runs; it must not downgrade to PENDING
+    // because the displaced worker may still be in flight and send.
+    expect(prisma.scheduledEmail.updateMany).toHaveBeenCalledTimes(1);
+    expect(prisma.emailSendOperation.findUnique).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    { status: "blocked_auth" as const },
+    { status: "failed" as const, error: "Recipient rejected" },
+  ])("marks a reclaimed stale PROCESSING lease UNCERTAIN instead of $status", async (outcome) => {
+    const staleStartedAt = new Date(now.getTime() - 10 * 60_000);
+    prisma.scheduledEmail.findUnique.mockResolvedValue(
+      row({
+        status: "PROCESSING",
+        processingStartedAt: staleStartedAt,
+        executionQueuedAt: staleStartedAt,
+      }),
+    );
+    prisma.scheduledEmail.updateMany.mockResolvedValue({ count: 1 });
+    prisma.emailAccount.findUniqueOrThrow.mockResolvedValue({
+      account: { provider: "google" },
+    } as never);
+    vi.mocked(executeDurableEmailSend).mockResolvedValue(outcome);
+
+    await processScheduledEmail("id", logger, now);
+
+    expect(prisma.scheduledEmail.updateMany).toHaveBeenLastCalledWith({
+      where: { id: "id", status: "PROCESSING", processingStartedAt: now },
+      data: {
+        status: "UNCERTAIN",
+        error:
+          "This email may have been sent. Check Sent before sending again.",
+      },
+    });
+  });
+
   it("retains the claim when recording a successful delivery fails", async () => {
     prisma.scheduledEmail.findUnique.mockResolvedValue(row());
     prisma.scheduledEmail.updateMany

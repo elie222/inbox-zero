@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { Prisma } from "@/generated/prisma/client";
 import prisma from "@/utils/__mocks__/prisma";
 import { createMockEmailProvider } from "@/utils/__mocks__/email-provider";
 import { getEmailAccount, getMockMessage } from "@/__tests__/helpers";
@@ -351,6 +352,55 @@ describe("processBulkInboxActionJobChunk", () => {
     expect(mailbox.inboxThreadIds()).toHaveLength(10);
   });
 
+  it("does not release a newer worker's active lease or rotate chunkToken after lease takeover", async () => {
+    mailbox = createMailbox(10);
+    let takeoverLease: Date | null = null;
+    useMailbox(mailbox, {
+      archiveThread: async (threadId) => {
+        mailbox.archive(threadId);
+      },
+    });
+    const origSearch = mailbox.search;
+    mailbox.search = async (options) => {
+      // Simulate worker 1's lease expiring and worker 2 reclaiming the same
+      // chunkToken with a fresh leaseExpiresAt while worker 1 is mid-flight.
+      if (!takeoverLease) {
+        takeoverLease = new Date(Date.now() + 600_000);
+        job.leaseExpiresAt = takeoverLease;
+      }
+      return origSearch(options);
+    };
+    useMailbox(mailbox);
+
+    const outcome = await runChunk();
+
+    // Worker 1's fenced saveProgress hits P2025 -> returns stale and does NOT
+    // double-count processedCount or steal worker 2's active lease.
+    expect(outcome.status).toBe("stale");
+    expect(job.processedCount).toBe(0);
+    expect(job.chunkToken).toBe(CHUNK_TOKEN);
+    expect(job.leaseExpiresAt).toBe(takeoverLease);
+  });
+
+  it("does not release or rotate a newer worker's lease when a stalled budget-expired chunk exits", async () => {
+    mailbox = createMailbox(10);
+    useMailbox(mailbox);
+    let takeoverLease: Date | null = null;
+    vi.mocked(getEmailAccountWithAi).mockImplementation(async () => {
+      // Worker 2 reclaims the same chunkToken while worker 1 is starting.
+      takeoverLease = new Date(Date.now() + 600_000);
+      job.leaseExpiresAt = takeoverLease;
+      return { ...getEmailAccount(), name: null };
+    });
+
+    const outcome = await runChunk({ budgetMs: 0 });
+
+    // releaseLease is fenced on leaseExpiresAt, so worker 2's lease stays intact.
+    expect(outcome.status).toBe("busy");
+    expect(job.chunkToken).toBe(CHUNK_TOKEN);
+    expect(job.leaseExpiresAt).toBe(takeoverLease);
+  });
+
   async function runChunk({
     budgetMs,
     maxThreads,
@@ -400,6 +450,14 @@ function mockJobStore(getJob: () => Record<string, any>) {
     if (where.id && where.id !== job.id) return false;
     if (where.status && where.status !== job.status) return false;
     if (where.chunkToken && where.chunkToken !== job.chunkToken) return false;
+    if (where.leaseExpiresAt instanceof Date) {
+      if (
+        !job.leaseExpiresAt ||
+        job.leaseExpiresAt.getTime() !== where.leaseExpiresAt.getTime()
+      ) {
+        return false;
+      }
+    }
     if (where.OR) {
       const leaseFree =
         !job.leaseExpiresAt || job.leaseExpiresAt.getTime() < Date.now();
@@ -426,8 +484,15 @@ function mockJobStore(getJob: () => Record<string, any>) {
     return { count: 1 };
   }) as any);
   prisma.bulkInboxActionJob.update.mockImplementation((async ({
+    where,
     data,
   }: any) => {
+    if (!matches(where)) {
+      throw new Prisma.PrismaClientKnownRequestError(
+        "Record to update not found.",
+        { code: "P2025", clientVersion: "test" },
+      );
+    }
     apply(data);
     return getJob();
   }) as any);

@@ -315,6 +315,7 @@ export async function processScheduledEmail(
     },
   });
   if (!claim.count) return;
+  const reclaimedStaleLease = row.status === "PROCESSING";
   const claimedWhere = {
     id,
     status: "PROCESSING" as const,
@@ -368,6 +369,9 @@ export async function processScheduledEmail(
         },
       });
     } else if (outcome.status === "retry") {
+      // A displaced worker from a stale PROCESSING lease may still be in flight
+      // and send, so never revert a reclaimed lease back to cancellable PENDING.
+      if (reclaimedStaleLease) return;
       const operation = await prisma.emailSendOperation.findUnique({
         where: {
           emailAccountId_clientMutationId: {
@@ -388,21 +392,26 @@ export async function processScheduledEmail(
         },
       });
     } else {
+      // A displaced worker from a stale PROCESSING lease may still send, so
+      // never downgrade a reclaimed lease to cancellable/retryable states.
+      const nextStatus =
+        reclaimedStaleLease || outcome.status === "uncertain"
+          ? "UNCERTAIN"
+          : outcome.status === "blocked_auth"
+            ? "BLOCKED_AUTH"
+            : "FAILED";
       await prisma.scheduledEmail.updateMany({
         where: claimedWhere,
         data: {
-          status:
-            outcome.status === "blocked_auth"
-              ? "BLOCKED_AUTH"
-              : outcome.status === "uncertain"
-                ? "UNCERTAIN"
-                : "FAILED",
+          status: nextStatus,
           error:
-            outcome.status === "blocked_auth"
+            nextStatus === "BLOCKED_AUTH"
               ? "Reconnect your email account to send this reply."
-              : outcome.status === "uncertain"
+              : nextStatus === "UNCERTAIN"
                 ? "This email may have been sent. Check Sent before sending again."
-                : outcome.error,
+                : outcome.status === "rejected"
+                  ? outcome.error
+                  : "This email may have been sent. Check Sent before sending again.",
         },
       });
     }
