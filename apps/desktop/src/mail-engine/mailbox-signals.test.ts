@@ -139,4 +139,118 @@ describe("mailbox change signals", () => {
     await watching;
     expect(settled).toBe(true);
   });
+
+  it("does not start a follower if the parent signal aborts while readAccountIds is in flight", async () => {
+    const parent = new AbortController();
+    let releaseRead!: (ids: string[]) => void;
+    const follow = vi.fn(async () => {});
+
+    const done = watchMailboxSignals({
+      readAccountIds: () =>
+        new Promise<string[]>((resolve) => {
+          releaseRead = resolve;
+        }),
+      follow,
+      onChange: vi.fn(),
+      signal: parent.signal,
+      rescanMs: 0,
+    });
+
+    parent.abort();
+    releaseRead(["acc-1"]);
+    await done;
+
+    expect(follow).not.toHaveBeenCalled();
+  });
+
+  it("waits for an unwinding follower to finish before starting a replacement for the same account", async () => {
+    const parent = new AbortController();
+    let scan = 0;
+    let liveFollowers = 0;
+    let maxConcurrentFollowers = 0;
+    let releaseFirstUnwind!: () => void;
+    const firstUnwind = new Promise<void>((resolve) => {
+      releaseFirstUnwind = resolve;
+    });
+    let followStarts = 0;
+
+    const done = watchMailboxSignals({
+      readAccountIds: async () => {
+        scan += 1;
+        if (scan === 1) return ["acc-1"];
+        if (scan === 2) return [];
+        return ["acc-1"];
+      },
+      follow: async (_accountId, signal) => {
+        const instance = ++followStarts;
+        liveFollowers += 1;
+        maxConcurrentFollowers = Math.max(
+          maxConcurrentFollowers,
+          liveFollowers,
+        );
+        try {
+          await new Promise<void>((resolve) => {
+            if (signal.aborted) resolve();
+            else
+              signal.addEventListener("abort", () => resolve(), { once: true });
+          });
+          if (instance === 1) await firstUnwind;
+        } finally {
+          liveFollowers -= 1;
+        }
+      },
+      onChange: vi.fn(),
+      signal: parent.signal,
+      rescanMs: 0,
+    });
+
+    try {
+      await vi.waitFor(() => expect(scan).toBeGreaterThanOrEqual(3));
+      expect(followStarts).toBe(1);
+      expect(maxConcurrentFollowers).toBe(1);
+
+      releaseFirstUnwind();
+      await vi.waitFor(() => expect(followStarts).toBe(2));
+      expect(maxConcurrentFollowers).toBe(1);
+    } finally {
+      releaseFirstUnwind();
+      parent.abort();
+      await done;
+    }
+  });
+
+  it("does not emit onChange when a buffered chunk resolves after abort", async () => {
+    const controller = new AbortController();
+    const onChange = vi.fn();
+    let emitChunk!: () => void;
+
+    const stream = new ReadableStream<Uint8Array>({
+      pull(streamController) {
+        return new Promise<void>((resolve) => {
+          emitChunk = () => {
+            streamController.enqueue(
+              new TextEncoder().encode("event: mailbox-change\ndata: {}\n\n"),
+            );
+            resolve();
+          };
+        });
+      },
+    });
+
+    const following = followMailboxSignal({
+      origin: "https://mail.example",
+      accountId: "account-1",
+      cookieHeader: async () => "session=1",
+      signal: controller.signal,
+      onChange,
+      fetchImpl: async () => new Response(stream, { status: 200 }),
+    });
+
+    await vi.waitFor(() => expect(emitChunk).toBeDefined());
+    controller.abort();
+    emitChunk();
+    await following;
+
+    expect(onChange).not.toHaveBeenCalled();
+  });
 });
