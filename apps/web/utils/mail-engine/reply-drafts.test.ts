@@ -1403,6 +1403,119 @@ describe("drafts still saving when the page is left", () => {
 
     expect(localStorage.length).toBe(0);
   });
+
+  it("does not restore a kept draft when all local drafts are cleared while recovery is in flight", async () => {
+    const leaving = await loadPage({
+      saveDraft: () => new Promise(() => {}),
+      readDraft: async () => ({ status: "missing" }),
+    });
+    leaving.drafts
+      .createReplyDraftWriter(replyIdentity)
+      .save({ ...content, composeMode: "reply" })
+      .catch(() => {});
+    window.dispatchEvent(new Event("pagehide"));
+
+    vi.resetModules();
+    let finishRecoverSave!: () => void;
+    const client = createRevisionCheckingClient();
+    const baseSave = client.saveDraft.bind(client);
+    client.saveDraft = vi.fn(async (input) => {
+      await new Promise<void>((resolve) => {
+        finishRecoverSave = resolve;
+      });
+      return baseSave(input);
+    }) as typeof client.saveDraft;
+    const reloaded = await loadPage(client);
+
+    const loading = reloaded.drafts.getReplyDraft(replyIdentity);
+    await vi.waitFor(() => expect(client.saveDraft).toHaveBeenCalledTimes(1));
+    reloaded.drafts.clearLocalReplyDrafts();
+    finishRecoverSave();
+    await loading;
+
+    expect(reloaded.drafts.getReplyDraftThreadKeys()).toBe("");
+  });
+
+  it("does not resurrect a cleared draft when provider state persistence races with clear", async () => {
+    clearLocalReplyDrafts();
+    const client = createRevisionCheckingClient();
+    setActiveMailClient(client as never);
+    try {
+      const writer = createReplyDraftWriter(replyIdentity);
+      await writer.save({ ...content, requestId: "compose-race" });
+
+      let releaseProviderSave!: () => void;
+      const baseSave = client.saveDraft.bind(client);
+      let providerSaveStarted = false;
+      client.saveDraft = vi.fn(async (input) => {
+        if (!providerSaveStarted) {
+          providerSaveStarted = true;
+          await new Promise<void>((resolve) => {
+            releaseProviderSave = resolve;
+          });
+        }
+        return baseSave(input);
+      }) as typeof client.saveDraft;
+
+      const providerUpdate = updateReplyDraftProviderState(
+        replyIdentity,
+        "compose-race",
+        "provider-1",
+      );
+      await vi.waitFor(() => expect(providerSaveStarted).toBe(true));
+      const cleared = writer.clear();
+      releaseProviderSave();
+      await Promise.all([providerUpdate, cleared]);
+
+      const stored = await client.readDraft({
+        accountId: replyIdentity.emailAccountId,
+        draftId: replyIdentity.messageId,
+      });
+      expect(stored.status).toBe("found");
+      expect(stored.content?.clientState).toBeUndefined();
+    } finally {
+      setActiveMailClient(null);
+    }
+  });
+
+  it("does not write stale draft revisions to the engine after the account is cleared mid-persist", async () => {
+    clearLocalReplyDrafts();
+    const client = createRevisionCheckingClient();
+    setActiveMailClient(client as never);
+    try {
+      const writer = createReplyDraftWriter(replyIdentity);
+      await writer.save({ ...content, requestId: "compose-clear" });
+
+      let releaseFirstAttempt!: () => void;
+      const baseSave = client.saveDraft.bind(client);
+      let saveCallsAfterInitial = 0;
+      client.saveDraft = vi.fn(async (input) => {
+        saveCallsAfterInitial += 1;
+        if (saveCallsAfterInitial === 1) {
+          await new Promise<void>((resolve) => {
+            releaseFirstAttempt = resolve;
+          });
+          return { status: "conflict" as const, currentDraftRevision: 2 };
+        }
+        return baseSave(input);
+      }) as typeof client.saveDraft;
+
+      const pendingUpdate = updateReplyDraftProviderState(
+        replyIdentity,
+        "compose-clear",
+        "provider-1",
+      );
+      await vi.waitFor(() => expect(saveCallsAfterInitial).toBe(1));
+      clearLocalReplyDrafts("account");
+      releaseFirstAttempt();
+      await pendingUpdate;
+
+      // Must not retry saveDraft after the account was cleared.
+      expect(saveCallsAfterInitial).toBe(1);
+    } finally {
+      setActiveMailClient(null);
+    }
+  });
 });
 
 async function saveDraftWithProvider() {

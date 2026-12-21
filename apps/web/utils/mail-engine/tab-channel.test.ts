@@ -206,6 +206,93 @@ describe("mail engine tab channel", () => {
     expect(syncs).toEqual([]);
     disposeTabFollowerClient(follower);
   });
+
+  it("does not announce ownership after the owner is stopped while ensureAccount is in flight", async () => {
+    const bus = createMemoryTabBus();
+    let finishEnsure!: () => void;
+    const stop = bindTabMailOwner({
+      client: stubClient({}),
+      bus,
+      ensureAccount: () =>
+        new Promise<void>((resolve) => {
+          finishEnsure = resolve;
+        }),
+    });
+    const postedOwners: string[] = [];
+    const unsubscribe = bus.subscribe((message) => {
+      if (message.type === "owner") postedOwners.push(message.ownerId);
+    });
+    bus.post({ type: "hello", accountId: "acc-1", provider: "google" });
+    stop();
+    finishEnsure();
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(postedOwners).toEqual([]);
+    unsubscribe();
+  });
+
+  it("unobserves active handles on the owner when a follower is disposed", async () => {
+    const bus = createMemoryTabBus();
+    const closed = vi.fn();
+    const owner = stubClient({});
+    const baseObserve = owner.observeMailbox.bind(owner);
+    owner.observeMailbox = (query) => {
+      const handle = baseObserve(query);
+      return {
+        ...handle,
+        close: () => {
+          closed();
+          handle.close();
+        },
+      };
+    };
+    const stop = bindTabMailOwner({ client: owner, bus });
+    const follower = createTabFollowerClient({ accountId: "acc-1", bus });
+    const handle = follower.observeMailbox({
+      accountIds: ["acc-1"],
+      predicate: { kind: "role", role: "inbox" },
+      order: "newest_first",
+      pageSize: 25,
+      after: null,
+    });
+    await waitFor(() => handle.getSnapshot().status === "ready");
+    disposeTabFollowerClient(follower);
+    expect(closed).toHaveBeenCalledOnce();
+    stop();
+  });
+
+  it("rejects new calls immediately after a follower is disposed", async () => {
+    const bus = createMemoryTabBus();
+    const stop = bindTabMailOwner({ client: stubClient({}), bus });
+    const follower = createTabFollowerClient({ accountId: "acc-1", bus });
+    disposeTabFollowerClient(follower);
+    await expect(follower.getDiagnostics("acc-1")).rejects.toThrow(
+      "channel_closed",
+    );
+    stop();
+  });
+
+  it("rejects in-flight calls to the previous owner when a new owner takes over", async () => {
+    const bus = createMemoryTabBus();
+    const stalledOwner = stubClient({});
+    stalledOwner.getDiagnostics = () => new Promise(() => {});
+    const stopFirst = bindTabMailOwner({ client: stalledOwner, bus });
+    const follower = createTabFollowerClient({ accountId: "acc-1", bus });
+
+    const inFlight = follower.getDiagnostics("acc-1");
+    stopFirst();
+
+    const nextOwner = stubClient({});
+    const stopSecond = bindTabMailOwner({ client: nextOwner, bus });
+    bus.post({ type: "ready" });
+
+    await expect(inFlight).rejects.toThrow("owner_changed");
+    await expect(follower.getDiagnostics("acc-1")).resolves.toMatchObject({
+      connection: "ready",
+    });
+    disposeTabFollowerClient(follower);
+    stopSecond();
+  });
 });
 
 function stubClient(input: {
