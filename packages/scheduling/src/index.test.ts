@@ -215,6 +215,52 @@ describe("generateBookableSlots", () => {
     }
   });
 
+  it("excludes the gap between permitted occurrences of a repeated hour", () => {
+    const input = {
+      now: "2026-10-24T00:00:00Z",
+      timezone: "Europe/London",
+      start: "2026-10-25T00:00:00Z",
+      end: "2026-10-25T02:00:00Z",
+      rules: [{ weekday: 0, startMinutes: 0, endMinutes: 75 }],
+      policy: { ...policy, durationMinutes: 15, slotIntervalMinutes: 15 },
+    };
+    const slots = generateBookableSlots(input);
+    expect(slots.map((slot) => slot.startTime)).toEqual([
+      "2026-10-25T00:00:00.000Z",
+      "2026-10-25T01:00:00.000Z",
+    ]);
+  });
+
+  it("rejects a meeting outside host hours even when its own bounds are supplied", () => {
+    const start = "2026-10-25T00:30:00Z";
+    expect(
+      validateSelectedSlot({
+        now: "2026-10-24T00:00:00Z",
+        timezone: "Europe/London",
+        start,
+        end: "2026-10-25T00:45:00Z",
+        selectedStartTime: start,
+        rules: [{ weekday: 0, startMinutes: 0, endMinutes: 75 }],
+        policy: { ...policy, durationMinutes: 15, slotIntervalMinutes: 15 },
+      }).valid,
+    ).toBe(false);
+  });
+
+  it("starts at the first available instant when a rule starts in a skipped hour", () => {
+    const slots = generateBookableSlots({
+      now: "2026-03-28T00:00:00Z",
+      timezone: "Europe/London",
+      start: "2026-03-29T00:00:00Z",
+      end: "2026-03-29T02:00:00Z",
+      rules: [{ weekday: 0, startMinutes: 90, endMinutes: 180 }],
+      policy,
+    });
+    expect(slots.map((slot) => slot.startTime)).toEqual([
+      "2026-03-29T01:00:00.000Z",
+      "2026-03-29T01:30:00.000Z",
+    ]);
+  });
+
   it("uses timezone-local weekdays across DST changes", () => {
     const slots = generateBookableSlots({
       now: "2026-03-01T00:00:00.000Z",
