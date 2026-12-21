@@ -409,7 +409,7 @@ export async function processScheduledEmail(
               ? "Reconnect your email account to send this reply."
               : nextStatus === "UNCERTAIN"
                 ? "This email may have been sent. Check Sent before sending again."
-                : outcome.status === "failed"
+                : outcome.status === "rejected"
                   ? outcome.error
                   : "This email may have been sent. Check Sent before sending again.",
         },
