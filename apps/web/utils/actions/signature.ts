@@ -9,51 +9,31 @@ import {
 } from "@/utils/actions/signature.validation";
 import { createEmailProvider } from "@/utils/email/provider";
 import { findSentSignatures } from "@/utils/email/sent-signatures";
-import { SafeError } from "@/utils/error";
-import { isDuplicateError } from "@/utils/prisma-helpers";
+import {
+  createSignature,
+  deleteSignature,
+  updateSignature,
+} from "@/utils/email/signature-store";
 
 export const createSignatureAction = actionClient
   .metadata({ name: "createSignature" })
   .inputSchema(createSignatureBody)
   .action(async ({ ctx: { emailAccountId }, parsedInput: { name, html } }) => {
-    try {
-      await prisma.emailSignature.create({
-        data: { emailAccountId, name, html },
-      });
-    } catch (error) {
-      if (isDuplicateError(error, "name"))
-        throw new SafeError(`You already have a signature named ${name}.`);
-      throw error;
-    }
+    await createSignature({ emailAccountId, name, html });
   });
 
 export const updateSignatureAction = actionClient
   .metadata({ name: "updateSignature" })
   .inputSchema(updateSignatureBody)
-  .action(
-    async ({ ctx: { emailAccountId }, parsedInput: { id, name, html } }) => {
-      try {
-        const { count } = await prisma.emailSignature.updateMany({
-          where: { emailAccountId, id },
-          data: { name, html },
-        });
-        if (count === 0) throw new SafeError("Signature not found");
-      } catch (error) {
-        if (isDuplicateError(error, "name"))
-          throw new SafeError(`You already have a signature named ${name}.`);
-        throw error;
-      }
-    },
-  );
+  .action(async ({ ctx: { emailAccountId }, parsedInput }) => {
+    await updateSignature({ emailAccountId, ...parsedInput });
+  });
 
 export const deleteSignatureAction = actionClient
   .metadata({ name: "deleteSignature" })
   .inputSchema(deleteSignatureBody)
   .action(async ({ ctx: { emailAccountId }, parsedInput: { id } }) => {
-    const { count } = await prisma.emailSignature.deleteMany({
-      where: { emailAccountId, id },
-    });
-    if (count === 0) throw new SafeError("Signature not found");
+    await deleteSignature({ emailAccountId, id });
   });
 
 export const findSentSignaturesAction = actionClient

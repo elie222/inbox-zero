@@ -1,6 +1,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import {
   getMessagesBatch,
+  getRawMessagePrefix,
   hasPreviousCommunicationsWithSenderOrDomain,
   parseMessage,
 } from "./message";
@@ -807,5 +808,31 @@ describe("hasPreviousCommunicationsWithSenderOrDomain", () => {
       pageToken: undefined,
       labelIds: undefined,
     });
+  });
+});
+
+describe("getRawMessagePrefix", () => {
+  const gmailWith = (sizeEstimate: number, raw: string) => {
+    const get = vi.fn(async ({ format }: { format: string }) =>
+      format === "minimal"
+        ? { data: { sizeEstimate } }
+        : { data: { raw: Buffer.from(raw).toString("base64url") } },
+    );
+    return { gmail: { users: { messages: { get } } } as never, get };
+  };
+
+  it("returns the first maxBytes of the source and its full size", async () => {
+    const { gmail } = gmailWith(5000, "x".repeat(5000));
+    const result = await getRawMessagePrefix("m1", 1000, gmail);
+    expect(result.source).toHaveLength(1000);
+    expect(result).toMatchObject({ sizeBytes: 5000, truncated: true });
+  });
+
+  it("refuses a message too large to download whole", async () => {
+    const { gmail, get } = gmailWith(30_000_000, "");
+    await expect(getRawMessagePrefix("m1", 1000, gmail)).rejects.toThrow(
+      "about 30 MB",
+    );
+    expect(get).toHaveBeenCalledTimes(1);
   });
 });

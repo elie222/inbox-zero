@@ -37,6 +37,19 @@ describe("MicrosoftCalendarEventProvider", () => {
     graphMocks.orderby.mockReturnValue({ get: graphMocks.get });
   });
 
+  it("reads a secondary calendar when given its ID, the default calendar otherwise", async () => {
+    graphMocks.get.mockResolvedValue({ value: [] });
+    const provider = createProvider();
+
+    await provider.fetchEvents({ calendarId: "cal/2" });
+    await provider.fetchEvents({});
+
+    expect(graphMocks.api.mock.calls.map(([path]) => path)).toEqual([
+      "/me/calendars/cal%2F2/calendarView",
+      "/me/calendar/calendarView",
+    ]);
+  });
+
   it("marks events Outlook flags as all-day", async () => {
     graphMocks.get.mockResolvedValue({
       value: [

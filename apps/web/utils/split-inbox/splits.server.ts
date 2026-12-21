@@ -343,52 +343,97 @@ async function planSenderAdditions({
   return result;
 }
 
+export type MailSplitSnapshot = {
+  name: string;
+  matchAll: boolean;
+  filters: { kind: MailSplitFilterKind; value: string | null }[];
+};
+
 export async function updateMailSplit({
   emailAccountId,
   id,
   name,
   filters,
   matchAll,
-}: UpdateMailSplitBody & { emailAccountId: string }) {
+  expected,
+}: UpdateMailSplitBody & {
+  emailAccountId: string;
+  /** The split as the caller read it before merging in the values it left
+   * out. A split that no longer matches it is refused instead of overwritten.
+   * Compared under the account lock every split edit takes, so two edits in
+   * the same millisecond, or a sender added without touching updatedAt, are
+   * still caught. */
+  expected?: MailSplitSnapshot;
+}) {
   try {
     // One transaction so a split can never end up renamed but still
     // carrying its old conditions. Filters are replaced wholesale rather
     // than diffed: the builder hands back the conditions it is showing, so
     // anything missing from that list was removed.
-    const [, { count }] = await prisma.$transaction([
-      lockMailSplits(emailAccountId),
-      prisma.mailSplit.updateMany({
+    const count = await prisma.$transaction(async (tx) => {
+      await lockMailSplits(emailAccountId, tx);
+      if (expected) {
+        const current = await tx.mailSplit.findFirst({
+          where: { id, emailAccountId },
+          select: {
+            name: true,
+            matchAll: true,
+            filters: {
+              orderBy: { order: "asc" },
+              select: { kind: true, value: true },
+            },
+          },
+        });
+        if (!current || !isSameMailSplit(current, expected)) return 0;
+      }
+      const { count } = await tx.mailSplit.updateMany({
         where: { id, emailAccountId },
         data: { name, matchAll },
-      }),
+      });
+      if (!count) return 0;
       // Scoped through the split's owner, so another account's id can't
       // reach these rows even though `id` is caller-supplied.
-      prisma.mailSplitFilter.deleteMany({
+      await tx.mailSplitFilter.deleteMany({
         where: { mailSplitId: id, mailSplit: { emailAccountId } },
-      }),
-      prisma.$executeRaw`
-            INSERT INTO "MailSplitFilter" ("id", "kind", "value", "order", "mailSplitId")
-            SELECT
-              conditions."id",
-              conditions."kind"::"MailSplitFilterKind",
-              conditions."value",
-              conditions."order",
-              ${id}
-            FROM jsonb_to_recordset(${toFilterRows(filters)}::jsonb)
-              AS conditions("id" text, "kind" text, "value" text, "order" integer)
-            WHERE EXISTS (
-              SELECT 1 FROM "MailSplit"
-              WHERE "id" = ${id} AND "emailAccountId" = ${emailAccountId}
-            )
-          `,
-    ]);
-    if (!count) throw new SafeError("Split not found");
+      });
+      await tx.$executeRaw`
+        INSERT INTO "MailSplitFilter" ("id", "kind", "value", "order", "mailSplitId")
+        SELECT
+          conditions."id",
+          conditions."kind"::"MailSplitFilterKind",
+          conditions."value",
+          conditions."order",
+          ${id}
+        FROM jsonb_to_recordset(${toFilterRows(filters)}::jsonb)
+          AS conditions("id" text, "kind" text, "value" text, "order" integer)
+      `;
+      return count;
+    });
+    if (!count)
+      throw new SafeError(
+        expected
+          ? "Split not found, or it changed while this update ran. Read it again and retry."
+          : "Split not found",
+      );
   } catch (error) {
     if (isDuplicateError(error, "name")) {
       throw new SafeError(`You already have a "${name}" split.`);
     }
     throw error;
   }
+}
+
+function isSameMailSplit(a: MailSplitSnapshot, b: MailSplitSnapshot) {
+  return (
+    a.name === b.name &&
+    a.matchAll === b.matchAll &&
+    a.filters.length === b.filters.length &&
+    a.filters.every(
+      (filter, index) =>
+        filter.kind === b.filters[index].kind &&
+        (filter.value ?? null) === (b.filters[index].value ?? null),
+    )
+  );
 }
 
 export async function deleteMailSplit({

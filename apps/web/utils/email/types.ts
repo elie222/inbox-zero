@@ -331,6 +331,13 @@ export interface EmailProvider {
   ): Promise<ParsedMessage | null>;
   /** The raw RFC 822 source of a message. */
   getMessageSource(messageId: string): Promise<Buffer>;
+  /** At most the first maxBytes of a message's raw source, without holding a
+   * large message whole where the provider allows; sizeBytes is null when the
+   * full size is unknown. */
+  getMessageSourcePrefix(
+    messageId: string,
+    maxBytes: number,
+  ): Promise<{ source: Buffer; sizeBytes: number | null; truncated: boolean }>;
   getMessagesBatch(messageIds: string[]): Promise<ParsedMessage[]>;
   getMessagesFromSender(options: {
     senderEmail: string;
@@ -449,6 +456,8 @@ export interface EmailProvider {
     threadId: string,
     ownerEmail: string,
     folderName: string,
+    /** requireMoved throws when any message of the thread is not moved. */
+    options?: { requireMoved?: boolean },
   ): Promise<void>;
   readonly name: "google" | "microsoft";
   removeDraftAttachment(

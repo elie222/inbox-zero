@@ -3,11 +3,20 @@ import { Frequency } from "@/generated/prisma/enums";
 import { DEFAULT_PROVIDER, Provider } from "@/utils/llms/config";
 import { SENSITIVE_DATA_POLICIES } from "@/utils/dlp/sensitive-content";
 
+// Computing the next digest date loops once per occurrence, so the count is
+// bounded before any schedule is calculated.
+export const MAX_DIGEST_OCCURRENCES = 24;
+
 export const saveDigestScheduleBody = z.object({
   intervalDays: z.number().nullable(),
   daysOfWeek: z.number().nullable(),
   timeOfDay: z.coerce.date().nullable(),
-  occurrences: z.number().nullable(),
+  occurrences: z
+    .number()
+    .int()
+    .positive()
+    .max(MAX_DIGEST_OCCURRENCES)
+    .nullable(),
 });
 export type SaveDigestScheduleBody = z.infer<typeof saveDigestScheduleBody>;
 

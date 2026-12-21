@@ -51,6 +51,11 @@ export function createMockEmailProvider(
     getMessage: vi.fn().mockResolvedValue(defaultMessage),
     getMessageByRfc822MessageId: vi.fn().mockResolvedValue(null),
     getMessageSource: vi.fn().mockResolvedValue(Buffer.from("")),
+    getMessageSourcePrefix: vi.fn().mockResolvedValue({
+      source: Buffer.from(""),
+      sizeBytes: 0,
+      truncated: false,
+    }),
     getMessagesBatch: vi.fn().mockResolvedValue([defaultMessage]),
     getOriginalMessage: vi.fn().mockResolvedValue(null),
 

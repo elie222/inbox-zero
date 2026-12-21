@@ -206,6 +206,95 @@ describe("archiveThread", () => {
 
     expect(post).not.toHaveBeenCalled();
   });
+
+  it("reports a rejected message move when the caller needs the move confirmed", async () => {
+    const { client, post } = createPagingClient([
+      { value: [{ id: "m1" }, { id: "m2" }] },
+    ]);
+    post
+      .mockResolvedValueOnce(undefined)
+      .mockRejectedValueOnce(new Error("Move rejected"));
+    const move = (requireMoved: boolean) =>
+      archiveThread({
+        client,
+        threadId: "thread-1",
+        ownerEmail: "user@example.com",
+        actionSource: "user",
+        folderId: "archive",
+        logger: createTestLogger(),
+        requireMoved,
+      });
+
+    await expect(move(true)).rejects.toThrow("Move rejected");
+  });
+
+  it("reports an empty conversation when the caller needs the move confirmed", async () => {
+    const { client, post } = createPagingClient([{ value: [] }]);
+
+    await expect(
+      archiveThread({
+        client,
+        threadId: "thread-1",
+        ownerEmail: "user@example.com",
+        actionSource: "user",
+        folderId: "archive",
+        logger: createTestLogger(),
+        requireMoved: true,
+      }),
+    ).rejects.toThrow("Thread not found");
+    expect(post).not.toHaveBeenCalled();
+  });
+
+  it("reports a missing destination folder only when Graph says it is not there", async () => {
+    const moveTo = (error: Error) =>
+      archiveThread({
+        client: {
+          getClient: () => ({
+            api: () => ({
+              get: vi.fn().mockRejectedValue(error),
+            }),
+          }),
+        } as unknown as OutlookClient,
+        threadId: "thread-1",
+        ownerEmail: "user@example.com",
+        actionSource: "user",
+        folderId: "custom-folder-id",
+        logger: createTestLogger(),
+        requireMoved: true,
+      });
+
+    await expect(
+      moveTo(Object.assign(new Error("Not found"), { statusCode: 404 })),
+    ).rejects.toThrow("Destination folder not found.");
+    await expect(
+      moveTo(
+        Object.assign(new Error("Too many requests"), { statusCode: 429 }),
+      ),
+    ).rejects.toThrow("Too many requests");
+    await expect(
+      moveTo(Object.assign(new Error("Access denied"), { statusCode: 403 })),
+    ).rejects.toThrow("Access denied");
+  });
+
+  it("still skips a rejected message move for automation", async () => {
+    const { client, post } = createPagingClient([
+      { value: [{ id: "m1" }, { id: "m2" }] },
+    ]);
+    post
+      .mockResolvedValueOnce(undefined)
+      .mockRejectedValueOnce(new Error("Move rejected"));
+
+    await expect(
+      archiveThread({
+        client,
+        threadId: "thread-1",
+        ownerEmail: "user@example.com",
+        actionSource: "user",
+        folderId: "archive",
+        logger: createTestLogger(),
+      }),
+    ).resolves.toEqual({ status: 200 });
+  });
 });
 
 describe("markReadThread", () => {
