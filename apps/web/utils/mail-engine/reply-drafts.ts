@@ -83,6 +83,8 @@ const PRESENCE_REQUEST = "reply-draft-presence-request";
 const TAB_GONE = "reply-draft-tab-gone";
 const TAB_ID = randomUuid();
 const accountEpoch = new Map<string, number>();
+let nextEpoch = 0;
+let globalEpoch = 0;
 // The engine runs in this page's worker, so a save still on its way there
 // dies with the page. Leaving the page keeps those synchronously in
 // localStorage, and the next load saves them.
@@ -260,8 +262,6 @@ export async function hydrateReplyDrafts(emailAccountId: string) {
   const client = getActiveMailClient();
   if (!client) return;
   const epoch = currentEpoch(emailAccountId);
-  // Registered so that clearing every account also invalidates this read.
-  accountEpoch.set(emailAccountId, epoch);
   await Promise.all(
     readKeptReplyDrafts()
       .filter((kept) => kept.identity.emailAccountId === emailAccountId)
@@ -295,14 +295,16 @@ export async function hydrateReplyDrafts(emailAccountId: string) {
 }
 
 export async function getReplyDraft(identity: ReplyDraftIdentity) {
+  const epoch = currentEpoch(identity.emailAccountId);
   await pendingWrites.get(draftKey(identity))?.catch(() => {});
-  assertAccountEpoch(identity.emailAccountId);
+  if (currentEpoch(identity.emailAccountId) !== epoch) return;
   const local = drafts.get(draftKey(identity));
   if (local) return local;
   const kept = readKeptReplyDrafts().find(
     (draft) => draftKey(draft.identity) === draftKey(identity),
   );
   if (kept) await recoverKeptReplyDraft(kept);
+  if (currentEpoch(identity.emailAccountId) !== epoch) return;
   const recovered = drafts.get(draftKey(identity));
   if (recovered) return recovered;
   try {
@@ -321,28 +323,47 @@ export async function getReplyDraftForSession(
   if (current || !legacyIdentity || !mode) return current;
   const legacy = await getReplyDraft(legacyIdentity);
   if (!legacy?.content || getReplyDraftMode(legacy) !== mode) return;
-  const migrated: StoredReplyDraft = {
-    ...identity,
-    content: { ...legacy.content, composeMode: mode },
-    revision: 1,
-    updatedAt: legacy.updatedAt,
-  };
-  drafts.set(draftKey(identity), migrated);
-  drafts.set(draftKey(legacyIdentity), {
-    ...legacy,
-    content: null,
-    revision: legacy.revision + 1,
-    updatedAt: Date.now(),
+  const legacyContent = legacy.content;
+  const epoch = currentEpoch(identity.emailAccountId);
+  return enqueueDraftWrite(identity, async () => {
+    if (currentEpoch(identity.emailAccountId) !== epoch) return;
+    const existing = drafts.get(draftKey(identity));
+    if (existing) return existing;
+    const migrated: StoredReplyDraft = {
+      ...identity,
+      content: { ...legacyContent, composeMode: mode },
+      revision: 1,
+      updatedAt: legacy.updatedAt,
+    };
+    drafts.set(draftKey(identity), migrated);
+    const persisted = await persistEngineReplyDraft(
+      identity,
+      migrated.content,
+      epoch,
+    ).catch(() => false);
+    if (currentEpoch(identity.emailAccountId) === epoch) {
+      await enqueueDraftWrite(legacyIdentity, async () => {
+        if (currentEpoch(identity.emailAccountId) !== epoch) return;
+        const currentLegacy = drafts.get(draftKey(legacyIdentity));
+        if (currentLegacy && currentLegacy.revision !== legacy.revision) return;
+        drafts.set(draftKey(legacyIdentity), {
+          ...legacy,
+          content: null,
+          revision: legacy.revision + 1,
+          updatedAt: Date.now(),
+        });
+        if (persisted) {
+          await persistEngineReplyDraft(legacyIdentity, null, epoch).catch(
+            () => {},
+          );
+        }
+      });
+    }
+    if (currentEpoch(identity.emailAccountId) !== epoch) return;
+    notifyReplyDraftChange(identity);
+    notifyReplyDraftChange(legacyIdentity);
+    return migrated;
   });
-  const persisted = await persistEngineReplyDraft(
-    identity,
-    migrated.content,
-  ).catch(() => false);
-  if (persisted)
-    await persistEngineReplyDraft(legacyIdentity, null).catch(() => {});
-  notifyReplyDraftChange(identity);
-  notifyReplyDraftChange(legacyIdentity);
-  return migrated;
 }
 
 export function getReplyDraftMode(draft: StoredReplyDraft) {
@@ -356,24 +377,26 @@ export async function updateReplyDraftProviderState(
   requestId: string,
   draftId?: string,
 ) {
-  await pendingWrites.get(draftKey(identity))?.catch(() => {});
-  assertAccountEpoch(identity.emailAccountId);
-  const current = drafts.get(draftKey(identity));
-  if (!current?.content || current.content.requestId !== requestId) {
-    throw new Error("This draft changed. Reopen the composer.");
-  }
-  if (current.content.providerDraftId) return current.content.providerDraftId;
-  const nextContent = {
-    ...current.content,
-    providerDraftId: draftId,
-    providerDraftCreationUnconfirmed: !draftId,
-  };
-  drafts.set(draftKey(identity), {
-    ...current,
-    content: nextContent,
+  const epoch = currentEpoch(identity.emailAccountId);
+  return enqueueDraftWrite(identity, async () => {
+    assertAccountEpoch(identity.emailAccountId, epoch);
+    const current = drafts.get(draftKey(identity));
+    if (!current?.content || current.content.requestId !== requestId) {
+      throw new Error("This draft changed. Reopen the composer.");
+    }
+    if (current.content.providerDraftId) return current.content.providerDraftId;
+    const nextContent = {
+      ...current.content,
+      providerDraftId: draftId,
+      providerDraftCreationUnconfirmed: !draftId,
+    };
+    drafts.set(draftKey(identity), {
+      ...current,
+      content: nextContent,
+    });
+    await persistEngineReplyDraft(identity, nextContent, epoch).catch(() => {});
+    return draftId;
   });
-  await persistEngineReplyDraft(identity, nextContent).catch(() => {});
-  return draftId;
 }
 
 /** The mailbox draft was deleted, so the next save starts a new one. */
@@ -381,17 +404,20 @@ export async function forgetReplyDraftProvider(
   identity: ReplyDraftIdentity,
   providerDraftId: string,
 ) {
-  await pendingWrites.get(draftKey(identity))?.catch(() => {});
-  const current = drafts.get(draftKey(identity));
-  if (current?.content?.providerDraftId !== providerDraftId) return;
-  const {
-    providerDraftId: _draftId,
-    providerDraftCreationUnconfirmed: _unconfirmed,
-    providerDraftMessageIds: _messageIds,
-    ...content
-  } = current.content;
-  drafts.set(draftKey(identity), { ...current, content });
-  await persistEngineReplyDraft(identity, content).catch(() => {});
+  const epoch = currentEpoch(identity.emailAccountId);
+  await enqueueDraftWrite(identity, async () => {
+    if (currentEpoch(identity.emailAccountId) !== epoch) return;
+    const current = drafts.get(draftKey(identity));
+    if (current?.content?.providerDraftId !== providerDraftId) return;
+    const {
+      providerDraftId: _draftId,
+      providerDraftCreationUnconfirmed: _unconfirmed,
+      providerDraftMessageIds: _messageIds,
+      ...content
+    } = current.content;
+    drafts.set(draftKey(identity), { ...current, content });
+    await persistEngineReplyDraft(identity, content, epoch).catch(() => {});
+  });
 }
 
 export async function rememberProviderDraftMessage(
@@ -399,19 +425,22 @@ export async function rememberProviderDraftMessage(
   requestId: string,
   messageId: string,
 ) {
-  await pendingWrites.get(draftKey(identity))?.catch(() => {});
-  assertAccountEpoch(identity.emailAccountId);
-  const current = drafts.get(draftKey(identity));
-  if (!current?.content || current.content.requestId !== requestId) return;
-  const messageIds = current.content.providerDraftMessageIds ?? [];
-  if (messageIds.includes(messageId)) return;
-  const nextContent = {
-    ...current.content,
-    providerDraftMessageIds: [...messageIds, messageId].slice(-50),
-  };
-  drafts.set(draftKey(identity), { ...current, content: nextContent });
-  await persistEngineReplyDraft(identity, nextContent).catch(() => {});
-  notifyReplyDraftChange(identity);
+  const epoch = currentEpoch(identity.emailAccountId);
+  await enqueueDraftWrite(identity, async () => {
+    assertAccountEpoch(identity.emailAccountId, epoch);
+    const current = drafts.get(draftKey(identity));
+    if (!current?.content || current.content.requestId !== requestId) return;
+    const messageIds = current.content.providerDraftMessageIds ?? [];
+    if (messageIds.includes(messageId)) return;
+    const nextContent = {
+      ...current.content,
+      providerDraftMessageIds: [...messageIds, messageId].slice(-50),
+    };
+    drafts.set(draftKey(identity), { ...current, content: nextContent });
+    await persistEngineReplyDraft(identity, nextContent, epoch).catch(() => {});
+    if (currentEpoch(identity.emailAccountId) !== epoch) return;
+    notifyReplyDraftChange(identity);
+  });
 }
 
 export async function getReplyDrafts(
@@ -450,13 +479,20 @@ export async function getReplyDrafts(
   );
 }
 
+type ReplyDraftWriterState =
+  | { status: "open"; revision: number; pending: Promise<unknown> }
+  | { status: "clearing"; revision: number; pending: Promise<unknown> }
+  | { status: "closed"; revision: number; pending: Promise<unknown> };
+
 export function createReplyDraftWriter(
   identity: ReplyDraftIdentity,
   initialRevision = 0,
 ) {
-  let revision = initialRevision;
-  let stopped = false;
-  let pending: Promise<unknown> = Promise.resolve();
+  let state: ReplyDraftWriterState = {
+    status: "open",
+    revision: initialRevision,
+    pending: Promise.resolve(),
+  };
   const epoch = currentEpoch(identity.emailAccountId);
   const write = (content: ReplyDraftContent | null) => {
     const updatedAt = Date.now();
@@ -478,13 +514,12 @@ export function createReplyDraftWriter(
       unsavedWrites.delete(draftKey(identity));
       forgetKeptReplyDraft(identity);
     }
-    const operation = Promise.allSettled([
-      pending,
-      pendingWrites.get(draftKey(identity)),
-    ]).then(async () => {
+    const previousPending = state.pending;
+    const operation = enqueueDraftWrite(identity, async () => {
+      await previousPending.catch(() => {});
       assertAccountEpoch(identity.emailAccountId, epoch);
       const previous = drafts.get(draftKey(identity));
-      if ((previous?.revision ?? 0) !== revision) {
+      if ((previous?.revision ?? 0) !== state.revision) {
         throw new Error(
           "This draft has newer edits. Reopen the composer to load them.",
         );
@@ -498,11 +533,11 @@ export function createReplyDraftWriter(
         !previous ||
         !isEqual(previous.content, nextContent)
       ) {
-        revision += 1;
+        state = { ...state, revision: state.revision + 1 };
         drafts.set(draftKey(identity), {
           ...identity,
           content: nextContent,
-          revision,
+          revision: state.revision,
           updatedAt,
         });
       }
@@ -514,24 +549,19 @@ export function createReplyDraftWriter(
       const persisted = await persistEngineReplyDraft(
         identity,
         nextContent,
+        epoch,
       ).catch(() => false);
       if (persisted && unsaved) forgetUnsavedReplyDraft(unsaved);
     });
     // A write refused for a conflict or a cleared account isn't the user's
     // latest copy to bring back.
     if (unsaved) operation.catch(() => forgetUnsavedReplyDraft(unsaved));
-    pending = operation;
-    const identityKey = draftKey(identity);
-    pendingWrites.set(identityKey, operation);
-    operation.then(
-      () => clearPendingWrite(identityKey, operation),
-      () => clearPendingWrite(identityKey, operation),
-    );
+    state = { ...state, pending: operation };
     return operation;
   };
   return {
     save(content: ReplyDraftContent) {
-      if (stopped) {
+      if (state.status !== "open") {
         return Promise.reject(
           new Error(
             "This draft is closed. Reopen the composer before editing.",
@@ -541,11 +571,28 @@ export function createReplyDraftWriter(
       return write(content);
     },
     clear() {
-      stopped = true;
-      return write(null).catch((error) => {
-        stopped = false;
-        throw error;
-      });
+      state = {
+        status: "clearing",
+        revision: state.revision,
+        pending: state.pending,
+      };
+      return write(null).then(
+        () => {
+          state = {
+            status: "closed",
+            revision: state.revision,
+            pending: state.pending,
+          };
+        },
+        (error) => {
+          state = {
+            status: "open",
+            revision: state.revision,
+            pending: state.pending,
+          };
+          throw error;
+        },
+      );
     },
   };
 }
@@ -562,6 +609,7 @@ export async function dropReplyDraftDeletedFromMailbox(
   if (!draft || !providerDraftId) return draft;
   const client = getActiveMailClient();
   const key = draftKey(draft);
+  const epoch = currentEpoch(draft.emailAccountId);
   const engineRevision = engineRevisions.get(key);
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), 2000);
@@ -579,11 +627,21 @@ export async function dropReplyDraftDeletedFromMailbox(
   } finally {
     clearTimeout(timeout);
   }
-  await pendingWrites.get(key)?.catch(() => {});
-  if (drafts.get(key) !== draft) return getReplyDraft(draft);
-  if (client !== getActiveMailClient()) return draft;
-  if (client) {
-    if (engineRevision === undefined) return draft;
+  if (!client) {
+    await pendingWrites.get(key)?.catch(() => {});
+    if (drafts.get(key) !== draft) return getReplyDraft(draft);
+    if (client !== getActiveMailClient()) return draft;
+    if (currentEpoch(draft.emailAccountId) !== epoch) return draft;
+    await createReplyDraftWriter(draft, draft.revision)
+      .clear()
+      .catch(() => {});
+    return getReplyDraft(draft);
+  }
+  const outcome = await enqueueDraftWrite(draft, async () => {
+    if (currentEpoch(draft.emailAccountId) !== epoch) return "stale" as const;
+    if (drafts.get(key) !== draft) return "reload" as const;
+    if (client !== getActiveMailClient()) return "stale" as const;
+    if (engineRevision === undefined) return "stale" as const;
     try {
       // A fresh revision read here could authorize clearing another client's edits.
       const cleared = await client.saveDraft({
@@ -598,16 +656,17 @@ export async function dropReplyDraftDeletedFromMailbox(
           quotedHtml: "",
         },
       });
-      if (drafts.get(key) !== draft) return getReplyDraft(draft);
+      if (currentEpoch(draft.emailAccountId) !== epoch) return "stale" as const;
+      if (drafts.get(key) !== draft) return "reload" as const;
       if (cleared.status === "conflict") {
         drafts.delete(key);
         engineRevisions.delete(key);
-        return getReplyDraft(draft);
+        return "reload" as const;
       }
-      if (cleared.status !== "saved") return draft;
+      if (cleared.status !== "saved") return "stale" as const;
       rememberEngineRevision(draft, cleared);
     } catch {
-      return draft;
+      return "stale" as const;
     }
     drafts.set(key, {
       ...draft,
@@ -616,11 +675,9 @@ export async function dropReplyDraftDeletedFromMailbox(
       updatedAt: Date.now(),
     });
     notifyReplyDraftChange(draft);
-  } else {
-    await createReplyDraftWriter(draft, draft.revision)
-      .clear()
-      .catch(() => {});
-  }
+    return "reload" as const;
+  });
+  if (outcome === "stale") return draft;
   // Hand back whatever the store holds now so the composer writes at its
   // revision instead of restarting from zero and rejecting its own saves.
   return getReplyDraft(draft);
@@ -628,18 +685,17 @@ export async function dropReplyDraftDeletedFromMailbox(
 
 export function clearLocalReplyDrafts(emailAccountId?: string) {
   if (!emailAccountId) {
+    globalEpoch = ++nextEpoch;
+    accountEpoch.clear();
     drafts.clear();
     otherTabDraftThreads.clear();
     engineRevisions.clear();
     draftSessionMessageIds.clear();
     latestDraftMessageIds.clear();
-    for (const accountId of accountEpoch.keys()) {
-      accountEpoch.set(accountId, currentEpoch(accountId) + 1);
-    }
     forgetUnsavedReplyDrafts();
     return;
   }
-  accountEpoch.set(emailAccountId, currentEpoch(emailAccountId) + 1);
+  accountEpoch.set(emailAccountId, ++nextEpoch);
   forgetUnsavedReplyDrafts(emailAccountId);
   for (const [key, draft] of drafts) {
     if (draft.emailAccountId !== emailAccountId) continue;
@@ -730,7 +786,24 @@ export async function restoreUnsentReplyDraft(input: {
 }
 
 function currentEpoch(emailAccountId: string) {
-  return accountEpoch.get(emailAccountId) ?? 0;
+  return Math.max(globalEpoch, accountEpoch.get(emailAccountId) ?? 0);
+}
+
+function enqueueDraftWrite<T>(
+  identity: ReplyDraftIdentity,
+  run: () => Promise<T>,
+): Promise<T> {
+  const identityKey = draftKey(identity);
+  const previous = pendingWrites.get(identityKey);
+  const operation = (
+    previous ? previous.catch(() => {}) : Promise.resolve()
+  ).then(run);
+  pendingWrites.set(identityKey, operation);
+  operation.then(
+    () => clearPendingWrite(identityKey, operation),
+    () => clearPendingWrite(identityKey, operation),
+  );
+  return operation;
 }
 
 function assertAccountEpoch(emailAccountId: string, expected?: number) {
@@ -771,16 +844,22 @@ function getComposeMode(
 async function persistEngineReplyDraft(
   identity: ReplyDraftIdentity,
   content: ReplyDraftContent | null,
+  epoch = currentEpoch(identity.emailAccountId),
 ) {
   const client = getActiveMailClient();
-  if (!client) return false;
+  if (!client || currentEpoch(identity.emailAccountId) !== epoch) return false;
   const draftId = engineDraftId(identity);
   if (content == null) {
     const current = await client.readDraft({
       accountId: identity.emailAccountId,
       draftId,
     });
-    if (current.status !== "found") return false;
+    if (
+      current.status !== "found" ||
+      currentEpoch(identity.emailAccountId) !== epoch ||
+      getActiveMailClient() !== client
+    )
+      return false;
     const cleared = await client.saveDraft({
       key: { accountId: identity.emailAccountId, draftId },
       expectedRevision: current.draftRevision,
@@ -793,11 +872,21 @@ async function persistEngineReplyDraft(
         quotedHtml: "",
       },
     });
+    if (
+      currentEpoch(identity.emailAccountId) !== epoch ||
+      getActiveMailClient() !== client
+    )
+      return false;
     rememberEngineRevision(identity, cleared);
     return cleared.status === "saved";
   }
   let expectedRevision = engineRevisions.get(draftKey(identity)) ?? null;
   for (let attempt = 0; attempt < 3; attempt += 1) {
+    if (
+      currentEpoch(identity.emailAccountId) !== epoch ||
+      getActiveMailClient() !== client
+    )
+      return false;
     const saved = await client.saveDraft({
       key: { accountId: identity.emailAccountId, draftId },
       expectedRevision,
@@ -807,6 +896,11 @@ async function persistEngineReplyDraft(
         drafts.get(draftKey(identity))?.updatedAt,
       ),
     });
+    if (
+      currentEpoch(identity.emailAccountId) !== epoch ||
+      getActiveMailClient() !== client
+    )
+      return false;
     if (saved.status !== "conflict") {
       rememberEngineRevision(identity, saved);
       return saved.status === "saved";
@@ -820,8 +914,6 @@ async function loadEngineReplyDraft(identity: ReplyDraftIdentity) {
   const client = getActiveMailClient();
   if (!client) return;
   const epoch = currentEpoch(identity.emailAccountId);
-  // Registered so that clearing every account also invalidates this read.
-  accountEpoch.set(identity.emailAccountId, epoch);
   const stored = await client.readDraft({
     accountId: identity.emailAccountId,
     draftId: engineDraftId(identity),
@@ -962,52 +1054,72 @@ function keepUnsavedReplyDrafts() {
  * all, but never over a newer edit or a discard.
  */
 async function recoverKeptReplyDraft(kept: KeptReplyDraft) {
-  const client = getActiveMailClient();
-  // A draft already open here is what the user is editing now; its next
-  // save supersedes the kept copy.
-  if (!client || drafts.has(draftKey(kept.identity))) return;
   const { identity } = kept;
-  const key = {
-    accountId: identity.emailAccountId,
-    draftId: engineDraftId(identity),
-  };
   const epoch = currentEpoch(identity.emailAccountId);
-  let expectedRevision = kept.engineRevision;
-  let content = kept.content;
-  let saved: DraftSaveResult;
-  try {
-    for (let attempt = 0; ; attempt += 1) {
-      saved = await client.saveDraft({
-        key,
-        expectedRevision,
-        content: engineDraftContent(identity, content, kept.updatedAt),
-      });
-      if (saved.status !== "conflict" || attempt > 0) break;
-      const current = await client.readDraft(key);
-      if (current.status !== "found") break;
-      const state = parseReplyDraftState(current.content);
-      // An edit made in the same millisecond is no newer, and the kept one
-      // came last from its page.
-      if (!state || state.updatedAt > kept.updatedAt) break;
-      // Another tab may have saved the draft to the mailbox meanwhile.
-      content = withProviderReferences(content, state.content);
-      expectedRevision = current.draftRevision;
+  await enqueueDraftWrite(identity, async () => {
+    const client = getActiveMailClient();
+    // A draft already open here is what the user is editing now; its next
+    // save supersedes the kept copy.
+    if (
+      !client ||
+      currentEpoch(identity.emailAccountId) !== epoch ||
+      drafts.has(draftKey(identity))
+    )
+      return;
+    const key = {
+      accountId: identity.emailAccountId,
+      draftId: engineDraftId(identity),
+    };
+    let expectedRevision = kept.engineRevision;
+    let content = kept.content;
+    let saved: DraftSaveResult;
+    try {
+      for (let attempt = 0; ; attempt += 1) {
+        if (
+          currentEpoch(identity.emailAccountId) !== epoch ||
+          getActiveMailClient() !== client ||
+          drafts.has(draftKey(identity))
+        )
+          return;
+        saved = await client.saveDraft({
+          key,
+          expectedRevision,
+          content: engineDraftContent(identity, content, kept.updatedAt),
+        });
+        if (saved.status !== "conflict" || attempt > 0) break;
+        if (
+          currentEpoch(identity.emailAccountId) !== epoch ||
+          getActiveMailClient() !== client ||
+          drafts.has(draftKey(identity))
+        )
+          return;
+        const current = await client.readDraft(key);
+        if (current.status !== "found") break;
+        const state = parseReplyDraftState(current.content);
+        // An edit made in the same millisecond is no newer, and the kept one
+        // came last from its page.
+        if (!state || state.updatedAt > kept.updatedAt) break;
+        // Another tab may have saved the draft to the mailbox meanwhile.
+        content = withProviderReferences(content, state.content);
+        expectedRevision = current.draftRevision;
+      }
+    } catch {
+      return;
     }
-  } catch {
-    return;
-  }
-  // A rejected save leaves the copy for a later load to try again.
-  if (saved.status !== "saved" && saved.status !== "conflict") return;
-  forgetKeptReplyDraft(identity, kept.editId);
-  if (
-    saved.status !== "saved" ||
-    currentEpoch(identity.emailAccountId) !== epoch
-  )
-    return;
-  restoreReplyDraft(identity, saved.draftRevision, {
-    content,
-    sessionMessageId: identity.messageId,
-    updatedAt: kept.updatedAt,
+    if (
+      currentEpoch(identity.emailAccountId) !== epoch ||
+      getActiveMailClient() !== client
+    )
+      return;
+    // A rejected save leaves the copy for a later load to try again.
+    if (saved.status !== "saved" && saved.status !== "conflict") return;
+    forgetKeptReplyDraft(identity, kept.editId);
+    if (saved.status !== "saved") return;
+    restoreReplyDraft(identity, saved.draftRevision, {
+      content,
+      sessionMessageId: identity.messageId,
+      updatedAt: kept.updatedAt,
+    });
   });
 }
 

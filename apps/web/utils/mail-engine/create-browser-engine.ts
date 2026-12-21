@@ -49,6 +49,49 @@ export async function createBrowserMailEngine(
   }
 }
 
+type PendingWaiter = {
+  resolve: (value: unknown) => void;
+  reject: (error: Error) => void;
+};
+
+type WorkerObservation = {
+  queryKey: string;
+  snapshot: QuerySnapshot<unknown>;
+  listeners: Set<() => void>;
+};
+
+type BrowserEngineState =
+  | {
+      status: "starting";
+      worker: Worker;
+      pending: Map<string, PendingWaiter>;
+      observations: Map<string, WorkerObservation>;
+      startupTimer: ReturnType<typeof setTimeout> | undefined;
+    }
+  | {
+      status: "ready";
+      worker: Worker;
+      pending: Map<string, PendingWaiter>;
+      observations: Map<string, WorkerObservation>;
+    }
+  | {
+      status: "closing";
+      worker: Worker;
+      pending: Map<string, PendingWaiter>;
+      observations: Map<string, WorkerObservation>;
+      closeTimer: ReturnType<typeof setTimeout> | undefined;
+      closePromise: Promise<void>;
+    }
+  | {
+      status: "closed";
+      error: Error;
+    };
+
+type BrowserEngineEvent =
+  | { type: "started" }
+  | { type: "terminate"; error: Error }
+  | { type: "close" };
+
 async function startBrowserMailEngine(
   input: BrowserEngineStart,
 ): Promise<BrowserMailEngine> {
@@ -60,31 +103,96 @@ async function startBrowserMailEngine(
   } catch (error) {
     throw new MailEngineStartupError("worker-load", error);
   }
-  const pending = new Map<
-    string,
-    { resolve: (value: unknown) => void; reject: (error: Error) => void }
-  >();
-  const observations = new Map<
-    string,
-    {
-      queryKey: string;
-      snapshot: QuerySnapshot<unknown>;
-      listeners: Set<() => void>;
+
+  let state: BrowserEngineState = {
+    status: "starting",
+    worker,
+    pending: new Map(),
+    observations: new Map(),
+    startupTimer: undefined,
+  };
+
+  function postWorkerRequest(
+    activeWorker: Worker,
+    pending: Map<string, PendingWaiter>,
+    message: WorkerRequest,
+  ) {
+    return new Promise((resolve, reject) => {
+      pending.set(message.id, { resolve, reject });
+      activeWorker.postMessage(message);
+    });
+  }
+
+  function transition(event: BrowserEngineEvent): Promise<void> | undefined {
+    if (event.type === "started") {
+      if (state.status !== "starting") return;
+      clearTimeout(state.startupTimer);
+      state = {
+        status: "ready",
+        worker: state.worker,
+        pending: state.pending,
+        observations: state.observations,
+      };
+      return;
     }
-  >();
+
+    if (event.type === "terminate") {
+      if (state.status === "closed") return;
+      const previous = state;
+      state = { status: "closed", error: event.error };
+      if (previous.status === "starting") clearTimeout(previous.startupTimer);
+      if (previous.status === "closing") clearTimeout(previous.closeTimer);
+      for (const waiter of previous.pending.values()) {
+        waiter.reject(event.error);
+      }
+      previous.pending.clear();
+      previous.observations.clear();
+      // SAHPool keeps OPFS handles until the worker is gone, even if the
+      // graceful close RPC fails.
+      previous.worker.terminate();
+      return;
+    }
+
+    if (state.status === "closed") return Promise.resolve();
+    if (state.status === "closing") return state.closePromise;
+    const previous = state;
+    const closedError = new Error("Mail engine is closed");
+    let closeTimer: ReturnType<typeof setTimeout> | undefined;
+    const closePromise = Promise.race([
+      postWorkerRequest(previous.worker, previous.pending, {
+        id: crypto.randomUUID(),
+        type: "close",
+      }).catch(() => undefined),
+      new Promise<void>((resolve) => {
+        closeTimer = setTimeout(resolve, 1000);
+      }),
+    ]).then(() => {
+      transition({ type: "terminate", error: closedError });
+    });
+    state = {
+      status: "closing",
+      worker: previous.worker,
+      pending: previous.pending,
+      observations: previous.observations,
+      closeTimer,
+      closePromise,
+    };
+    return closePromise;
+  }
 
   worker.addEventListener("message", (event: MessageEvent<WorkerResponse>) => {
+    if (state.status === "closed") return;
     const message = event.data;
     if (message.type === "snapshot") {
-      const observation = observations.get(message.handleId);
+      const observation = state.observations.get(message.handleId);
       if (!observation) return;
       observation.snapshot = message.snapshot;
       for (const listener of observation.listeners) listener();
       return;
     }
-    const waiter = pending.get(message.id);
+    const waiter = state.pending.get(message.id);
     if (!waiter) return;
-    pending.delete(message.id);
+    state.pending.delete(message.id);
     if (message.type === "ok") {
       waiter.resolve(message.value);
     } else {
@@ -98,21 +206,18 @@ async function startBrowserMailEngine(
     }
   });
   worker.addEventListener("error", (event) => {
-    for (const waiter of pending.values()) {
-      waiter.reject(
-        new MailEngineStartupError(
-          "worker-load",
-          new Error(event.message || "mail engine worker failed"),
-        ),
-      );
-    }
-    pending.clear();
+    transition({
+      type: "terminate",
+      error: new MailEngineStartupError(
+        "worker-load",
+        new Error(event.message || "mail engine worker failed"),
+      ),
+    });
   });
 
-  let startupTimer: ReturnType<typeof setTimeout> | undefined;
   try {
     await Promise.race([
-      request(worker, pending, {
+      postWorkerRequest(state.worker, state.pending, {
         id: crypto.randomUUID(),
         type: "start",
         input: {
@@ -122,7 +227,8 @@ async function startBrowserMailEngine(
         },
       }),
       new Promise<never>((_, reject) => {
-        startupTimer = setTimeout(
+        if (state.status !== "starting") return;
+        state.startupTimer = setTimeout(
           () =>
             reject(
               new MailEngineStartupError(
@@ -134,14 +240,34 @@ async function startBrowserMailEngine(
         );
       }),
     ]);
+    transition({ type: "started" });
   } catch (error) {
-    worker.terminate();
-    pending.clear();
-    throw error instanceof MailEngineStartupError
-      ? error
-      : new MailEngineStartupError("worker-start", error);
-  } finally {
-    clearTimeout(startupTimer);
+    const startupError =
+      error instanceof MailEngineStartupError
+        ? error
+        : new MailEngineStartupError("worker-start", error);
+    transition({ type: "terminate", error: startupError });
+    throw startupError;
+  }
+
+  function sendRequest(message: WorkerRequest) {
+    if (state.status !== "ready") {
+      return Promise.reject(
+        state.status === "closed"
+          ? state.error
+          : new Error("Mail engine is closing"),
+      );
+    }
+    return postWorkerRequest(state.worker, state.pending, message);
+  }
+
+  function callWorker<T>(method: string, args: unknown[]) {
+    return sendRequest({
+      id: crypto.randomUUID(),
+      type: "call",
+      method,
+      args,
+    }) as Promise<T>;
   }
 
   function observe<T>(
@@ -149,6 +275,21 @@ async function startBrowserMailEngine(
     args: unknown[],
   ): QueryHandle<T> & { handleId: string } {
     const handleId = crypto.randomUUID();
+    const initialSnapshot: QuerySnapshot<unknown> = {
+      status: "loading",
+      revision: null,
+      data: null,
+      refreshing: true,
+      error: null,
+    };
+    if (state.status !== "ready") {
+      return {
+        handleId,
+        getSnapshot: () => initialSnapshot as QuerySnapshot<T>,
+        subscribe: () => () => {},
+        close: () => {},
+      };
+    }
     const queryKey = JSON.stringify([kind, args]);
     // An identical query already being observed, such as a conversation warmed
     // ahead of opening, has the answer the worker is about to send. Starting
@@ -157,25 +298,17 @@ async function startBrowserMailEngine(
     const seed =
       kind === "mailboxWindow"
         ? undefined
-        : [...observations.values()].find(
+        : [...state.observations.values()].find(
             (other) =>
               other.queryKey === queryKey && other.snapshot.status === "ready",
           );
-    const observation = {
+    const observation: WorkerObservation = {
       queryKey,
-      snapshot:
-        seed?.snapshot ??
-        ({
-          status: "loading",
-          revision: null,
-          data: null,
-          refreshing: true,
-          error: null,
-        } satisfies QuerySnapshot<unknown>),
+      snapshot: seed?.snapshot ?? initialSnapshot,
       listeners: new Set<() => void>(),
     };
-    observations.set(handleId, observation);
-    request(worker, pending, {
+    state.observations.set(handleId, observation);
+    sendRequest({
       id: crypto.randomUUID(),
       type: "observe",
       kind,
@@ -186,12 +319,14 @@ async function startBrowserMailEngine(
       handleId,
       getSnapshot: () => observation.snapshot as QuerySnapshot<T>,
       subscribe: (listener) => {
+        if (state.status !== "ready") return () => {};
         observation.listeners.add(listener);
         return () => observation.listeners.delete(listener);
       },
       close: () => {
-        observations.delete(handleId);
-        request(worker, pending, {
+        if (state.status !== "ready") return;
+        if (!state.observations.delete(handleId)) return;
+        sendRequest({
           id: crypto.randomUUID(),
           type: "unobserve",
           handleId,
@@ -202,7 +337,7 @@ async function startBrowserMailEngine(
 
   return {
     queryContactSuggestions: (query) =>
-      callWorker(worker, pending, "queryContactSuggestions", [query]),
+      callWorker("queryContactSuggestions", [query]),
     observeMailbox: (query) => observe("mailbox", [query]),
     observeMailboxCounts: (query) => observe("mailboxCounts", [query]),
     observeMailboxWindow: (query) => {
@@ -210,7 +345,7 @@ async function startBrowserMailEngine(
       return {
         ...handle,
         loadMore: () =>
-          request(worker, pending, {
+          sendRequest({
             id: crypto.randomUUID(),
             type: "loadMore",
             handleId: handle.handleId,
@@ -219,82 +354,27 @@ async function startBrowserMailEngine(
     },
     observeConversation: (key, page) => observe("conversation", [key, page]),
     observeOperation: (key) => observe("operation", [key]),
-    submitMetadata: (payload) =>
-      callWorker(worker, pending, "submitMetadata", [payload]),
+    submitMetadata: (payload) => callWorker("submitMetadata", [payload]),
     submitConversations: (payload) =>
-      callWorker(worker, pending, "submitConversations", [payload]),
-    saveDraft: (payload) => callWorker(worker, pending, "saveDraft", [payload]),
-    readDraft: (payload) => callWorker(worker, pending, "readDraft", [payload]),
-    listDrafts: (accountId) =>
-      callWorker(worker, pending, "listDrafts", [accountId]),
-    submitSend: (payload) =>
-      callWorker(worker, pending, "submitSend", [payload]),
-    cancelOperation: (payload) =>
-      callWorker(worker, pending, "cancelOperation", [payload]),
+      callWorker("submitConversations", [payload]),
+    saveDraft: (payload) => callWorker("saveDraft", [payload]),
+    readDraft: (payload) => callWorker("readDraft", [payload]),
+    listDrafts: (accountId) => callWorker("listDrafts", [accountId]),
+    submitSend: (payload) => callWorker("submitSend", [payload]),
+    cancelOperation: (payload) => callWorker("cancelOperation", [payload]),
     requestSync: (accountIds) =>
       requestSyncUnlessOffline(pageConnectivityOnline(), () =>
-        callWorker<WorkAdmission>(worker, pending, "requestSync", [accountIds]),
+        callWorker<WorkAdmission>("requestSync", [accountIds]),
       ),
-    ensureAccount: (account) =>
-      callWorker<void>(worker, pending, "ensureAccount", [account]),
-    ensureMessageContent: (key) =>
-      callWorker(worker, pending, "ensureMessageContent", [key]),
-    getDiagnostics: (accountId) =>
-      callWorker(worker, pending, "getDiagnostics", [accountId]),
-    purgeAccount: (accountId) =>
-      callWorker(worker, pending, "purgeAccount", [accountId]),
+    ensureAccount: (account) => callWorker<void>("ensureAccount", [account]),
+    ensureMessageContent: (key) => callWorker("ensureMessageContent", [key]),
+    getDiagnostics: (accountId) => callWorker("getDiagnostics", [accountId]),
+    purgeAccount: (accountId) => callWorker("purgeAccount", [accountId]),
     retainAccounts: (accountIds) =>
-      callWorker<void>(worker, pending, "retainAccounts", [accountIds]),
-    inspect: () => callWorker(worker, pending, "inspect", []),
-    getSyncFreshness: () => callWorker(worker, pending, "getSyncFreshness", []),
-    runUntil: (deadlineMs) =>
-      callWorker(worker, pending, "runUntil", [deadlineMs]),
-    async close() {
-      let timer: ReturnType<typeof setTimeout> | undefined;
-      try {
-        await Promise.race([
-          request(worker, pending, { id: crypto.randomUUID(), type: "close" }),
-          new Promise<void>((resolve) => {
-            timer = setTimeout(resolve, 1000);
-          }),
-        ]);
-      } finally {
-        clearTimeout(timer);
-        // SAHPool keeps OPFS handles until the worker is gone, even if the
-        // graceful close RPC fails.
-        worker.terminate();
-      }
-    },
+      callWorker<void>("retainAccounts", [accountIds]),
+    inspect: () => callWorker("inspect", []),
+    getSyncFreshness: () => callWorker("getSyncFreshness", []),
+    runUntil: (deadlineMs) => callWorker("runUntil", [deadlineMs]),
+    close: () => transition({ type: "close" }) ?? Promise.resolve(),
   };
-}
-
-function request(
-  worker: Worker,
-  pending: Map<
-    string,
-    { resolve: (value: unknown) => void; reject: (error: Error) => void }
-  >,
-  message: WorkerRequest,
-) {
-  return new Promise((resolve, reject) => {
-    pending.set(message.id, { resolve, reject });
-    worker.postMessage(message);
-  });
-}
-
-function callWorker<T>(
-  worker: Worker,
-  pending: Map<
-    string,
-    { resolve: (value: unknown) => void; reject: (error: Error) => void }
-  >,
-  method: string,
-  args: unknown[],
-) {
-  return request(worker, pending, {
-    id: crypto.randomUUID(),
-    type: "call",
-    method,
-    args,
-  }) as Promise<T>;
 }

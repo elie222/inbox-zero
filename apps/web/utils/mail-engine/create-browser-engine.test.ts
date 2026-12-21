@@ -241,6 +241,90 @@ describe("browser engine startup", () => {
       stage: "worker-load",
     });
   });
+
+  it("rejects in-flight requests when close terminates the worker", async () => {
+    vi.useFakeTimers();
+    class StallingCallWorker extends FailingWorker {
+      postMessage(message: { id: string; type?: string }) {
+        if (message.type !== "start") return;
+        queueMicrotask(() =>
+          this.listeners.get("message")?.({
+            data: { id: message.id, type: "ok" },
+          }),
+        );
+      }
+    }
+    vi.stubGlobal("Worker", StallingCallWorker);
+    const engine = await createBrowserMailEngine({
+      accountId: "test-account",
+      provider: "google",
+    });
+    const inFlight = engine.getDiagnostics("test-account");
+    const rejection = expect(inFlight).rejects.toThrow("Mail engine is closed");
+    const closed = engine.close();
+    await vi.advanceTimersByTimeAsync(1000);
+    await closed;
+    await rejection;
+  });
+
+  it("rejects new requests immediately after a worker error", async () => {
+    class ReadyThenCrashWorker extends FailingWorker {
+      postMessage(message: { id: string; type?: string }) {
+        if (message.type !== "start") return;
+        queueMicrotask(() =>
+          this.listeners.get("message")?.({
+            data: { id: message.id, type: "ok" },
+          }),
+        );
+      }
+      crash() {
+        this.listeners.get("error")?.({ message: "Worker crashed" });
+      }
+    }
+    vi.stubGlobal("Worker", ReadyThenCrashWorker);
+    const engine = await createBrowserMailEngine({
+      accountId: "test-account",
+      provider: "google",
+    });
+    (FailingWorker.latest as ReadyThenCrashWorker).crash();
+    expect(FailingWorker.latest.terminate).toHaveBeenCalledOnce();
+    await expect(engine.getDiagnostics("test-account")).rejects.toThrow(
+      "Worker crashed",
+    );
+    await engine.close();
+    expect(FailingWorker.latest.terminate).toHaveBeenCalledOnce();
+  });
+
+  it("terminates the worker only once across concurrent and repeated close calls", async () => {
+    vi.useFakeTimers();
+    const closeMessages: string[] = [];
+    class SlowCloseWorker extends FailingWorker {
+      postMessage(message: { id: string; type?: string }) {
+        if (message.type === "close") closeMessages.push(message.id);
+        if (message.type !== "start") return;
+        queueMicrotask(() =>
+          this.listeners.get("message")?.({
+            data: { id: message.id, type: "ok" },
+          }),
+        );
+      }
+    }
+    vi.stubGlobal("Worker", SlowCloseWorker);
+    const engine = await createBrowserMailEngine({
+      accountId: "test-account",
+      provider: "google",
+    });
+    const firstClose = engine.close();
+    const secondClose = engine.close();
+    await expect(engine.getDiagnostics("test-account")).rejects.toThrow(
+      "Mail engine is closing",
+    );
+    await vi.advanceTimersByTimeAsync(1000);
+    await Promise.all([firstClose, secondClose]);
+    await engine.close();
+    expect(closeMessages).toHaveLength(1);
+    expect(FailingWorker.latest.terminate).toHaveBeenCalledOnce();
+  });
 });
 
 describe("browser engine observations", () => {
