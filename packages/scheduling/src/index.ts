@@ -122,7 +122,11 @@ export function validateSelectedSlot(
   const selectedStart = parseDate(input.selectedStartTime, "selectedStartTime");
   const selectedEnd = addMinutes(selectedStart, input.policy.durationMinutes);
 
-  if (!isAlignedToAvailabilityGrid({ ...input, selectedStart, selectedEnd })) {
+  if (
+    selectedStart < parseDate(input.start, "start") ||
+    selectedEnd > parseDate(input.end, "end") ||
+    !isAlignedToAvailabilityGrid({ ...input, selectedStart, selectedEnd })
+  ) {
     return { valid: false, reason: "Selected slot is not available" };
   }
 
@@ -320,6 +324,14 @@ function roundUpToLocalIntervalGrid({
   const { dateKey, msAfterMidnight } = getLocalDayPosition(date, timezone);
   const intervalMs = minutesToMs(intervalMinutes);
   const nextMs = Math.ceil(msAfterMidnight / intervalMs) * intervalMs;
+
+  // Preserve the occurrence of a repeated wall-clock time during a DST fold.
+  const candidate = addMilliseconds(date, nextMs - msAfterMidnight);
+  const position = getLocalDayPosition(candidate, timezone);
+  if (position.dateKey === dateKey && position.msAfterMidnight === nextMs) {
+    return candidate;
+  }
+
   const dayOffset = Math.floor(nextMs / minutesToMs(24 * 60));
   const minutesAfterMidnight = (nextMs % minutesToMs(24 * 60)) / minutesToMs(1);
 
