@@ -135,4 +135,89 @@ describe("worker startup diagnostics", () => {
       },
     ]);
   });
+
+  it("serializes close behind an in-flight start so the created engine is closed", async () => {
+    const posts: WorkerResponse[] = [];
+    let closedCount = 0;
+    let releaseStart!: () => void;
+    const startGate = new Promise<void>((resolve) => {
+      releaseStart = resolve;
+    });
+    const host = createMailWorkerHost({
+      async createEngine() {
+        await startGate;
+        return {
+          async close() {
+            closedCount += 1;
+          },
+        } as MailEngine;
+      },
+      post: (message) => posts.push(message),
+    });
+
+    const startPromise = host.handle({
+      id: "start-1",
+      type: "start",
+      input: { accountId: "acc-1", provider: "google" },
+    });
+    const closePromise = host.handle({ id: "close-1", type: "close" });
+    releaseStart();
+    await Promise.all([startPromise, closePromise]);
+
+    expect(closedCount).toBe(1);
+    expect(posts).toEqual([
+      { id: "start-1", type: "ok" },
+      { id: "close-1", type: "ok" },
+    ]);
+  });
+
+  it("queues start and rejects observe while close is in flight", async () => {
+    const posts: WorkerResponse[] = [];
+    let createCount = 0;
+    let releaseClose!: () => void;
+    const closeGate = new Promise<void>((resolve) => {
+      releaseClose = resolve;
+    });
+    const host = createMailWorkerHost({
+      async createEngine() {
+        createCount += 1;
+        return {
+          async close() {
+            await closeGate;
+          },
+        } as MailEngine;
+      },
+      post: (message) => posts.push(message),
+    });
+
+    await host.handle({
+      id: "start-1",
+      type: "start",
+      input: { accountId: "acc-1", provider: "google" },
+    });
+    const closePromise = host.handle({ id: "close-1", type: "close" });
+    const observeWhileClosing = host.handle({
+      id: "obs-1",
+      type: "observe",
+      handleId: "h-1",
+      kind: "counts",
+      args: [{}],
+    });
+    const restartWhileClosing = host.handle({
+      id: "start-2",
+      type: "start",
+      input: { accountId: "acc-1", provider: "google" },
+    });
+    await observeWhileClosing;
+    releaseClose();
+    await Promise.all([closePromise, restartWhileClosing]);
+
+    expect(createCount).toBe(2);
+    expect(posts).toEqual([
+      { id: "start-1", type: "ok" },
+      { id: "obs-1", type: "error", message: "engine not started" },
+      { id: "close-1", type: "ok" },
+      { id: "start-2", type: "ok" },
+    ]);
+  });
 });

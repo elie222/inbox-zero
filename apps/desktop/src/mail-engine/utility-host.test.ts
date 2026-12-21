@@ -79,6 +79,46 @@ describe("desktop mail process opening state", () => {
     await owner.close();
     expect(onOpeningChange.mock.calls).toEqual([[true], [false]]);
   });
+
+  it("rejects calls when the child exits between ready resolution and dispatch", async () => {
+    const child = new TestChild();
+    const owner = createDesktopMailProcessOwner({
+      databasePath: "mailbox.sqlite",
+      origin: "https://app.example.com",
+      fork: () => child,
+      cookieHeader: async () => "",
+      onEngineError: vi.fn(),
+    });
+    // Let start reply resolve so child is ready.
+    await Promise.resolve();
+    const pending = owner.recover();
+    // Child exits synchronously before the microtask after `await running.ready` runs.
+    child.emit("exit", 1);
+    await expect(pending).rejects.toThrow("mail engine process exited");
+    await owner.close();
+  });
+
+  it("ignores subscribe calls after close", async () => {
+    const child = new TestChild();
+    const owner = createDesktopMailProcessOwner({
+      databasePath: "mailbox.sqlite",
+      origin: "https://app.example.com",
+      fork: () => child,
+      cookieHeader: async () => "",
+      onEngineError: vi.fn(),
+    });
+    await owner.close();
+    const unsubscribe = owner.subscribe(
+      {
+        protocolVersion: 1,
+        requestId: "req-1",
+        method: "observeMailboxCounts",
+        payload: { accountIds: ["acc-1"] },
+      },
+      vi.fn(),
+    );
+    expect(unsubscribe).toBeNull();
+  });
 });
 
 class HeldStartChild extends EventEmitter implements MailChildProcess {

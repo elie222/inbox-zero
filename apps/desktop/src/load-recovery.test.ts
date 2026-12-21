@@ -326,4 +326,46 @@ describe("desktop load recovery", () => {
     await vi.advanceTimersByTimeAsync(0);
     expect(contents.loadURL).toHaveBeenLastCalledWith(currentUrl);
   });
+
+  it("disarms app watchdogs when navigating to an external origin such as OAuth", async () => {
+    const { contents } = setup();
+    contents.emit("did-start-navigation", {
+      url: mailUrl,
+      isSameDocument: false,
+      isMainFrame: true,
+    });
+    contents.emit(
+      "did-navigate",
+      {},
+      "https://accounts.google.com/o/oauth2",
+      200,
+      "OK",
+    );
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(contents.stop).not.toHaveBeenCalled();
+    expect(contents.loadURL).not.toHaveBeenCalled();
+  });
+
+  it("does not arm timers or load recovery after dispose", async () => {
+    const { contents, recovery } = setup();
+    recovery.dispose();
+    contents.emit("did-start-navigation", {
+      url: mailUrl,
+      isSameDocument: false,
+      isMainFrame: true,
+    });
+    contents.emit("did-fail-load", {}, -106, "Disconnected", mailUrl, true);
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(contents.stop).not.toHaveBeenCalled();
+    expect(contents.loadURL).not.toHaveBeenCalled();
+  });
+
+  it("treats a crashed booted page as not booted for retryIfNotBooted", async () => {
+    const { contents, recovery } = setup();
+    loadDocument(contents);
+    recovery.markReady();
+    contents.emit("render-process-gone", {}, { reason: "crashed" });
+    recovery.retryIfNotBooted();
+    expect(contents.loadURL).toHaveBeenCalledExactlyOnceWith(mailUrl);
+  });
 });
