@@ -718,14 +718,23 @@ export function createMailEngine(input: {
         }
         if (work.kind === "search") {
           const searchKey = remoteSearchKey(work.accountId, work.predicate);
+          const purgeEpochBeforeSearch =
+            accountPurgeEpochs.get(work.accountId) ?? 0;
           const initialSearch = remoteSearches.get(searchKey);
           const expectedSearchId = initialSearch?.id ?? null;
           const isCurrentSearch = () => {
             const current = remoteSearches.get(searchKey);
+            if (!current) return false;
+            if (
+              (accountPurgeEpochs.get(work.accountId) ?? 0) !==
+              purgeEpochBeforeSearch
+            ) {
+              return false;
+            }
+            if (expectedSearchId !== null && current.id !== expectedSearchId) {
+              return false;
+            }
             return (
-              current !== undefined &&
-              expectedSearchId !== null &&
-              current.id === expectedSearchId &&
               current.state.status === "searching" &&
               current.state.pendingPage === work.page
             );
@@ -794,11 +803,16 @@ export function createMailEngine(input: {
               jobId: work.jobId,
               attemptId: work.attemptId,
             });
-            if (expectedSearchId !== null) {
+            const targetSearchId =
+              expectedSearchId ??
+              (isCurrentSearch()
+                ? (remoteSearches.get(searchKey)?.id ?? null)
+                : null);
+            if (targetSearchId !== null) {
               settleRemoteSearchPage({
                 accountId: work.accountId,
                 predicate: work.predicate,
-                expectedSearchId,
+                expectedSearchId: targetSearchId,
                 page: work.page,
                 nextPage:
                   searched.status === "ok" ? searched.value.nextPage : null,
