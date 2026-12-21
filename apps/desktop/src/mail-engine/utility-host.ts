@@ -98,7 +98,9 @@ export function createDesktopMailProcessOwner(input: {
       ready: Promise.resolve(),
       exited,
     };
-    transition({ kind: "starting", child: running });
+    const wasOpening = state.kind === "starting";
+    if (state.kind === "restarting") clearTimeout(state.timer);
+    state = { kind: "starting", child: running };
     child.on("message", (message) => handleMessage(running, message));
     child.on("exit", (code) => {
       resolveExited();
@@ -127,6 +129,9 @@ export function createDesktopMailProcessOwner(input: {
       child.kill();
     });
     running.ready = ready;
+    if (!wasOpening && state.kind === "starting" && state.child === running) {
+      input.onOpeningChange?.(true);
+    }
     return running;
   }
 
@@ -232,6 +237,7 @@ export function createDesktopMailProcessOwner(input: {
           ),
         );
       }
+      if (state.kind !== "restarting") return;
       restarts += 1;
       spawn();
     }, delay);

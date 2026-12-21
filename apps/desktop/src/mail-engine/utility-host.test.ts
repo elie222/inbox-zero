@@ -82,15 +82,18 @@ describe("desktop mail process opening state", () => {
 
   it("rejects calls when the child exits between ready resolution and dispatch", async () => {
     const child = new TestChild();
+    const onOpeningChange = vi.fn();
     const owner = createDesktopMailProcessOwner({
       databasePath: "mailbox.sqlite",
       origin: "https://app.example.com",
       fork: () => child,
       cookieHeader: async () => "",
       onEngineError: vi.fn(),
+      onOpeningChange,
     });
-    // Let start reply resolve so child is ready.
-    await Promise.resolve();
+    await vi.waitFor(() =>
+      expect(onOpeningChange.mock.calls).toEqual([[true], [false]]),
+    );
     const pending = owner.recover();
     // Child exits synchronously before the microtask after `await running.ready` runs.
     child.emit("exit", 1);

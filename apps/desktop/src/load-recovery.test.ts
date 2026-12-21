@@ -334,13 +334,11 @@ describe("desktop load recovery", () => {
       isSameDocument: false,
       isMainFrame: true,
     });
-    contents.emit(
-      "did-navigate",
-      {},
-      "https://accounts.google.com/o/oauth2",
-      200,
-      "OK",
-    );
+    contents.emit("did-start-navigation", {
+      url: "https://accounts.google.com/o/oauth2",
+      isSameDocument: false,
+      isMainFrame: true,
+    });
     await vi.advanceTimersByTimeAsync(60_000);
     expect(contents.stop).not.toHaveBeenCalled();
     expect(contents.loadURL).not.toHaveBeenCalled();
