@@ -265,6 +265,84 @@ describe("query subscriptions", () => {
     expect([loadsMailbox, loadsConv1, loadsConv2]).toEqual([2, 1, 2]);
     registry.closeAll();
   });
+
+  it("never starts overlapping loads when a refresh is triggered from an in-flight load's continuation while a follow-up is queued", async () => {
+    const registry = createQueryRegistry();
+    const requests: Array<ReturnType<typeof deferredSnapshot>> = [];
+    let activeLoads = 0;
+    let maxConcurrentLoads = 0;
+    const handle = registry.observe("inbox", () => {
+      activeLoads += 1;
+      maxConcurrentLoads = Math.max(maxConcurrentLoads, activeLoads);
+      const request = deferredSnapshot();
+      requests.push(request);
+      return request.promise.finally(() => {
+        activeLoads -= 1;
+      });
+    });
+    await waitFor(() => requests.length === 1);
+    requests[0].resolve({
+      revision: { databaseEpoch: "db", sequence: 1 },
+      data: "initial",
+    });
+    await waitFor(() => handle.getSnapshot().status === "ready");
+
+    // Start load #2 directly so we can attach a continuation before queuing follow-up #3.
+    const load2 = registry.refreshKey("inbox");
+    let triggeredFromContinuation: Promise<void> | undefined;
+    const continuation = load2.then(() => {
+      triggeredFromContinuation = registry.refreshKey("inbox");
+    });
+    const queuedFollowUp = registry.refreshKey("inbox");
+    await waitFor(() => requests.length === 2);
+
+    requests[1].resolve({
+      revision: { databaseEpoch: "db", sequence: 2 },
+      data: "second",
+    });
+    await continuation;
+    await waitFor(() => requests.length === 3);
+    expect(maxConcurrentLoads).toBe(1);
+
+    requests[2].resolve({
+      revision: { databaseEpoch: "db", sequence: 3 },
+      data: "third",
+    });
+    await queuedFollowUp;
+    expect(requests).toHaveLength(4);
+    requests[3].resolve({
+      revision: { databaseEpoch: "db", sequence: 4 },
+      data: "fourth",
+    });
+    await triggeredFromContinuation;
+    expect(maxConcurrentLoads).toBe(1);
+    registry.closeAll();
+  });
+
+  it("skips listeners unsubscribed mid-publish", async () => {
+    const registry = createQueryRegistry();
+    const requests: Array<ReturnType<typeof deferredSnapshot>> = [];
+    const handle = registry.observe("inbox", () => {
+      const request = deferredSnapshot();
+      requests.push(request);
+      return request.promise;
+    });
+    let secondCalls = 0;
+    let unsubSecond: () => void = () => undefined;
+    handle.subscribe(() => {
+      unsubSecond();
+    });
+    unsubSecond = handle.subscribe(() => {
+      secondCalls += 1;
+    });
+    requests[0].resolve({
+      revision: { databaseEpoch: "db", sequence: 1 },
+      data: "first",
+    });
+    await waitFor(() => handle.getSnapshot().status === "ready");
+    expect(secondCalls).toBe(0);
+    registry.closeAll();
+  });
 });
 
 function deferredSnapshot() {

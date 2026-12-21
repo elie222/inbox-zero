@@ -11,9 +11,15 @@ import type {
 } from "./queries";
 
 type PendingChange = {
+  seq: number;
+  slot: string;
   conversations: Set<string>;
   change: MetadataChange;
 };
+
+type OverlayHandleState =
+  | { status: "open"; subscribed: Set<() => void> }
+  | { status: "closed" };
 
 /**
  * Admitting a change means a round trip to the engine, a durable write, and a
@@ -25,11 +31,30 @@ export function withOptimisticChanges(client: MailClient): MailClient {
   const pending = new Set<PendingChange>();
   const listeners = new Set<() => void>();
   let version = 0;
+  let nextSeq = 0;
   const observeMailboxWindow = client.observeMailboxWindow?.bind(client);
 
   function notify() {
     version++;
-    for (const listener of [...listeners]) listener();
+    for (const listener of [...listeners]) {
+      if (!listeners.has(listener)) continue;
+      try {
+        listener();
+      } catch {
+        // Isolate subscriber errors so one failing listener cannot drop a
+        // submission or block remaining listeners.
+      }
+    }
+  }
+
+  function supersedeOlderPending(admitted: PendingChange) {
+    for (const entry of [...pending]) {
+      if (entry.seq >= admitted.seq || entry.slot !== admitted.slot) continue;
+      for (const conversation of admitted.conversations) {
+        entry.conversations.delete(conversation);
+      }
+      if (entry.conversations.size === 0) pending.delete(entry);
+    }
   }
 
   function overlay<T, H extends QueryHandle<T>>(
@@ -39,7 +64,7 @@ export function withOptimisticChanges(client: MailClient): MailClient {
     let cache:
       | { source: QuerySnapshot<T>; version: number; result: QuerySnapshot<T> }
       | undefined;
-    const subscribed = new Set<() => void>();
+    let state: OverlayHandleState = { status: "open", subscribed: new Set() };
     return {
       ...handle,
       getSnapshot() {
@@ -56,8 +81,10 @@ export function withOptimisticChanges(client: MailClient): MailClient {
         return result;
       },
       subscribe(listener: () => void) {
+        if (state.status === "closed") return () => undefined;
         // Wrap per subscription so unsubscribing or closing one handle never
         // removes the same callback registered on another handle.
+        const subscribed = state.subscribed;
         const notifyListener = () => listener();
         listeners.add(notifyListener);
         subscribed.add(notifyListener);
@@ -69,8 +96,11 @@ export function withOptimisticChanges(client: MailClient): MailClient {
         };
       },
       close() {
-        for (const listener of subscribed) listeners.delete(listener);
-        subscribed.clear();
+        if (state.status === "open") {
+          for (const listener of state.subscribed) listeners.delete(listener);
+          state.subscribed.clear();
+          state = { status: "closed" };
+        }
         handle.close();
       },
     };
@@ -88,15 +118,21 @@ export function withOptimisticChanges(client: MailClient): MailClient {
       overlay(client.observeConversation(key, page), applyToConversation),
     async submitConversations(command) {
       const entry: PendingChange = {
+        seq: ++nextSeq,
+        slot: changeSlot(command.change),
         conversations: new Set(command.conversations.map(conversationId)),
         change: command.change,
       };
       pending.add(entry);
-      notify();
+      let admitted = false;
       try {
-        return await client.submitConversations(command);
+        notify();
+        const result = await client.submitConversations(command);
+        admitted = result.status !== "rejected";
+        return result;
       } finally {
         pending.delete(entry);
+        if (admitted) supersedeOlderPending(entry);
         notify();
       }
     },
@@ -151,4 +187,29 @@ function applyToConversation(view: ConversationView, pending: PendingChange) {
 
 function conversationId(key: ConversationKey) {
   return JSON.stringify([key.accountId, key.conversationId]);
+}
+
+function changeSlot(change: MetadataChange): string {
+  switch (change.kind) {
+    case "set_read":
+      return "read";
+    case "set_starred":
+      return "starred";
+    case "set_membership":
+      return `membership:${change.membership}:${change.id}`;
+    case "archive":
+    case "unarchive":
+      return "archive";
+    case "trash":
+    case "restore_from_trash":
+      return "trash";
+    case "set_spam":
+      return "spam";
+    case "move":
+      return "move";
+    case "snooze":
+      return "snooze";
+    case "discard_draft":
+      return "discard_draft";
+  }
 }

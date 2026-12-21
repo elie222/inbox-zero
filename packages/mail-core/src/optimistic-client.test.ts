@@ -103,6 +103,97 @@ describe("withOptimisticChanges", () => {
     await submitted;
     expect(notifications).toBe(2);
   });
+
+  it("cleans up pending optimistic state if a subscriber throws during notification", async () => {
+    const fake = createFakeClient();
+    const client = withOptimisticChanges(fake.client);
+    const mailbox = client.observeMailbox(QUERY);
+    let shouldThrow = true;
+    let secondNotified = 0;
+    mailbox.subscribe(() => {
+      if (shouldThrow) {
+        shouldThrow = false;
+        throw new Error("subscriber failed");
+      }
+    });
+    mailbox.subscribe(() => {
+      secondNotified += 1;
+    });
+
+    const submitted = client.submitConversations(starCommand(true));
+    expect(secondNotified).toBe(1);
+    expect(mailbox.getSnapshot().data?.conversations[0].starred).toBe(true);
+    fake.admit({ status: "rejected", code: "queue_full" });
+    await submitted;
+    expect(mailbox.getSnapshot().data?.conversations[0].starred).toBe(false);
+  });
+
+  it("never notifies a handle closed mid-notification or subscribed after close", async () => {
+    const fake = createFakeClient();
+    const client = withOptimisticChanges(fake.client);
+    const first = client.observeMailbox(QUERY);
+    const second = client.observeMailbox(QUERY);
+    let secondNotifications = 0;
+    first.subscribe(() => {
+      second.close();
+    });
+    second.subscribe(() => {
+      secondNotifications += 1;
+    });
+
+    const submitted = client.submitConversations(starCommand(true));
+    expect(secondNotifications).toBe(0);
+
+    // Subscribing to an already-closed handle must be a no-op.
+    second.subscribe(() => {
+      secondNotifications += 1;
+    });
+    fake.admit({ status: "rejected", code: "queue_full" });
+    await submitted;
+    expect(secondNotifications).toBe(0);
+  });
+
+  it("does not let an older still-pending command override a newer admitted command on the same conversation", async () => {
+    const admissions: Array<(admission: Admission) => void> = [];
+    const mailbox = observable(mailboxView({ starred: false }));
+    const conversation = observable(conversationView());
+    const client = withOptimisticChanges({
+      observeMailbox: () => mailbox.handle,
+      observeConversation: () => conversation.handle,
+      submitConversations: () =>
+        new Promise<Admission>((resolve) => {
+          admissions.push(resolve);
+        }),
+    } as unknown as MailClient);
+
+    const handle = client.observeMailbox(QUERY);
+    const first = client.submitConversations(starCommand(true));
+    const second = client.submitConversations({
+      ...starCommand(false),
+      commandId: "command-2",
+    });
+    expect(handle.getSnapshot().data?.conversations[0].starred).toBe(false);
+
+    // Second command settles first as admitted; engine publishes starred: false.
+    mailbox.publish(mailboxView({ starred: false }));
+    admissions[1]({
+      status: "queued",
+      operation: { accountId: ACCOUNT_ID, operationId: "command-2" },
+      revision: { databaseEpoch: "db", sequence: 2 },
+    });
+    await second;
+
+    // First command is still in flight, but must not revert the view back to starred: true.
+    expect(handle.getSnapshot().data?.conversations[0].starred).toBe(false);
+
+    admissions[0]({
+      status: "queued",
+      operation: { accountId: ACCOUNT_ID, operationId: "command-1" },
+      revision: { databaseEpoch: "db", sequence: 1 },
+    });
+    await first;
+    expect(handle.getSnapshot().data?.conversations[0].starred).toBe(false);
+  });
 });
 
 const ACCOUNT_ID = "account-1";

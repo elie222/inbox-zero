@@ -205,13 +205,26 @@ export function createMailEngine(input: {
   const queries = createQueryRegistry();
   let evictedForCurrentPressure = false;
   const idleCatchUpGates = new Map<string, IdleCatchUpGate>();
-  const syncLanes = new Map<string, SyncLane>();
-  const syncLaneRetries = new Map<
-    string,
-    { retryAtMs: number; delayMs: number }
-  >();
+  const syncLaneStates = new Map<string, SyncLaneState>();
+  const accountPurgeEpochs = new Map<string, number>();
+  const purgingAccountCounts = new Map<string, number>();
+
+  function beginAccountPurge(accountId: string) {
+    purgingAccountCounts.set(
+      accountId,
+      (purgingAccountCounts.get(accountId) ?? 0) + 1,
+    );
+  }
+
+  function endAccountPurge(accountId: string) {
+    const remaining = (purgingAccountCounts.get(accountId) ?? 0) - 1;
+    if (remaining <= 0) purgingAccountCounts.delete(accountId);
+    else purgingAccountCounts.set(accountId, remaining);
+  }
+  let nextSyncLaneId = 0;
   const syncLaneErrors: unknown[] = [];
   const remoteSearches = new Map<string, RemoteSearch>();
+  let nextRemoteSearchId = 0;
   // A changes page read before a command settled still shows the command's
   // messages as they were, and applying it afterwards would undo what the
   // command confirmed until the next catch-up. Each read remembers how many
@@ -369,12 +382,21 @@ export function createMailEngine(input: {
       return store.getDiagnostics(accountId);
     },
     async purgeAccount(accountId) {
+      accountPurgeEpochs.set(
+        accountId,
+        (accountPurgeEpochs.get(accountId) ?? 0) + 1,
+      );
+      beginAccountPurge(accountId);
       stopSyncLane(accountId);
       idleCatchUpGates.delete(accountId);
       forgetRemoteSearches(accountId);
-      const revision = await store.purgeAccount(accountId);
-      await queries.refreshAccount(accountId);
-      return revision;
+      try {
+        const revision = await store.purgeAccount(accountId);
+        await queries.refreshAccount(accountId);
+        return revision;
+      } finally {
+        endAccountPurge(accountId);
+      }
     },
     async retainAccounts(accountIds) {
       // An empty list is never a real account set, so it must not wipe the device.
@@ -384,11 +406,20 @@ export function createMailEngine(input: {
       const purgedAccountIds: string[] = [];
       for (const account of accounts) {
         if (retained.has(account.accountId)) continue;
+        accountPurgeEpochs.set(
+          account.accountId,
+          (accountPurgeEpochs.get(account.accountId) ?? 0) + 1,
+        );
+        beginAccountPurge(account.accountId);
         stopSyncLane(account.accountId);
         idleCatchUpGates.delete(account.accountId);
         forgetRemoteSearches(account.accountId);
-        await store.purgeAccount(account.accountId);
-        purgedAccountIds.push(account.accountId);
+        try {
+          await store.purgeAccount(account.accountId);
+          purgedAccountIds.push(account.accountId);
+        } finally {
+          endAccountPurge(account.accountId);
+        }
       }
       if (purgedAccountIds.length > 0) {
         await queries.refreshAccounts(purgedAccountIds);
@@ -686,9 +717,28 @@ export function createMailEngine(input: {
           continue;
         }
         if (work.kind === "search") {
-          const search = remoteSearches.get(
-            remoteSearchKey(work.accountId, work.predicate),
-          );
+          const searchKey = remoteSearchKey(work.accountId, work.predicate);
+          const purgeEpochBeforeSearch =
+            accountPurgeEpochs.get(work.accountId) ?? 0;
+          const initialSearch = remoteSearches.get(searchKey);
+          const expectedSearchId = initialSearch?.id ?? null;
+          const isCurrentSearch = () => {
+            const current = remoteSearches.get(searchKey);
+            if (!current) return false;
+            if (
+              (accountPurgeEpochs.get(work.accountId) ?? 0) !==
+              purgeEpochBeforeSearch
+            ) {
+              return false;
+            }
+            if (expectedSearchId !== null && current.id !== expectedSearchId) {
+              return false;
+            }
+            return (
+              current.state.status === "searching" &&
+              current.state.pendingPage === work.page
+            );
+          };
           const searched = await source
             .search({
               session: work.session,
@@ -699,7 +749,10 @@ export function createMailEngine(input: {
               pageSize: 50,
             })
             .catch(async (error) => {
-              if (search) search.failed = true;
+              if (isCurrentSearch()) {
+                const current = remoteSearches.get(searchKey);
+                if (current) current.state = { status: "failed" };
+              }
               await store.completeJob({
                 jobId: work.jobId,
                 attemptId: work.attemptId,
@@ -707,18 +760,21 @@ export function createMailEngine(input: {
               await queries.refreshAccount(work.accountId);
               throw error;
             });
+          const current = isCurrentSearch()
+            ? remoteSearches.get(searchKey)
+            : undefined;
           const failed =
             searched.status === "blocked_auth" ||
             (searched.status === "paused" && searched.reason === "unavailable");
-          if (search) search.failed = failed;
+          if (current && failed) current.state = { status: "failed" };
           if (failed)
             await store.completeJob({
               jobId: work.jobId,
               attemptId: work.attemptId,
             });
-          if (searched.status === "ok") {
+          if (searched.status === "ok" && current) {
             for (const key of searched.value.matches)
-              search?.hydration.set(key.messageId, "loading");
+              current.hydration.set(key.messageId, "loading");
             if (searched.value.matches.length > 0) {
               await store
                 .enqueueHydration({
@@ -726,7 +782,10 @@ export function createMailEngine(input: {
                   purpose: "body",
                 })
                 .catch(async (error) => {
-                  if (search) search.failed = true;
+                  if (isCurrentSearch()) {
+                    const active = remoteSearches.get(searchKey);
+                    if (active) active.state = { status: "failed" };
+                  }
                   await store.completeJob({
                     jobId: work.jobId,
                     attemptId: work.attemptId,
@@ -744,13 +803,21 @@ export function createMailEngine(input: {
               jobId: work.jobId,
               attemptId: work.attemptId,
             });
-            settleRemoteSearchPage({
-              accountId: work.accountId,
-              predicate: work.predicate,
-              page: work.page,
-              nextPage:
-                searched.status === "ok" ? searched.value.nextPage : null,
-            });
+            const targetSearchId =
+              expectedSearchId ??
+              (isCurrentSearch()
+                ? (remoteSearches.get(searchKey)?.id ?? null)
+                : null);
+            if (targetSearchId !== null) {
+              settleRemoteSearchPage({
+                accountId: work.accountId,
+                predicate: work.predicate,
+                expectedSearchId: targetSearchId,
+                page: work.page,
+                nextPage:
+                  searched.status === "ok" ? searched.value.nextPage : null,
+              });
+            }
           }
           await queries.refreshAccount(work.accountId);
           continue;
@@ -808,8 +875,8 @@ export function createMailEngine(input: {
     },
     async close() {
       closed = true;
-      const lanes = [...syncLanes.keys()].map((accountId) => {
-        const done = syncLanes.get(accountId)?.done;
+      const lanes = [...syncLaneStates.entries()].map(([accountId, state]) => {
+        const done = state.status === "running" ? state.done : undefined;
         stopSyncLane(accountId);
         return done;
       });
@@ -831,17 +898,16 @@ export function createMailEngine(input: {
         const search = remoteSearches.get(key);
         if (
           !search ||
-          search.failed ||
+          search.state.status === "failed" ||
           [...search.hydration.values()].includes("error")
         ) {
           const created: RemoteSearch = {
+            id: ++nextRemoteSearchId,
             accountId,
             predicate,
             wantedPages,
             fetchedPages: 0,
-            nextPage: null,
-            pendingPage: undefined,
-            failed: false,
+            state: { status: "idle", nextPage: null },
             hydration: new Map(),
           };
           remoteSearches.set(key, created);
@@ -857,33 +923,41 @@ export function createMailEngine(input: {
   function settleRemoteSearchPage(input: {
     accountId: string;
     predicate: MailPredicate;
+    expectedSearchId: number;
     page: string | null;
     nextPage: string | null;
   }) {
     const key = remoteSearchKey(input.accountId, input.predicate);
     const search = remoteSearches.get(key);
-    // A page no view is waiting on, like one queued before a restart, ends
-    // there instead of continuing into the next page.
-    if (!search || search.pendingPage !== input.page) return;
+    // A page no view is waiting on, like one queued before a restart or purge,
+    // ends there instead of continuing into or settling a newer search.
+    if (
+      !search ||
+      search.id !== input.expectedSearchId ||
+      search.state.status !== "searching" ||
+      search.state.pendingPage !== input.page
+    ) {
+      return;
+    }
     search.fetchedPages += 1;
-    search.nextPage = input.nextPage;
-    search.pendingPage = undefined;
+    search.state = { status: "idle", nextPage: input.nextPage };
     continueRemoteSearch(search);
   }
 
   function continueRemoteSearch(search: RemoteSearch) {
     if (
-      search.pendingPage !== undefined ||
-      !search.nextPage ||
+      search.state.status !== "idle" ||
+      !search.state.nextPage ||
       search.fetchedPages >= search.wantedPages
     ) {
       return;
     }
-    enqueueRemoteSearchPage(search, search.nextPage);
+    enqueueRemoteSearchPage(search, search.state.nextPage);
   }
 
   function enqueueRemoteSearchPage(search: RemoteSearch, page: string | null) {
-    search.pendingPage = page;
+    const key = remoteSearchKey(search.accountId, search.predicate);
+    search.state = { status: "searching", pendingPage: page };
     store
       .enqueueSearch({
         accountId: search.accountId,
@@ -891,7 +965,8 @@ export function createMailEngine(input: {
         page,
       })
       .catch(async () => {
-        search.failed = true;
+        if (remoteSearches.get(key)?.id !== search.id) return;
+        search.state = { status: "failed" };
         await queries.refreshAccount(search.accountId);
       });
   }
@@ -908,10 +983,15 @@ export function createMailEngine(input: {
           remoteSearchKey(accountId, predicate),
         );
         if (!search) continue;
-        if (search.failed || [...search.hydration.values()].includes("error"))
+        if (
+          search.state.status === "failed" ||
+          [...search.hydration.values()].includes("error")
+        ) {
           return "error";
-        if (search.pendingPage !== undefined || search.hydration.size)
+        }
+        if (search.state.status === "searching" || search.hydration.size) {
           loading = true;
+        }
       }
     }
     return loading ? "loading" : "ready";
@@ -1080,22 +1160,40 @@ export function createMailEngine(input: {
   // never holds up another account or the command loop. A lane outlives the
   // runUntil call that started it; later calls skip accounts already running.
   async function startSyncLanes() {
+    const purgeEpochsBeforeRead = new Map(accountPurgeEpochs);
     const accounts = await store.readAccountSyncStates();
     for (const account of accounts) {
       const { accountId } = account;
-      if (closed || syncLanes.has(accountId)) continue;
-      const retry = syncLaneRetries.get(accountId);
-      if (retry && retry.retryAtMs > runtime.nowMs()) continue;
+      if (
+        closed ||
+        purgingAccountCounts.has(accountId) ||
+        (accountPurgeEpochs.get(accountId) ?? 0) !==
+          (purgeEpochsBeforeRead.get(accountId) ?? 0)
+      ) {
+        continue;
+      }
+      const existing = syncLaneStates.get(accountId);
+      if (existing?.status === "running") continue;
+      if (
+        existing?.status === "backoff" &&
+        existing.retryAtMs > runtime.nowMs()
+      )
+        continue;
+      const previousDelayMs =
+        existing?.status === "backoff" ? existing.delayMs : 0;
       const abort = new AbortController();
       const startedAtMs = runtime.nowMs();
-      let timedOut = false;
-      let slept = false;
+      const laneId = ++nextSyncLaneId;
+      let outcome: SyncLaneOutcome = "running";
       const timeout = setTimeout(() => {
-        timedOut = true;
+        if (outcome !== "running") return;
         // Far more wall time than the timeout means the device slept or the
         // process was frozen mid-request. The lane restarts without a report
         // or backoff, since its connection is likely gone, not hung.
-        slept = runtime.nowMs() - startedAtMs > 2 * syncLaneTimeoutMs;
+        outcome =
+          runtime.nowMs() - startedAtMs > 2 * syncLaneTimeoutMs
+            ? "slept"
+            : "timed_out";
         abort.abort();
       }, syncLaneTimeoutMs);
       // The lane settles on abort even if a request ignores the signal.
@@ -1103,42 +1201,75 @@ export function createMailEngine(input: {
         abort.signal.addEventListener("abort", () => resolve(), { once: true });
       });
       const deferralErrors: unknown[] = [];
+      const isCurrentLane = () => {
+        const current = syncLaneStates.get(accountId);
+        return (
+          !closed &&
+          outcome !== "stopped" &&
+          current?.status === "running" &&
+          current.laneId === laneId
+        );
+      };
       const catchUp = catchUpAccount(
         account,
         abort.signal,
         deferralErrors,
-      ).finally(() => syncLaneErrors.push(...deferralErrors));
-      const lane: SyncLane = {
+      ).finally(() => {
+        if (isCurrentLane()) syncLaneErrors.push(...deferralErrors);
+      });
+      const lane: Extract<SyncLaneState, { status: "running" }> = {
+        status: "running",
+        laneId,
         abort,
+        stop() {
+          outcome = "stopped";
+          clearTimeout(timeout);
+          abort.abort();
+        },
         done: Promise.race([catchUp, aborted])
           .then(() => {
-            if (timedOut && !slept) {
-              failSyncLane(accountId, new Error("Mail sync lane timed out"));
+            if (!isCurrentLane()) return;
+            if (outcome === "timed_out") {
+              failSyncLane(
+                accountId,
+                previousDelayMs,
+                new Error("Mail sync lane timed out"),
+              );
             } else {
-              syncLaneRetries.delete(accountId);
+              syncLaneStates.delete(accountId);
             }
           })
           .catch((error: unknown) => {
-            // A purge or close stopped the lane on purpose.
-            if (abort.signal.aborted && (!timedOut || slept)) return;
-            failSyncLane(accountId, error);
+            if (!isCurrentLane()) return;
+            if (outcome === "slept") {
+              syncLaneStates.delete(accountId);
+              return;
+            }
+            failSyncLane(accountId, previousDelayMs, error);
           })
           .finally(() => {
             clearTimeout(timeout);
-            if (syncLanes.get(accountId) === lane) syncLanes.delete(accountId);
+            const current = syncLaneStates.get(accountId);
+            if (current?.status === "running" && current.laneId === laneId) {
+              syncLaneStates.delete(accountId);
+            }
           }),
       };
-      syncLanes.set(accountId, lane);
+      syncLaneStates.set(accountId, lane);
     }
   }
 
-  function failSyncLane(accountId: string, error: unknown) {
+  function failSyncLane(
+    accountId: string,
+    previousDelayMs: number,
+    error: unknown,
+  ) {
     const delayMs = Math.min(
       SYNC_LANE_RETRY_MAX_MS,
-      (syncLaneRetries.get(accountId)?.delayMs ?? 0) * 2 ||
-        SYNC_LANE_RETRY_MIN_MS,
+      previousDelayMs * 2 || SYNC_LANE_RETRY_MIN_MS,
     );
-    syncLaneRetries.set(accountId, {
+    syncLaneStates.set(accountId, {
+      status: "backoff",
       retryAtMs: runtime.nowMs() + delayMs,
       delayMs,
     });
@@ -1146,9 +1277,9 @@ export function createMailEngine(input: {
   }
 
   function stopSyncLane(accountId: string) {
-    syncLanes.get(accountId)?.abort.abort();
-    syncLanes.delete(accountId);
-    syncLaneRetries.delete(accountId);
+    const current = syncLaneStates.get(accountId);
+    if (current?.status === "running") current.stop();
+    syncLaneStates.delete(accountId);
   }
 
   /** Resolves true when new work woke the wait before the lanes finished. */
@@ -1158,12 +1289,16 @@ export function createMailEngine(input: {
     generationBeforeClaim = wakeGeneration,
   ) {
     let woken = wakeGeneration !== generationBeforeClaim;
-    if (!woken && syncLanes.size > 0) {
+    const runningLanes = [...syncLaneStates.values()].filter(
+      (state): state is Extract<SyncLaneState, { status: "running" }> =>
+        state.status === "running",
+    );
+    if (!woken && runningLanes.length > 0) {
       let timer: ReturnType<typeof setTimeout> | undefined;
       let onAbort: (() => void) | undefined;
       let onWake: (() => void) | undefined;
       await Promise.race([
-        Promise.allSettled([...syncLanes.values()].map((lane) => lane.done)),
+        Promise.allSettled(runningLanes.map((lane) => lane.done)),
         new Promise<void>((resolve) => {
           timer = setTimeout(
             resolve,
@@ -1950,10 +2085,21 @@ const CONNECTION_BY_SOURCE_STATUS: Partial<
   page: "ready",
 };
 
-type SyncLane = {
-  abort: AbortController;
-  done: Promise<void>;
-};
+type SyncLaneOutcome = "running" | "stopped" | "timed_out" | "slept";
+
+type SyncLaneState =
+  | {
+      status: "running";
+      laneId: number;
+      abort: AbortController;
+      done: Promise<void>;
+      stop(): void;
+    }
+  | {
+      status: "backoff";
+      retryAtMs: number;
+      delayMs: number;
+    };
 
 type IdleCatchUpGate = {
   activeBootstrapScopes: Map<string, ScopeDescriptor>;
@@ -2010,15 +2156,18 @@ function idleGateDue(nextAtMs: number, nowMs: number, intervalMs: number) {
   return nextAtMs <= nowMs || nextAtMs - nowMs > intervalMs;
 }
 
+type RemoteSearchState =
+  | { status: "searching"; pendingPage: string | null }
+  | { status: "idle"; nextPage: string | null }
+  | { status: "failed" };
+
 type RemoteSearch = {
+  id: number;
   accountId: string;
   predicate: MailPredicate;
   wantedPages: number;
   fetchedPages: number;
-  nextPage: string | null;
-  // The page queued for this search, or undefined when none is.
-  pendingPage: string | null | undefined;
-  failed: boolean;
+  state: RemoteSearchState;
   hydration: Map<string, "loading" | "error">;
 };
 
