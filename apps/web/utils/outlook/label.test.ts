@@ -166,6 +166,48 @@ const SECOND_PAGE_LINK =
   "https://graph.microsoft.com/v1.0/me/messages?$skip=100";
 
 describe("archiveThread", () => {
+  it.each([
+    404, 403, 429,
+  ])("rejects custom folder lookup failures (%i) before moving messages", async (statusCode) => {
+    const error = Object.assign(new Error("Folder lookup failed"), {
+      statusCode,
+    });
+    const { client, api, post } = createPagingClient([{ error }]);
+
+    await expect(
+      archiveThread({
+        client,
+        threadId: "thread-1",
+        ownerEmail: "user@example.com",
+        actionSource: "automation",
+        folderId: "folder/1",
+        logger: createTestLogger(),
+      }),
+    ).rejects.toBe(error);
+
+    expect(api).toHaveBeenCalledWith("/me/mailFolders/folder%2F1");
+    expect(post).not.toHaveBeenCalled();
+  });
+
+  it("rejects a custom folder move when every write fails", async () => {
+    const { client, post } = createPagingClient([
+      { value: [] },
+      { value: [{ id: "m1" }] },
+    ]);
+    post.mockRejectedValue(new Error("Access denied"));
+
+    await expect(
+      archiveThread({
+        client,
+        threadId: "thread-1",
+        ownerEmail: "user@example.com",
+        actionSource: "automation",
+        folderId: "folder-1",
+        logger: createTestLogger(),
+      }),
+    ).rejects.toThrow("Access denied");
+  });
+
   it("archives every message in a thread that spans more than one page", async () => {
     const { client, post, postedPaths } = createPagingClient([
       { value: [{ id: "m1" }, { id: "m2" }], next: SECOND_PAGE_LINK },
