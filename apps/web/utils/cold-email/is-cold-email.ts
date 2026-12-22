@@ -12,7 +12,11 @@ import type { EmailForLLM } from "@/utils/types";
 import type { EmailProvider } from "@/utils/email/types";
 import { getModel, type ModelType } from "@/utils/llms/model";
 import { createGenerateObject } from "@/utils/llms";
-import { extractEmailAddress, isSameOrganization } from "@/utils/email";
+import {
+  extractDomainFromEmail,
+  extractEmailAddress,
+  isSameOrganization,
+} from "@/utils/email";
 import { isWhitelistedSender } from "@/utils/email/whitelist";
 import { hasUserSentEmail } from "@/utils/cold-email/has-user-sent-email";
 import { hasPriorContactOrAssumeYes } from "@/utils/cold-email/has-prior-contact";
@@ -88,7 +92,8 @@ export async function checkColdEmailGuards({
     | null = null;
 
   if (groupId) {
-    const normalizedFrom = extractEmailAddress(email.from) || email.from;
+    const senderAddress = extractEmailAddress(email.from);
+    const normalizedFrom = senderAddress || email.from;
     patternMatch = await prisma.groupItem.findFirst({
       where: {
         groupId,
@@ -115,27 +120,35 @@ export async function checkColdEmailGuards({
       return { isColdEmail: false, reason: "excluded" };
     }
 
-    // An address lookup misses patterns such as @vendor.example. Include the
+    // Only look up the sender's literal @domain exclusion. Include the
     // exact match so the shared matcher can respect user intent and recency.
-    const exclusions = await prisma.groupItem.findMany({
-      where: { groupId, type: GroupItemType.FROM, exclude: true },
-      select: {
-        type: true,
-        value: true,
-        exclude: true,
-        source: true,
-        updatedAt: true,
-      },
-    });
-    if (
-      exclusions.length &&
-      findExcludingGroupItem(
-        email,
-        patternMatch ? [...exclusions, patternMatch] : exclusions,
-      )
-    ) {
-      logger.info("Sender excluded by a cold email pattern");
-      return { isColdEmail: false, reason: "excluded" };
+    const domain = extractDomainFromEmail(senderAddress).toLowerCase();
+    if (domain) {
+      const exclusions = await prisma.groupItem.findMany({
+        where: {
+          groupId,
+          type: GroupItemType.FROM,
+          exclude: true,
+          value: { equals: `@${domain}`, mode: "insensitive" },
+        },
+        select: {
+          type: true,
+          value: true,
+          exclude: true,
+          source: true,
+          updatedAt: true,
+        },
+      });
+      if (
+        exclusions.length &&
+        findExcludingGroupItem(
+          { from: senderAddress, subject: email.subject },
+          patternMatch ? [...exclusions, patternMatch] : exclusions,
+        )
+      ) {
+        logger.info("Sender excluded by a cold email domain");
+        return { isColdEmail: false, reason: "excluded" };
+      }
     }
   }
 

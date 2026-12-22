@@ -217,7 +217,12 @@ describe("isColdEmail", () => {
     if (!excluded) return;
     expect(prisma.groupItem.findMany).toHaveBeenCalledWith(
       expect.objectContaining({
-        where: { groupId: "cold", type: GroupItemType.FROM, exclude: true },
+        where: {
+          groupId: "cold",
+          type: GroupItemType.FROM,
+          exclude: true,
+          value: { equals: "@vendor.example", mode: "insensitive" },
+        },
       }),
     );
   });
