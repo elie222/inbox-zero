@@ -547,6 +547,11 @@ describe("runActionFunction", () => {
 
       const result = await runMove(client);
 
+      expect(client.moveThreadToFolder).toHaveBeenLastCalledWith(
+        "thread-1",
+        "user@example.com",
+        "new-id",
+      );
       expect(
         getActionResultError(ActionType.MOVE_FOLDER, result),
       ).toMatchObject({ code: "FOLDER_NOT_FOUND" });
