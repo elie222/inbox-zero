@@ -12979,6 +12979,14 @@ msgstr "Los borradores aparecerán en tu bandeja de entrada, escritos con tu est
 msgid "The email account has been deleted successfully."
 msgstr "La cuenta de correo se ha eliminado correctamente."
 
+#: app/(app)/[emailAccountId]/assistant/ResultDisplay.tsx
+msgid "The email could not be moved because the folder no longer exists. Edit the rule to choose another folder."
+msgstr "No se pudo mover el correo porque la carpeta ya no existe. Edita la regla para elegir otra carpeta."
+
+#: app/(app)/[emailAccountId]/assistant/ResultDisplay.tsx
+msgid "The email could not be moved to the folder."
+msgstr "No se pudo mover el correo a la carpeta."
+
 #: app/(app)/[emailAccountId]/compose/ComposeEmailForm.tsx
 msgid "The image could not be read."
 msgstr "No se pudo leer la imagen."

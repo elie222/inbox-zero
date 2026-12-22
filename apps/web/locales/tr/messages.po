@@ -12979,6 +12979,14 @@ msgstr "Taslaklar, sizin üslubunuzla yazılmış olarak gelen kutunuzda görün
 msgid "The email account has been deleted successfully."
 msgstr "E-posta hesabı başarıyla silindi."
 
+#: app/(app)/[emailAccountId]/assistant/ResultDisplay.tsx
+msgid "The email could not be moved because the folder no longer exists. Edit the rule to choose another folder."
+msgstr "Klasör artık mevcut olmadığı için e-posta taşınamadı. Başka bir klasör seçmek için kuralı düzenleyin."
+
+#: app/(app)/[emailAccountId]/assistant/ResultDisplay.tsx
+msgid "The email could not be moved to the folder."
+msgstr "E-posta klasöre taşınamadı."
+
 #: app/(app)/[emailAccountId]/compose/ComposeEmailForm.tsx
 msgid "The image could not be read."
 msgstr "Görsel okunamadı."

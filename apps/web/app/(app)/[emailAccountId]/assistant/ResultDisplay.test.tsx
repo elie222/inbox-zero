@@ -275,6 +275,17 @@ describe("getRuleResultReasonDisplay", () => {
     });
   });
 
+  it("explains that a rule's destination folder is gone", () => {
+    expect(
+      getRuleResultReasonDisplay(
+        "Action failures: MOVE_FOLDER:FOLDER_NOT_FOUND",
+        i18n,
+      ).actionFailureMessages,
+    ).toEqual([
+      "The email could not be moved because the folder no longer exists. Edit the rule to choose another folder.",
+    ]);
+  });
+
   it("falls back for action failure parts that match built-in object keys", () => {
     expect(
       getRuleResultReasonDisplay("Action failures: constructor:toString", i18n)

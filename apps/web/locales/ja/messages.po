@@ -12979,6 +12979,14 @@ msgstr "下書きはあなたの口調で書かれ、受信トレイに表示さ
 msgid "The email account has been deleted successfully."
 msgstr "メールアカウントを削除しました。"
 
+#: app/(app)/[emailAccountId]/assistant/ResultDisplay.tsx
+msgid "The email could not be moved because the folder no longer exists. Edit the rule to choose another folder."
+msgstr "フォルダが存在しないため、メールを移動できませんでした。ルールを編集して別のフォルダを選択してください。"
+
+#: app/(app)/[emailAccountId]/assistant/ResultDisplay.tsx
+msgid "The email could not be moved to the folder."
+msgstr "メールをフォルダに移動できませんでした。"
+
 #: app/(app)/[emailAccountId]/compose/ComposeEmailForm.tsx
 msgid "The image could not be read."
 msgstr "画像を読み取れませんでした。"

@@ -12979,6 +12979,14 @@ msgstr "Le bozze compariranno nella tua posta in arrivo, scritte con il tuo tono
 msgid "The email account has been deleted successfully."
 msgstr "L'account email è stato eliminato correttamente."
 
+#: app/(app)/[emailAccountId]/assistant/ResultDisplay.tsx
+msgid "The email could not be moved because the folder no longer exists. Edit the rule to choose another folder."
+msgstr "Impossibile spostare l'email perché la cartella non esiste più. Modifica la regola per scegliere un'altra cartella."
+
+#: app/(app)/[emailAccountId]/assistant/ResultDisplay.tsx
+msgid "The email could not be moved to the folder."
+msgstr "Impossibile spostare l'email nella cartella."
+
 #: app/(app)/[emailAccountId]/compose/ComposeEmailForm.tsx
 msgid "The image could not be read."
 msgstr "Non è stato possibile leggere l'immagine."

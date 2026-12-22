@@ -12979,6 +12979,14 @@ msgstr "The drafts will appear in your inbox, written in your tone.<0/>Our AI le
 msgid "The email account has been deleted successfully."
 msgstr "The email account has been deleted successfully."
 
+#: app/(app)/[emailAccountId]/assistant/ResultDisplay.tsx
+msgid "The email could not be moved because the folder no longer exists. Edit the rule to choose another folder."
+msgstr "The email could not be moved because the folder no longer exists. Edit the rule to choose another folder."
+
+#: app/(app)/[emailAccountId]/assistant/ResultDisplay.tsx
+msgid "The email could not be moved to the folder."
+msgstr "The email could not be moved to the folder."
+
 #: app/(app)/[emailAccountId]/compose/ComposeEmailForm.tsx
 msgid "The image could not be read."
 msgstr "The image could not be read."

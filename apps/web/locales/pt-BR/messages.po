@@ -12979,6 +12979,14 @@ msgstr "Os rascunhos vão aparecer na sua caixa de entrada, escritos no seu tom.
 msgid "The email account has been deleted successfully."
 msgstr "A conta de e-mail foi excluída com sucesso."
 
+#: app/(app)/[emailAccountId]/assistant/ResultDisplay.tsx
+msgid "The email could not be moved because the folder no longer exists. Edit the rule to choose another folder."
+msgstr "Não foi possível mover o e-mail porque a pasta não existe mais. Edite a regra para escolher outra pasta."
+
+#: app/(app)/[emailAccountId]/assistant/ResultDisplay.tsx
+msgid "The email could not be moved to the folder."
+msgstr "Não foi possível mover o e-mail para a pasta."
+
 #: app/(app)/[emailAccountId]/compose/ComposeEmailForm.tsx
 msgid "The image could not be read."
 msgstr "Não foi possível ler a imagem."

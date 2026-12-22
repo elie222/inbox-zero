@@ -12979,6 +12979,14 @@ msgstr "De concepten verschijnen in je inbox, geschreven in jouw toon.<0/>Onze A
 msgid "The email account has been deleted successfully."
 msgstr "Het e-mailaccount is succesvol verwijderd."
 
+#: app/(app)/[emailAccountId]/assistant/ResultDisplay.tsx
+msgid "The email could not be moved because the folder no longer exists. Edit the rule to choose another folder."
+msgstr "De e-mail kon niet worden verplaatst omdat de map niet meer bestaat. Bewerk de regel om een andere map te kiezen."
+
+#: app/(app)/[emailAccountId]/assistant/ResultDisplay.tsx
+msgid "The email could not be moved to the folder."
+msgstr "De e-mail kon niet naar de map worden verplaatst."
+
 #: app/(app)/[emailAccountId]/compose/ComposeEmailForm.tsx
 msgid "The image could not be read."
 msgstr "De afbeelding kon niet worden gelezen."
