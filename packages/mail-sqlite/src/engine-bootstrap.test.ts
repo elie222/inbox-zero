@@ -946,23 +946,33 @@ describe("engine bootstrap coverage", () => {
           now += 3000;
           const [scopeId = "", offset] = page.split("/");
           receivedScopes.push(scopeId);
-          const isInbox = scopeId === "inbox";
+          const facts = {
+            bootstrapId: "boot",
+            scopeId,
+            changes: [],
+            requiredHydration: [],
+            bodies: [],
+          };
+          if (scopeId === "inbox") {
+            return {
+              status: "ok",
+              value: {
+                ...facts,
+                nextPage: `inbox/${Number(offset) + 1}`,
+                catchUpFrom: null,
+              },
+            };
+          }
           return {
             status: "ok",
             value: {
-              bootstrapId: "boot",
-              scopeId,
-              changes: [],
-              requiredHydration: [],
-              bodies: [],
-              nextPage: isInbox ? `inbox/${Number(offset) + 1}` : null,
-              catchUpFrom: isInbox
-                ? null
-                : {
-                    streamId: scopeId,
-                    generation: "g1",
-                    checkpoint: "enumerated",
-                  },
+              ...facts,
+              nextPage: null,
+              catchUpFrom: {
+                streamId: scopeId,
+                generation: "g1",
+                checkpoint: "enumerated",
+              },
             },
           };
         },
