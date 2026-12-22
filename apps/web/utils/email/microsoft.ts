@@ -578,7 +578,32 @@ export class OutlookProvider implements EmailProvider {
   async archiveThreadWithLabel(
     threadId: string,
     ownerEmail: string,
+    labelId?: string,
   ): Promise<void> {
+    if (labelId) {
+      const category = await this.getLabelById(labelId);
+      if (!category?.name) throw new Error("Outlook category not found");
+
+      // Apply categories before moving the messages, as their IDs can change.
+      const messages = await listThreadMessages<{ id: string }>({
+        client: this.client,
+        threadId,
+        select: "id",
+        logger: this.logger,
+      });
+      for (const { id } of messages) {
+        await updateMessageCategories({
+          client: this.client,
+          messageId: id,
+          update: (categories) =>
+            categories.includes(category.name)
+              ? categories
+              : [...categories, category.name],
+          logger: this.logger,
+        });
+      }
+    }
+
     await archiveThread({
       client: this.client,
       threadId,
