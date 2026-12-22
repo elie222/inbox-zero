@@ -4,6 +4,7 @@ import type { EmailAccountWithAI } from "@/utils/llms/types";
 import type { Group, GroupItem, Rule } from "@/generated/prisma/client";
 import { GroupItemType } from "@/generated/prisma/enums";
 import prisma from "@/utils/prisma";
+import { findExcludingGroupItem } from "@/utils/group/find-matching-group";
 import { DEFAULT_COLD_EMAIL_PROMPT } from "@/utils/cold-email/prompt";
 import { stringifyEmail } from "@/utils/stringify-email";
 import type { Logger } from "@/utils/logger";
@@ -78,7 +79,10 @@ export async function checkColdEmailGuards({
   // Check if we marked it as a cold email already
   const groupId = coldEmailRule?.groupId;
   let patternMatch:
-    | (Pick<GroupItem, "id" | "type" | "value" | "exclude"> & {
+    | (Pick<
+        GroupItem,
+        "id" | "type" | "value" | "exclude" | "source" | "updatedAt"
+      > & {
         group: Pick<Group, "id" | "name"> | null;
       })
     | null = null;
@@ -100,16 +104,39 @@ export async function checkColdEmailGuards({
         type: true,
         value: true,
         exclude: true,
+        source: true,
+        updatedAt: true,
         group: { select: { id: true, name: true } },
       },
     });
-  }
 
-  if (patternMatch?.exclude) {
-    logger.info("Sender explicitly excluded from cold email blocker", {
-      from: email.from,
+    if (patternMatch?.exclude) {
+      logger.info("Sender explicitly excluded from cold email blocker");
+      return { isColdEmail: false, reason: "excluded" };
+    }
+
+    // An address lookup misses patterns such as @vendor.example. Include the
+    // exact match so the shared matcher can respect user intent and recency.
+    const exclusions = await prisma.groupItem.findMany({
+      where: { groupId, type: GroupItemType.FROM, exclude: true },
+      select: {
+        type: true,
+        value: true,
+        exclude: true,
+        source: true,
+        updatedAt: true,
+      },
     });
-    return { isColdEmail: false, reason: "excluded" };
+    if (
+      exclusions.length &&
+      findExcludingGroupItem(
+        email,
+        patternMatch ? [...exclusions, patternMatch] : exclusions,
+      )
+    ) {
+      logger.info("Sender excluded by a cold email pattern");
+      return { isColdEmail: false, reason: "excluded" };
+    }
   }
 
   if (patternMatch) {
@@ -136,7 +163,8 @@ export async function checkColdEmailGuards({
     }
 
     logger.info("Known cold email sender", { from: email.from });
-    const { group, ...groupItem } = patternMatch;
+    const { group, id, type, value, exclude } = patternMatch;
+    const groupItem = { id, type, value, exclude };
     return {
       isColdEmail: true,
       reason: "ai-already-labeled",

@@ -6,7 +6,7 @@ import {
   getEmailAccount,
 } from "@/__tests__/helpers";
 import type { EmailForLLM } from "@/utils/types";
-import { GroupItemType } from "@/generated/prisma/enums";
+import { GroupItemSource, GroupItemType } from "@/generated/prisma/enums";
 import { env } from "@/env";
 import prisma from "@/utils/__mocks__/prisma";
 import { hasUserSentEmail } from "@/utils/cold-email/has-user-sent-email";
@@ -68,6 +68,7 @@ const mockProvider = {
 describe("isColdEmail", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    prisma.groupItem.findMany.mockResolvedValue([]);
     vi.mocked(hasUserSentEmail).mockResolvedValue(false);
     mockProvider.hasPreviousCommunicationsWithSenderOrDomain.mockResolvedValue(
       false,
@@ -140,13 +141,13 @@ describe("isColdEmail", () => {
         value: { equals: normalizedEmail, mode: "insensitive" },
       },
       orderBy: { exclude: "desc" },
-      select: {
+      select: expect.objectContaining({
         id: true,
         type: true,
         value: true,
         exclude: true,
         group: { select: { id: true, name: true } },
-      },
+      }),
     });
   });
 
@@ -184,6 +185,81 @@ describe("isColdEmail", () => {
     expect(createGenerateObject).not.toHaveBeenCalled();
   });
 
+  it.each([
+    ["Alex <alex@vendor.example>", true],
+    ["sales@VENDOR.example", true],
+    ["alex@notvendor.example", false],
+    ["alex@vendor.example.org", false],
+  ] as const)("checks sender exclusions for %s before classification", async (from, excluded) => {
+    prisma.groupItem.findFirst.mockResolvedValue(null);
+    prisma.groupItem.findMany.mockResolvedValue([
+      { type: GroupItemType.FROM, value: "@vendor.example", exclude: true },
+    ] as never);
+    const generate = vi.fn().mockResolvedValue({
+      object: { coldEmail: true, reason: "pitch" },
+    });
+    vi.mocked(createGenerateObject).mockReturnValue(generate as never);
+
+    const result = await isColdEmail({
+      logger,
+      email: getEmail({ from, date: new Date() }),
+      emailAccount: getEmailAccount({ email: "owner@buyer.example" }),
+      provider: mockProvider as never,
+      coldEmailRule: { groupId: "cold", instructions: "Cold Email" },
+    });
+
+    expect(result).toEqual(
+      excluded
+        ? { isColdEmail: false, reason: "excluded" }
+        : { isColdEmail: true, reason: "ai", aiReason: "pitch" },
+    );
+    expect(generate).toHaveBeenCalledTimes(excluded ? 0 : 1);
+    if (!excluded) return;
+    expect(prisma.groupItem.findMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: { groupId: "cold", type: GroupItemType.FROM, exclude: true },
+      }),
+    );
+  });
+
+  it.each([
+    [GroupItemSource.USER, true],
+    [GroupItemSource.AI, false],
+  ] as const)("resolves a newer %s sender match against a user domain exclusion", async (source, cold) => {
+    const from = "alex@vendor.example";
+    prisma.groupItem.findFirst.mockResolvedValue({
+      id: "sender",
+      type: GroupItemType.FROM,
+      value: from,
+      exclude: false,
+      group: { id: "cold", name: "Cold Email" },
+      source,
+      updatedAt: new Date("2025-02-01"),
+    } as never);
+    prisma.groupItem.findMany.mockResolvedValue([
+      {
+        type: GroupItemType.FROM,
+        value: "@vendor.example",
+        exclude: true,
+        source: GroupItemSource.USER,
+        updatedAt: new Date("2025-01-01"),
+      },
+    ] as never);
+
+    const result = await checkColdEmailGuards({
+      logger,
+      email: getEmail({ from, date: new Date() }),
+      emailAccount: getEmailAccount({ email: "owner@buyer.example" }),
+      provider: mockProvider as never,
+      coldEmailRule: { groupId: "cold", instructions: "Cold Email" },
+    });
+
+    expect(result).toMatchObject({
+      isColdEmail: cold,
+      reason: cold ? "ai-already-labeled" : "excluded",
+    });
+  });
+
   it("should return excluded when sender is explicitly excluded from cold email blocker", async () => {
     const emailAccount = getEmailAccount({ id: "test-account-id" });
     const normalizedEmail = "excluded.sender@example.com";
@@ -217,6 +293,7 @@ describe("isColdEmail", () => {
 
     expect(result.isColdEmail).toBe(false);
     expect(result.reason).toBe("excluded");
+    expect(prisma.groupItem.findMany).not.toHaveBeenCalled();
 
     expect(prisma.groupItem.findFirst).toHaveBeenCalledWith({
       where: {
@@ -225,13 +302,13 @@ describe("isColdEmail", () => {
         value: { equals: normalizedEmail, mode: "insensitive" },
       },
       orderBy: { exclude: "desc" },
-      select: {
+      select: expect.objectContaining({
         id: true,
         type: true,
         value: true,
         exclude: true,
         group: { select: { id: true, name: true } },
-      },
+      }),
     });
   });
 
@@ -529,13 +606,13 @@ describe("isColdEmail", () => {
           value: { equals: expectedNormalized, mode: "insensitive" },
         },
         orderBy: { exclude: "desc" },
-        select: {
+        select: expect.objectContaining({
           id: true,
           type: true,
           value: true,
           exclude: true,
           group: { select: { id: true, name: true } },
-        },
+        }),
       });
     }
   });
