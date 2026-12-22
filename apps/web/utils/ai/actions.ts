@@ -42,6 +42,13 @@ import { isIntegrationActionEnabledForUserId } from "@/utils/integration-action.
 
 const MODULE = "ai-actions";
 
+// Returned rather than thrown so the rule's other actions still run.
+const FOLDER_NOT_FOUND_RESULT = {
+  success: false,
+  errorCode: "FOLDER_NOT_FOUND",
+  errorMessage: "Destination folder not found",
+};
+
 type ActionFunction<T extends Partial<Omit<ActionItem, "type">>> = (options: {
   client: EmailProvider;
   email: EmailForAction;
@@ -599,12 +606,7 @@ const move_folder: ActionFunction<{
       ? await client.findFolderIdByPath(args.folderName)
       : null;
     if (!currentFolderId || currentFolderId === folderIdToUse) {
-      // Returned rather than thrown so the rule's other actions still run.
-      return {
-        success: false,
-        errorCode: "FOLDER_NOT_FOUND",
-        errorMessage: "Destination folder not found",
-      };
+      return FOLDER_NOT_FOUND_RESULT;
     }
 
     folderIdToUse = currentFolderId;
@@ -616,11 +618,16 @@ const move_folder: ActionFunction<{
         data: { folderId: folderIdToUse },
       });
     }
-    await client.moveThreadToFolder(
-      email.threadId,
-      emailAccount.email,
-      folderIdToUse,
-    );
+    try {
+      await client.moveThreadToFolder(
+        email.threadId,
+        emailAccount.email,
+        folderIdToUse,
+      );
+    } catch (retryError) {
+      if (!(retryError instanceof MailFolderNotFoundError)) throw retryError;
+      return FOLDER_NOT_FOUND_RESULT;
+    }
   }
 
   if (folderIdToUse !== originalFolderId && args.folderName) {

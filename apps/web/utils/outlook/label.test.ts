@@ -232,6 +232,28 @@ describe("archiveThread", () => {
     expect(post).not.toHaveBeenCalled();
   });
 
+  it.each([
+    { statusCode: 403, code: "ErrorAccessDenied", moved: "fails" },
+    { statusCode: 404, code: "ErrorItemNotFound", moved: "is skipped" },
+  ])("$moved when no message could be moved: $code", async (graphError) => {
+    const { client, post } = createPagingClient([{ value: [{ id: "m1" }] }]);
+    post.mockRejectedValue(Object.assign(new Error("Graph"), graphError));
+
+    const move = archiveThread({
+      client,
+      threadId: "thread-1",
+      ownerEmail: "user@example.com",
+      actionSource: "automation",
+      logger: createTestLogger(),
+    });
+
+    if (graphError.statusCode === 403) {
+      await expect(move).rejects.toThrow("Graph");
+    } else {
+      await expect(move).resolves.toMatchObject({ status: 404 });
+    }
+  });
+
   it("does not mistake a failed folder check for a missing folder", async () => {
     const { client, post } = createPagingClient([
       { error: Object.assign(new Error("Access denied"), { statusCode: 403 }) },

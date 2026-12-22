@@ -93,6 +93,22 @@ describe("findOutlookFolderIdByPath", () => {
     expect(requests.every((request) => request.method === "GET")).toBe(true);
   });
 
+  it("returns null when a parent folder is deleted during the lookup", async () => {
+    const { client } = createGraphClient((request) =>
+      new URL(request.url).pathname.endsWith("/childFolders")
+        ? Response.json(
+            { error: { code: "ErrorItemNotFound", message: "Not found" } },
+            { status: 404 },
+          )
+        : Response.json({ value: [{ id: "departments" }] }),
+    );
+    const path = ["Departments", "Receipts"].join(FOLDER_SEPARATOR);
+
+    await expect(
+      findOutlookFolderIdByPath(client, path, logger),
+    ).resolves.toBeNull();
+  });
+
   it("does not report a failed lookup as a missing folder", async () => {
     const { client } = createGraphClient(() =>
       Response.json(

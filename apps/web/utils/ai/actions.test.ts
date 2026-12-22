@@ -536,6 +536,23 @@ describe("runActionFunction", () => {
       });
     });
 
+    it("reports a failure when the replacement folder disappears too", async () => {
+      const client = createMockEmailProvider({
+        moveThreadToFolder: vi
+          .fn()
+          .mockRejectedValueOnce(new MailFolderNotFoundError("old-id"))
+          .mockRejectedValueOnce(new MailFolderNotFoundError("new-id")),
+        findFolderIdByPath: vi.fn().mockResolvedValue("new-id"),
+      });
+
+      const result = await runMove(client);
+
+      expect(
+        getActionResultError(ActionType.MOVE_FOLDER, result),
+      ).toMatchObject({ code: "FOLDER_NOT_FOUND" });
+      expect(prisma.action.updateMany).not.toHaveBeenCalled();
+    });
+
     it("reports a failure, without creating a folder, when the path is gone", async () => {
       const client = createMockEmailProvider({
         moveThreadToFolder: vi
