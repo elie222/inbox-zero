@@ -1,3 +1,4 @@
+import sortBy from "lodash/sortBy";
 import { mailHealthLogger } from "@/utils/email/mail-health";
 import type { Logger } from "@/utils/logger";
 import { GRAPH_PAGINATION_ERROR } from "@/utils/outlook/page-token";
@@ -98,7 +99,11 @@ export function createEmailProviderMailboxSource(input: {
         return {
           status: "ok",
           value: {
-            scopes: flattenFolderScopes(folders),
+            // Clients first sync folders in this order, and a mailbox can have
+            // over a thousand of them.
+            scopes: sortBy(flattenFolders(folders), folderSyncRank).map(
+              folderScope,
+            ),
             nextPage: null,
           },
         };
@@ -619,20 +624,27 @@ function scopedFolderId(provider: EmailProvider, scope: ScopeDescriptor) {
   return scope.folderId ?? undefined;
 }
 
-function flattenFolderScopes(folders: FolderScopeNode[]) {
-  const scopes: ScopeDescriptor[] = [];
-  for (const folder of folders) {
+function flattenFolders(folders: FolderScopeNode[]): FolderScopeNode[] {
+  return folders.flatMap((folder) => [
+    folder,
+    ...flattenFolders(folder.childFolders ?? []),
+  ]);
+}
+
+function folderSyncRank(folder: FolderScopeNode) {
+  if (folder.systemType === "INBOX") return 0;
+  return folder.systemType ? 1 : 2;
+}
+
+function folderScope(folder: FolderScopeNode): ScopeDescriptor {
+  return {
+    id: folder.id,
+    kind: "folder",
+    folderId: folder.id,
     // New mail the user is waiting on lands in system folders; custom folders
     // can catch up on a slower clock.
-    scopes.push({
-      id: folder.id,
-      kind: "folder",
-      folderId: folder.id,
-      priority: folder.systemType ? "high" : "low",
-    });
-    scopes.push(...flattenFolderScopes(folder.childFolders ?? []));
-  }
-  return scopes;
+    priority: folder.systemType ? "high" : "low",
+  };
 }
 
 function encodedGmailCursorFromMessages(

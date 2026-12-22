@@ -409,6 +409,11 @@ export interface MailStore {
     accountId: string;
     connection: "ready" | "offline" | "blocked_auth";
   }): Promise<boolean>;
+  /**
+   * Tracks coverage for every discovered scope, and stops tracking scopes that
+   * discovery no longer lists and that never finished syncing. Resolves `true`
+   * when coverage changed.
+   */
   registerSyncScopes(input: {
     session: AccountSession;
     scopeIds: string[];

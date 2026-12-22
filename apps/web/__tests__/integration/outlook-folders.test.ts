@@ -36,6 +36,15 @@ describe.skipIf(!process.env.RUN_INTEGRATION_TESTS)(
       expect(folder.displayName).toBe(name);
     });
 
+    it("finds an existing folder by path and never creates a missing one", async () => {
+      await expect(
+        harness.provider.findFolderIdByPath("Partner's Bills"),
+      ).resolves.toBe("existing-folder");
+      await expect(
+        harness.provider.findFolderIdByPath("Not here"),
+      ).resolves.toBeNull();
+    });
+
     it("resolves an existing folder with an apostrophe instead of creating it", async () => {
       await expect(
         harness.provider.getOrCreateFolderIdByName("Partner's Bills"),

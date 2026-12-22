@@ -4,6 +4,7 @@ import { resolveLabelNameAndId } from "@/utils/label/resolve-label";
 import type { EmailProvider } from "@/utils/email/types";
 import type { OutlookClient } from "@/utils/outlook/client";
 import { createTestLogger } from "@/__tests__/helpers";
+import { MailFolderNotFoundError } from "@/utils/email/folder-not-found-error";
 import {
   archiveThread,
   createLabel,
@@ -200,6 +201,49 @@ describe("archiveThread", () => {
         threadId: "thread-1",
         ownerEmail: "user@example.com",
         actionSource: "user",
+        logger: createTestLogger(),
+      }),
+    ).rejects.toThrow("Access denied");
+
+    expect(post).not.toHaveBeenCalled();
+  });
+
+  it("reports a destination folder that belongs to another mailbox", async () => {
+    const { client, post } = createPagingClient([
+      {
+        error: Object.assign(
+          new Error("Item 'old-id' doesn't belong to the targeted mailbox"),
+          { statusCode: 404, code: "ErrorInvalidMailboxItemId" },
+        ),
+      },
+    ]);
+
+    await expect(
+      archiveThread({
+        client,
+        threadId: "thread-1",
+        ownerEmail: "user@example.com",
+        actionSource: "automation",
+        folderId: "old-id",
+        logger: createTestLogger(),
+      }),
+    ).rejects.toBeInstanceOf(MailFolderNotFoundError);
+
+    expect(post).not.toHaveBeenCalled();
+  });
+
+  it("does not mistake a failed folder check for a missing folder", async () => {
+    const { client, post } = createPagingClient([
+      { error: Object.assign(new Error("Access denied"), { statusCode: 403 }) },
+    ]);
+
+    await expect(
+      archiveThread({
+        client,
+        threadId: "thread-1",
+        ownerEmail: "user@example.com",
+        actionSource: "automation",
+        folderId: "custom-id",
         logger: createTestLogger(),
       }),
     ).rejects.toThrow("Access denied");

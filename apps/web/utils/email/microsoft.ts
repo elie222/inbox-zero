@@ -134,6 +134,7 @@ import {
   splitRecipientList,
 } from "@/utils/email";
 import {
+  findOutlookFolderIdByPath,
   getOrCreateOutlookFolderIdByName,
   getOutlookFolderTree,
   getOutlookChildFolders,
@@ -2760,6 +2761,10 @@ export class OutlookProvider implements EmailProvider {
       emailAccountId,
       logger: this.logger,
     });
+  }
+
+  async findFolderIdByPath(folderPath: string): Promise<string | null> {
+    return findOutlookFolderIdByPath(this.client, folderPath, this.logger);
   }
 
   async getOrCreateFolderIdByName(folderName: string): Promise<string> {

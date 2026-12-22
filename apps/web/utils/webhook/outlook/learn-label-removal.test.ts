@@ -197,6 +197,7 @@ describe("learnFromOutlookLabelRemoval", () => {
         rule: {
           id: "rule-1",
           systemType: SystemType.COLD_EMAIL,
+          actions: [{ folderId: "folder-cold-email" }],
         },
         actionItems: [
           {
@@ -240,6 +241,7 @@ describe("learnFromOutlookLabelRemoval", () => {
         rule: {
           id: "rule-1",
           systemType: SystemType.COLD_EMAIL,
+          actions: [{ folderId: "folder-cold-email" }],
         },
         actionItems: [
           {
@@ -265,6 +267,40 @@ describe("learnFromOutlookLabelRemoval", () => {
       logger,
     });
 
+    expect(saveLearnedPattern).not.toHaveBeenCalled();
+  });
+
+  it("does not learn when the rule now moves to a different folder", async () => {
+    vi.mocked(prisma.executedRule.findMany).mockResolvedValue([
+      {
+        rule: {
+          id: "rule-1",
+          systemType: SystemType.COLD_EMAIL,
+          actions: [{ folderId: "current-folder" }],
+        },
+        actionItems: [
+          {
+            type: "MOVE_FOLDER",
+            folderId: "folder-in-previous-mailbox",
+            labelId: null,
+            label: null,
+          },
+        ],
+      },
+    ] as any);
+
+    await learnFromOutlookLabelRemoval({
+      message: getMockParsedMessage({
+        id: "message-123",
+        threadId: "thread-123",
+        parentFolderId: "inbox",
+        headers: { from: "sender@example.com" },
+      }),
+      emailAccountId: "email-account-123",
+      logger,
+    });
+
+    expect(prisma.classificationFeedback.upsert).not.toHaveBeenCalled();
     expect(saveLearnedPattern).not.toHaveBeenCalled();
   });
 

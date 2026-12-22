@@ -389,19 +389,24 @@ describe("createEmailProviderMailboxSource", () => {
     });
   });
 
-  it("exposes Outlook folders as sync scopes, with custom folders at low priority", async () => {
+  it("exposes Outlook folders as sync scopes, inbox first and custom folders last", async () => {
     const getFolders = vi.fn().mockResolvedValue([
       {
-        id: "inbox",
-        displayName: "Inbox",
-        systemType: "INBOX",
-        childFolders: [{ id: "child", displayName: "Child", childFolders: [] }],
+        id: "accounting",
+        displayName: "Accounting",
+        childFolders: [],
       },
       {
         id: "archive",
         displayName: "Archive",
         systemType: "ARCHIVE",
         childFolders: [],
+      },
+      {
+        id: "inbox",
+        displayName: "Inbox",
+        systemType: "INBOX",
+        childFolders: [{ id: "child", displayName: "Child", childFolders: [] }],
       },
     ]);
     const source = createEmailProviderMailboxSource({
@@ -423,13 +428,19 @@ describe("createEmailProviderMailboxSource", () => {
       value: {
         scopes: [
           { id: "inbox", kind: "folder", folderId: "inbox", priority: "high" },
-          { id: "child", kind: "folder", folderId: "child", priority: "low" },
           {
             id: "archive",
             kind: "folder",
             folderId: "archive",
             priority: "high",
           },
+          {
+            id: "accounting",
+            kind: "folder",
+            folderId: "accounting",
+            priority: "low",
+          },
+          { id: "child", kind: "folder", folderId: "child", priority: "low" },
         ],
         nextPage: null,
       },

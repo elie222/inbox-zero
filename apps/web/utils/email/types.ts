@@ -262,6 +262,8 @@ export interface EmailProvider {
     userEmail: string,
     executedRule?: { id: string; threadId: string; emailAccountId: string },
   ): Promise<{ draftId: string }>;
+  /** Finds a folder by its full path without creating it. */
+  findFolderIdByPath(folderPath: string): Promise<string | null>;
   forwardEmail(
     email: ParsedMessage,
     args: {

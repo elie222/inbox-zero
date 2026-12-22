@@ -56,6 +56,10 @@ export async function learnFromOutlookLabelRemoval({
         select: {
           id: true,
           systemType: true,
+          actions: {
+            where: { type: ActionType.MOVE_FOLDER },
+            select: { folderId: true },
+          },
         },
       },
       actionItems: {
@@ -89,6 +93,12 @@ export async function learnFromOutlookLabelRemoval({
     const hasRemovedLabel = executedRule.actionItems.some((action) => {
       if (action.type === ActionType.MOVE_FOLDER) {
         if (!action.folderId || !currentFolderId) return false;
+        // A folder the rule no longer uses says nothing about the rule. After a
+        // mailbox migration the recorded folder no longer exists at all.
+        const isCurrentDestination = executedRule.rule?.actions.some(
+          ({ folderId }) => folderId === action.folderId,
+        );
+        if (!isCurrentDestination) return false;
         return action.folderId !== currentFolderId;
       }
 

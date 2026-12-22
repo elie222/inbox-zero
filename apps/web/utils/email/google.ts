@@ -2323,6 +2323,10 @@ export class GmailProvider implements EmailProvider {
     this.logger.warn("Moving thread to folder is not supported for Gmail");
   }
 
+  async findFolderIdByPath(_folderPath: string): Promise<string | null> {
+    return null;
+  }
+
   async getOrCreateFolderIdByName(_folderName: string): Promise<string> {
     this.logger.warn("Moving to folder is not supported for Gmail");
     return "";

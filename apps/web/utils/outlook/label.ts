@@ -8,6 +8,8 @@ import {
   withMicrosoftGraphRetry,
   withMicrosoftGraphWriteRetry,
 } from "@/utils/outlook/retry";
+import { isNotFoundError } from "@/utils/outlook/errors";
+import { MailFolderNotFoundError } from "@/utils/email/folder-not-found-error";
 import { sleep } from "@/utils/sleep";
 import {
   listThreadMessages,
@@ -396,17 +398,18 @@ export async function archiveThread({
   const wellKnownFolders = Object.keys(WELL_KNOWN_FOLDERS);
   if (!wellKnownFolders.includes(folderId.toLowerCase())) {
     try {
-      await client.getClient().api(`/me/mailFolders/${folderId}`).get();
-    } catch (error) {
-      logger.warn(
-        "Custom destination folder not found, skipping archive operation",
-        {
-          folderId,
-          threadId,
-          error,
-        },
+      await withMicrosoftGraphRetry(
+        () => client.getClient().api(`/me/mailFolders/${folderId}`).get(),
+        logger,
       );
-      return;
+    } catch (error) {
+      if (!isNotFoundError(error)) throw error;
+      logger.warn("Custom destination folder not found", {
+        folderId,
+        threadId,
+        error,
+      });
+      throw new MailFolderNotFoundError(folderId, { cause: error });
     }
   }
 

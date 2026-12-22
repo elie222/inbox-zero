@@ -211,6 +211,36 @@ export function addOutlookSystemFolderTypes(
   }));
 }
 
+/** Resolves a `FOLDER_SEPARATOR`-joined path, or null when a segment is missing. */
+export async function findOutlookFolderIdByPath(
+  client: OutlookClient,
+  folderPath: string,
+  logger: Logger,
+): Promise<string | null> {
+  let folderId: string | null = null;
+  for (const name of folderPath.split(FOLDER_SEPARATOR)) {
+    const url: string = folderId
+      ? `/me/mailFolders/${encodeURIComponent(folderId)}/childFolders`
+      : "/me/mailFolders";
+    const response: { value: MailFolder[] } = await withMicrosoftGraphRetry(
+      () =>
+        client
+          .getClient()
+          .api(url)
+          .filter(
+            encodeODataFilter(`displayName eq '${escapeODataString(name)}'`),
+          )
+          .select("id,displayName")
+          .top(1)
+          .get(),
+      logger,
+    );
+    folderId = response.value[0]?.id ?? null;
+    if (!folderId) return null;
+  }
+  return folderId;
+}
+
 export async function getOrCreateOutlookFolderIdByName(
   client: OutlookClient,
   folderName: string,

@@ -9,6 +9,7 @@ import type {
   ExecutedRuleForAction,
 } from "@/utils/ai/types";
 import type { EmailProvider } from "@/utils/email/types";
+import { MailFolderNotFoundError } from "@/utils/email/folder-not-found-error";
 import { enqueueDigestItem } from "@/utils/digest/index";
 import { filterNullProperties } from "@/utils";
 import { labelMessageAndSync } from "@/utils/label.server";
@@ -583,17 +584,50 @@ const move_folder: ActionFunction<{
 
   if (!folderIdToUse) return;
 
-  await client.moveThreadToFolder(
-    email.threadId,
-    emailAccount.email,
-    folderIdToUse,
-  );
+  try {
+    await client.moveThreadToFolder(
+      email.threadId,
+      emailAccount.email,
+      folderIdToUse,
+    );
+  } catch (error) {
+    if (!(error instanceof MailFolderNotFoundError)) throw error;
 
-  // lazy-update the folderId in the database for future runs
-  if (!originalFolderId && folderIdToUse && args.folderName) {
+    // Folder IDs belong to one mailbox, so moving the account to another
+    // Microsoft tenant invalidates every saved ID while the names carry over.
+    const currentFolderId = args.folderName
+      ? await client.findFolderIdByPath(args.folderName)
+      : null;
+    if (!currentFolderId || currentFolderId === folderIdToUse) {
+      // Returned rather than thrown so the rule's other actions still run.
+      return {
+        success: false,
+        errorCode: "FOLDER_NOT_FOUND",
+        errorMessage: "Destination folder not found",
+      };
+    }
+
+    folderIdToUse = currentFolderId;
+    // Removal learning compares this record with the message's folder, so a
+    // stale ID here would read as the user moving the message back.
+    if (args.id) {
+      await prisma.executedAction.update({
+        where: { id: args.id },
+        data: { folderId: folderIdToUse },
+      });
+    }
+    await client.moveThreadToFolder(
+      email.threadId,
+      emailAccount.email,
+      folderIdToUse,
+    );
+  }
+
+  if (folderIdToUse !== originalFolderId && args.folderName) {
     after(() =>
-      lazyUpdateActionFolderId({
+      saveResolvedActionFolderId({
         folderName: args.folderName!,
+        previousFolderId: originalFolderId || null,
         folderId: folderIdToUse!,
         emailAccountId: emailAccount.id,
         logger,
@@ -786,13 +820,15 @@ async function lazyUpdateActionLabelId({
   }
 }
 
-async function lazyUpdateActionFolderId({
+async function saveResolvedActionFolderId({
   folderName,
+  previousFolderId,
   folderId,
   emailAccountId,
   logger,
 }: {
   folderName: string;
+  previousFolderId: string | null;
   folderId: string;
   emailAccountId: string;
   logger: Logger;
@@ -801,20 +837,20 @@ async function lazyUpdateActionFolderId({
     const result = await prisma.action.updateMany({
       where: {
         folderName,
-        folderId: null,
+        folderId: previousFolderId,
         rule: { emailAccountId },
       },
       data: { folderId },
     });
 
     if (result.count > 0) {
-      logger.info("Lazy-updated Action folderId", {
+      logger.info("Updated Action folderId", {
         folderId,
         updatedCount: result.count,
       });
     }
   } catch (error) {
-    logger.warn("Failed to lazy-update Action folderId", {
+    logger.warn("Failed to update Action folderId", {
       folderId,
       error,
     });
