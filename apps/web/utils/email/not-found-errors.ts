@@ -7,3 +7,10 @@ export class MailFolderNotFoundError extends Error {
     this.folderId = folderId;
   }
 }
+
+export class MailThreadNotFoundError extends Error {
+  constructor() {
+    super("Mail thread not found");
+    this.name = "MailThreadNotFoundError";
+  }
+}

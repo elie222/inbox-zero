@@ -4,7 +4,7 @@ import { resolveLabelNameAndId } from "@/utils/label/resolve-label";
 import type { EmailProvider } from "@/utils/email/types";
 import type { OutlookClient } from "@/utils/outlook/client";
 import { createTestLogger } from "@/__tests__/helpers";
-import { MailFolderNotFoundError } from "@/utils/email/folder-not-found-error";
+import { MailFolderNotFoundError } from "@/utils/email/not-found-errors";
 import {
   archiveThread,
   createLabel,

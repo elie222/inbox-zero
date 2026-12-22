@@ -9,7 +9,10 @@ import type {
   ExecutedRuleForAction,
 } from "@/utils/ai/types";
 import type { EmailProvider } from "@/utils/email/types";
-import { MailFolderNotFoundError } from "@/utils/email/folder-not-found-error";
+import {
+  MailFolderNotFoundError,
+  MailThreadNotFoundError,
+} from "@/utils/email/not-found-errors";
 import { enqueueDigestItem } from "@/utils/digest/index";
 import { filterNullProperties } from "@/utils";
 import { labelMessageAndSync } from "@/utils/label.server";
@@ -41,13 +44,6 @@ import { handlePreviousDraftDeletion } from "@/utils/ai/choose-rule/draft-manage
 import { isIntegrationActionEnabledForUserId } from "@/utils/integration-action.server";
 
 const MODULE = "ai-actions";
-
-// Returned rather than thrown so the rule's other actions still run.
-const FOLDER_NOT_FOUND_RESULT = {
-  success: false,
-  errorCode: "FOLDER_NOT_FOUND",
-  errorMessage: "Destination folder not found",
-};
 
 type ActionFunction<T extends Partial<Omit<ActionItem, "type">>> = (options: {
   client: EmailProvider;
@@ -591,44 +587,43 @@ const move_folder: ActionFunction<{
 
   if (!folderIdToUse) return;
 
-  try {
-    await client.moveThreadToFolder(
-      email.threadId,
-      emailAccount.email,
-      folderIdToUse,
-    );
-  } catch (error) {
-    if (!(error instanceof MailFolderNotFoundError)) throw error;
+  const moveThread = (folderId: string) =>
+    moveThreadToFolder({
+      client,
+      threadId: email.threadId,
+      userEmail: emailAccount.email,
+      folderId,
+    });
 
+  let outcome = await moveThread(folderIdToUse);
+  if (outcome === "folder_not_found" && args.folderName) {
     // Folder IDs belong to one mailbox, so moving the account to another
     // Microsoft tenant invalidates every saved ID while the names carry over.
-    const currentFolderId = args.folderName
-      ? await client.findFolderIdByPath(args.folderName)
-      : null;
-    if (!currentFolderId || currentFolderId === folderIdToUse) {
-      return FOLDER_NOT_FOUND_RESULT;
-    }
-
-    folderIdToUse = currentFolderId;
-    // Removal learning compares this record with the message's folder, so a
-    // stale ID here would read as the user moving the message back.
-    if (args.id) {
-      await prisma.executedAction.update({
-        where: { id: args.id },
-        data: { folderId: folderIdToUse },
-      });
-    }
-    try {
-      await client.moveThreadToFolder(
-        email.threadId,
-        emailAccount.email,
-        folderIdToUse,
-      );
-    } catch (retryError) {
-      if (!(retryError instanceof MailFolderNotFoundError)) throw retryError;
-      return FOLDER_NOT_FOUND_RESULT;
+    const currentFolderId = await client.findFolderIdByPath(args.folderName);
+    if (currentFolderId && currentFolderId !== folderIdToUse) {
+      folderIdToUse = currentFolderId;
+      // Removal learning compares this record with the message's folder, so a
+      // stale ID here would read as the user moving the message back.
+      if (args.id) {
+        await prisma.executedAction.update({
+          where: { id: args.id },
+          data: { folderId: folderIdToUse },
+        });
+      }
+      outcome = await moveThread(folderIdToUse);
     }
   }
+
+  if (outcome === "folder_not_found") {
+    // Returned rather than thrown so the rule's other actions still run.
+    return {
+      success: false,
+      errorCode: "FOLDER_NOT_FOUND",
+      errorMessage: "Destination folder not found",
+    };
+  }
+  // Not a success: removal learning would read it as the user undoing the move.
+  if (outcome === "thread_not_found") return { skipped: true };
 
   if (folderIdToUse !== originalFolderId && args.folderName) {
     after(() =>
@@ -824,6 +819,27 @@ async function lazyUpdateActionLabelId({
       labelId,
       error,
     });
+  }
+}
+
+async function moveThreadToFolder({
+  client,
+  threadId,
+  userEmail,
+  folderId,
+}: {
+  client: EmailProvider;
+  threadId: string;
+  userEmail: string;
+  folderId: string;
+}): Promise<"moved" | "folder_not_found" | "thread_not_found"> {
+  try {
+    await client.moveThreadToFolder(threadId, userEmail, folderId);
+    return "moved";
+  } catch (error) {
+    if (error instanceof MailFolderNotFoundError) return "folder_not_found";
+    if (error instanceof MailThreadNotFoundError) return "thread_not_found";
+    throw error;
   }
 }
 

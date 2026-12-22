@@ -10,7 +10,7 @@ import {
 } from "@/utils/outlook/retry";
 import { isOutlookItemNotFoundError } from "@/utils/error";
 import { isNotFoundError } from "@/utils/outlook/errors";
-import { MailFolderNotFoundError } from "@/utils/email/folder-not-found-error";
+import { MailFolderNotFoundError } from "@/utils/email/not-found-errors";
 import { sleep } from "@/utils/sleep";
 import {
   listThreadMessages,

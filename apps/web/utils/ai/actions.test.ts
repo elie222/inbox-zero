@@ -21,8 +21,14 @@ import prisma from "@/utils/prisma";
 import { FOLDER_SEPARATOR } from "@/utils/outlook/folders";
 import { callMcpTool } from "@/utils/mcp/call-tool";
 import { createTestLogger } from "@/__tests__/helpers";
-import { MailFolderNotFoundError } from "@/utils/email/folder-not-found-error";
-import { getActionResultError } from "@/utils/ai/executed-action-outcome";
+import {
+  MailFolderNotFoundError,
+  MailThreadNotFoundError,
+} from "@/utils/email/not-found-errors";
+import {
+  getActionResultError,
+  isActionResultSkipped,
+} from "@/utils/ai/executed-action-outcome";
 
 const { mockEnv, mockIsIntegrationActionEnabledForUserId } = vi.hoisted(() => ({
   mockEnv: {
@@ -534,6 +540,17 @@ describe("runActionFunction", () => {
         },
         data: { folderId: "new-id" },
       });
+    });
+
+    it("records a skip, not a success, when no message was left to move", async () => {
+      const client = createMockEmailProvider({
+        moveThreadToFolder: vi
+          .fn()
+          .mockRejectedValue(new MailThreadNotFoundError()),
+      });
+
+      expect(isActionResultSkipped(await runMove(client))).toBe(true);
+      expect(client.findFolderIdByPath).not.toHaveBeenCalled();
     });
 
     it("reports a failure when the replacement folder disappears too", async () => {

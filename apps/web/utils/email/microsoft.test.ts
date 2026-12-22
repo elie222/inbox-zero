@@ -6,6 +6,7 @@ import { createTestLogger } from "@/__tests__/helpers";
 import { getThreadParticipantNames } from "@/app/(app)/[emailAccountId]/mail/thread-participants";
 import { DraftNotFoundError } from "@/utils/error";
 import { OutlookProvider } from "./microsoft";
+import { MailThreadNotFoundError } from "@/utils/email/not-found-errors";
 import { resolveOutlookFolderId } from "@/utils/outlook/search-scope";
 import { FOLDER_SEPARATOR } from "@/utils/outlook/folders";
 
@@ -2815,5 +2816,24 @@ describe("OutlookProvider.getMessagesBatch", () => {
     await expect(provider.getMessagesBatch(["msg-1", "msg-2"])).rejects.toBe(
       throttled,
     );
+  });
+});
+
+describe("OutlookProvider.moveThreadToFolder", () => {
+  afterEach(() => vi.restoreAllMocks());
+
+  it("fails when none of the thread's messages exist any more", async () => {
+    vi.spyOn(outlookLabelModule, "archiveThread").mockResolvedValue({
+      status: 404,
+      message: "Thread not found",
+    });
+    const provider = new OutlookProvider(
+      {} as ConstructorParameters<typeof OutlookProvider>[0],
+      createTestLogger(),
+    );
+
+    await expect(
+      provider.moveThreadToFolder("thread-1", "user@example.com", "folder-1"),
+    ).rejects.toBeInstanceOf(MailThreadNotFoundError);
   });
 });
