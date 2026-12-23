@@ -72,16 +72,32 @@ export function getOwnSignatureHtml(html: string): string {
       return candidates.toArray().some((element) => {
         const paragraph = $(element);
         const labels = paragraph.find("b");
-        if (!labels.length || !paragraph.find("br").length) return false;
+        const breaks = paragraph.find("br").length;
+        if (!labels.length || !breaks) return false;
         if (labels.length >= 2) return true;
         if (isSignature) return false;
 
-        // The separator can fall outside the bold run, but a colon on a
-        // later line can belong to a contact detail rather than a header.
-        const copy = paragraph.clone();
-        copy.find("br").first().replaceWith("\u2028");
-        const firstLine = copy.text().split("\u2028", 1)[0];
-        return /[:：]/.test(firstLine);
+        // Word can wrap a label across lines or put its separator just
+        // outside the bold run. A later contact detail alone isn't a header.
+        const label = labels.text();
+        const text = paragraph.text().trimStart();
+        if (/[:：]/.test(label)) return true;
+        if (
+          text.startsWith(label) &&
+          /^\s*[:：]/.test(text.slice(label.length))
+        )
+          return true;
+
+        // A standard Outlook divider can split the sender and date fields
+        // across several lines with only the sender label in bold.
+        if (breaks < 2 || !/[:：]/.test(text)) return false;
+        const border = block
+          .css("border-top")
+          ?.replace(/\s+/g, "")
+          .toLowerCase();
+        return Boolean(
+          border?.includes("#e1e1e1") || border?.includes("rgb(225,225,225)"),
+        );
       });
     });
   const headers = $.root().find(QUOTE_HEADER_SELECTOR).add(desktopHeaders);

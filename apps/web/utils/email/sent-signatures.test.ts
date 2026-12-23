@@ -100,6 +100,13 @@ describe("findSentSignatures", () => {
   });
 
   it.each([
+    [
+      "multiline sender",
+      "<b>From</b><br>Grace &lt;grace@example.com&gt;<br>Sent: Yesterday",
+    ],
+    ["wrapped attribution", "<b>On Monday, Grace<br>wrote:</b>"],
+    ["leading break", "<br><b>From:</b> Grace"],
+    ["unicode line separator", "<b>From\u2028:</b> Grace<br>Earlier"],
     ["single field", "<b>From:</b> Grace<br>Earlier"],
     ["bold value", "<b>From: Grace</b><br>Earlier"],
     ["bold line break", "<b>From: Grace<br>Sent: Yesterday</b>"],
@@ -206,10 +213,11 @@ describe("findSentSignatures", () => {
   });
 
   it.each([
-    "Engineer",
-    "Phone: 555",
-  ])("keeps a bordered block inside an Outlook signature (%s)", async (detail) => {
-    const html = `<div style="border-top:1px solid #ccc"><p class="MsoNormal"><b>Ada</b><br>${detail}</p></div>`;
+    ["Engineer", "1px solid #ccc"],
+    ["Phone: 555", "1px solid #ccc"],
+    ["Phone: 555", "solid #E1E1E1 1pt"],
+  ])("keeps a bordered block inside an Outlook signature (%s, %s)", async (detail, border) => {
+    const html = `<div style="border-top:${border}"><p class="MsoNormal"><b>Ada</b><br>${detail}</p></div>`;
     const emailProvider = providerWithSent([
       getMockMessage({
         textHtml: `<div class="WordSection1"><div id="Signature">${html}</div></div>`,
