@@ -476,6 +476,84 @@ describe("InlineEmailCard", () => {
     expect(retry).toHaveBeenCalledWith("a");
   });
 
+  it.each([
+    "2026-01-01",
+    "2026-01-02",
+  ])("does not restore a local message removed by the next complete read (%s)", async (date) => {
+    const first = { id: "a", date: "2026-01-01" };
+    const reply = { id: "b", date };
+    const data = { thread: { id: "thread-1", messages: [first, reply] } };
+    mockLocalThread.mockReturnValue({ data });
+    mockUseSWR.mockReturnValue({ data, mutate: vi.fn() });
+    const { result, rerender } = renderHook(() =>
+      useChatThread({ id: "thread-1" }),
+    );
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () =>
+        Response.json({ thread: { id: "thread-1", messages: [first] } }),
+      ),
+    );
+    try {
+      const response = await mockUseSWR.mock.lastCall?.[1].fetcher();
+      mockUseSWR.mockReturnValue({ data: response, mutate: vi.fn() });
+      rerender();
+      expect(result.current.data?.thread.messages).toEqual([first]);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("does not treat a reply synced during a provider read as deleted", async () => {
+    const first = { id: "a", date: "2026-01-01" };
+    const reply = { id: "b", date: first.date };
+    const data = { thread: { id: "thread-1", messages: [first] } };
+    const mutate = vi.fn();
+    mockLocalThread.mockReturnValue({ data });
+    mockUseSWR.mockReturnValue({ data, mutate });
+    const { result, rerender } = renderHook(() =>
+      useChatThread({ id: "thread-1" }),
+    );
+    const request = Promise.withResolvers<Response>();
+    vi.stubGlobal("fetch", () => request.promise);
+    try {
+      const pending = mockUseSWR.mock.lastCall?.[1].fetcher();
+      mockLocalThread.mockReturnValue({
+        data: { thread: { id: "thread-1", messages: [first, reply] } },
+      });
+      rerender();
+      request.resolve(Response.json(data));
+      mockUseSWR.mockReturnValue({ data: await pending, mutate });
+      rerender();
+      expect(result.current.data?.thread.messages).toEqual([first, reply]);
+      expect(result.current.incomplete).toBe(true);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("shows a tied reply provisionally and checks it once even when it was synced before mount", () => {
+    const first = { id: "a", date: "2026-01-01" };
+    const reply = { id: "b", date: first.date };
+    const mutate = vi.fn();
+    mockLocalThread.mockReturnValue({
+      data: { thread: { messages: [first, reply] } },
+    });
+    mockUseSWR.mockReturnValue({ isLoading: true, mutate });
+    const { result, rerender } = renderHook(() =>
+      useChatThread({ id: "thread-1" }),
+    );
+    mockUseSWR.mockReturnValue({
+      data: { thread: { messages: [first] } },
+      mutate,
+    });
+    rerender();
+    rerender();
+    expect(result.current.data?.thread.messages).toEqual([first, reply]);
+    expect(result.current.incomplete).toBe(true);
+    expect(mutate).toHaveBeenCalledTimes(1);
+  });
+
   it("keeps a fresher synced reply after a stale provider success", () => {
     const first = { id: "a", date: "2026-01-01" };
     const reply = { id: "b", date: "2026-01-02" };
@@ -486,7 +564,10 @@ describe("InlineEmailCard", () => {
     const { result, rerender } = renderHook(() =>
       useChatThread({ id: "thread-1" }),
     );
-    mockUseSWR.mockReturnValue({ data: { thread: { messages: [first] } } });
+    mockUseSWR.mockReturnValue({
+      data: { thread: { messages: [first] } },
+      mutate: vi.fn(),
+    });
     rerender();
     expect(result.current.data?.thread.messages).toEqual([first, reply]);
     expect(result.current.incomplete).toBe(true);

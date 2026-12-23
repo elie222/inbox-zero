@@ -8,28 +8,57 @@ import { needsEmailConsent, swrFetcher } from "@/providers/swr-fetcher";
 import { prefixPath } from "@/utils/path";
 import { getMessageTimestamp } from "@/utils/email/message-timestamp";
 
+type ChatSnapshot = ThreadResponse & { absentIds?: string[] };
+
 // Search can return conversations outside the locally synced mailbox.
 export function useChatThread({ id }: { id: string }) {
   const { emailAccountId } = useAccount();
   const local = useThread({ id });
   const url = `/api/threads/${encodeURIComponent(id)}?complete=true`;
+  const pageEndId = local.data?.thread.messages.at(-1)?.id;
+  const latestId =
+    local.localAvailability?.recentNonDraftMessageIds?.[0] ?? pageEndId;
+  const previous = useRef({
+    emailAccountId,
+    id,
+    latestId,
+    ids: new Set<string>(),
+  });
   const { data, error, isLoading, mutate } = useSWR<
-    ThreadResponse,
+    ChatSnapshot,
     Error & { info?: { error?: string; errorCode?: string }; status?: number }
   >([url, emailAccountId], {
-    fetcher: () =>
-      swrFetcher(url, undefined, emailAccountId, {
-        redirectOnAuthError: false,
-      }),
+    fetcher: async () => {
+      // Only reconcile IDs known before this request. Sync can deliver a reply mid-read.
+      const before = previous.current;
+      const response: ThreadResponse = await swrFetcher(
+        url,
+        undefined,
+        emailAccountId,
+        {
+          redirectOnAuthError: false,
+        },
+      );
+      if (
+        before.emailAccountId !== emailAccountId ||
+        before.id !== id ||
+        !before.ids.size
+      )
+        return response;
+      const present = new Set(
+        response.thread.messages.map((message) => message.id),
+      );
+      return {
+        ...response,
+        absentIds: [...before.ids].filter((key) => !present.has(key)),
+      };
+    },
     keepPreviousData: false,
     revalidateOnFocus: false,
     revalidateOnReconnect: false,
     shouldRetryOnError: false,
   });
 
-  const pageEndId = local.data?.thread.messages.at(-1)?.id;
-  const latestId =
-    local.localAvailability?.recentNonDraftMessageIds?.[0] ?? pageEndId;
   const hasLatest = data?.thread.messages.some(
     (message) => message.id === latestId,
   );
@@ -43,17 +72,36 @@ export function useChatThread({ id }: { id: string }) {
   const refresh = useMemo(() => throttle(() => mutate(), 30_000), [mutate]);
   useEffect(() => () => refresh.cancel(), [refresh]);
 
-  const previous = useRef({ emailAccountId, id, latestId });
+  const preview = useMemo(() => {
+    if (!pageEndId || !local.data) return data;
+    if (!data || (!data.thread.messages.length && !data.absentIds?.length))
+      return local.data;
+    return mergeLocalMessages(data, local.data, Boolean(error));
+  }, [data, error, local.data, pageEndId]);
+
   useEffect(() => {
     const before = previous.current;
-    if (before.emailAccountId !== emailAccountId || before.id !== id) {
-      refresh.cancel();
-      previous.current = { emailAccountId, id, latestId };
+    const switched =
+      before.emailAccountId !== emailAccountId || before.id !== id;
+    if (switched) refresh.cancel();
+    // Keep local changes pending until the first provider read settles.
+    if (!switched && !data && !error) return;
+    const ids = new Set(data?.thread.messages.map((message) => message.id));
+    // Confirm provisional replies once, including those that sort before the latest ID.
+    const needsConfirmation =
+      ids.size > 0 &&
+      !error &&
+      preview !== data &&
+      preview?.thread.messages.some(
+        ({ id }) => !ids.has(id) && (switched || !before.ids.has(id)),
+      );
+    if (data) for (const messageId of synced) ids.add(messageId);
+    previous.current = { emailAccountId, id, latestId, ids };
+    if (needsConfirmation) {
+      refresh();
       return;
     }
-    // Keep a change pending until we can compare it with the first response.
-    if (!data && !error) return;
-    previous.current = { emailAccountId, id, latestId };
+    if (switched) return;
     if (before.latestId === latestId || !local.data) return;
     const removed = before.latestId && !synced.has(before.latestId);
     if (removed || (latestId && !hasLatest && (data || before.latestId)))
@@ -65,16 +113,11 @@ export function useChatThread({ id }: { id: string }) {
     data,
     error,
     hasLatest,
+    preview,
     refresh,
     local.data,
     synced,
   ]);
-
-  const preview = useMemo(() => {
-    if (!pageEndId || !local.data) return data;
-    if (!data?.thread.messages.length) return local.data;
-    return mergeLocalMessages(data, local.data, Boolean(error));
-  }, [data, error, local.data, pageEndId]);
 
   const missingBodyIds = useMemo(() => {
     const missing = local.localAvailability?.missingBodyIds;
@@ -114,20 +157,21 @@ export function useChatThread({ id }: { id: string }) {
 }
 
 function mergeLocalMessages(
-  cached: ThreadResponse,
+  cached: ChatSnapshot,
   local: ThreadResponse,
   offline: boolean,
 ) {
   if (cached.thread.id !== local.thread.id) return cached;
   const history = cached.thread.messages;
   const cachedIds = new Set(history.map((message) => message.id));
-  // A successful read can lag behind sync. Avoid resurrecting older deletions.
+  const absent = new Set(cached.absentIds);
   const last = history.at(-1);
   const cutoff = last ? getMessageTimestamp(last) : 0;
   const additions = local.thread.messages.filter(
     (message) =>
       !cachedIds.has(message.id) &&
-      (offline || getMessageTimestamp(message) > cutoff),
+      !absent.has(message.id) &&
+      (offline || getMessageTimestamp(message) >= cutoff),
   );
   if (!additions.length) return cached;
 
