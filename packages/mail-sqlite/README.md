@@ -36,7 +36,18 @@ reconstruct that event from the checkpoint.
 
 Before rollback, stop the owner and preserve a consistent SQLite backup,
 including pending operations. Use an isolated store for the older owner.
-Resume with the upgraded owner on the preserved store and let sync catch up.
-Reconcile pending operations before replaying them. If the checkpoint has
-expired or the older owner already advanced it, treat deletion history as
-incomplete. A fresh provider read cannot guarantee recovery of missed events.
+
+Keep the upgraded owner stopped while reconciling pending operations in the
+preserved store against the current mailbox. Its work loop starts immediately
+and can execute queued operations before sync catches up. If any operation
+cannot be verified as safe to replay, leave that store offline. Start the
+upgraded owner on the preserved store only after reconciliation.
+
+## Deletion history on upgrade
+
+A deletion session identifies one opening of the store for cache isolation.
+It does not certify historical coverage. On a normal upgrade, a legacy owner
+may already have advanced the checkpoint past deletes for messages it never
+stored. Migration cannot reconstruct those events. The same limitation applies
+after checkpoint expiry or an in-place downgrade. A fresh provider response
+can still show such a message until the provider reflects the deletion.

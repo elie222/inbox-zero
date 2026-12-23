@@ -14,6 +14,8 @@ export function createOpenedConversationAttachments(
   let controller = new AbortController();
   let consumedBytes = 0;
   let epoch = 0;
+  const completed = new Map<string, Blob>();
+  let retainedBytes = 0;
   const pending = new Map<string, Promise<Blob | undefined>>();
   return {
     open() {
@@ -23,6 +25,8 @@ export function createOpenedConversationAttachments(
       epoch++;
       controller.abort();
       pending.clear();
+      completed.clear();
+      retainedBytes = 0;
       consumedBytes = 0;
     },
     pause() {
@@ -37,7 +41,8 @@ export function createOpenedConversationAttachments(
       attachment?: ParsedMessage["inline"][number],
     ) {
       const key = JSON.stringify([messageId, attachmentId]);
-      let operation = pending.get(key);
+      const cached = completed.get(key);
+      let operation = cached ? Promise.resolve(cached) : pending.get(key);
       if (!operation) {
         const transferSignal = controller.signal;
         operation = load(messageId, attachmentId, attachment).then(
@@ -46,6 +51,11 @@ export function createOpenedConversationAttachments(
               ? await getAttachmentImagePreview(blob)
               : undefined;
             transferSignal.throwIfAborted();
+            // Converted TIFF previews can be larger than the downloaded file.
+            if (preview && retainedBytes + preview.size <= CONVERSATION_LIMIT) {
+              completed.set(key, preview);
+              retainedBytes += preview.size;
+            }
             return preview;
           },
         );

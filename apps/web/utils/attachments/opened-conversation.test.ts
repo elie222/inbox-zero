@@ -38,6 +38,30 @@ beforeEach(() => {
   vi.mocked(fetchAttachment).mockResolvedValue(rasterBlob());
 });
 
+it("reuses a completed thumbnail across pages until the conversation closes", async () => {
+  const session = createOpenedConversationAttachments(
+    "account",
+    "thread",
+    true,
+  );
+  const png = rasterBlob();
+  vi.mocked(fetchAttachment).mockResolvedValue(
+    new Blob([png, new Uint8Array(MiB - png.size)]),
+  );
+  const load = (id = "a") => session.load(id, "file", undefined, image);
+  const thumbnail = await load();
+  expect(thumbnail).toBeInstanceOf(Blob);
+  await load("b");
+  await load("c");
+  session.pause();
+  expect(await load()).toBe(thumbnail);
+  expect(fetchAttachment).toHaveBeenCalledTimes(3);
+  session.close();
+  session.open();
+  await load();
+  expect(fetchAttachment).toHaveBeenCalledTimes(4);
+});
+
 it("shares a three MiB allowance across messages", async () => {
   const session = createOpenedConversationAttachments(
     "account",
