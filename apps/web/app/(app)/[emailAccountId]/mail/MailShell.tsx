@@ -1,5 +1,6 @@
 "use client";
 
+import { shouldRestorePreview } from "@/utils/mail-engine/preview-policy";
 import type { ListThread } from "./types";
 
 import { MailPanelErrorBoundary } from "@/app/(app)/[emailAccountId]/mail/MailPanelErrorBoundary";
@@ -764,18 +765,20 @@ export function MailShell() {
   useEffect(() => {
     if (
       !readerPreview ||
-      restoredPreview.current ||
       !readerSelectionSettled ||
       getThreadSelectionKey(readerPreview) !== openReaderThreadKey ||
-      !openThreadLocalAvailability?.previewOutOfReach
+      !shouldRestorePreview({
+        restored: restoredPreview.current,
+        previewOpen: Boolean(preview),
+        displaced: Boolean(openThreadLocalAvailability?.previewOutOfReach),
+      })
     )
       return;
     restoredPreview.current = true;
-    if (!preview)
-      setPreview({
-        emailAccountId: readerPreview.emailAccountId,
-        threadId: readerPreview.threadId,
-      });
+    setPreview({
+      emailAccountId: readerPreview.emailAccountId,
+      threadId: readerPreview.threadId,
+    });
   }, [
     readerPreview,
     readerSelectionSettled,

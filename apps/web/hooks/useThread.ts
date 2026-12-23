@@ -5,6 +5,7 @@ import type { ConversationView } from "@inboxzero/mail-core/ports/mail-store";
 import { useOptionalMailClient } from "@inboxzero/mail-react/MailEngineProvider";
 import type { ThreadResponse } from "@/app/api/threads/[id]/route";
 import { useAccount } from "@/providers/EmailAccountProvider";
+import { hasDesktopMailEngineIpc } from "@/utils/mail-engine/desktop-ipc";
 import { useMailEngineDemand } from "@/utils/mail-engine/MailEngineHost";
 import {
   CONVERSATION_PAGE_SIZE,
@@ -14,6 +15,8 @@ import {
   missingConversationBodyIds,
   requestMissingMessageContent,
 } from "@/utils/mail-engine/conversation-thread";
+
+const LEGACY_IPC_PAGE_LIMIT = 100;
 
 const EMPTY_SNAPSHOT: QuerySnapshot<ConversationView> = {
   status: "loading",
@@ -168,7 +171,7 @@ export function useThread(
       snapshot.status === "ready" &&
       view?.nextPage &&
       !view.deletionSession &&
-      pageSize < 100,
+      pageSize < LEGACY_IPC_PAGE_LIMIT,
   );
   const legacyPage = useQuerySnapshot(
     useCallback(() => {
@@ -176,7 +179,7 @@ export function useThread(
         return EMPTY_HANDLE;
       return client.observeConversation(
         { accountId: emailAccountId, conversationId: id },
-        { after: null, pageSize: 100 },
+        { after: null, pageSize: LEGACY_IPC_PAGE_LIMIT },
       );
     }, [client, emailAccountId, id, checkLegacyPage]),
   );
@@ -187,7 +190,11 @@ export function useThread(
       : undefined;
   const localAvailability = useMemo(() => {
     if (!projection || !view) return;
-    const limit = view.readerPageLimit ?? Number.POSITIVE_INFINITY;
+    const limit =
+      view.readerPageLimit ??
+      (hasDesktopMailEngineIpc()
+        ? LEGACY_IPC_PAGE_LIMIT
+        : Number.POSITIVE_INFINITY);
     const canLoadMore = Boolean(view.nextPage) && pageSize < limit;
     const reachable =
       preview && view.readerMessageIds

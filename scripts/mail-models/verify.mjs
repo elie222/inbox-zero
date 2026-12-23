@@ -40,6 +40,7 @@ const models = {
   handoff: 28,
   sync: 5,
   projection: 16,
+  preview: 5,
 };
 const files = (await readdir(import.meta.dirname)).filter((file) =>
   file.endsWith(".tla.ts"),

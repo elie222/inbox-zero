@@ -6,6 +6,11 @@ import type { ConversationView } from "@inboxzero/mail-core/ports/mail-store";
 import type { QuerySnapshot } from "@inboxzero/mail-core/queries";
 import { useConversationMembership, useThread } from "./useThread";
 
+const desktopIpc = vi.hoisted(() => vi.fn(() => false));
+vi.mock("@/utils/mail-engine/desktop-ipc", () => ({
+  hasDesktopMailEngineIpc: desktopIpc,
+}));
+
 const mail = vi.hoisted(() => ({
   client: {
     observeConversation: vi.fn(),
@@ -29,6 +34,7 @@ vi.mock("@/utils/mail-engine/MailEngineHost", () => ({
 describe("useThread", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    desktopIpc.mockReturnValue(false);
     mail.client.ensureMessageContent.mockResolvedValue({ status: "scheduled" });
     mail.client.requestSync.mockResolvedValue({ status: "scheduled" });
   });
@@ -87,6 +93,25 @@ describe("useThread", () => {
     expect(result.current.error).toBeTruthy();
     await result.current.mutate();
     expect(retry).toHaveBeenCalledOnce();
+  });
+
+  it.each([
+    true,
+    false,
+  ])("limits legacy IPC reads without capping the browser (desktop %s)", (desktop) => {
+    desktopIpc.mockReturnValue(desktop);
+    mail.client.observeConversation.mockReturnValue(
+      handle(readySnapshot(view({ nextPage: "more" }))),
+    );
+    const { result } = renderHook(() => useThread({ id: "c-1" }));
+    act(() => result.current.localAvailability?.loadMore());
+    act(() => result.current.localAvailability?.loadMore());
+    expect(
+      mail.client.observeConversation.mock.calls.map(
+        ([, page]) => page.pageSize,
+      ),
+    ).toEqual(desktop ? [50, 100] : [50, 100, 150]);
+    expect(result.current.localAvailability?.canLoadMore).toBe(!desktop);
   });
 
   it("stops pagination at the reader ceiling and flags a displaced preview reply", () => {
