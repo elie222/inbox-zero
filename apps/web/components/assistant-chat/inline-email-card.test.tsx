@@ -611,7 +611,9 @@ describe("InlineEmailCard", () => {
     expect(retries).toHaveLength(2);
     fireEvent.click(retries[0]);
     expect(readHistory).toHaveBeenCalledOnce();
-    expect(hydrate).toHaveBeenCalledOnce();
+    expect(hydrate).not.toHaveBeenCalled();
+    expect(retry).toHaveBeenCalledExactlyOnceWith("a");
+    retry.mockClear();
     fireEvent.click(retries[1]);
     expect(retry).toHaveBeenCalledWith("a");
   });
@@ -901,10 +903,22 @@ describe("InlineEmailCard", () => {
   it("allows synced mail to open during the provider read and retries local hydration on failure", async () => {
     const mutate = vi.fn();
     const hydrate = vi.fn();
+    const refreshAll = vi.fn();
     mockLocalThread.mockReturnValue({
-      data: { thread: { messages: [{ id: "a" }] } },
-      localAvailability: { missingBodyIds: new Set(["a"]) },
-      mutate: hydrate,
+      data: {
+        thread: {
+          messages: [
+            { id: "a" },
+            { id: "b", textPlain: "Cached" },
+            { id: "c" },
+          ],
+        },
+      },
+      localAvailability: {
+        missingBodyIds: new Set(["a", "c"]),
+        retryBody: hydrate,
+      },
+      mutate: refreshAll,
     });
     mockUseSWR.mockReturnValue({ isLoading: true, mutate });
     const { result, rerender } = renderHook(() =>
@@ -914,7 +928,8 @@ describe("InlineEmailCard", () => {
     mockUseSWR.mockReturnValue({ error: new Error("Offline"), mutate });
     rerender();
     await result.current.mutate();
-    expect(hydrate).toHaveBeenCalledTimes(1);
+    expect(hydrate.mock.calls).toEqual([["a"], ["c"]]);
+    expect(refreshAll).not.toHaveBeenCalled();
     expect(mutate).toHaveBeenCalledTimes(1);
   });
 

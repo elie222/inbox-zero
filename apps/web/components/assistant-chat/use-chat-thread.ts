@@ -189,7 +189,12 @@ export function useChatThread({ id }: { id: string }) {
     isLoading: !preview && isLoading,
     mutate: () => {
       if (missingBodyIds?.size)
-        return Promise.allSettled([mutate(), local.mutate()]);
+        return Promise.allSettled([
+          mutate(),
+          ...Array.from(missingBodyIds, (messageId) =>
+            local.localAvailability?.retryBody(messageId),
+          ),
+        ]);
       if (
         local.localAvailability &&
         (deletedIds === "overflow" ||
