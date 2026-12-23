@@ -16,8 +16,8 @@
       "name": "compose-uses-verified-decisions",
       "description": "Keep the composer connected to the decisions exercised by the mail models.",
       "paths": [
-        "apps/web/app/(app)/{account}/compose/useComposeAction.ts",
-        "apps/web/app/(app)/{account}/compose/undo-send.ts",
+        "apps/web/app/\\(app\\)/*/compose/useComposeAction.ts",
+        "apps/web/app/\\(app\\)/*/compose/undo-send.ts",
         "apps/web/components/email-list/EmailThread.tsx",
         "apps/web/hooks/useProviderDraftAutosave.ts"
       ],
