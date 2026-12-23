@@ -637,6 +637,126 @@ describe("mail engine idle catch-up scheduling", () => {
     await harness.engine.close();
   });
 
+  it("does not overwrite an in-flight manual sync retry with blocked_auth backoff", async () => {
+    let discoveryCalls = 0;
+    let assistantCalls = 0;
+    const harness = idleCatchUpHarness({
+      streamIds: ["inbox"],
+      assistant: {
+        async read() {
+          assistantCalls += 1;
+          if (assistantCalls === 1) {
+            await harness.engine.requestSync(["acc-1"]);
+          }
+          return { status: "blocked_auth" };
+        },
+      },
+    });
+    harness.source.discoverScopes = async () => {
+      discoveryCalls += 1;
+      if (discoveryCalls === 1) {
+        await harness.engine.requestSync(["acc-1"]);
+      }
+      return { status: "blocked_auth" };
+    };
+
+    await harness.engine.runUntil(10_000);
+    expect(discoveryCalls).toBe(1);
+    expect(assistantCalls).toBe(1);
+
+    // Because requestSync arrived while both calls were in flight, the next run
+    // retries immediately instead of waiting 15 minutes.
+    harness.advance(1000);
+    await harness.engine.runUntil(harness.nowMs + 1000);
+    expect(discoveryCalls).toBe(2);
+    expect(assistantCalls).toBe(2);
+    await harness.engine.close();
+  });
+
+  it("does not overwrite blocked_auth connection state when assistant catch-up pauses", async () => {
+    const harness = idleCatchUpHarness({
+      streamIds: ["inbox"],
+      assistant: {
+        async read() {
+          return { status: "paused", retryAfterMs: 1000 };
+        },
+      },
+    });
+    const recordConnection = vi.spyOn(harness.store, "recordConnection");
+
+    await harness.engine.runUntil(10_000);
+
+    expect(recordConnection).not.toHaveBeenCalledWith({
+      accountId: "acc-1",
+      connection: "offline",
+    });
+    await harness.engine.close();
+  });
+
+  it("records blocked_auth connection when command execution or inspection is blocked", async () => {
+    const harness = idleCatchUpHarness({ streamIds: ["inbox"] });
+    const recordConnection = vi.spyOn(harness.store, "recordConnection");
+    const operation = {
+      key: { accountId: "acc-1", operationId: "op-1" },
+      session: { accountId: "acc-1", generation: "g1" },
+      authority: "backend" as const,
+      payloadHash: "hash",
+      intent: {
+        kind: "metadata" as const,
+        targets: [{ accountId: "acc-1", messageId: "m1" }],
+        change: { kind: "archive" as const },
+      },
+    };
+    let claimed = 0;
+    vi.spyOn(harness.store, "claimWork").mockImplementation(async () => {
+      claimed += 1;
+      if (claimed === 1) {
+        return { kind: "command", attemptId: "att-1", operation };
+      }
+      if (claimed === 2) {
+        return {
+          kind: "inspect",
+          attemptId: "att-2",
+          operation,
+          receiptId: null,
+        };
+      }
+      return null;
+    });
+    const blockedExecutor = {
+      execute: vi.fn().mockResolvedValue({
+        status: "not_dispatched",
+        reason: "blocked_auth",
+        retryAfterMs: 30_000,
+      }),
+      inspect: vi.fn().mockResolvedValue({
+        status: "not_dispatched",
+        reason: "blocked_auth",
+        retryAfterMs: 30_000,
+      }),
+    };
+    const store = Object.assign(harness.store, {
+      settleAttempt: vi.fn().mockResolvedValue({ status: "deferred" }),
+    });
+    const engine = createMailEngine({
+      store,
+      source: harness.source,
+      executor: blockedExecutor,
+      runtime: createHostRuntime({ nowMs: () => harness.nowMs }),
+    });
+
+    await engine.runUntil(10_000);
+
+    expect(blockedExecutor.execute).toHaveBeenCalledTimes(1);
+    expect(blockedExecutor.inspect).toHaveBeenCalledTimes(1);
+    expect(recordConnection).toHaveBeenCalledWith({
+      accountId: "acc-1",
+      connection: "blocked_auth",
+    });
+    await engine.close();
+    await harness.engine.close();
+  });
+
   it("indexes the search backlog while idle and claims work between batches", async () => {
     const harness = idleCatchUpHarness({ streamIds: ["inbox"] });
     const events: string[] = [];

@@ -1426,7 +1426,10 @@ describe("GmailProvider.searchContacts", () => {
 describe("GmailProvider.getMessagesWithPagination", () => {
   it("skips a concurrently deleted message that 404s when re-fetched after batch omission", async () => {
     vi.spyOn(gmailMessageModule, "getMessages").mockResolvedValue({
-      messages: [{ id: "m1" }, { id: "m2-deleted" }],
+      messages: [
+        { id: "m1", threadId: "t1" },
+        { id: "m2-deleted", threadId: "t2" },
+      ],
       nextPageToken: "next-page",
     });
     const provider = new GmailProvider(createGmailClient({}));
@@ -1446,7 +1449,10 @@ describe("GmailProvider.getMessagesWithPagination", () => {
 
   it("rethrows non-404 errors when re-fetching an omitted batch message", async () => {
     vi.spyOn(gmailMessageModule, "getMessages").mockResolvedValue({
-      messages: [{ id: "m1" }, { id: "m2-failed" }],
+      messages: [
+        { id: "m1", threadId: "t1" },
+        { id: "m2-failed", threadId: "t2" },
+      ],
     });
     const provider = new GmailProvider(createGmailClient({}));
     const m1 = createParsedMessage({ id: "m1", internalDate: "1000" });

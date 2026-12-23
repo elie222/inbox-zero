@@ -558,6 +558,12 @@ export function createMailEngine(input: {
             result,
           });
           if (settled.status === "committed") noteSettledMessages(result);
+          if (
+            result.status === "not_dispatched" &&
+            result.reason === "blocked_auth"
+          ) {
+            await noteConnection(work.operation.key.accountId, "blocked_auth");
+          }
           await queries.refreshAccount(work.operation.key.accountId);
           continue;
         }
@@ -573,6 +579,12 @@ export function createMailEngine(input: {
             result,
           });
           if (settled.status === "committed") noteSettledMessages(result);
+          if (
+            result.status === "not_dispatched" &&
+            result.reason === "blocked_auth"
+          ) {
+            await noteConnection(work.operation.key.accountId, "blocked_auth");
+          }
           await queries.refreshAccount(work.operation.key.accountId);
           continue;
         }
@@ -1369,20 +1381,28 @@ export function createMailEngine(input: {
     if (shouldDiscoverScopes) {
       idleGate.scopesDiscoveredAt = checkStamp(idleGate);
     }
+    const discoveryRequestCount = idleGate.requestCount;
     const discovery = shouldDiscoverScopes
       ? await discoverBootstrapScopes(session, signal)
       : undefined;
     if (shouldDiscoverScopes && discovery) {
-      idleGate.scopeDiscoveryBlockedAuth = discovery.status === "blocked_auth";
-      // A failed discovery retries on the normal clock, except blocked auth
-      // which backs off until the user reconnects or triggers a manual sync.
-      idleGate.nextScopeDiscoveryAtMs =
-        runtime.nowMs() +
-        (discovery.status === "ok"
-          ? LOW_PRIORITY_CATCH_UP_INTERVAL_MS
-          : discovery.status === "blocked_auth"
-            ? BLOCKED_AUTH_RETRY_INTERVAL_MS
-            : idleCatchUpIntervalMs);
+      const manualSyncArrived = idleGate.requestCount !== discoveryRequestCount;
+      if (discovery.status === "blocked_auth" && manualSyncArrived) {
+        idleGate.scopeDiscoveryBlockedAuth = false;
+        idleGate.nextScopeDiscoveryAtMs = 0;
+      } else {
+        idleGate.scopeDiscoveryBlockedAuth =
+          discovery.status === "blocked_auth";
+        // A failed discovery retries on the normal clock, except blocked auth
+        // which backs off until the user reconnects or triggers a manual sync.
+        idleGate.nextScopeDiscoveryAtMs =
+          runtime.nowMs() +
+          (discovery.status === "ok"
+            ? LOW_PRIORITY_CATCH_UP_INTERVAL_MS
+            : discovery.status === "blocked_auth"
+              ? BLOCKED_AUTH_RETRY_INTERVAL_MS
+              : idleCatchUpIntervalMs);
+      }
     }
     const discoveredScopes =
       discovery?.status === "ok" ? discovery.scopes : undefined;
@@ -2043,9 +2063,13 @@ export function createMailEngine(input: {
     ) {
       return;
     }
+    const requestCountBeforeRead = idleGate.requestCount;
     const outcome = await catchUpAssistant(account, signal);
     if (signal?.aborted) return;
-    if (outcome === "advanced") {
+    if (
+      outcome === "advanced" ||
+      idleGate.requestCount !== requestCountBeforeRead
+    ) {
       idleGate.nextAssistantCatchUpAtMs = 0;
     } else if (outcome === "blocked_auth") {
       idleGate.nextAssistantCatchUpAtMs =
@@ -2075,8 +2099,11 @@ export function createMailEngine(input: {
     });
     if (signal?.aborted) return "paused";
     if (page.status !== "ok") {
-      await noteConnection(account.accountId, page.status);
-      return page.status === "blocked_auth" ? "blocked_auth" : "paused";
+      if (page.status === "blocked_auth") {
+        await noteConnection(account.accountId, "blocked_auth");
+        return "blocked_auth";
+      }
+      return "paused";
     }
     await store.applyAssistantEntries({
       accountId: session.accountId,
