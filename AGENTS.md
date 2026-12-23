@@ -57,6 +57,11 @@
 - Env vars: add to `.env.example`, `env.ts`, and `turbo.json`. Prefix client-side with `NEXT_PUBLIC_`.
 - Never use dynamic Prisma transactions (`prisma.$transaction(async (tx) => ...)`).
 
+## Mail workflow verification
+- Keep decisions about concurrent mail operations in deterministic transition functions. Pass time, operation identity and completion events as inputs. Keep React, storage, timers and network effects at the boundary.
+- For new or changed mail concurrency behavior, update the relevant model and its implementation tests together. Include interleavings with neighboring workflows. Add a counterexample for a race fix and document bounds and assumptions in `scripts/mail-models/README.md`.
+- Run `pnpm verify:models` and the affected implementation tests. Review shared vector changes before regenerating them.
+
 ## Change Philosophy
 - Respect module boundaries: keep feature-specific logic in its owning feature and shared infrastructure generic.
 - Prefer the simplest, most readable change; only keep backwards compatibility when explicitly requested.

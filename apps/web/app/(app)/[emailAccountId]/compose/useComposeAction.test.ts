@@ -18,6 +18,7 @@ it.each([
     const first = result.current.run(action, () => pending);
     await result.current.run("send", perform);
     await result.current.run("discard", perform);
+    await result.current.run("popOut", perform);
     expect(perform).not.toHaveBeenCalled();
     fail(new Error("offline"));
     await expect(first).rejects.toThrow("offline");

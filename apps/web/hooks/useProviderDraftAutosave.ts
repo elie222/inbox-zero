@@ -1,5 +1,6 @@
 "use client";
 
+import { closeDraftSession } from "@/utils/mail-engine/compose-policy";
 import {
   useCallback,
   useEffect,
@@ -189,14 +190,14 @@ export function useProviderDraftAutosave<T>({
     };
     return () => {
       mounted.current = false;
-      if (
-        !sessionKey ||
-        status.current !== "running" ||
-        // Undo can match the last saved snapshot while a different one is
-        // in flight. Let the save finish before deciding the draft is clean.
-        (!activeSave.current && isPendingContentSaved())
-      )
-        cleanup.current();
+      const running = Boolean(sessionKey) && status.current === "running";
+      const saving = Boolean(activeSave.current);
+      const decision = closeDraftSession(
+        running,
+        saving,
+        running && !saving && isPendingContentSaved(),
+      );
+      if (decision === "release") cleanup.current();
       flushLatest();
     };
   }, [flush, isPendingContentSaved, sessionKey]);

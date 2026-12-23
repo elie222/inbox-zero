@@ -1,3 +1,4 @@
+import { canRetryUndo } from "@/utils/mail-engine/compose-policy";
 import type { I18n } from "@lingui/core";
 import { t } from "@lingui/core/macro";
 import { toast } from "sonner";
@@ -268,8 +269,7 @@ async function cancelSend(current: PendingUndoSend) {
   }
   if (
     result.status === "unavailable" &&
-    pending === current &&
-    Date.now() < current.holdUntil
+    canRetryUndo(pending === current, Date.now(), current.holdUntil)
   ) {
     const warning = toastError({
       description: t(

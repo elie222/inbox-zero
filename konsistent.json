@@ -3,6 +3,29 @@
   "version": "v1",
   "conventions": [
     {
+      "name": "compose-policy-is-independent",
+      "description": "Keep the verified compose decisions independent of UI and service modules.",
+      "paths": "apps/web/utils/mail-engine/compose-policy.ts",
+      "must": {
+        "importValuesFromCurrentDir": false,
+        "importValuesFromParents": false,
+        "importValuesFromExternals": false
+      }
+    },
+    {
+      "name": "compose-uses-verified-decisions",
+      "description": "Keep the composer connected to the decisions exercised by the mail models.",
+      "paths": [
+        "apps/web/app/(app)/{account}/compose/useComposeAction.ts",
+        "apps/web/app/(app)/{account}/compose/undo-send.ts",
+        "apps/web/components/email-list/EmailThread.tsx",
+        "apps/web/hooks/useProviderDraftAutosave.ts"
+      ],
+      "must": {
+        "importValuesFrom": "@/utils/mail-engine/compose-policy"
+      }
+    },
+    {
       "name": "workspace-packages-required-files",
       "description": "Workspace packages must include package.json and tsconfig.json.",
       "paths": ["packages/{packageName}", "!packages/tsconfig"],
