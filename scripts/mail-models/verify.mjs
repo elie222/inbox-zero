@@ -38,6 +38,7 @@ const models = {
   delivery: 1484,
   recovery: 40,
   readback: 8,
+  editRetry: 9,
   backup: 8,
   compose: 4,
   copies: 13,
@@ -88,6 +89,11 @@ try {
       "return [openedId, ...recent.slice(-49)]",
       "return recent",
       "preserveOpenedCopy",
+    ],
+    editRetry: [
+      "editTime === storedTime && sameWriter",
+      "editTime === storedTime",
+      "preserveConcurrentEdit",
     ],
     readback: [
       "sameWrite && storedRevision === (expectedRevision ?? 0) + 1",

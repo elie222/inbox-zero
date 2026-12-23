@@ -244,6 +244,7 @@ describe("local reply drafts", () => {
     if (shouldRestore) {
       const {
         updatedAt: _time,
+        writerId: _writer,
         sessionMessageId: _session,
         ...expected
       } = state;
@@ -407,6 +408,64 @@ describe("local reply drafts", () => {
     expect(await recover!()).toBe(true);
     expect((await getReplyDraft(replyIdentity))?.content).toEqual(content);
     expect(getReplyDraftThreadKeys()).toBe("account:thread");
+  });
+
+  it.each([
+    ["older", 1000, "Queued"],
+    ["same time", 2000, "Other tab"],
+    ["newer", 3000, "Other tab"],
+  ] as const)("checks the competing save (%s) before retrying the queued edit after Undo", async (_when, updatedAt, expected) => {
+    const client = createRevisionCheckingClient();
+    setActiveMailClient(client as never);
+    const writer = createReplyDraftWriter(replyIdentity);
+    await writer.save(content);
+    const recover = await writer.clear();
+    const next = createReplyDraftWriter(
+      replyIdentity,
+      (await getReplyDraft(replyIdentity))!.revision,
+    );
+    const save = client.saveDraft.getMockImplementation()!;
+    const started = Promise.withResolvers<void>();
+    const resume = Promise.withResolvers<void>();
+    client.saveDraft.mockImplementationOnce(async (input) => {
+      const saved = await save(input);
+      started.resolve();
+      await resume.promise;
+      if (saved.status !== "saved") throw new Error("expected save");
+      const values = { ...content.values, subject: "Other tab" };
+      await save({
+        ...input,
+        expectedRevision: saved.draftRevision,
+        content: {
+          ...input.content,
+          subject: values.subject,
+          clientState: JSON.stringify({
+            ...content,
+            values,
+            updatedAt,
+            sessionMessageId: replyIdentity.messageId,
+          }),
+        },
+      });
+      return saved;
+    });
+    const recovery = recover!();
+    await started.promise;
+    const clock = vi.spyOn(Date, "now").mockReturnValue(2000);
+    const edit = next.save({
+      ...content,
+      values: { ...content.values, subject: "Queued" },
+    });
+    clock.mockRestore();
+    resume.resolve();
+    await Promise.all([recovery, edit]);
+    expect((await getReplyDraft(replyIdentity))?.content?.values.subject).toBe(
+      "Queued",
+    );
+    clearLocalReplyDrafts();
+    expect((await getReplyDraft(replyIdentity))?.content?.values.subject).toBe(
+      expected,
+    );
   });
 
   it("does not retry late Undo over a newer engine draft", async () => {
@@ -1651,7 +1710,9 @@ describe("drafts still saving when the page is left", () => {
     expect(localStorage.length).toBe(0);
   });
 
-  it("keeps a newer save from another tab over a draft kept from a reload", async () => {
+  it.each([
+    1000, 2000,
+  ])("keeps another tab’s save at %i over an equal or older backup", async (time) => {
     const engine = createRevisionCheckingClient();
     const leaving = await loadPage({
       saveDraft: () => new Promise(() => {}),
@@ -1666,7 +1727,7 @@ describe("drafts still saving when the page is left", () => {
 
     vi.resetModules();
     const otherTab = await loadPage(engine);
-    clock.mockReturnValue(2000);
+    clock.mockReturnValue(time);
     await otherTab.drafts.createReplyDraftWriter(replyIdentity).save({
       ...content,
       composeMode: "reply",

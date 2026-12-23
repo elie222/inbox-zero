@@ -7,7 +7,7 @@ The web app imports only the decision functions. No checker runs in the app.
 
 Each TypeScript model exports actions and an invariant. TLA-ts explores
 reachable states until its queue is empty. The runner checks minimum state
-counts and also requires specific counterexamples from eleven temporary mutations
+counts and also requires specific counterexamples from twelve temporary mutations
 of the production policy. Removing the lock during discard must violate
 `exclusive`. Picking the oldest available draft must violate `oneEditor`.
 Additional counterexamples are described below.
@@ -19,6 +19,7 @@ including when sync has removed that copy. It runs outside the app.
 
 | Model | Bounded inputs and guarantee | Implementation exercised |
 | --- | --- | --- |
+| editRetry | One queued edit at time 2 reads a conflicting revision with time 1, 2 or 3. Only the same writer can break a tie. Ignoring ownership overwrites another tab’s simultaneous save and violates `preserveConcurrentEdit`. Assumes comparable clocks and an atomic revision check on retry. | canRetryReplyEdit |
 | readback | Undo loses its response. Another writer can take revision 2 before Undo commits or resave at revision 3. Matching text may be shown, but a queued discard requires the recovery write ID and exact revision. Assumes SQLite increments each draft revision by one and checks it atomically at clear. | reconcileUndoSave |
 | recovery | One late Undo save, one queued edit or discard, offline failure, lost response with successful readback, competing tab, client change and sign-out. Publishing over a queued writer violates `preserveOwnership`. | afterUndoSave and reconcileUndoSave |
 | backup | Three edit times relative to a recovered snapshot. Replacing a different edit on a tie violates `preserveNewest`. | keepDraftBackup |
