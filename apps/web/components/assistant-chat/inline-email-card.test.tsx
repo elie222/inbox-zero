@@ -333,6 +333,42 @@ describe("InlineEmailCard", () => {
     expect(result.current.canOpenInReader).toBe(true);
   });
 
+  it("limits automatic refreshes during bursts but leaves manual refresh available", () => {
+    vi.useFakeTimers();
+    try {
+      const mutate = vi.fn();
+      const messages = [{ id: "a" }];
+      mockUseSWR.mockReturnValue({ data: { thread: { messages } }, mutate });
+      mockLocalThread.mockReturnValue({ data: { thread: { messages } } });
+      const { result, rerender, unmount } = renderHook(() =>
+        useChatThread({ id: "thread-1" }),
+      );
+      const replies: { id: string }[] = [];
+      function reply(id: string) {
+        replies.push({ id });
+        mockLocalThread.mockReturnValue({
+          data: { thread: { messages: [...messages, ...replies] } },
+        });
+        rerender();
+      }
+      reply("b");
+      vi.advanceTimersByTime(1000);
+      reply("c");
+      reply("d");
+      expect(mutate).toHaveBeenCalledTimes(1);
+      result.current.mutate();
+      expect(mutate).toHaveBeenCalledTimes(2);
+      vi.advanceTimersByTime(29_000);
+      expect(mutate).toHaveBeenCalledTimes(3);
+      reply("e");
+      unmount();
+      vi.advanceTimersByTime(30_000);
+      expect(mutate).toHaveBeenCalledTimes(3);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("revalidates once when sync removes the newest reply", () => {
     const mutate = vi.fn();
     const data = { thread: { messages: [{ id: "a" }, { id: "b" }] } };

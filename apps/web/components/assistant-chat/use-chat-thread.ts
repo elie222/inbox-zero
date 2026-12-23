@@ -1,3 +1,4 @@
+import throttle from "lodash/throttle";
 import { useEffect, useMemo, useRef } from "react";
 import useSWR from "swr";
 import type { ThreadResponse } from "@/app/api/threads/[id]/route";
@@ -30,10 +31,15 @@ export function useChatThread({ id }: { id: string }) {
       ids.add(message.id);
     return ids;
   }, [local.data, local.localAvailability?.recentNonDraftMessageIds]);
+  // A complete read can fetch up to 1,000 messages. Coalesce bursts of replies.
+  const refresh = useMemo(() => throttle(() => mutate(), 30_000), [mutate]);
+  useEffect(() => () => refresh.cancel(), [refresh]);
+
   const previous = useRef({ emailAccountId, id, latestId });
   useEffect(() => {
     const before = previous.current;
     if (before.emailAccountId !== emailAccountId || before.id !== id) {
+      refresh.cancel();
       previous.current = { emailAccountId, id, latestId };
       return;
     }
@@ -43,7 +49,7 @@ export function useChatThread({ id }: { id: string }) {
     if (before.latestId === latestId || !local.data) return;
     const removed = before.latestId && !synced.has(before.latestId);
     if (removed || (latestId && !hasLatest && (data || before.latestId)))
-      mutate();
+      refresh();
   }, [
     emailAccountId,
     id,
@@ -51,7 +57,7 @@ export function useChatThread({ id }: { id: string }) {
     data,
     error,
     hasLatest,
-    mutate,
+    refresh,
     local.data,
     synced,
   ]);
