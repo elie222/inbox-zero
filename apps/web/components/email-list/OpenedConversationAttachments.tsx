@@ -9,6 +9,8 @@ import {
   useState,
   type ReactNode,
 } from "react";
+import { useLingui } from "@lingui/react/macro";
+import { toastError } from "@/components/Toast";
 import type { LocalRevision } from "@inboxzero/mail-core/identities";
 import { useConversationMembership } from "@/hooks/useThread";
 import { AttachmentPreviewProvider } from "./AttachmentPreview";
@@ -128,6 +130,7 @@ function useDownloadOwner(
   messages: { id: string }[],
   partial?: PartialConversation,
 ) {
+  const { t } = useLingui();
   const transfers = useRef(new Map<string, Download>());
   const [active, setActive] = useState(new Map<string, string>());
   useLayoutEffect(() => {
@@ -166,11 +169,12 @@ function useDownloadOwner(
     for (const [id, transfer] of transfers.current) {
       const { controller } = transfer;
       if (missing.has(id)) {
-        if (partial && membership.status === "pending") {
+        if (partial && membership.status !== "ready") {
           if (transfer.status === "confirmed") {
             const timer = setTimeout(() => {
               controller.abort();
               finish(id);
+              toastError({ description: t`Failed to download attachment` });
             }, 30_000);
             transfers.current.set(id, {
               status: "checking",
@@ -195,7 +199,7 @@ function useDownloadOwner(
         }
       }
     }
-  }, [missing, partial, membership.status, membership.data, finish]);
+  }, [missing, partial, membership.status, membership.data, finish, t]);
   return {
     active,
     complete(id: string, signal: AbortSignal, save: () => void) {

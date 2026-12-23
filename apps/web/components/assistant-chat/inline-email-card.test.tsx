@@ -24,6 +24,7 @@ import {
 } from "@/components/email-list/OpenedConversationAttachments";
 import { useChatThread } from "@/components/assistant-chat/use-chat-thread";
 import { fetchAttachment, saveBlob } from "@/utils/attachments/download";
+import { toastError } from "@/components/Toast";
 import { getEmailUrlForMessage } from "@/utils/url";
 import { createStore, Provider as JotaiProvider } from "jotai";
 import { mailPreviewAtom, mailScreenMountedAtom } from "@/store/mail-preview";
@@ -1673,6 +1674,7 @@ describe("InlineEmailCard", () => {
     "present",
     "removed",
     "unavailable",
+    "recovered",
     "timeout",
   ])("holds a finished download while off-page membership is pending (%s)", async (outcome) => {
     const message = {
@@ -1705,18 +1707,28 @@ describe("InlineEmailCard", () => {
       view.rerender(page(2));
       await act(async () => pending.resolve(new Blob(["data"])));
       expect(saveBlob).not.toHaveBeenCalled();
-      if (outcome === "timeout") act(() => vi.advanceTimersByTime(30_000));
-      else {
-        mockMembership.mockReturnValue(
-          outcome === "unavailable"
-            ? null
-            : { matchedMessageIds: outcome === "present" ? ["boundary"] : [] },
-        );
+      if (outcome === "unavailable" || outcome === "recovered") {
+        mockMembership.mockReturnValue(null);
         view.rerender(page(3));
+        expect(
+          vi.mocked(fetchAttachment).mock.calls[0][0].signal?.aborted,
+        ).toBe(false);
+        expect(saveBlob).not.toHaveBeenCalled();
       }
-      expect(saveBlob).toHaveBeenCalledTimes(outcome === "present" ? 1 : 0);
+      const timedOut = outcome === "timeout" || outcome === "unavailable";
+      const confirmed = outcome === "present" || outcome === "recovered";
+      if (timedOut) act(() => vi.advanceTimersByTime(30_000));
+      else {
+        mockMembership.mockReturnValue({
+          matchedMessageIds: confirmed ? ["boundary"] : [],
+        });
+        view.rerender(page(4));
+        act(() => vi.advanceTimersByTime(30_000));
+      }
+      expect(toastError).toHaveBeenCalledTimes(timedOut ? 1 : 0);
+      expect(saveBlob).toHaveBeenCalledTimes(confirmed ? 1 : 0);
       expect(vi.mocked(fetchAttachment).mock.calls[0][0].signal?.aborted).toBe(
-        outcome !== "present",
+        !confirmed,
       );
     } finally {
       mockMembership.mockReset();
