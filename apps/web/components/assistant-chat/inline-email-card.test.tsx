@@ -1028,6 +1028,26 @@ describe("InlineEmailCard", () => {
     }
   });
 
+  it("blocks reader handoff while a removed reply is still a local draft", () => {
+    const thread = { id: "thread-1", messages: [{ id: "first" }] };
+    mockUseSWR.mockReturnValue({ data: { thread, absentIds: ["removed"] } });
+    const local = { data: { thread } };
+    mockLocalThread.mockReturnValue({
+      ...local,
+      localAvailability: { draftIds: ["removed"] },
+    });
+    const { result, rerender } = renderHook(() =>
+      useChatThread({ id: thread.id }),
+    );
+    expect(result.current.canOpenInReader).toBe(false);
+    mockLocalThread.mockReturnValue({
+      ...local,
+      localAvailability: { draftIds: ["another"] },
+    });
+    rerender();
+    expect(result.current.canOpenInReader).toBe(true);
+  });
+
   it("checks removed replies outside the loaded reader page before handoff", () => {
     const thread = { id: "thread-1", messages: [{ id: "first" }] };
     mockUseSWR.mockReturnValue({ data: { thread, absentIds: ["removed"] } });

@@ -108,6 +108,9 @@ export function useThread(
     if (!data || !view) return;
     return {
       hasMessages: view.messages.length > 0,
+      draftIds: view.messages
+        .filter((message) => message.metadata.roles.includes("draft"))
+        .map((message) => message.key.messageId),
       requestSync: () => client?.requestSync([view.key.accountId]),
       missingBodyIds: missingConversationBodyIds(view),
       retryBody: (id: string) => {

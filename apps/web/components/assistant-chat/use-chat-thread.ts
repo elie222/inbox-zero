@@ -206,7 +206,9 @@ export function useChatThread({ id }: { id: string }) {
 
   // The reader can page into a removed reply outside the loaded and recent IDs.
   const readerHasRemoved = Boolean(
-    removed && [...removed].some((id) => synced.has(id)),
+    removed &&
+      ([...removed].some((id) => synced.has(id)) ||
+        local.localAvailability?.draftIds?.some((id) => removed.has(id))),
   );
   const checkRemoved =
     local.localAvailability?.hasMore && removed?.size && !readerHasRemoved

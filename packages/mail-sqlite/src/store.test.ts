@@ -282,6 +282,11 @@ describe("sqlite mail store", () => {
       "m1",
     ]);
     expect(view.recentNonDraftMessageIds).toEqual(["reply", "m1"]);
+    const checked = await store.readConversation(
+      { accountId: "acc-1", conversationId: "c1" },
+      { pageSize: 1, after: null, checkMessageIds: ["draft-2"] },
+    );
+    expect(checked.view.matchedMessageIds).toEqual(["draft-2"]);
     await store.close();
   });
 

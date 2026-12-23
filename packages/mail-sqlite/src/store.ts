@@ -1272,7 +1272,7 @@ export async function createSqliteMailStore(
         const matched = checkedIds
           ? await tx.query(
               `SELECT message_id FROM effective_messages
-               WHERE account_id = ? AND conversation_id = ? AND in_draft = 0 ${membershipFilter}`,
+               WHERE account_id = ? AND conversation_id = ? ${membershipFilter}`,
               membershipParams,
             )
           : undefined;
