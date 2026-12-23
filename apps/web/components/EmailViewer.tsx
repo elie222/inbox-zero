@@ -68,13 +68,16 @@ export function ThreadContent({
   topRightComponent?: React.ReactNode;
   onSendSuccess?: (messageId: string, threadId: string) => void;
 }) {
-  const { data, isLoading, error, mutate } = useThread({ id: threadId });
+  const { data, isLoading, error, mutate, localAvailability } = useThread({
+    id: threadId,
+  });
 
   return (
     <ErrorBoundary extra={{ component: "ThreadContent", threadId }}>
       <LoadingContent loading={isLoading} error={error}>
         {data && (
           <EmailThread
+            partialRevision={localAvailability?.partialRevision}
             key={data.thread.id}
             messages={data.thread.messages}
             refetch={mutate}

@@ -9,6 +9,8 @@ import {
   useState,
   type ReactNode,
 } from "react";
+import type { LocalRevision } from "@inboxzero/mail-core/identities";
+import { useConversationMembership } from "@/hooks/useThread";
 import { AttachmentPreviewProvider } from "./AttachmentPreview";
 import { createOpenedConversationAttachments } from "@/utils/attachments/opened-conversation";
 const Context = createContext<
@@ -21,12 +23,14 @@ const Downloads = createContext<ReturnType<typeof useDownloadOwner> | null>(
 export function OpenedConversationAttachments({
   emailAccountId,
   threadId,
+  partialRevision,
   messages,
   children,
   allowUncached = false,
 }: {
   emailAccountId: string;
   threadId: string;
+  partialRevision?: LocalRevision | null;
   messages: { id: string }[];
   children: ReactNode;
   allowUncached?: boolean;
@@ -68,7 +72,14 @@ export function OpenedConversationAttachments({
   return (
     <Context.Provider value={session}>
       <AttachmentPreviewProvider key={`${emailAccountId}:${threadId}`}>
-        <AttachmentDownloads messages={messages}>
+        <AttachmentDownloads
+          messages={messages}
+          partial={
+            partialRevision === undefined
+              ? undefined
+              : { emailAccountId, threadId, revision: partialRevision }
+          }
+        >
           {children}
         </AttachmentDownloads>
       </AttachmentPreviewProvider>
@@ -79,14 +90,22 @@ export function useOpenedConversationAttachments() {
   return useContext(Context);
 }
 
+type PartialConversation = {
+  emailAccountId: string;
+  threadId: string;
+  revision: LocalRevision | null;
+};
+
 export function AttachmentDownloads({
+  partial,
   children,
   messages,
 }: {
   children: ReactNode;
+  partial?: PartialConversation;
   messages: { id: string }[];
 }) {
-  const downloads = useDownloadOwner(messages);
+  const downloads = useDownloadOwner(messages, partial);
   return <Downloads.Provider value={downloads}>{children}</Downloads.Provider>;
 }
 
@@ -96,7 +115,10 @@ export function useAttachmentDownloads() {
   return downloads;
 }
 
-function useDownloadOwner(messages: { id: string }[]) {
+function useDownloadOwner(
+  messages: { id: string }[],
+  partial?: PartialConversation,
+) {
   const controllers = useRef(new Map<string, AbortController>());
   const [active, setActive] = useState(new Map<string, string>());
   useLayoutEffect(() => {
@@ -114,13 +136,26 @@ function useDownloadOwner(messages: { id: string }[]) {
       return next;
     });
   }, []);
+  const missing = useMemo(() => {
+    const ids = new Set(active.keys());
+    if (ids.size) for (const message of messages) ids.delete(message.id);
+    return ids;
+  }, [active, messages]);
+  const membership = useConversationMembership(
+    partial?.emailAccountId ?? "",
+    partial?.threadId ?? "",
+    partial ? missing : undefined,
+    partial?.revision ?? null,
+  );
   useLayoutEffect(() => {
-    for (const [id, controller] of controllers.current) {
-      if (messages.some((message) => message.id === id)) continue;
-      controller.abort();
+    // A sync can push an active message past the reader's loaded page.
+    if (partial && !membership?.matchedMessageIds) return;
+    for (const id of missing) {
+      if (membership?.matchedMessageIds?.includes(id)) continue;
+      controllers.current.get(id)?.abort();
       finish(id);
     }
-  }, [messages, finish]);
+  }, [missing, partial, membership, finish]);
   return {
     active,
     finish,

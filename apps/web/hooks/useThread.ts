@@ -207,6 +207,7 @@ export function useThread(
           .map((message) => message.key.messageId),
       deletedMessageIds: view.deletedMessageIds,
       unscopedDeletionIds: view.unscopedDeletionIds,
+      partialRevision: view.nextPage ? snapshot.revision : undefined,
       hasMore: Boolean(view.nextPage),
       loadingMore,
       loadMore: () =>
@@ -226,6 +227,7 @@ export function useThread(
     pageSize,
     view,
     legacyMessages,
+    snapshot.revision,
   ]);
 
   return {

@@ -61,3 +61,9 @@ may already have advanced the checkpoint past deletes for messages it never
 stored. Migration cannot reconstruct those events. The same limitation applies
 after checkpoint expiry or an in-place downgrade. A fresh provider response
 can still show such a message until the provider reflects the deletion.
+
+For messages never stored locally, opening the store prunes deletion records
+older than 30 days. This bounds retention of message IDs. The 30-day window
+is a local storage policy, not a provider consistency guarantee. After pruning,
+the preview uses a fresh provider read and cannot suppress a stale result
+based on the expired record.

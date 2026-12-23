@@ -16,6 +16,10 @@ import {
   InlineEmailDetail,
   InlineEmailList,
 } from "@/components/assistant-chat/inline-email-card";
+import {
+  OpenedConversationAttachments,
+  useAttachmentDownloads,
+} from "@/components/email-list/OpenedConversationAttachments";
 import { useChatThread } from "@/components/assistant-chat/use-chat-thread";
 import { fetchAttachment, saveBlob } from "@/utils/attachments/download";
 import { getEmailUrlForMessage } from "@/utils/url";
@@ -1619,6 +1623,44 @@ describe("InlineEmailCard", () => {
     expect(vi.mocked(fetchAttachment).mock.calls[0][0].signal?.aborted).toBe(
       true,
     );
+  });
+
+  it("checks off-page download membership before cancelling a reader download", () => {
+    let signal: AbortSignal | undefined;
+    function Download() {
+      const downloads = useAttachmentDownloads();
+      return (
+        <button
+          type="button"
+          onClick={() => {
+            signal = downloads.start("boundary", "file");
+          }}
+        >
+          Download
+        </button>
+      );
+    }
+    const page = (sequence: number) => (
+      <OpenedConversationAttachments
+        emailAccountId="account-1"
+        threadId="thread-1"
+        partialRevision={{ databaseEpoch: "epoch", sequence }}
+        messages={[{ id: sequence === 1 ? "boundary" : "older" }]}
+      >
+        <Download />
+      </OpenedConversationAttachments>
+    );
+    const view = render(page(1));
+    fireEvent.click(screen.getByRole("button", { name: "Download" }));
+    view.rerender(page(2));
+    expect(signal?.aborted).toBe(false);
+    mockMembership.mockReturnValue({ matchedMessageIds: ["boundary"] });
+    view.rerender(page(3));
+    expect(signal?.aborted).toBe(false);
+    mockMembership.mockReturnValue({ matchedMessageIds: [] });
+    view.rerender(page(4));
+    expect(signal?.aborted).toBe(true);
+    mockMembership.mockReset();
   });
 
   it("shares the speculative attachment budget across conversation pages", () => {

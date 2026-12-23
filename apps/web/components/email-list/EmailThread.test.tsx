@@ -78,12 +78,18 @@ vi.mock("@/components/email-list/EmailDetails", () => ({
 vi.mock("@/components/email-list/ThreadDeliveryStatus", () => ({
   ThreadDeliveryStatus: () => null,
 }));
+const attachmentRows = vi.fn();
 vi.mock("@/components/email-list/OpenedConversationAttachments", () => ({
   OpenedConversationAttachments: ({
     children,
+    messages,
   }: {
     children: React.ReactNode;
-  }) => children,
+    messages: ThreadMessage[];
+  }) => {
+    attachmentRows(messages.map((m) => m.id));
+    return children;
+  },
 }));
 const { localDrafts } = vi.hoisted(() => ({
   localDrafts: { current: [] as StoredReplyDraft[], isLoading: false },
@@ -237,6 +243,9 @@ describe("EmailThread reply composer", () => {
         screen.getAllByRole("textbox", { name: "Email message" }),
       ).toHaveLength(1);
       expect(composerMounts).toBe(1);
+      expect(attachmentRows).toHaveBeenLastCalledWith(
+        expect.arrayContaining(["race-v1"]),
+      );
     }
 
     rememberReplacedDraftMessage("account-1", "race-v1", "race-v2");

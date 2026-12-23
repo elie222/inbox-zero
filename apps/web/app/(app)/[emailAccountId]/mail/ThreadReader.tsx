@@ -66,6 +66,7 @@ export type ThreadReaderProps = {
     failedBodyRetries?: ComponentProps<typeof EmailThread>["failedBodyRetries"];
     outgoing: OutgoingThreadMessage[];
     sendOperationIds: Map<string, string>;
+    partialRevision?: ComponentProps<typeof EmailThread>["partialRevision"];
     hasMore: boolean;
     loadingMore: boolean;
     loadMore: () => unknown;
@@ -270,6 +271,7 @@ export function ThreadReader({
           autoOpenForwardForMessageId={autoOpenForwardForMessageId}
           key={threadId}
           messages={messages}
+          partialRevision={localAvailability?.partialRevision}
           allowRemoteImages={localAvailability?.allowRemoteImages}
           missingBodyIds={localAvailability?.missingBodyIds}
           failedBodyRetries={localAvailability?.failedBodyRetries}

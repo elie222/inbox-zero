@@ -1,3 +1,4 @@
+import type { LocalRevision } from "@inboxzero/mail-core/identities";
 import type { BodyRetry } from "./MessageBodyRetry";
 import { OpenedConversationAttachments } from "./OpenedConversationAttachments";
 import {
@@ -41,6 +42,7 @@ const NO_OUTGOING: OutgoingThreadMessage[] = [];
 const SENT_REPLY_HANDOFF_TIMEOUT_MS = 1000;
 
 export function EmailThread({
+  partialRevision,
   allowRemoteImages,
   messages,
   missingBodyIds,
@@ -61,6 +63,7 @@ export function EmailThread({
   renderMessageMenu,
   enableMessageNavigation = false,
 }: {
+  partialRevision?: LocalRevision | null;
   messages: ThreadMessage[];
   allowRemoteImages?: boolean;
   missingBodyIds?: Set<string>;
@@ -392,7 +395,8 @@ export function EmailThread({
 
   return (
     <OpenedConversationAttachments
-      messages={messages}
+      messages={threadMessages}
+      partialRevision={partialRevision}
       allowUncached
       emailAccountId={emailAccountId}
       threadId={threadId}
