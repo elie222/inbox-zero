@@ -394,7 +394,12 @@ export async function forgetReplyDraftProvider(
     if (currentEpoch(identity.emailAccountId) !== epoch) return;
     const current = drafts.get(draftKey(identity));
     if (current?.content?.providerDraftId !== providerDraftId) return;
-    const content = withoutProviderMetadata(current.content);
+    const {
+      providerDraftId: _draftId,
+      providerDraftCreationUnconfirmed: _unconfirmed,
+      providerDraftMessageIds: _messageIds,
+      ...content
+    } = current.content;
     replaceProviderMetadata(current, content);
     await persistEngineReplyDraft(identity, content, epoch).catch(() => {});
   });
@@ -939,37 +944,21 @@ async function clearEngineReplyDraft(
 function comparableReplyDraft(stored: DraftContent) {
   const state = parseReplyDraftState(stored);
   if (!state) return;
-  const {
-    clientState: _clientState,
-    providerDraftId,
-    providerDraftMessageIds,
-    ...fields
-  } = stored;
-  // Legacy drafts without a compose request ID still need their mailbox
-  // identifiers to distinguish independent drafts with the same text.
-  if (!state.content.requestId)
-    return {
-      ...fields,
-      providerDraftId,
-      providerDraftMessageIds,
-      sessionMessageId: state.sessionMessageId,
-      content: state.content,
-    };
-  return {
-    ...fields,
-    sessionMessageId: state.sessionMessageId,
-    content: withoutProviderMetadata(state.content),
-  };
-}
+  const { clientState: _clientState, ...fields } = stored;
+  const { sessionMessageId, content } = state;
+  // Gmail can rotate message IDs on each save. Only ignore those aliases
+  // when both snapshots identify the same confirmed draft and session.
+  if (
+    !content.requestId ||
+    !content.providerDraftId ||
+    content.providerDraftId !== stored.providerDraftId ||
+    content.providerDraftCreationUnconfirmed
+  )
+    return { ...fields, sessionMessageId, content };
 
-function withoutProviderMetadata(draft: ReplyDraftContent) {
-  const {
-    providerDraftId: _draftId,
-    providerDraftCreationUnconfirmed: _unconfirmed,
-    providerDraftMessageIds: _messageIds,
-    ...content
-  } = draft;
-  return content;
+  const { providerDraftMessageIds: _storedIds, ...draft } = fields;
+  const { providerDraftMessageIds: _messageIds, ...reply } = content;
+  return { ...draft, sessionMessageId, content: reply };
 }
 
 async function persistEngineReplyDraft(

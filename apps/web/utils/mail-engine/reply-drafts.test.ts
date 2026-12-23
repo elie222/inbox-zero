@@ -101,7 +101,10 @@ describe("local reply drafts", () => {
 
   it.each([
     ["timestamp", false],
-    ["provider", false],
+    ["provider", true],
+    ["unconfirmed", true],
+    ["no mailbox draft", true],
+    ["removed binding", true],
     ["message", false],
     ["recipient", true],
     ["session", true],
@@ -115,17 +118,16 @@ describe("local reply drafts", () => {
     const initial = {
       ...content,
       requestId: change === "legacy mailbox ID" ? undefined : "session",
-      providerDraftId: "draft",
+      providerDraftId: change === "no mailbox draft" ? undefined : "draft",
     };
     await writer.save(initial);
     const original = client.saveDraft.mock.calls[0][0].content;
     const state = JSON.parse(String(original.clientState));
     state.updatedAt += 1;
     if (change !== "timestamp") state.providerDraftMessageIds = ["replacement"];
-    if (change === "provider") {
-      state.providerDraftId = "replacement-draft";
-      state.providerDraftCreationUnconfirmed = false;
-    }
+    if (change === "provider") state.providerDraftId = "replacement-draft";
+    if (change === "unconfirmed") state.providerDraftCreationUnconfirmed = true;
+    if (change === "removed binding") state.providerDraftId = undefined;
     if (change === "body") state.draft.editableHtml = "<p>Updated reply</p>";
     if (change === "recipient") state.values.bcc = "new@example.com";
     if (change === "session") state.requestId = "other";
@@ -135,7 +137,9 @@ describe("local reply drafts", () => {
       expectedRevision: 1,
       content: {
         ...original,
-        providerDraftId: state.providerDraftId,
+        ...(change !== "no mailbox draft" && {
+          providerDraftId: state.providerDraftId,
+        }),
         clientState: JSON.stringify(state),
       },
     });
