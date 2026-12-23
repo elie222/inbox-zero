@@ -567,7 +567,7 @@ export class OutlookProvider implements EmailProvider {
   }
 
   async archiveThread(threadId: string, ownerEmail: string): Promise<void> {
-    await archiveThread({
+    const result = await archiveThread({
       client: this.client,
       threadId,
       ownerEmail,
@@ -575,6 +575,7 @@ export class OutlookProvider implements EmailProvider {
       folderId: "archive",
       logger: this.logger,
     });
+    if (result?.status === 404) throw new MailThreadNotFoundError();
   }
 
   async archiveThreadWithLabel(

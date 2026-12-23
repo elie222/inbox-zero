@@ -339,6 +339,87 @@ describe("archiveThread", () => {
 
     expect(post).not.toHaveBeenCalled();
   });
+
+  it("skips messages already in the destination folder, Sent Items, Drafts, or Deleted Items", async () => {
+    mockGetFolderIds.mockResolvedValue({
+      inbox: "inbox-id",
+      archive: "archive-id",
+      sentitems: "sent-id",
+      drafts: "drafts-id",
+      deleteditems: "deleted-id",
+    });
+    const { client, postedPaths } = createPagingClient([
+      {
+        value: [
+          { id: "m-inbox", parentFolderId: "inbox-id" },
+          { id: "m-already-archived", parentFolderId: "archive-id" },
+          { id: "m-sent", parentFolderId: "sent-id" },
+          { id: "m-draft", parentFolderId: "drafts-id" },
+          { id: "m-deleted", parentFolderId: "deleted-id" },
+        ],
+      },
+    ]);
+
+    const result = await archiveThread({
+      client,
+      threadId: "thread-1",
+      ownerEmail: "user@example.com",
+      actionSource: "automation",
+      folderId: "archive",
+      logger: createTestLogger(),
+    });
+
+    expect(result).toEqual({ status: 200 });
+    expect(postedPaths).toEqual(["/me/messages/m-inbox/move"]);
+  });
+
+  it("succeeds without moving when all thread messages are already in skipped folders", async () => {
+    mockGetFolderIds.mockResolvedValue({
+      archive: "archive-id",
+      sentitems: "sent-id",
+    });
+    const { client, post } = createPagingClient([
+      {
+        value: [
+          { id: "m-already-archived", parentFolderId: "archive-id" },
+          { id: "m-sent", parentFolderId: "sent-id" },
+        ],
+      },
+    ]);
+
+    const result = await archiveThread({
+      client,
+      threadId: "thread-1",
+      ownerEmail: "user@example.com",
+      actionSource: "automation",
+      folderId: "archive",
+      logger: createTestLogger(),
+    });
+
+    expect(result).toEqual({ status: 200 });
+    expect(post).not.toHaveBeenCalled();
+  });
+
+  it("fails when one message succeeds and another fails with a non-404 error", async () => {
+    const { client, post } = createPagingClient([
+      { value: [{ id: "m1" }, { id: "m2" }] },
+    ]);
+    post
+      .mockResolvedValueOnce(undefined)
+      .mockRejectedValueOnce(
+        Object.assign(new Error("Service unavailable"), { statusCode: 500 }),
+      );
+
+    await expect(
+      archiveThread({
+        client,
+        threadId: "thread-1",
+        ownerEmail: "user@example.com",
+        actionSource: "automation",
+        logger: createTestLogger(),
+      }),
+    ).rejects.toThrow("Service unavailable");
+  });
 });
 
 describe("markReadThread", () => {

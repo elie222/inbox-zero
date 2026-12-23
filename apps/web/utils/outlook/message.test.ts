@@ -694,11 +694,14 @@ describe("queryBatchMessages", () => {
   });
 
   it("uses literal Graph search with local metadata filtering, retaining empty-page cursors", async () => {
+    let skip = 0;
     const request = createMockMessagesRequest();
-    request.get.mockResolvedValue({
-      value: [{ id: "read", isRead: true }],
-      "@odata.nextLink":
-        "https://graph.microsoft.com/v1.0/me/messages?$skip=20",
+    request.get.mockImplementation(async () => {
+      skip += 20;
+      return {
+        value: [{ id: "read", isRead: true }],
+        "@odata.nextLink": `https://graph.microsoft.com/v1.0/me/messages?$skip=${skip}`,
+      };
     });
     const api = vi.fn().mockReturnValue(request);
     const result = await queryBatchMessages(
@@ -723,7 +726,7 @@ describe("queryBatchMessages", () => {
     expect(request.filter).not.toHaveBeenCalled();
     expect(request.orderby).not.toHaveBeenCalled();
     expect(result.messages).toEqual([]);
-    expect(result.nextPageToken).toContain("$skip=20");
+    expect(result.nextPageToken).toContain("$skip=100");
   });
 
   it("keeps matching unread messages when applying metadata to text search", async () => {
@@ -1157,6 +1160,106 @@ describe("queryBatchMessages", () => {
     expect(result.messages.map((message) => message.id)).toEqual([
       "matching-message",
     ]);
+  });
+
+  it("accumulates sender-filtered search results across subsequent pages until maxResults", async () => {
+    const request = createMockMessagesRequest();
+    request.get
+      .mockResolvedValueOnce({
+        value: [
+          {
+            id: "other-1",
+            conversationId: "thread-other-1",
+            from: { emailAddress: { address: "other@example.com" } },
+          },
+        ],
+        "@odata.nextLink":
+          "https://graph.microsoft.com/v1.0/me/messages?$search=invoice&$skip=2",
+      })
+      .mockResolvedValueOnce({
+        value: [
+          {
+            id: "match-1",
+            conversationId: "thread-1",
+            from: { emailAddress: { address: "sender@example.com" } },
+          },
+          {
+            id: "other-2",
+            conversationId: "thread-other-2",
+            from: { emailAddress: { address: "other@example.com" } },
+          },
+        ],
+        "@odata.nextLink":
+          "https://graph.microsoft.com/v1.0/me/messages?$search=invoice&$skip=4",
+      })
+      .mockResolvedValueOnce({
+        value: [
+          {
+            id: "match-2",
+            conversationId: "thread-2",
+            from: { emailAddress: { address: "sender@example.com" } },
+          },
+        ],
+        "@odata.nextLink":
+          "https://graph.microsoft.com/v1.0/me/messages?$search=invoice&$skip=6",
+      });
+    const api = vi.fn().mockReturnValue(request);
+    const client = createCachedOutlookClient(api);
+
+    const result = await queryBatchMessages(
+      client,
+      {
+        searchQuery: "invoice",
+        fromEmail: "sender@example.com",
+        maxResults: 2,
+      },
+      createTestLogger(),
+    );
+
+    expect(result.messages.map((message) => message.id)).toEqual([
+      "match-1",
+      "match-2",
+    ]);
+    expect(result.nextPageToken).toBe(
+      "https://graph.microsoft.com/v1.0/me/messages?$search=invoice&$skip=6",
+    );
+    expect(request.get).toHaveBeenCalledTimes(3);
+  });
+
+  it("bounds client-filtered search pagination to 5 pages and returns the final cursor", async () => {
+    let page = 0;
+    const request = createMockMessagesRequest();
+    request.get.mockImplementation(async () => {
+      page += 1;
+      return {
+        value: [
+          {
+            id: `other-${page}`,
+            conversationId: `thread-other-${page}`,
+            from: { emailAddress: { address: "other@example.com" } },
+          },
+        ],
+        "@odata.nextLink": `https://graph.microsoft.com/v1.0/me/messages?$search=invoice&$skip=${page * 20}`,
+      };
+    });
+    const api = vi.fn().mockReturnValue(request);
+    const client = createCachedOutlookClient(api);
+
+    const result = await queryBatchMessages(
+      client,
+      {
+        searchQuery: "invoice",
+        fromEmail: "sender@example.com",
+        maxResults: 5,
+      },
+      createTestLogger(),
+    );
+
+    expect(result.messages).toEqual([]);
+    expect(request.get).toHaveBeenCalledTimes(5);
+    expect(result.nextPageToken).toBe(
+      "https://graph.microsoft.com/v1.0/me/messages?$search=invoice&$skip=100",
+    );
   });
 });
 

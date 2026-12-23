@@ -153,13 +153,18 @@ export async function runThreadMessageMutation({
   if (!continueOnError) {
     throw toError(firstFailure.result.reason);
   }
+
+  const nonNotFoundFailure = failures.find(
+    (failure) =>
+      !isNotFoundError(failure.result.reason) &&
+      !isOutlookItemNotFoundError(failure.result.reason),
+  );
+  if (nonNotFoundFailure) {
+    throw toError(nonNotFoundFailure.result.reason);
+  }
+
   if (throwIfAllFail && failures.length === messageIds.length) {
-    const nonNotFoundFailure = failures.find(
-      (failure) =>
-        !isNotFoundError(failure.result.reason) &&
-        !isOutlookItemNotFoundError(failure.result.reason),
-    );
-    throw toError((nonNotFoundFailure ?? firstFailure).result.reason);
+    throw toError(firstFailure.result.reason);
   }
 }
 
@@ -186,6 +191,7 @@ export async function processThreadMessagesFallback({
     .getClient()
     .api("/me/messages")
     .select("id,conversationId")
+    .top(THREAD_MESSAGE_PAGE_SIZE)
     .get();
 
   const threadMessages = messages.value.filter(
