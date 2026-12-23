@@ -77,7 +77,7 @@ export function draftMessageIdsForDelivery(ids: string[], openedId?: string) {
 export function reconcileUndoSave(
   sameSnapshot: boolean,
   revisionChanged: boolean,
-) {
+): "saved" | "conflict" | undefined {
   if (sameSnapshot) return "saved";
   return revisionChanged ? "conflict" : undefined;
 }

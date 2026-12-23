@@ -838,7 +838,8 @@ function recoveryForClearedDraft(
             isEqual(stored.content, draft.content),
             stored.draftRevision !== expectedRevision,
           );
-          if (status) return { status, draftRevision: stored.draftRevision };
+          if (status)
+            return { status, draftRevision: stored.draftRevision } as const;
         });
         if (saved?.status === "saved" || saved?.status === "conflict") {
           if (unsavedWrites.get(key) === backup) unsavedWrites.delete(key);
