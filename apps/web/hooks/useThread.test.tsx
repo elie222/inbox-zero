@@ -68,6 +68,26 @@ describe("useThread", () => {
     });
   });
 
+  it("retries unavailable content for the selected message while mounted", async () => {
+    mail.client.observeConversation.mockReturnValue(
+      handle(
+        readySnapshot(
+          view({
+            messages: [message({ content: { status: "unavailable" } })],
+          }),
+        ),
+      ),
+    );
+    const { result } = renderHook(() => useThread({ id: "c-1" }));
+    expect(mail.client.ensureMessageContent).toHaveBeenCalledTimes(1);
+    await result.current.localAvailability?.retryBody("m-1");
+    expect(mail.client.ensureMessageContent).toHaveBeenCalledTimes(2);
+    expect(mail.client.ensureMessageContent).toHaveBeenLastCalledWith({
+      accountId: "account",
+      messageId: "m-1",
+    });
+  });
+
   it("never publishes the previous conversation after switching readers", async () => {
     mail.client.observeConversation.mockImplementation((key) =>
       handle(readySnapshot(view({ key }))),

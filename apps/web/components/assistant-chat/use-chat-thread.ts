@@ -4,16 +4,23 @@ import useSWR from "swr";
 import type { ThreadResponse } from "@/app/api/threads/[id]/route";
 import { useThread } from "@/hooks/useThread";
 import { useAccount } from "@/providers/EmailAccountProvider";
+import { needsEmailConsent, swrFetcher } from "@/providers/swr-fetcher";
+import { prefixPath } from "@/utils/path";
 import { getMessageTimestamp } from "@/utils/email/message-timestamp";
 
 // Search can return conversations outside the locally synced mailbox.
 export function useChatThread({ id }: { id: string }) {
   const { emailAccountId } = useAccount();
   const local = useThread({ id });
+  const url = `/api/threads/${encodeURIComponent(id)}?complete=true`;
   const { data, error, isLoading, mutate } = useSWR<
     ThreadResponse,
-    Error & { info?: { error?: string }; status?: number }
-  >([`/api/threads/${encodeURIComponent(id)}?complete=true`, emailAccountId], {
+    Error & { info?: { error?: string; errorCode?: string }; status?: number }
+  >([url, emailAccountId], {
+    fetcher: () =>
+      swrFetcher(url, undefined, emailAccountId, {
+        redirectOnAuthError: false,
+      }),
     keepPreviousData: false,
     revalidateOnFocus: false,
     revalidateOnReconnect: false,
@@ -66,7 +73,7 @@ export function useChatThread({ id }: { id: string }) {
   const preview = useMemo(() => {
     if (!pageEndId || !local.data) return data;
     if (!data?.thread.messages.length) return local.data;
-    return error ? mergeLocalMessages(data, local.data) : data;
+    return mergeLocalMessages(data, local.data, Boolean(error));
   }, [data, error, local.data, pageEndId]);
 
   const missingBodyIds = useMemo(() => {
@@ -82,12 +89,17 @@ export function useChatThread({ id }: { id: string }) {
   const readerHasPreview = useMemo(() => {
     if (!local.data) return false;
     // A drafts-only first page can hide synced replies that the reader can page to.
-    if (!preview?.thread.messages.length) return synced.size > 0;
+    if (!preview?.thread.messages.length)
+      return synced.size > 0 || Boolean(local.localAvailability?.hasMessages);
     // The reader can paginate to newer replies, but must cover all visible history.
     return preview.thread.messages.every((message) => synced.has(message.id));
-  }, [preview, local.data, synced]);
+  }, [preview, local.data, synced, local.localAvailability?.hasMessages]);
   return {
     data: preview,
+    reconnectUrl: needsEmailConsent(error?.info?.errorCode)
+      ? prefixPath(emailAccountId, "/permissions/consent")
+      : undefined,
+    retryBody: local.localAvailability?.retryBody,
     missingBodyIds,
     error: preview ? undefined : error,
     isLoading: !preview && isLoading,
@@ -96,17 +108,26 @@ export function useChatThread({ id }: { id: string }) {
         return Promise.allSettled([mutate(), local.mutate()]);
       return mutate();
     },
-    incomplete: Boolean(preview && (error || preview === local.data)),
+    incomplete: Boolean(preview && (error || preview !== data)),
     canOpenInReader: readerHasPreview && !local.error,
   };
 }
 
-function mergeLocalMessages(cached: ThreadResponse, local: ThreadResponse) {
+function mergeLocalMessages(
+  cached: ThreadResponse,
+  local: ThreadResponse,
+  offline: boolean,
+) {
   if (cached.thread.id !== local.thread.id) return cached;
   const history = cached.thread.messages;
   const cachedIds = new Set(history.map((message) => message.id));
+  // A successful read can lag behind sync. Avoid resurrecting older deletions.
+  const last = history.at(-1);
+  const cutoff = last ? getMessageTimestamp(last) : 0;
   const additions = local.thread.messages.filter(
-    (message) => !cachedIds.has(message.id),
+    (message) =>
+      !cachedIds.has(message.id) &&
+      (offline || getMessageTimestamp(message) > cutoff),
   );
   if (!additions.length) return cached;
 

@@ -38,6 +38,7 @@ export function MailPreviewOverlay({
     incomplete,
     canOpenInReader,
     missingBodyIds,
+    reconnectUrl,
   } = useChatThread({ id: threadId });
   // The chat's cards live in another part of the page, so their order is read
   // from the document. It's re-read on every step, so new cards are picked up.
@@ -164,6 +165,16 @@ export function MailPreviewOverlay({
           key={threadId}
           extra={{ component: "MailPreviewOverlay", threadId }}
         >
+          {reconnectUrl && (
+            <a className="underline" href={reconnectUrl}>
+              <Trans>Reconnect</Trans>
+            </a>
+          )}
+          {Boolean(missingBodyIds?.size) && (
+            <Button size="xs-2" variant="ghost" onClick={() => mutate()}>
+              <Trans>Retry</Trans>
+            </Button>
+          )}
           <LoadingContent loading={isLoading} error={error}>
             {incomplete && (
               <p className="text-xs text-muted-foreground">

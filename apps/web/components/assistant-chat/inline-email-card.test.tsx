@@ -462,6 +462,66 @@ describe("InlineEmailCard", () => {
     expect(result.current.data).toBe(data);
   });
 
+  it("shows the saved snippet and retries an unavailable body without reopening the card", () => {
+    const retry = vi.fn();
+    mockLocalThread.mockReturnValue({
+      data: { thread: { messages: [{ id: "a", snippet: "Saved snippet" }] } },
+      localAvailability: { missingBodyIds: new Set(["a"]), retryBody: retry },
+    });
+    mockUseSWR.mockReturnValue({ error: new Error("Offline") });
+    render(<InlineEmailCard threadid="thread-1">Summary</InlineEmailCard>);
+    fireEvent.click(screen.getByRole("button", { name: /Summary/ }));
+    expect(screen.getByText("Saved snippet")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+    expect(retry).toHaveBeenCalledWith("a");
+  });
+
+  it("keeps a fresher synced reply after a stale provider success", () => {
+    const first = { id: "a", date: "2026-01-01" };
+    const reply = { id: "b", date: "2026-01-02" };
+    mockLocalThread.mockReturnValue({
+      data: { thread: { messages: [first, reply] } },
+    });
+    mockUseSWR.mockReturnValue({ isLoading: true });
+    const { result, rerender } = renderHook(() =>
+      useChatThread({ id: "thread-1" }),
+    );
+    mockUseSWR.mockReturnValue({ data: { thread: { messages: [first] } } });
+    rerender();
+    expect(result.current.data?.thread.messages).toEqual([first, reply]);
+    expect(result.current.incomplete).toBe(true);
+  });
+
+  it("can open a draft-only local thread before and after an empty provider result", () => {
+    const data = { thread: { messages: [] } };
+    mockLocalThread.mockReturnValue({
+      data,
+      localAvailability: { hasMessages: true },
+    });
+    mockUseSWR.mockReturnValue({ isLoading: true });
+    const { result, rerender } = renderHook(() =>
+      useChatThread({ id: "thread-1" }),
+    );
+    expect(result.current.canOpenInReader).toBe(true);
+    mockUseSWR.mockReturnValue({ data });
+    rerender();
+    expect(result.current.canOpenInReader).toBe(true);
+  });
+
+  it("offers explicit reconnect when the background read needs consent", () => {
+    mockUseSWR.mockReturnValue({
+      error: {
+        message: "Expired",
+        info: { errorCode: "MICROSOFT_AUTH_EXPIRED" },
+      },
+    });
+    render(<InlineEmailCard threadid="thread-1">Summary</InlineEmailCard>);
+    fireEvent.click(screen.getByRole("button", { name: /Summary/ }));
+    expect(
+      screen.getByRole("link", { name: "Reconnect" }).getAttribute("href"),
+    ).toBe("/account-1/permissions/consent");
+  });
+
   it("allows synced mail to open during the provider read and retries local hydration on failure", async () => {
     const mutate = vi.fn();
     const hydrate = vi.fn();

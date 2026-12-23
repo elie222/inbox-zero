@@ -103,7 +103,12 @@ export function useThread(
   const localAvailability = useMemo(() => {
     if (!data || !view) return;
     return {
+      hasMessages: view.messages.length > 0,
       missingBodyIds: missingConversationBodyIds(view),
+      retryBody: (id: string) => {
+        const message = view.messages.find(({ key }) => key.messageId === id);
+        if (message && client) return client.ensureMessageContent(message.key);
+      },
       outgoing: conversationOutgoingMessages(view),
       sendOperationIds: conversationSendOperationIds(view),
       recentNonDraftMessageIds: view.recentNonDraftMessageIds,
@@ -116,7 +121,7 @@ export function useThread(
           pageSize: pageSize + CONVERSATION_PAGE_SIZE,
         }),
     };
-  }, [data, emailAccountId, id, loadingMore, pageSize, view]);
+  }, [client, data, emailAccountId, id, loadingMore, pageSize, view]);
 
   return {
     data,

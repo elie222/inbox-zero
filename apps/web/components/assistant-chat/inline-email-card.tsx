@@ -788,10 +788,23 @@ function EmailPreview({
 }) {
   const { t } = useLingui();
   const { emailAccountId } = useAccount();
-  const { data, isLoading, error, incomplete, missingBodyIds } = useChatThread({
+  const {
+    data,
+    isLoading,
+    error,
+    incomplete,
+    missingBodyIds,
+    retryBody,
+    reconnectUrl,
+  } = useChatThread({
     id: threadId,
   });
 
+  const reconnect = reconnectUrl && (
+    <a className="underline" href={reconnectUrl}>
+      <Trans>Reconnect</Trans>
+    </a>
+  );
   if (isLoading) {
     return (
       <div className="flex justify-center px-3 py-4 text-muted-foreground">
@@ -803,7 +816,7 @@ function EmailPreview({
   if (error) {
     return (
       <div className="px-3 py-2 text-xs text-muted-foreground">
-        <Trans>Could not load email content: {error.message}</Trans>
+        <Trans>Could not load email content: {error.message}</Trans> {reconnect}
       </div>
     );
   }
@@ -824,7 +837,7 @@ function EmailPreview({
     >
       {incomplete && (
         <p className="text-xs text-muted-foreground">
-          <Trans>This email history is incomplete.</Trans>
+          <Trans>This email history is incomplete.</Trans> {reconnect}
         </p>
       )}
       {data.thread.messages.map((message) => (
@@ -842,7 +855,24 @@ function EmailPreview({
             )
           )}
           {missingBodyIds?.has(message.id) ? (
-            <LoadingMiniSpinner />
+            <div className="text-sm text-muted-foreground">
+              {message.snippet || t`No content available.`}
+              <Button
+                variant="ghost"
+                size="xs-2"
+                onClick={async () => {
+                  try {
+                    const result = await retryBody?.(message.id);
+                    if (result?.status === "rejected")
+                      toastError({ description: t`No content available.` });
+                  } catch {
+                    toastError({ description: t`No content available.` });
+                  }
+                }}
+              >
+                <Trans>Retry</Trans>
+              </Button>
+            </div>
           ) : message.textHtml ? (
             <HtmlEmail
               allowRemoteImages={false}
