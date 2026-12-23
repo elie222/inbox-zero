@@ -32,10 +32,20 @@ describe("resolveAllowedDocsUrl", () => {
     });
   });
 
-  it("normalizes apex getinboxzero.com to www.getinboxzero.com", () => {
+  it("normalizes apex getinboxzero.com to www.getinboxzero.com and preserves root slash on multi-slash paths", () => {
     expect(resolveAllowedDocsUrl("https://getinboxzero.com/pricing/")).toEqual({
       fetchUrl: "https://www.getinboxzero.com/pricing",
       pageUrl: "https://www.getinboxzero.com/pricing",
+    });
+
+    expect(resolveAllowedDocsUrl("https://docs.getinboxzero.com//")).toEqual({
+      fetchUrl: "https://docs.getinboxzero.com/",
+      pageUrl: "https://docs.getinboxzero.com/",
+    });
+
+    expect(resolveAllowedDocsUrl("https://docs.getinboxzero.com///")).toEqual({
+      fetchUrl: "https://docs.getinboxzero.com/",
+      pageUrl: "https://docs.getinboxzero.com/",
     });
   });
 
@@ -189,5 +199,49 @@ describe("readInboxZeroDocsTool", () => {
       error: expect.stringContaining("outside allowed Inbox Zero hosts"),
     });
     expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it("rejects non-text content types and does not cache partial index failures", async () => {
+    let docsAttempts = 0;
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url === "https://docs.getinboxzero.com/llms.txt") {
+        docsAttempts += 1;
+        if (docsAttempts === 1) {
+          return new Response("Unavailable", { status: 503 });
+        }
+        return new Response("# Docs", {
+          status: 200,
+          headers: { "content-type": "text/plain" },
+        });
+      }
+      if (url === "https://www.getinboxzero.com/llms.txt") {
+        return new Response("# Site", {
+          status: 200,
+          headers: { "content-type": "text/plain" },
+        });
+      }
+      return new Response("binary", {
+        status: 200,
+        headers: { "content-type": "application/octet-stream" },
+      });
+    }) as typeof fetch;
+
+    const toolInstance = readInboxZeroDocsTool({ logger });
+
+    const partial = await toolInstance.execute!({}, {} as never);
+    expect((partial as { index: string }).index).toBe("# Site");
+
+    const recovered = await toolInstance.execute!({}, {} as never);
+    expect((recovered as { index: string }).index).toContain("# Docs");
+    expect(docsAttempts).toBe(2);
+
+    const binaryResult = await toolInstance.execute!(
+      { url: "https://www.getinboxzero.com/file.bin" },
+      {} as never,
+    );
+    expect(binaryResult).toMatchObject({
+      error: expect.stringContaining("Unsupported documentation content type"),
+    });
   });
 });

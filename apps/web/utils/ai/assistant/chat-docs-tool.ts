@@ -16,8 +16,14 @@ const DOCS_INDEX_URLS = [
 
 const DOCS_FETCH_TIMEOUT_MS = 8000;
 const MAX_DOCS_CONTENT_CHARS = 20_000;
+const MAX_RESPONSE_BYTES = 512 * 1024;
 const MAX_REDIRECTS = 2;
 const INDEX_CACHE_TTL_MS = 15 * 60 * 1000;
+const ALLOWED_CONTENT_TYPE_PREFIXES = [
+  "text/markdown",
+  "text/plain",
+  "text/html",
+] as const;
 
 let cachedIndex: { content: string; expiresAt: number } | null = null;
 
@@ -140,10 +146,7 @@ export function resolveAllowedDocsUrl(
     return null;
   }
 
-  const trimmedPath =
-    parsed.pathname.length > 1
-      ? parsed.pathname.replace(/\/+$/, "")
-      : parsed.pathname;
+  const trimmedPath = parsed.pathname.replace(/\/+$/, "") || "/";
 
   if (normalizedHost === "docs.getinboxzero.com") {
     const isTextAsset =
@@ -154,15 +157,22 @@ export function resolveAllowedDocsUrl(
     const publicPath = trimmedPath.endsWith(".md")
       ? trimmedPath.slice(0, -3) || "/"
       : trimmedPath;
-    return {
-      fetchUrl: `https://${normalizedHost}${fetchPath}`,
-      pageUrl: `https://${normalizedHost}${publicPath}`,
-    };
+    const fetchUrl = `https://${normalizedHost}${fetchPath}`;
+    const pageUrl = `https://${normalizedHost}${publicPath}`;
+    if (
+      new URL(fetchUrl).hostname !== normalizedHost ||
+      new URL(pageUrl).hostname !== normalizedHost
+    ) {
+      return null;
+    }
+    return { fetchUrl, pageUrl };
   }
 
+  const normalizedUrl = `https://${normalizedHost}${trimmedPath}`;
+  if (new URL(normalizedUrl).hostname !== normalizedHost) return null;
   return {
-    fetchUrl: `https://${normalizedHost}${trimmedPath}`,
-    pageUrl: `https://${normalizedHost}${trimmedPath}`,
+    fetchUrl: normalizedUrl,
+    pageUrl: normalizedUrl,
   };
 }
 
@@ -194,10 +204,14 @@ async function loadDocsIndex(logger: Logger): Promise<string | null> {
     sections.join("\n\n---\n\n"),
     MAX_DOCS_CONTENT_CHARS,
   ).text;
-  cachedIndex = {
-    content,
-    expiresAt: Date.now() + INDEX_CACHE_TTL_MS,
-  };
+  // Only cache when every index source succeeded so transient partial outages
+  // recover on the next call.
+  if (sections.length === DOCS_INDEX_URLS.length) {
+    cachedIndex = {
+      content,
+      expiresAt: Date.now() + INDEX_CACHE_TTL_MS,
+    };
+  }
   return content;
 }
 
@@ -244,24 +258,81 @@ async function fetchAllowedDocsPage(
       };
     }
 
-    const contentType = response.headers.get("content-type") ?? "";
-    const rawText = await response.text();
-    const cleaned = contentType.includes("text/html")
-      ? stripHtmlToText(rawText)
-      : rawText.trim();
+    const contentType = (response.headers.get("content-type") ?? "")
+      .split(";")[0]
+      .trim()
+      .toLowerCase();
+    if (
+      contentType &&
+      !ALLOWED_CONTENT_TYPE_PREFIXES.some((prefix) => contentType === prefix)
+    ) {
+      return {
+        ok: false,
+        error: `Unsupported documentation content type: ${contentType}.`,
+      };
+    }
+
+    const { text: rawText, byteLimitHit } = await readBoundedText(
+      response,
+      MAX_RESPONSE_BYTES,
+    );
+    const cleaned =
+      contentType === "text/html" ? stripHtmlToText(rawText) : rawText.trim();
 
     if (!cleaned) {
       return { ok: false, error: "Documentation page was empty." };
     }
 
     const { text, truncated } = truncateText(cleaned, MAX_DOCS_CONTENT_CHARS);
-    return { ok: true, content: text, truncated };
+    return { ok: true, content: text, truncated: truncated || byteLimitHit };
   }
 
   return {
     ok: false,
     error: "Too many redirects while loading documentation.",
   };
+}
+
+async function readBoundedText(
+  response: Response,
+  maxBytes: number,
+): Promise<{ text: string; byteLimitHit: boolean }> {
+  if (!response.body) {
+    const text = await response.text();
+    return { text, byteLimitHit: false };
+  }
+
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder();
+  let totalBytes = 0;
+  let byteLimitHit = false;
+  let text = "";
+
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      if (!value) continue;
+
+      const remaining = maxBytes - totalBytes;
+      if (value.byteLength > remaining) {
+        text += decoder.decode(value.subarray(0, remaining), { stream: false });
+        byteLimitHit = true;
+        await reader.cancel();
+        break;
+      }
+
+      totalBytes += value.byteLength;
+      text += decoder.decode(value, { stream: true });
+    }
+    if (!byteLimitHit) {
+      text += decoder.decode();
+    }
+  } finally {
+    reader.releaseLock();
+  }
+
+  return { text, byteLimitHit };
 }
 
 function stripHtmlToText(html: string): string {
