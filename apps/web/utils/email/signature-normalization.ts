@@ -15,10 +15,8 @@ const SIGNATURE_SELECTORS = [
 
 // Cheerio lacks browser CSS normalization. Treat a Word divider with
 // formatted header fields as a quote even when the exact CSS varies.
-const SIGNATURE_QUOTE_HEADER_SELECTOR = [
-  QUOTE_HEADER_SELECTOR,
-  '.WordSection1 div[style*="border-top" i][style*="padding" i]:has(p.MsoNormal:has(b):has(br))',
-].join(", ");
+const OUTLOOK_DIVIDER_SELECTOR =
+  '.WordSection1 div[style*="border-top" i][style*="padding" i]';
 
 const PLAIN_TEXT_SIGNATURE_DELIMITER = /\r?\n-- ?\r?\n/;
 
@@ -61,12 +59,21 @@ export function getOwnSignatureHtml(html: string): string {
     (item) => item !== ".gmail_signature_prefix",
   ).join(", ");
   $(`.gmail_quote, ${QUOTE_CONTAINER_SELECTOR}`).remove();
-  const boundary = `blockquote, ${SIGNATURE_QUOTE_HEADER_SELECTOR}`;
-  const signature = $(`${selector}, ${boundary}`).first();
-  if (!signature.length || signature.is(boundary)) return "";
 
   // Outlook's WordSection1 ancestor can be outside the signature wrapper.
-  const headers = $.root().find(SIGNATURE_QUOTE_HEADER_SELECTOR);
+  const desktopHeaders = $.root()
+    .find(OUTLOOK_DIVIDER_SELECTOR)
+    .filter((_index, divider) => {
+      const fields = $(divider).find("p.MsoNormal").first();
+      return fields.find("b").length >= 2 && fields.find("br").length > 0;
+    });
+  const headers = $.root().find(QUOTE_HEADER_SELECTOR).add(desktopHeaders);
+  const signature = $.root()
+    .find(`${selector}, blockquote`)
+    .add(headers)
+    .first();
+  if (!signature.length || signature.is("blockquote") || signature.is(headers))
+    return "";
 
   // A plain blockquote can style the signature. Walk up from nested markers
   // once per ancestor to remove only quotes containing a separate signature.

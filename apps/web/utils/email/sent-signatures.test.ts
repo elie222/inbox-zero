@@ -144,11 +144,14 @@ describe("findSentSignatures", () => {
     ).toEqual([{ html: "Ada", count: 1 }]);
   });
 
-  it("preserves a bordered Outlook signature with a bold name", async () => {
+  it.each([
+    "",
+    "padding:4px",
+  ])("preserves a bordered Outlook signature with a bold name (%s)", async (padding) => {
     const html = '<p class="MsoNormal"><b>Ada</b><br>Engineer</p>';
     const emailProvider = providerWithSent([
       getMockMessage({
-        textHtml: `<div class="WordSection1"><div id="Signature" style="border-top:1px solid black">${html}</div></div>`,
+        textHtml: `<div class="WordSection1"><div id="Signature" style="border-top:1px solid black;${padding}">${html}</div></div>`,
       }),
     ]);
 
