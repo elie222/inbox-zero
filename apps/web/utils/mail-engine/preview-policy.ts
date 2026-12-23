@@ -8,6 +8,6 @@ export function shouldRestorePreview(input: {
   );
 }
 
-export function downloadOwner(hasSession: boolean, isDraft: boolean) {
-  return hasSession && !isDraft ? "conversation" : "row";
+export function draftDownloadReplaced(messageId: string, copies: string[]) {
+  return copies.at(-1) !== messageId;
 }

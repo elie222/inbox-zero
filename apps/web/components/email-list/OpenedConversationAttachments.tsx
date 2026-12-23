@@ -10,6 +10,8 @@ import {
   type ReactNode,
 } from "react";
 import { useLingui } from "@lingui/react/macro";
+import { draftDownloadReplaced } from "@/utils/mail-engine/preview-policy";
+import { getDraftSessionMessageIds } from "@/utils/mail-engine/reply-drafts";
 import { toastError } from "@/components/Toast";
 import type { LocalRevision } from "@inboxzero/mail-core/identities";
 import { useConversationMembership } from "@/hooks/useThread";
@@ -75,6 +77,7 @@ export function OpenedConversationAttachments({
     <Context.Provider value={session}>
       <AttachmentPreviewProvider key={`${emailAccountId}:${threadId}`}>
         <AttachmentDownloads
+          emailAccountId={emailAccountId}
           messages={messages}
           partial={
             partialRevision === undefined
@@ -99,15 +102,17 @@ type PartialConversation = {
 };
 
 export function AttachmentDownloads({
+  emailAccountId,
   partial,
   children,
   messages,
 }: {
   children: ReactNode;
+  emailAccountId?: string;
   partial?: PartialConversation;
   messages: { id: string }[];
 }) {
-  const downloads = useDownloadOwner(messages, partial);
+  const downloads = useDownloadOwner(messages, emailAccountId, partial);
   return <Downloads.Provider value={downloads}>{children}</Downloads.Provider>;
 }
 
@@ -128,6 +133,7 @@ type Download = { controller: AbortController } & (
 
 function useDownloadOwner(
   messages: { id: string }[],
+  emailAccountId?: string,
   partial?: PartialConversation,
 ) {
   const { t } = useLingui();
@@ -153,6 +159,22 @@ function useDownloadOwner(
       return next;
     });
   }, []);
+  const cancelReplacedDraft = useCallback(
+    (id: string, controller: AbortController) => {
+      if (
+        !emailAccountId ||
+        !draftDownloadReplaced(
+          id,
+          getDraftSessionMessageIds(emailAccountId, id),
+        )
+      )
+        return false;
+      controller.abort();
+      finish(id);
+      return true;
+    },
+    [emailAccountId, finish],
+  );
   const missing = useMemo(() => {
     const ids = new Set(active.keys());
     if (ids.size) for (const message of messages) ids.delete(message.id);
@@ -168,6 +190,7 @@ function useDownloadOwner(
     // A sync can push an active message past the reader's loaded page.
     for (const [id, transfer] of transfers.current) {
       const { controller } = transfer;
+      if (cancelReplacedDraft(id, controller)) continue;
       if (missing.has(id)) {
         if (partial && membership.status !== "ready") {
           if (transfer.status === "confirmed") {
@@ -199,13 +222,22 @@ function useDownloadOwner(
         }
       }
     }
-  }, [missing, partial, membership.status, membership.data, finish, t]);
+  }, [
+    missing,
+    partial,
+    membership.status,
+    membership.data,
+    finish,
+    cancelReplacedDraft,
+    t,
+  ]);
   return {
     active,
     complete(id: string, signal: AbortSignal, save: () => void) {
       const transfer = transfers.current.get(id);
       if (!transfer || signal.aborted || transfer.controller.signal !== signal)
         return;
+      if (cancelReplacedDraft(id, transfer.controller)) return;
       if (transfer.status === "checking") {
         transfer.save = save;
         return;

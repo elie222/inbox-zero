@@ -1,17 +1,23 @@
-import { downloadOwner } from "../../apps/web/utils/mail-engine/preview-policy.ts";
+import { draftDownloadReplaced } from "../../apps/web/utils/mail-engine/preview-policy.ts";
 
 let replaced = false;
 let completed = false;
-let savedAfterReplacement = false;
+let visible = true;
+let incorrectSave = false;
 
 export function replaceDraft() {
   replaced = true;
 }
+export function pageAway() {
+  visible = false;
+}
 export function complete() {
   if (completed) return;
   completed = true;
-  savedAfterReplacement = replaced && downloadOwner(true, true) === "conversation";
+  const copies = replaced ? ["original", "replacement"] : ["original"];
+  const save = !draftDownloadReplaced("original", copies);
+  incorrectSave = (replaced && save) || (!visible && !replaced && !save);
 }
 export function noSupersededSave() {
-  return !savedAfterReplacement;
+  return !incorrectSave;
 }

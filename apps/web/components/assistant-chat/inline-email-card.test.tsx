@@ -1,5 +1,6 @@
 /** @vitest-environment jsdom */
 
+import { rememberReplacedDraftMessage } from "@/utils/mail-engine/reply-drafts";
 import React, { createElement, type MouseEvent, type ReactNode } from "react";
 import {
   act,
@@ -1582,9 +1583,14 @@ describe("InlineEmailCard", () => {
     expect(mutate).toHaveBeenCalledTimes(1);
   });
 
-  it("keeps downloads active across pages and cancels them on close", async () => {
+  it.each(
+    [[], ["DRAFT"]].map((labelIds) => ({ labelIds })),
+  )("keeps downloads active across pages and cancels them on close ($labelIds)", async ({
+    labelIds,
+  }) => {
     const messages = Array.from({ length: 6 }, (_, index) => ({
       id: String(index),
+      labelIds,
       textPlain: "Reply",
       attachments:
         index === 5
@@ -1663,9 +1669,13 @@ describe("InlineEmailCard", () => {
     );
   });
 
-  it("discards a late download from a superseded draft still present in the conversation", async () => {
+  it.each([
+    "collapsed",
+    "replaced",
+    "replaced before render",
+  ])("checks a draft download when the row is %s", async (scenario) => {
     const draft = {
-      id: "old-copy",
+      id: `old-copy-${scenario}`,
       labelIds: ["DRAFT"],
       attachments: [
         {
@@ -1678,22 +1688,28 @@ describe("InlineEmailCard", () => {
     } as ThreadMessage;
     const pending = Promise.withResolvers<Blob>();
     vi.mocked(fetchAttachment).mockReturnValueOnce(pending.promise);
-    const reader = (superseded: boolean) => (
+    const reader = (hidden: boolean) => (
       <OpenedConversationAttachments
         emailAccountId="account-1"
         threadId="thread-1"
-        messages={superseded ? [draft, { id: "new-copy" }] : [draft]}
+        messages={
+          hidden && scenario === "replaced"
+            ? [draft, { id: "new-copy" }]
+            : [draft]
+        }
       >
-        {!superseded && <EmailAttachments message={draft} />}
+        {!hidden && <EmailAttachments message={draft} />}
       </OpenedConversationAttachments>
     );
     const view = render(reader(false));
     fireEvent.click(screen.getByRole("button", { name: "Download draft.zip" }));
-    view.rerender(reader(true));
+    if (scenario !== "collapsed")
+      rememberReplacedDraftMessage("account-1", draft.id, "new-copy");
+    if (scenario !== "replaced before render") view.rerender(reader(true));
     await act(async () => pending.resolve(new Blob(["data"])));
-    expect(saveBlob).not.toHaveBeenCalled();
+    expect(saveBlob).toHaveBeenCalledTimes(scenario === "collapsed" ? 1 : 0);
     expect(vi.mocked(fetchAttachment).mock.calls[0][0].signal?.aborted).toBe(
-      true,
+      scenario !== "collapsed",
     );
   });
 
