@@ -12,6 +12,7 @@ export function useChatThread({ id }: { id: string }) {
     ThreadResponse,
     Error & { info?: { error?: string }; status?: number }
   >([`/api/threads/${encodeURIComponent(id)}?complete=true`, emailAccountId], {
+    keepPreviousData: false,
     revalidateOnFocus: false,
     revalidateOnReconnect: false,
     shouldRetryOnError: false,
@@ -19,27 +20,24 @@ export function useChatThread({ id }: { id: string }) {
 
   const localThread = local.data?.thread;
   const latestId = localThread?.messages.at(-1)?.id;
+  const hasLatest = data?.thread.messages.some(
+    (message) => message.id === latestId,
+  );
   const previous = useRef({ emailAccountId, id, latestId });
   useEffect(() => {
     const before = previous.current;
+    if (before.emailAccountId !== emailAccountId || before.id !== id) {
+      previous.current = { emailAccountId, id, latestId };
+      return;
+    }
+    // Keep a change pending until we can compare it with the first response.
+    if (!data && !error) return;
     previous.current = { emailAccountId, id, latestId };
-    if (
-      before.emailAccountId !== emailAccountId ||
-      before.id !== id ||
-      !latestId ||
-      before.latestId === latestId
-    )
-      return;
-    // The initial local snapshot may arrive after the provider response.
-    if (
-      !before.latestId &&
-      data?.thread.messages.some((message) => message.id === latestId)
-    )
-      return;
-    if (data || error) mutate();
-  }, [emailAccountId, id, latestId, data, error, mutate]);
+    if (!latestId || before.latestId === latestId || hasLatest) return;
+    if (data || before.latestId) mutate();
+  }, [emailAccountId, id, latestId, data, error, hasLatest, mutate]);
 
-  const useLocal = Boolean(error && latestId);
+  const useLocal = Boolean(error && latestId && !hasLatest);
   const preview = useLocal ? local.data : data;
   const latestPreviewId = preview?.thread.messages.at(-1)?.id;
   return {

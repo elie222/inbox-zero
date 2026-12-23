@@ -330,6 +330,43 @@ describe("InlineEmailCard", () => {
     expect(screen.getByText("This email history is incomplete.")).toBeTruthy();
   });
 
+  it("retains a reply that arrives before the first provider response", () => {
+    const mutate = vi.fn();
+    const first = { thread: { messages: [{ id: "a" }] } };
+    mockUseSWR.mockReturnValue({ isLoading: true, mutate });
+    mockLocalThread.mockReturnValue({ data: first });
+    const { rerender } = renderHook(() => useChatThread({ id: "thread-1" }));
+    mockLocalThread.mockReturnValue({
+      data: { thread: { messages: [{ id: "a" }, { id: "b" }] } },
+    });
+    rerender();
+    expect(mutate).not.toHaveBeenCalled();
+    mockUseSWR.mockReturnValue({ data: first, mutate });
+    rerender();
+    rerender();
+    expect(mutate).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps the complete cached response on failure unless local mail has a newer reply", () => {
+    const data = { thread: { messages: [{ id: "a" }, { id: "b" }] } };
+    mockUseSWR.mockReturnValue({
+      data,
+      error: new Error("Offline"),
+      mutate: vi.fn(),
+    });
+    mockLocalThread.mockReturnValue({
+      data: { thread: { messages: [{ id: "b" }] } },
+    });
+    const { result, rerender } = renderHook(() =>
+      useChatThread({ id: "thread-1" }),
+    );
+    expect(result.current.data).toEqual(data);
+    const updated = { thread: { messages: [{ id: "b" }, { id: "c" }] } };
+    mockLocalThread.mockReturnValue({ data: updated });
+    rerender();
+    expect(result.current.data).toEqual(updated);
+  });
+
   it("refreshes an open card when a reply arrives, but not for a body update", () => {
     const mutate = vi.fn().mockResolvedValue(undefined);
     const messages = [{ id: "a", textPlain: "Original" }];
@@ -383,6 +420,7 @@ describe("InlineEmailCard", () => {
     expect(mockUseSWR).toHaveBeenCalledWith(
       ["/api/threads/AAABBB%2B%2F%3D?complete=true", "account-1"],
       expect.objectContaining({
+        keepPreviousData: false,
         revalidateOnFocus: false,
         revalidateOnReconnect: false,
       }),
