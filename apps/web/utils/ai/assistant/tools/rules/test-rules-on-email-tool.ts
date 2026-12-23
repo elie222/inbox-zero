@@ -61,6 +61,7 @@ export const testRulesOnEmailTool = ({
         });
 
         const matches = results.filter((result) => result.rule);
+        const selectionMetadata = results[0]?.selectionMetadata;
 
         return {
           messageId,
@@ -76,12 +77,16 @@ export const testRulesOnEmailTool = ({
           })),
           noMatchReason: matches.length ? null : (results[0]?.reason ?? null),
           rulesSkippedByLearnedExclusions:
-            results[0]?.selectionMetadata?.learnedPatternExcludedRules.map(
-              (excluded) => ({
-                ruleName: excluded.ruleName,
-                excludedValue: excluded.itemValue,
-              }),
-            ) ?? [],
+            selectionMetadata?.learnedPatternExcludedRules.map((excluded) => ({
+              ruleName: excluded.ruleName,
+              excludedValue: excluded.itemValue,
+            })) ?? [],
+          skippedThreadRuleNames:
+            selectionMetadata?.skippedThreadRuleNames ?? [],
+          filteredConversationRuleNames:
+            selectionMetadata?.filteredConversationRuleNames ?? [],
+          conversationFilterReason:
+            selectionMetadata?.conversationFilterReason ?? null,
         };
       } catch (error) {
         logger.error("Failed to test rules on email", { error });

@@ -205,17 +205,26 @@ function buildSuggestedActions({
 
 function getSuggestedActionInstruction(actions: SuggestedAction[]) {
   return actions
-    .map((action) =>
-      getActionDisplay(
-        {
-          type: action.type,
-          label: action.label,
-          notificationDestination: action.notificationDestination,
-        },
-        "",
-        [],
-      ),
-    )
+    .map((action) => {
+      switch (action.type) {
+        case ActionType.LABEL:
+          return action.label ? `Label as '${action.label}'` : "Label";
+        case ActionType.NOTIFY_MESSAGING_CHANNEL:
+          return action.notificationDestination
+            ? `Notify on ${action.notificationDestination}`
+            : "Notify";
+        default:
+          return getActionDisplay(
+            {
+              type: action.type,
+              label: action.label,
+              notificationDestination: action.notificationDestination,
+            },
+            "",
+            [],
+          );
+      }
+    })
     .join(", ");
 }
 

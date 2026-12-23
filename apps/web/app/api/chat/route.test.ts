@@ -1,4 +1,5 @@
 import { NextRequest } from "next/server";
+import { APICallError } from "ai";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { getEmailAccount } from "@/__tests__/helpers";
 import { getChatMemoryId } from "@/utils/ai/assistant/save-chat-memory";
@@ -21,6 +22,7 @@ const {
   mockCreateUIMessageStreamResponse,
   mockConsumeStream,
   mockGetChatStreamContext,
+  mockCaptureException,
   streamState,
 } = vi.hoisted(() => ({
   mockAiProcessAssistantChat: vi.fn(),
@@ -37,6 +39,7 @@ const {
   mockCreateUIMessageStreamResponse: vi.fn(),
   mockConsumeStream: vi.fn(),
   mockGetChatStreamContext: vi.fn(),
+  mockCaptureException: vi.fn(),
   streamState: {
     finishMessages: [] as Array<{
       id: string;
@@ -71,6 +74,11 @@ vi.mock("@/utils/middleware", async () => {
 });
 
 vi.mock("@/utils/prisma");
+
+vi.mock("@/utils/error", async (importActual) => ({
+  ...(await importActual<typeof import("@/utils/error")>()),
+  captureException: mockCaptureException,
+}));
 
 vi.mock("@/utils/user/get", () => ({
   getEmailAccountWithAi: mockGetEmailAccountWithAi,
@@ -1001,10 +1009,131 @@ describe("chat route rule freshness persistence", () => {
       expect(consoleErrorSpy.mock.calls.flat().join("\n")).toContain(
         "model not found: example-model",
       );
+      expect(mockCaptureException).toHaveBeenCalledTimes(1);
       expect(
         streamState.writtenChunks.some((chunk) => chunk.type === "error"),
       ).toBe(false);
       expect(getWrittenText()).toMatch(/\S/);
+    } finally {
+      consoleErrorSpy.mockRestore();
+    }
+  });
+
+  it.each([
+    {
+      name: "insufficient credits",
+      error: new APICallError({
+        message: "Insufficient credits",
+        url: "https://openrouter.ai/api/v1/chat/completions",
+        requestBodyValues: {},
+        statusCode: 402,
+      }),
+      expectedNotice: "insufficient credits or has reached its spending cap",
+    },
+    {
+      name: "invalid API key",
+      error: new APICallError({
+        message: "Incorrect API key provided",
+        url: "https://api.openai.com/v1/chat/completions",
+        requestBodyValues: {},
+        statusCode: 401,
+      }),
+      expectedNotice: "Your AI API key is invalid",
+    },
+    {
+      name: "unavailable model",
+      error: new APICallError({
+        message: "Model not found",
+        url: "https://openrouter.ai/api/v1/chat/completions",
+        requestBodyValues: {},
+        statusCode: 404,
+      }),
+      expectedNotice:
+        "The AI model configured in your settings does not exist or is unavailable",
+    },
+  ])("surfaces an actionable notice without captureException for BYOK $name errors", async ({
+    error,
+    expectedNotice,
+  }) => {
+    const consoleErrorSpy = vi
+      .spyOn(console, "error")
+      .mockImplementation(() => {});
+    const consoleWarnSpy = vi
+      .spyOn(console, "warn")
+      .mockImplementation(() => {});
+
+    const account = getEmailAccount();
+    mockGetEmailAccountWithAi.mockResolvedValueOnce({
+      ...account,
+      user: {
+        ...account.user,
+        aiApiKey: "user-byok-key",
+      },
+    });
+    streamState.finishMessages = [
+      { id: "assistant-1", role: "assistant", parts: [] },
+    ];
+    mockAiProcessAssistantChat.mockResolvedValueOnce(
+      createAssistantStreamResult({
+        finishMessage: streamState.finishMessages[0],
+        streamError: error,
+      }),
+    );
+
+    try {
+      await POST(createRequest());
+
+      expect(mockCaptureException).not.toHaveBeenCalled();
+      expect(consoleErrorSpy.mock.calls.flat().join("\n")).not.toContain(
+        "Assistant chat run failed",
+      );
+      expect(consoleWarnSpy.mock.calls.flat().join("\n")).toContain(
+        "Assistant chat run failed due to user AI configuration",
+      );
+      expect(getWrittenText()).toContain(expectedNotice);
+      expect(getWrittenText()).not.toContain("something went wrong");
+    } finally {
+      consoleErrorSpy.mockRestore();
+      consoleWarnSpy.mockRestore();
+    }
+  });
+
+  it("keeps generic notice and captureException for provider billing errors when not using BYOK", async () => {
+    const consoleErrorSpy = vi
+      .spyOn(console, "error")
+      .mockImplementation(() => {});
+
+    const account = getEmailAccount();
+    mockGetEmailAccountWithAi.mockResolvedValueOnce({
+      ...account,
+      user: {
+        ...account.user,
+        aiApiKey: null,
+      },
+    });
+    streamState.finishMessages = [
+      { id: "assistant-1", role: "assistant", parts: [] },
+    ];
+    mockAiProcessAssistantChat.mockResolvedValueOnce(
+      createAssistantStreamResult({
+        finishMessage: streamState.finishMessages[0],
+        streamError: new APICallError({
+          message: "Insufficient credits",
+          url: "https://openrouter.ai/api/v1/chat/completions",
+          requestBodyValues: {},
+          statusCode: 402,
+        }),
+      }),
+    );
+
+    try {
+      await POST(createRequest());
+
+      expect(mockCaptureException).toHaveBeenCalledTimes(1);
+      expect(consoleErrorSpy.mock.calls.flat().join("\n")).toContain(
+        "Assistant chat run failed",
+      );
+      expect(getWrittenText()).toContain("something went wrong");
     } finally {
       consoleErrorSpy.mockRestore();
     }

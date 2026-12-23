@@ -20,7 +20,16 @@ import prisma from "@/utils/prisma";
 import { CHAT_ACCOUNT_MISMATCH_ERROR_CODE } from "@/utils/config";
 import type { Prisma } from "@/generated/prisma/client";
 import { convertToUIMessages } from "@/components/assistant-chat/helpers";
-import { captureException } from "@/utils/error";
+import {
+  captureException,
+  getAIApiCallError,
+  isAnthropicInsufficientBalanceError,
+  isAPIKeyDeactivatedError,
+  isGeminiSpendingCapError,
+  isIncorrectAPIKeyError,
+  isInsufficientCreditsError,
+  isInvalidAIModelError,
+} from "@/utils/error";
 import {
   shouldCompact,
   compactMessages,
@@ -375,7 +384,20 @@ export const POST = withEmailAccount("chat", async (request) => {
       logger: runLogger,
     });
 
+    const hasUserApiKey = Boolean(user.user.aiApiKey);
     const handleRunError = (error: unknown) => {
+      const userAiErrorNotice = getUserAiAccountErrorNotice(
+        error,
+        hasUserApiKey,
+      );
+      if (userAiErrorNotice) {
+        runLogger.warn(
+          "Assistant chat run failed due to user AI configuration",
+          { error },
+        );
+        return userAiErrorNotice;
+      }
+
       runLogger.error("Assistant chat run failed", { error });
       captureException(error, { extra: { chatId: chat.id } });
       return RUN_FAILED_NOTICE;
@@ -387,6 +409,7 @@ export const POST = withEmailAccount("chat", async (request) => {
       execute: async ({ writer }) => {
         let responseMessage: UIMessage | null = null;
         let runFailed = false;
+        let runErrorNotice: string | null = null;
 
         for await (const chunk of result.toUIMessageStream({
           sendFinish: false,
@@ -399,6 +422,9 @@ export const POST = withEmailAccount("chat", async (request) => {
           // user message is already saved, so the failure is shown as a reply.
           if (chunk.type === "error") {
             runFailed = true;
+            if (chunk.errorText) {
+              runErrorNotice = chunk.errorText;
+            }
             continue;
           }
           writer.write(chunk);
@@ -410,13 +436,14 @@ export const POST = withEmailAccount("chat", async (request) => {
 
         if (chatRun.abortSignal.aborted) return;
 
-        const notice =
-          runFailed || !hasAssistantReply(responseMessage)
+        const notice = runFailed
+          ? (runErrorNotice ?? RUN_FAILED_NOTICE)
+          : !hasAssistantReply(responseMessage)
             ? RUN_FAILED_NOTICE
             : getToolFailureWarning(responseMessage);
         if (!notice) return;
 
-        if (notice === RUN_FAILED_NOTICE) {
+        if (runFailed || !hasAssistantReply(responseMessage)) {
           runLogger.warn("Assistant chat run ended without a reply", {
             runFailed,
           });
@@ -744,4 +771,36 @@ async function convertChatHistoryToModelMessages(messages: UIMessage[]) {
     messages: await convertToModelMessages(messages),
     reasoning: "all",
   });
+}
+
+function getUserAiAccountErrorNotice(
+  error: unknown,
+  hasUserApiKey: boolean,
+): string | null {
+  if (!hasUserApiKey) return null;
+
+  const apiError = getAIApiCallError(error);
+  if (!apiError) return null;
+
+  if (isIncorrectAPIKeyError(apiError)) {
+    return "Your AI API key is invalid. Please update it in your AI settings.";
+  }
+
+  if (isAPIKeyDeactivatedError(apiError)) {
+    return "Your AI API key has been deactivated. Please update it in your AI settings.";
+  }
+
+  if (apiError.statusCode === 404 || isInvalidAIModelError(apiError)) {
+    return "The AI model configured in your settings does not exist or is unavailable. Please update it in your AI settings.";
+  }
+
+  if (
+    isInsufficientCreditsError(apiError) ||
+    isGeminiSpendingCapError(apiError) ||
+    isAnthropicInsufficientBalanceError(apiError)
+  ) {
+    return "Your AI provider account has insufficient credits or has reached its spending cap. Please add credits or update your API key in your AI settings.";
+  }
+
+  return null;
 }

@@ -33,6 +33,8 @@ const {
   mockGetCategorizationProgress,
   mockGetCategorizationStatusSnapshot,
   mockValidateUserAndAiAccess,
+  mockGetSenderUnsubscribeSource,
+  mockUnsubscribeSenderAndMark,
 } = vi.hoisted(() => ({
   mockArchiveCategory: vi.fn(),
   mockGetCategoryOverview: vi.fn(),
@@ -40,6 +42,20 @@ const {
   mockGetCategorizationProgress: vi.fn(),
   mockGetCategorizationStatusSnapshot: vi.fn(),
   mockValidateUserAndAiAccess: vi.fn(),
+  mockGetSenderUnsubscribeSource: vi.fn(),
+  mockUnsubscribeSenderAndMark: vi.fn(),
+}));
+
+vi.mock("@/utils/senders/source", () => ({
+  getSenderUnsubscribeSource: (
+    ...args: Parameters<typeof mockGetSenderUnsubscribeSource>
+  ) => mockGetSenderUnsubscribeSource(...args),
+}));
+
+vi.mock("@/utils/senders/unsubscribe", () => ({
+  unsubscribeSenderAndMark: (
+    ...args: Parameters<typeof mockUnsubscribeSenderAndMark>
+  ) => mockUnsubscribeSenderAndMark(...args),
 }));
 
 vi.mock("@/utils/categorize/senders/archive-category", () => ({
@@ -2711,5 +2727,71 @@ describe("chat inbox tools - sender categories", () => {
     });
 
     vi.useRealTimers();
+  });
+
+  it("unsubscribe_senders returns failedSenderDetails alongside failedSenders", async () => {
+    const bulkArchiveFromSenders = vi.fn().mockResolvedValue(4);
+    vi.mocked(createEmailProvider).mockResolvedValue({
+      bulkArchiveFromSenders,
+    } as never);
+
+    mockGetSenderUnsubscribeSource.mockResolvedValue({
+      listUnsubscribeHeader: undefined,
+      unsubscribeLink: "https://example.com/unsub",
+    });
+
+    mockUnsubscribeSenderAndMark
+      .mockResolvedValueOnce({
+        unsubscribe: { attempted: true, success: true },
+      })
+      .mockResolvedValueOnce({
+        unsubscribe: {
+          attempted: true,
+          success: false,
+          reason: "manual_confirmation_required",
+        },
+      })
+      .mockResolvedValueOnce({
+        unsubscribe: {
+          attempted: false,
+          success: false,
+        },
+      });
+
+    const toolInstance = manageInboxTool({
+      email: TEST_EMAIL,
+      emailAccountId: "email-account-1",
+      provider: "google",
+      logger,
+    });
+
+    const result: any = await (toolInstance.execute as any)({
+      action: "unsubscribe_senders",
+      fromEmails: [
+        "ok@example.com",
+        "manual@example.com",
+        "unknown@example.com",
+      ],
+    });
+
+    expect(result).toMatchObject({
+      success: false,
+      action: "unsubscribe_senders",
+      sendersCount: 3,
+      successCount: 1,
+      failedCount: 2,
+      failedSenders: ["manual@example.com", "unknown@example.com"],
+      failedSenderDetails: [
+        {
+          senderEmail: "manual@example.com",
+          reason: "manual_confirmation_required",
+        },
+        {
+          senderEmail: "unknown@example.com",
+          reason: null,
+        },
+      ],
+      archivedMessagesCount: 4,
+    });
   });
 });

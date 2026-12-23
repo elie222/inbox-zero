@@ -111,6 +111,58 @@ describe("testRulesOnEmailTool", () => {
     expect(result).toMatchObject({
       matchedRules: [],
       noMatchReason: "No rules matched",
+      rulesSkippedByLearnedExclusions: [],
+      skippedThreadRuleNames: [],
+      filteredConversationRuleNames: [],
+      conversationFilterReason: null,
+    });
+  });
+
+  it("reports thread, conversation, and learned-exclusion skip reasons", async () => {
+    vi.mocked(runRules).mockResolvedValue([
+      {
+        rule: null,
+        reason: "No rules matched",
+        status: ExecutedRuleStatus.SKIPPED,
+        selectionMetadata: {
+          isThread: true,
+          skippedThreadRuleNames: ["Newsletter"],
+          continuedThreadRuleNames: [],
+          filteredConversationRuleNames: ["Cold Email"],
+          conversationFilterReason:
+            "Email is a reply in an active conversation",
+          remainingAiRuleNames: [],
+          learnedPatternExcludedRules: [
+            {
+              ruleId: "rule-3",
+              ruleName: "Receipt",
+              groupId: "group-3",
+              groupName: "Receipt",
+              itemType: "FROM",
+              itemValue: "billing@example.com",
+            },
+          ],
+        },
+        createdAt: new Date(),
+      },
+    ]);
+
+    const result = await testRulesOnEmailTool({
+      email: "user@example.com",
+      emailAccountId: "email-account-1",
+      provider: "google",
+      logger,
+    }).execute!({ messageId: "msg-1" }, {} as any);
+
+    expect(result).toMatchObject({
+      matchedRules: [],
+      noMatchReason: "No rules matched",
+      skippedThreadRuleNames: ["Newsletter"],
+      filteredConversationRuleNames: ["Cold Email"],
+      conversationFilterReason: "Email is a reply in an active conversation",
+      rulesSkippedByLearnedExclusions: [
+        { ruleName: "Receipt", excludedValue: "billing@example.com" },
+      ],
     });
   });
 });
