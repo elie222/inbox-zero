@@ -50,8 +50,9 @@ export function useProviderDraftAutosave<T>({
   const pendingContent = useRef<T | undefined>(undefined);
   const savedSnapshot = useRef<string | undefined>(undefined);
   const activeSave = useRef<Promise<void> | undefined>(undefined);
-  const paused = useRef(false);
-  const halted = useRef(false);
+  const status = useRef<"running" | "paused" | "halted" | "superseded">(
+    "running",
+  );
   const mounted = useRef(true);
   const closedSaveFailures = useRef(0);
   const consecutiveFailures = useRef(0);
@@ -59,7 +60,7 @@ export function useProviderDraftAutosave<T>({
 
   // Edits made before saving is enabled are saved once it is.
   const capture = useCallback(() => {
-    if (!paused.current) dirty.current = true;
+    if (status.current === "running") dirty.current = true;
   }, []);
 
   const readPendingContent = useCallback(() => {
@@ -81,14 +82,14 @@ export function useProviderDraftAutosave<T>({
     if (!navigator.onLine || !latest.current.enabled) return Promise.resolve();
     readPendingContent();
     const content = pendingContent.current;
-    if (paused.current || halted.current || content === undefined)
+    if (status.current !== "running" || content === undefined)
       return Promise.resolve();
     const snapshot = JSON.stringify(content);
     if (snapshot === savedSnapshot.current) return Promise.resolve();
     const session = sessionKey ? sessions.get(sessionKey) : undefined;
     const request = Promise.resolve(session?.active)
       .then(async () => {
-        if (paused.current) return;
+        if (status.current !== "running") return;
         lastSaveStartedAt.current = Date.now();
         await latest.current.save(content);
         savedSnapshot.current = snapshot;
@@ -98,14 +99,14 @@ export function useProviderDraftAutosave<T>({
       })
       .catch((error: unknown) => {
         if (error instanceof DraftAutosaveHaltedError) {
-          halted.current = true;
+          status.current = "halted";
           if (mounted.current) setError(error.message);
           return;
         }
         if (!mounted.current) {
           closedSaveFailures.current += 1;
           if (closedSaveFailures.current >= MAX_CLOSED_SAVE_FAILURES)
-            paused.current = true;
+            status.current = "halted";
         }
         consecutiveFailures.current += 1;
         if (
@@ -123,7 +124,7 @@ export function useProviderDraftAutosave<T>({
         if (session?.active === request) session.active = undefined;
         if (
           !mounted.current &&
-          (paused.current || halted.current || isPendingContentSaved())
+          (status.current !== "running" || isPendingContentSaved())
         )
           cleanup.current();
       });
@@ -133,12 +134,13 @@ export function useProviderDraftAutosave<T>({
   }, [isPendingContentSaved, readPendingContent, sessionKey]);
 
   const stop = useCallback(async () => {
-    paused.current = true;
+    if (status.current === "running") status.current = "paused";
     await activeSave.current;
     if (sessionKey) await sessions.get(sessionKey)?.active;
   }, [sessionKey]);
   const resume = useCallback(() => {
-    paused.current = false;
+    if (status.current !== "paused") return;
+    status.current = "running";
     capture();
   }, [capture]);
 
@@ -147,14 +149,14 @@ export function useProviderDraftAutosave<T>({
   useLayoutEffect(() => () => readPendingContent(), [readPendingContent]);
 
   useEffect(() => {
-    mounted.current = true;
-    paused.current = false;
-    halted.current = false;
     const previous = sessionKey ? sessions.get(sessionKey) : undefined;
+    // Effect replay can cancel this same hook while it inherits a pending save.
     previous?.cancel();
+    mounted.current = true;
+    status.current = "running";
     const session = {
       cancel: () => {
-        paused.current = true;
+        status.current = "superseded";
         cleanup.current();
       },
       active: previous?.active,
@@ -176,16 +178,23 @@ export function useProviderDraftAutosave<T>({
       clearInterval(timer);
       document.removeEventListener("visibilitychange", onHidden);
       window.removeEventListener("online", flushLatest);
-      if (sessionKey && sessions.get(sessionKey) === session)
-        sessions.delete(sessionKey);
+      if (!sessionKey) return;
+      // A quick reopen and close can inherit a write without starting one.
+      // Keep it discoverable until it settles, even across another reopen.
+      const release = () => {
+        if (sessions.get(sessionKey) === session) sessions.delete(sessionKey);
+      };
+      if (session.active) session.active.then(release);
+      else release();
     };
     return () => {
       mounted.current = false;
       if (
         !sessionKey ||
-        paused.current ||
-        halted.current ||
-        isPendingContentSaved()
+        status.current !== "running" ||
+        // Undo can match the last saved snapshot while a different one is
+        // in flight. Let the save finish before deciding the draft is clean.
+        (!activeSave.current && isPendingContentSaved())
       )
         cleanup.current();
       flushLatest();

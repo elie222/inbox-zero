@@ -21,6 +21,7 @@ import { useAccount } from "@/providers/EmailAccountProvider";
 import { scheduleEmailAction } from "@/utils/actions/scheduled-email";
 import { publishOutgoingInlineImages } from "@/utils/email/outgoing-inline-images";
 import { getActionErrorMessage } from "@/utils/error";
+import { draftMessageIdsForDelivery } from "@/utils/mail-engine/draft-content";
 import {
   getDraftSessionMessageIds,
   getReplyDraft,
@@ -56,11 +57,7 @@ import {
   getSendWarnings,
   type SendWarning,
 } from "./send-warnings";
-import {
-  beginUndoSend,
-  finishUndoSendToast,
-  UNDO_SEND_DELAY_MS,
-} from "./undo-send";
+import { beginUndoSend, UNDO_SEND_DELAY_MS } from "./undo-send";
 import type { useComposeDraft } from "./useComposeDraft";
 
 export function useComposeSend({
@@ -342,6 +339,10 @@ export function useComposeSend({
             ? ((await getReplyDraft(localDraftIdentity))?.content
                 ?.providerDraftMessageIds ?? [])
             : [];
+        const deliveryDraftIds = draftMessageIdsForDelivery(
+          draftMessageIds,
+          providerDraftMessageId,
+        );
         const isScheduled = isInlineReply
           ? deliveryPath.current === "scheduled"
           : canScheduleDelivery && Boolean(sendAt || remindAt);
@@ -363,7 +364,7 @@ export function useComposeSend({
             threadId: scheduledThreadId,
             messageIds: draftKeyMessageId ? [draftKeyMessageId] : [],
             email: enrichedData,
-            draftMessageIds: draftMessageIds.slice(-50),
+            draftMessageIds: deliveryDraftIds,
             sendAt: deliveryTimes.sendAt,
             remindAt: deliveryTimes.remindAt,
           });
@@ -439,7 +440,7 @@ export function useComposeSend({
             emailAccountId: selectedEmailAccountId,
             holdForUndo: online,
             messageIds: isNewCompose ? [] : [readerMessageId],
-            providerDraftMessageIds: draftMessageIds,
+            providerDraftMessageIds: deliveryDraftIds,
             attachments: attachments.flatMap(toAttachmentReference),
             online,
             threadId: readerThreadId,
@@ -499,7 +500,7 @@ export function useComposeSend({
         const discardLocalDraft = async () => {
           forgetAttachedComposeFiles();
           try {
-            await clearLocalDraft();
+            return await clearLocalDraft();
           } catch {
             toastError({
               description: isInlineReply
@@ -509,15 +510,24 @@ export function useComposeSend({
           }
         };
         if (outcome.status === "held") {
-          beginUndoSend({
+          let cleanup: ReturnType<typeof discardLocalDraft> | undefined;
+          const undo = beginUndoSend({
             i18n,
             client,
             operationId: outcome.mutationId,
             emailAccountId: selectedEmailAccountId,
             holdUntil: outcome.holdUntil,
-            restoreComposer: () => onRestore?.(selectedEmailAccountId),
+            restoreComposer: async () => {
+              showDraftAgain();
+              if (cleanup) {
+                const recover = await cleanup;
+                if (recover && !(await recover().catch(() => false))) return;
+              }
+              onRestore?.(selectedEmailAccountId);
+            },
           });
           waitForReaderEmailSettlement({
+            pendingCancellation: undo.pendingCancellation,
             client,
             accountId: selectedEmailAccountId,
             mutationId: outcome.mutationId,
@@ -526,23 +536,27 @@ export function useComposeSend({
             threadId: outcome.threadId,
           })
             .then(async (settled) => {
-              finishUndoSendToast(
-                outcome.mutationId,
-                settled.status === "sent"
+              const delivery =
+                settled.status === "queued"
+                  ? { status: "pending" as const }
+                  : settled;
+              const result = await undo.finish(
+                delivery.status === "sent"
                   ? {
-                      sent: true,
+                      status: "sent",
                       onView: getViewSentEmail(
-                        settled.messageId,
-                        settled.threadId,
+                        delivery.messageId,
+                        delivery.threadId,
                       ),
                     }
-                  : { sent: false },
-                i18n,
+                  : delivery,
               );
+              if (result !== "complete" || draftShownAgain) return;
               if (settled.status === "cancelled" || settled.status === "failed")
                 showDraftAgain();
               if (settled.status === "cancelled") return;
-              await discardLocalDraft();
+              cleanup = discardLocalDraft();
+              await cleanup;
               if (settled.status === "sent") {
                 if (markDoneAfterSend) onMarkDone?.();
                 onSuccess?.(settled.messageId, settled.threadId);
@@ -553,18 +567,9 @@ export function useComposeSend({
                 toastError({
                   description: getComposeErrorMessage(settled.error, i18n),
                 });
-              } else if (
-                settled.status === "uncertain" &&
-                settled.ownsNotification
-              ) {
-                toastError({
-                  description: t`This reply may have been sent. Check Sent before retrying.`,
-                });
               }
             })
-            .catch(() =>
-              finishUndoSendToast(outcome.mutationId, { sent: false }, i18n),
-            );
+            .catch(() => undo.finish({ status: "pending" }));
           return;
         }
         if (outcome.status === "failed" || outcome.status === "cancelled")

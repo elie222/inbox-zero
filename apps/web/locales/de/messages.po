@@ -2641,6 +2641,7 @@ msgstr "Abgebrochen"
 msgid "Cancelled. Nothing changed."
 msgstr "Abgebrochen. Nichts wurde geändert."
 
+#: app/(app)/[emailAccountId]/compose/undo-send.ts
 #: app/(app)/[emailAccountId]/meetings/recording-status.ts
 msgid "Cancelling"
 msgstr "Wird abgebrochen"
@@ -3151,6 +3152,7 @@ msgstr "Prüfe, wie deine Regeln bei früheren E-Mails abschneiden"
 msgid "Check how your the cold email blocker performs against previous emails."
 msgstr "Prüfe, wie der Kaltakquise-Blocker bei früheren E-Mails abschneidet."
 
+#: app/(app)/[emailAccountId]/compose/undo-send.ts
 #: app/(app)/[emailAccountId]/mail/ScheduledEmailList.tsx
 #: components/email-list/ThreadDeliveryStatus.tsx
 msgid "Check Sent"
@@ -10182,6 +10184,7 @@ msgstr "Ausstehend"
 msgid "PENDING"
 msgstr "AUSSTEHEND"
 
+#: app/(app)/[emailAccountId]/compose/undo-send.ts
 #: components/assistant-chat/tools.tsx
 msgid "Pending confirmation"
 msgstr "Bestätigung ausstehend"
@@ -11820,6 +11823,10 @@ msgstr "Trotzdem senden?"
 msgid "Send briefing before meeting"
 msgstr "Briefing vor dem Meeting senden"
 
+#: app/(app)/[emailAccountId]/compose/undo-send.ts
+msgid "Send cancelled"
+msgstr "Versand abgebrochen"
+
 #: app/(app)/[emailAccountId]/settings/DigestSettingsForm.tsx
 msgid "Send digest to email"
 msgstr "Zusammenfassung per E-Mail senden"
@@ -13323,6 +13330,7 @@ msgstr "Diese Person hat dir schon einmal geschrieben. Das ist keine Kaltakquise
 msgid "This reply is already queued with different content. Check the thread delivery status."
 msgstr "Diese Antwort ist bereits mit anderem Inhalt in der Warteschlange. Prüfe den Zustellstatus der Unterhaltung."
 
+#: app/(app)/[emailAccountId]/compose/undo-send.ts
 #: app/(app)/[emailAccountId]/compose/useComposeSend.ts
 msgid "This reply may have been sent. Check Sent before retrying."
 msgstr "Diese Antwort wurde möglicherweise gesendet. Prüfe „Gesendet“, bevor du es erneut versuchst."

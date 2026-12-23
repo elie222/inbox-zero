@@ -259,7 +259,7 @@ export function useComposeDraft({
   // Replies and forwards sync their text even before any files are attached.
   const providerAutosave = useProviderDraftAutosave({
     enabled: Boolean(providerDraftMessageId) || Boolean(localDraftIdentity),
-    sessionKey: providerDraftMessageId ? undefined : draftQueueKey,
+    sessionKey: draftQueueKey,
     minIntervalMs:
       attachments.length && isGoogleProvider(accountProvider)
         ? GMAIL_ATTACHMENT_DRAFT_SAVE_INTERVAL_MS
@@ -336,13 +336,8 @@ export function useComposeDraft({
     [emailAccountId],
   );
 
-  const discarding = useRef(false);
-  const [isDiscarding, setIsDiscarding] = useState(false);
   const discard = useCallback(
     async (onDiscard: (draftId?: string) => boolean | Promise<boolean>) => {
-      if (discarding.current) return;
-      discarding.current = true;
-      setIsDiscarding(true);
       try {
         await stopProviderAutosave();
         await waitForDraftOperations(draftQueueKey);
@@ -384,9 +379,6 @@ export function useComposeDraft({
               ? error.message
               : t`Could not discard this draft.`,
         });
-      } finally {
-        discarding.current = false;
-        setIsDiscarding(false);
       }
     },
     [
@@ -422,7 +414,6 @@ export function useComposeDraft({
     followDraftMessage,
     forgetAttachedComposeFiles,
     discard,
-    isDiscarding,
   };
 }
 

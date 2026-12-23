@@ -17,7 +17,7 @@ import type {
   MessageKey,
   OperationKey,
 } from "./identities";
-import type { OperationState } from "./operations";
+import { HELD_SEND_CANCEL_TIMEOUT_MS, type OperationState } from "./operations";
 import {
   MAX_CHANGES_BATCH_READS,
   type MailboxSource,
@@ -29,6 +29,7 @@ import type {
   SyncStreamPosition,
 } from "./ports/mail-store";
 import type {
+  CancelResult,
   ExecutionResult,
   OperationExecutor,
 } from "./ports/operation-executor";
@@ -346,14 +347,35 @@ export function createMailEngine(input: {
       }
       const held = await store.readHeldSend(key);
       if (!held || !executor.cancel) return local;
-      const remote = await executor.cancel({
-        operation: held,
-        signal: new AbortController().signal,
-      });
-      if (remote.status !== "cancelled") return { status: remote.status };
-      const result = await store.cancelHeldSend(key);
-      await queries.refreshAccount(key.accountId);
-      return result;
+      // The server may commit before the HTTP timeout. Repeating the same
+      // cancellation returns its recorded result without sending again.
+      const retryMs = 5000;
+      for (const timeoutMs of [
+        HELD_SEND_CANCEL_TIMEOUT_MS - retryMs,
+        retryMs,
+      ]) {
+        const controller = new AbortController();
+        const timer = setTimeout(() => controller.abort(), timeoutMs);
+        let remote: CancelResult;
+        try {
+          remote = await executor.cancel({
+            operation: held,
+            signal: controller.signal,
+          });
+        } catch (error) {
+          if (!controller.signal.aborted) throw error;
+          continue;
+        } finally {
+          clearTimeout(timer);
+        }
+        if (remote.status === "unavailable" && controller.signal.aborted)
+          continue;
+        if (remote.status !== "cancelled") return { status: remote.status };
+        const result = await store.cancelHeldSend(key);
+        await queries.refreshAccount(key.accountId);
+        return result;
+      }
+      return { status: "unavailable" };
     },
     async requestSync(accountIds) {
       if (accountIds.length === 0) {

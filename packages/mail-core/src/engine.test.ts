@@ -6,6 +6,53 @@ import type { AssistantStateSource } from "./ports/assistant-source";
 import type { OperationExecutor } from "./ports/operation-executor";
 import type { ConversationQuery, QueryHandle } from "./queries";
 
+describe("held send cancellation", () => {
+  it.each([
+    "cancelled",
+    "unavailable",
+  ] as const)("reconciles a timed-out cancellation when the retry returns %s", async (status) => {
+    vi.useFakeTimers();
+    const cancelHeldSend = vi.fn().mockResolvedValue({ status: "cancelled" });
+    let attempts = 0;
+    const engine = createMailEngine({
+      store: {
+        cancelOperation: async () => ({ status: "too_late" }),
+        readHeldSend: async () => ({ intent: { kind: "send" } }),
+        cancelHeldSend,
+        close: async () => {},
+      } as unknown as MailStore,
+      source: idleSource(),
+      executor: {
+        ...idleExecutor(),
+        cancel: ({ signal }) =>
+          ++attempts === 2 && status === "cancelled"
+            ? Promise.resolve({ status })
+            : new Promise((resolve) => {
+                signal.addEventListener("abort", () =>
+                  resolve({ status: "unavailable" }),
+                );
+              }),
+      },
+      runtime: createHostRuntime(),
+    });
+    try {
+      const settled = vi.fn();
+      engine
+        .cancelOperation({ accountId: "account", operationId: "send" })
+        .then(settled);
+      await vi.advanceTimersByTimeAsync(29_000);
+      expect(settled).toHaveBeenCalledWith({ status });
+      expect(attempts).toBe(2);
+      expect(cancelHeldSend).toHaveBeenCalledTimes(
+        status === "cancelled" ? 1 : 0,
+      );
+    } finally {
+      vi.useRealTimers();
+      await engine.close();
+    }
+  });
+});
+
 describe("mail engine mailbox windows", () => {
   it("delegates window reads to the store snapshot and increments page count on load more", async () => {
     const query = inboxQuery();

@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { OperationState } from "@inboxzero/mail-core/operations";
 import type { QueryHandle } from "@inboxzero/mail-core/queries";
-import { queueReaderEmail } from "./queued-reply";
+import { queueReaderEmail, waitForReaderEmailSettlement } from "./queued-reply";
 import { UNDO_SEND_DELAY_MS } from "./undo-send";
 import { admissionRejectionCopy } from "@/utils/mail-engine/admission-notice";
 
@@ -421,6 +421,76 @@ describe("queueReaderEmail", () => {
       status: "queued",
       threadId: "thread",
     });
+  });
+
+  it.each([
+    "succeeded",
+    "cancelled",
+  ] as const)("observes %s after timeout while undo hangs", async (status) => {
+    vi.useFakeTimers();
+    try {
+      const handle = createHandle({ status: "queued" });
+      const result = waitForReaderEmailSettlement({
+        client: createClient({ handle }),
+        accountId: "account",
+        mutationId: "mutation",
+        threadId: "thread",
+        settlementTimeoutMs: 100,
+        pendingCancellation: () => new Promise(() => {}),
+      });
+      await vi.advanceTimersByTimeAsync(101);
+      handle.set({ status });
+      expect(await result).toMatchObject({
+        status: status === "succeeded" ? "sent" : "cancelled",
+      });
+      expect(handle.close).toHaveBeenCalledOnce();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("keeps polling through an unavailable cancellation response", async () => {
+    vi.useFakeTimers();
+    try {
+      const handle = createHandle({ status: "queued" });
+      const result = waitForReaderEmailSettlement({
+        client: createClient({ handle }),
+        accountId: "account",
+        mutationId: "mutation",
+        threadId: "thread",
+        settlementTimeoutMs: 100,
+        pendingCancellation: () => Promise.resolve(false),
+      });
+      await vi.advanceTimersByTimeAsync(101);
+      handle.set({ status: "cancelled" });
+      expect(await result).toEqual({ status: "cancelled" });
+      expect(handle.close).toHaveBeenCalledOnce();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("releases the observer without deciding delivery if neither source answers", async () => {
+    vi.useFakeTimers();
+    try {
+      const handle = createHandle({ status: "queued" });
+      const result = waitForReaderEmailSettlement({
+        client: createClient({ handle }),
+        accountId: "account",
+        mutationId: "mutation",
+        threadId: "thread",
+        settlementTimeoutMs: 100,
+        pendingCancellation: () => new Promise(() => {}),
+      });
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(await result).toMatchObject({
+        status: "queued",
+        reason: "pending",
+      });
+      expect(handle.close).toHaveBeenCalledOnce();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("keeps a slow online send queued instead of resubmitting it", async () => {

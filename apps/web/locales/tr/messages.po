@@ -2641,6 +2641,7 @@ msgstr "İptal edildi"
 msgid "Cancelled. Nothing changed."
 msgstr "İptal edildi. Hiçbir şey değişmedi."
 
+#: app/(app)/[emailAccountId]/compose/undo-send.ts
 #: app/(app)/[emailAccountId]/meetings/recording-status.ts
 msgid "Cancelling"
 msgstr "İptal ediliyor"
@@ -3151,6 +3152,7 @@ msgstr "Kurallarınızın önceki e-postalarda nasıl performans gösterdiğini 
 msgid "Check how your the cold email blocker performs against previous emails."
 msgstr "Soğuk e-posta engelleyicinin önceki e-postalarda nasıl performans gösterdiğini kontrol edin."
 
+#: app/(app)/[emailAccountId]/compose/undo-send.ts
 #: app/(app)/[emailAccountId]/mail/ScheduledEmailList.tsx
 #: components/email-list/ThreadDeliveryStatus.tsx
 msgid "Check Sent"
@@ -10182,6 +10184,7 @@ msgstr "Beklemede"
 msgid "PENDING"
 msgstr "BEKLEMEDE"
 
+#: app/(app)/[emailAccountId]/compose/undo-send.ts
 #: components/assistant-chat/tools.tsx
 msgid "Pending confirmation"
 msgstr "Onay bekleniyor"
@@ -11820,6 +11823,10 @@ msgstr "Yine de gönderilsin mi?"
 msgid "Send briefing before meeting"
 msgstr "Toplantıdan önce bilgilendirme gönder"
 
+#: app/(app)/[emailAccountId]/compose/undo-send.ts
+msgid "Send cancelled"
+msgstr "Gönderim iptal edildi"
+
 #: app/(app)/[emailAccountId]/settings/DigestSettingsForm.tsx
 msgid "Send digest to email"
 msgstr "Özeti e-postayla gönder"
@@ -13323,6 +13330,7 @@ msgstr "Bu kişi daha önce size e-posta gönderdi. Bu bir soğuk e-posta değil
 msgid "This reply is already queued with different content. Check the thread delivery status."
 msgstr "Bu yanıt zaten farklı bir içerikle sıraya alınmış. Konuşmanın gönderim durumunu kontrol edin."
 
+#: app/(app)/[emailAccountId]/compose/undo-send.ts
 #: app/(app)/[emailAccountId]/compose/useComposeSend.ts
 msgid "This reply may have been sent. Check Sent before retrying."
 msgstr "Bu yanıt gönderilmiş olabilir. Tekrar denemeden önce Gönderilenler'i kontrol edin."

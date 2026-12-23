@@ -379,3 +379,81 @@ it("builds the mailbox draft once per save instead of on every keystroke", async
   expect(save).toHaveBeenCalledExactlyOnceWith("edit");
   unmount();
 });
+
+it.each([
+  "undo",
+  "a second reopen",
+])("waits for the previous save after %s before sending", async (scenario) => {
+  vi.useFakeTimers();
+  let finish!: () => void;
+  const pending = new Promise<void>((resolve) => {
+    finish = resolve;
+  });
+  const save = vi
+    .fn()
+    .mockResolvedValueOnce(undefined)
+    .mockReturnValueOnce(pending);
+  let content = "original";
+  const open = () =>
+    renderHook(() =>
+      useProviderDraftAutosave({
+        enabled: true,
+        sessionKey: "undo-close",
+        getContent: () => content,
+        save,
+      }),
+    );
+  const first = open();
+  act(() => first.result.current.capture());
+  await act(() => vi.advanceTimersByTimeAsync(3000));
+  content = "change";
+  act(() => first.result.current.capture());
+  await act(() => vi.advanceTimersByTimeAsync(3000));
+  if (scenario === "undo") {
+    content = "original";
+    act(() => first.result.current.capture());
+  }
+  first.unmount();
+  if (scenario === "a second reopen") open().unmount();
+  const current = open();
+  const readyToSend = vi.fn();
+  const stopping = current.result.current.stop().then(readyToSend);
+  await act(() => vi.advanceTimersByTimeAsync(0));
+  expect(readyToSend).not.toHaveBeenCalled();
+  finish();
+  await stopping;
+  await act(() => vi.advanceTimersByTimeAsync(6000));
+  expect(save.mock.calls).toEqual([["original"], ["change"]]);
+  current.unmount();
+});
+
+it("keeps autosaving after Strict Mode replays a reopened session with a pending write", async () => {
+  vi.useFakeTimers();
+  let finish!: () => void;
+  const pending = new Promise<void>((resolve) => {
+    finish = resolve;
+  });
+  const save = vi
+    .fn()
+    .mockResolvedValue(undefined)
+    .mockReturnValueOnce(pending);
+  const options = { enabled: true, sessionKey: "strict-reopen", save };
+  const first = renderHook(() =>
+    useProviderDraftAutosave({ ...options, getContent: () => "first" }),
+  );
+  act(() => first.result.current.capture());
+  await act(() => vi.advanceTimersByTimeAsync(3000));
+  first.unmount();
+
+  const reopened = renderHook(
+    () => useProviderDraftAutosave({ ...options, getContent: () => "second" }),
+    { reactStrictMode: true },
+  );
+  act(() => reopened.result.current.capture());
+  await act(() => vi.advanceTimersByTimeAsync(3000));
+  expect(save).toHaveBeenCalledExactlyOnceWith("first");
+  finish();
+  await act(() => vi.advanceTimersByTimeAsync(3000));
+  expect(save.mock.calls).toEqual([["first"], ["second"]]);
+  reopened.unmount();
+});

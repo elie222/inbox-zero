@@ -1,6 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { setActiveMailClient } from "./active-client";
-import { sendEmailToDraftContent } from "./draft-content";
+import {
+  draftMessageIdsForDelivery,
+  sendEmailToDraftContent,
+} from "./draft-content";
 import {
   clearLocalReplyDrafts,
   createReplyDraftWriter,
@@ -63,6 +66,205 @@ describe("local reply drafts", () => {
 
     await writer.clear();
     expect(getReplyDraftThreadKeys()).toBe("");
+  });
+
+  it.each([
+    "unchanged",
+    "edited",
+    "signed out",
+  ])("recovers a cleared reply after late Undo only when %s", async (action) => {
+    const writer = createReplyDraftWriter(replyIdentity);
+    await writer.save(content);
+    const recover = await writer.clear();
+    expect(getReplyDraftThreadKeys()).toBe("");
+    const newer = {
+      ...content,
+      values: { ...content.values, subject: "New reply" },
+    };
+    if (action === "edited")
+      await createReplyDraftWriter(replyIdentity, 2).save(newer);
+    if (action === "signed out") clearLocalReplyDrafts("account");
+    expect(await recover?.()).toBe(action === "unchanged");
+    const draft = await getReplyDraft(replyIdentity);
+    if (action === "signed out") expect(draft).toBeUndefined();
+    else expect(draft?.content).toEqual(action === "edited" ? newer : content);
+  });
+
+  it("keeps the opened copy and most recent saves when scheduling a long draft session", () => {
+    for (let n = 1; n <= 60; n++)
+      rememberReplacedDraftMessage("account", String(n - 1), String(n));
+    const copies = getDraftSessionMessageIds("account", "3");
+    const ids = draftMessageIdsForDelivery(copies, "3");
+    expect(ids).toEqual(["3", ...copies.slice(-49)]);
+    expect(copies).toHaveLength(61);
+    expect(draftMessageIdsForDelivery(copies, "60")).toEqual(copies.slice(-50));
+  });
+
+  it.each([
+    "handoff",
+    "sign-out",
+  ])("only restores a confirmed recovery for the same account after %s", async (action) => {
+    const client = createRevisionCheckingClient();
+    setActiveMailClient(client as never);
+    const writer = createReplyDraftWriter(replyIdentity);
+    await writer.save(content);
+    const recover = await writer.clear();
+    const save = client.saveDraft.getMockImplementation()!;
+    client.saveDraft.mockImplementationOnce(async (input) => {
+      const saved = await save(input);
+      if (action === "sign-out") clearLocalReplyDrafts("account");
+      setActiveMailClient({ ...client } as never);
+      return saved;
+    });
+    expect(await recover?.()).toBe(action === "handoff");
+    expect(getReplyDraftThreadKeys()).toBe(
+      action === "handoff" ? "account:thread" : "",
+    );
+  });
+
+  it.each([
+    "same",
+    "changed",
+    "missing",
+  ])("checks the stored copy after a lost first-save acknowledgement (%s)", async (change) => {
+    const client = createRevisionCheckingClient();
+    const save = client.saveDraft.getMockImplementation()!;
+    client.saveDraft.mockImplementationOnce(async (input) => {
+      if (change !== "missing") await save(input);
+      throw new Error("worker stopped");
+    });
+    setActiveMailClient(client as never);
+    const writer = createReplyDraftWriter(replyIdentity);
+    await writer.save(content);
+    const key = { accountId: "account", draftId: replyIdentity.messageId };
+    if (change === "changed")
+      await client.saveDraft({
+        key,
+        expectedRevision: 1,
+        content: { subject: "Another edit" },
+      });
+    setActiveMailClient({ ...client } as never);
+    await writer.clear();
+    const stored = await client.readDraft(key);
+    if (change === "missing") expect(stored.status).toBe("missing");
+    else
+      expect(stored.content?.subject).toBe(
+        change === "changed" ? "Another edit" : "",
+      );
+  });
+
+  it("persists the original reply again after confirmed late Undo", async () => {
+    const client = createRevisionCheckingClient();
+    setActiveMailClient(client as never);
+    const writer = createReplyDraftWriter(replyIdentity);
+    await writer.save(content);
+    const recover = await writer.clear();
+    expect(await recover?.()).toBe(true);
+    expect(await recover?.()).toBe(false);
+    clearLocalReplyDrafts();
+    expect((await getReplyDraft(replyIdentity))?.content).toEqual(content);
+  });
+
+  it.each([
+    ["timestamp", false],
+    ["provider", true],
+    ["unconfirmed", true],
+    ["no mailbox draft", true],
+    ["removed binding", true],
+    ["message", false],
+    ["recipient", true],
+    ["session", true],
+    ["attachment", true],
+    ["body", true],
+    ["legacy mailbox ID", true],
+  ] as const)("preserves distinct edits across a conflicting clear and reload (%s)", async (change, shouldRestore) => {
+    const client = createRevisionCheckingClient();
+    setActiveMailClient(client as never);
+    const writer = createReplyDraftWriter(replyIdentity);
+    const initial = {
+      ...content,
+      requestId: change === "legacy mailbox ID" ? undefined : "session",
+      providerDraftId: change === "no mailbox draft" ? undefined : "draft",
+    };
+    await writer.save(initial);
+    const original = client.saveDraft.mock.calls[0][0].content;
+    const state = JSON.parse(String(original.clientState));
+    state.updatedAt += 1;
+    if (change !== "timestamp") state.providerDraftMessageIds = ["replacement"];
+    if (change === "provider") state.providerDraftId = "replacement-draft";
+    if (change === "unconfirmed") state.providerDraftCreationUnconfirmed = true;
+    if (change === "removed binding") state.providerDraftId = undefined;
+    if (change === "body") state.draft.editableHtml = "<p>Updated reply</p>";
+    if (change === "recipient") state.values.bcc = "new@example.com";
+    if (change === "session") state.requestId = "other";
+    if (change === "attachment") state.attachments = [{ id: "file" }];
+    await client.saveDraft({
+      key: { accountId: "account", draftId: replyIdentity.messageId },
+      expectedRevision: 1,
+      content: {
+        ...original,
+        ...(change !== "no mailbox draft" && {
+          providerDraftId: state.providerDraftId,
+        }),
+        clientState: JSON.stringify(state),
+      },
+    });
+    await writer.clear();
+    clearLocalReplyDrafts();
+    await hydrateReplyDrafts("account");
+    const restored = await getReplyDraft(replyIdentity);
+    if (shouldRestore) {
+      const {
+        updatedAt: _time,
+        sessionMessageId: _session,
+        ...expected
+      } = state;
+      expect(restored?.content).toEqual(expected);
+    } else expect(restored).toBeUndefined();
+  });
+
+  it("does not clear a newer reply saved by another tab while send is settling", async () => {
+    const client = createRevisionCheckingClient();
+    setActiveMailClient(client as never);
+    const writer = createReplyDraftWriter(replyIdentity);
+    await writer.save(content);
+    const key = { accountId: "account", draftId: replyIdentity.messageId };
+    await client.saveDraft({
+      key,
+      expectedRevision: 1,
+      content: {
+        subject: "New tab",
+        conversationId: replyIdentity.threadId,
+        clientState: JSON.stringify({
+          ...content,
+          values: { ...content.values, subject: "New tab" },
+          updatedAt: Date.now(),
+        }),
+      },
+    });
+    const recover = await writer.clear();
+    expect(await recover?.()).toBe(false);
+    expect(getReplyDraftThreadKeys()).toBe("");
+    expect((await getReplyDraft(replyIdentity))?.content?.values.subject).toBe(
+      "New tab",
+    );
+    expect((await client.readDraft(key)).content?.subject).toBe("New tab");
+  });
+
+  it("does not retry late Undo over a newer engine draft", async () => {
+    const client = createRevisionCheckingClient();
+    setActiveMailClient(client as never);
+    const writer = createReplyDraftWriter(replyIdentity);
+    await writer.save(content);
+    const recover = await writer.clear();
+    const key = { accountId: "account", draftId: replyIdentity.messageId };
+    await client.saveDraft({
+      key,
+      expectedRevision: 2,
+      content: { subject: "New tab" },
+    });
+    expect(await recover?.()).toBe(false);
+    expect((await client.readDraft(key)).content?.subject).toBe("New tab");
   });
 
   it("tells subscribers about a new draft before its local save finishes", async () => {
@@ -1138,6 +1340,131 @@ describe("drafts still saving when the page is left", () => {
     vi.resetModules();
   });
 
+  it.each([
+    "pending",
+    "failed",
+    "conflict",
+  ])("keeps confirmed Undo across reload when recovery is %s", async (action) => {
+    const engine = createRevisionCheckingClient();
+    const page = await loadPage(engine);
+    const writer = page.drafts.createReplyDraftWriter(replyIdentity);
+    await writer.save(content);
+    const recover = await writer.clear();
+    const started = Promise.withResolvers<void>();
+    engine.saveDraft.mockImplementationOnce(async () => {
+      started.resolve();
+      if (action === "pending") return new Promise<never>(() => {});
+      throw new Error("offline");
+    });
+    const recovery = recover?.();
+    await started.promise;
+    if (action !== "pending") await recovery;
+    window.dispatchEvent(new Event("pagehide"));
+    expect(localStorage.length).toBe(1);
+    if (action === "conflict") {
+      await engine.saveDraft({
+        key: { accountId: "account", draftId: replyIdentity.messageId },
+        expectedRevision: 2,
+        content: {
+          clientState: JSON.stringify({
+            ...content,
+            updatedAt: 1,
+            values: { subject: "New tab" },
+          }),
+        },
+      });
+    }
+    vi.resetModules();
+    const next = await loadPage(engine);
+    const restored = await next.drafts.getReplyDraft(replyIdentity);
+    expect(restored?.content?.values.subject).toBe(
+      action === "conflict" ? "New tab" : "Reply",
+    );
+    expect(localStorage.length).toBe(0);
+  });
+
+  it.each([
+    ["older", 1000],
+    ["same time", 2000],
+    ["newer", 3000],
+  ] as const)("keeps the latest edit when Undo encounters an offline backup (%s)", async (age, updatedAt) => {
+    const engine = createRevisionCheckingClient();
+    const page = await loadPage(engine);
+    const writer = page.drafts.createReplyDraftWriter(replyIdentity);
+    const clock = vi.spyOn(Date, "now").mockReturnValue(2000);
+    await writer.save(content);
+    clock.mockRestore();
+    const recover = await writer.clear();
+    const offline = {
+      ...content,
+      values: { ...content.values, subject: "Offline" },
+    };
+    const key = `inbox-zero:unsaved-reply-draft:${JSON.stringify([replyIdentity.emailAccountId, replyIdentity.threadId, replyIdentity.messageId])}`;
+    localStorage.setItem(
+      key,
+      JSON.stringify({
+        identity: replyIdentity,
+        content: offline,
+        updatedAt,
+        writerId: "other",
+        editId: "offline",
+        engineRevision: 2,
+      }),
+    );
+    engine.saveDraft.mockRejectedValueOnce(new Error("offline"));
+    await recover?.();
+    window.dispatchEvent(new Event("pagehide"));
+    vi.resetModules();
+    const reloaded = await loadPage(engine);
+    const draft = await reloaded.drafts.getReplyDraft(replyIdentity);
+    expect(draft?.content?.values.subject).toBe(
+      age === "older" ? "Reply" : "Offline",
+    );
+  });
+
+  it.each([
+    "same content",
+    "provider metadata",
+  ])("discards the current offline backup after %s", async (change) => {
+    const page = await loadPage({
+      saveDraft: async () => {
+        throw new Error("offline");
+      },
+    });
+    const initial = { ...content, requestId: "session" };
+    await page.drafts.createReplyDraftWriter(replyIdentity).save(initial);
+    if (change === "same content")
+      await page.drafts.createReplyDraftWriter(replyIdentity, 1).save(initial);
+    else
+      await page.drafts.rememberProviderDraftMessage(
+        replyIdentity,
+        "session",
+        "message",
+      );
+    window.dispatchEvent(new Event("pagehide"));
+    expect(localStorage.length).toBe(1);
+    await page.drafts.createReplyDraftWriter(replyIdentity, 1).clear();
+    window.dispatchEvent(new Event("pagehide"));
+    expect(localStorage.length).toBe(0);
+  });
+
+  it("discards a predecessor's offline backup when a reopened writer flushes identical text", async () => {
+    const page = await loadPage({
+      saveDraft: async () => {
+        throw new Error("offline");
+      },
+      readDraft: async () => ({ status: "missing" }),
+    });
+    await page.drafts.createReplyDraftWriter(replyIdentity).save(content);
+    window.dispatchEvent(new Event("pagehide"));
+    const reopened = page.drafts.createReplyDraftWriter(replyIdentity, 1);
+    await reopened.save(content);
+    await reopened.clear();
+    vi.resetModules();
+    const reload = await loadPage(createRevisionCheckingClient());
+    expect(await reload.drafts.getReplyDraft(replyIdentity)).toBeUndefined();
+  });
+
   it("brings back the last keystrokes after a reload cuts their save short", async () => {
     const leaving = await loadPage({
       // The engine's worker dies with the page before it answers.
@@ -1340,6 +1667,60 @@ describe("drafts still saving when the page is left", () => {
         draft: { editableHtml: "<p>Last edit</p>" },
       },
     });
+  });
+
+  it.each([
+    "before",
+    "after",
+  ])("preserves a reopened draft when stale cleanup runs %s pagehide", async (when) => {
+    const page = await loadPage({
+      saveDraft: async () => {
+        throw new Error("offline");
+      },
+      readDraft: async () => ({ status: "missing" }),
+    });
+    const old = page.drafts.createReplyDraftWriter(replyIdentity);
+    await old.save(content);
+    const reopened = page.drafts.createReplyDraftWriter(replyIdentity, 1);
+    await reopened.save({
+      ...content,
+      draft: { ...content.draft, editableHtml: "<p>New edit</p>" },
+    });
+    if (when === "after") window.dispatchEvent(new Event("pagehide"));
+    await expect(old.clear()).rejects.toThrow();
+    if (when === "before") window.dispatchEvent(new Event("pagehide"));
+    vi.resetModules();
+    const reloaded = await loadPage(createRevisionCheckingClient());
+    expect(await reloaded.drafts.getReplyDraft(replyIdentity)).toMatchObject({
+      content: { draft: { editableHtml: "<p>New edit</p>" } },
+    });
+  });
+
+  it.each([
+    "edit",
+    "reopen",
+  ])("discards an offline backup after %s", async (action) => {
+    const page = await loadPage({
+      saveDraft: async () => {
+        throw new Error("offline");
+      },
+      readDraft: async () => ({ status: "missing" }),
+    });
+    const writer = page.drafts.createReplyDraftWriter(replyIdentity);
+    await writer.save(content);
+    window.dispatchEvent(new Event("pagehide"));
+    expect(localStorage.length).toBe(1);
+    if (action === "edit") {
+      await writer.save({
+        ...content,
+        draft: { ...content.draft, editableHtml: "<p>Later</p>" },
+      });
+      await writer.clear();
+    } else {
+      await page.drafts.createReplyDraftWriter(replyIdentity, 1).clear();
+    }
+    window.dispatchEvent(new Event("pagehide"));
+    expect(localStorage.length).toBe(0);
   });
 
   it("doesn't bring back an edit discarded before its save finished", async () => {

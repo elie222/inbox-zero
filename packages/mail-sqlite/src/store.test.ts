@@ -3260,7 +3260,10 @@ describe("drafts, freeze, and uncertain settlement", () => {
     await store.close();
   });
 
-  it("cancels a held send only once the server has let it go", async () => {
+  it.each([
+    "response",
+    "poll",
+  ])("cancels a held send after confirmation by %s", async (source) => {
     const store = await createSqliteMailStore(createNodeSqliteDriver());
     await store.ensureAccount({
       accountId: "acc-1",
@@ -3308,7 +3311,19 @@ describe("drafts, freeze, and uncertain settlement", () => {
       sendAtMs: nowMs + 30_000,
     });
 
-    expect((await store.cancelHeldSend(key)).status).toBe("cancelled");
+    if (source === "poll") {
+      const poll = await store.claimWork({
+        ownerId: "owner",
+        nowMs: Date.now() + 31_000,
+        leaseMs: 30_000,
+      });
+      if (poll?.kind !== "inspect") throw new Error("expected inspection");
+      await store.settleAttempt({
+        attemptId: poll.attemptId,
+        operation: poll.operation,
+        result: { status: "rejected", code: "cancelled", targets: [] },
+      });
+    } else expect((await store.cancelHeldSend(key)).status).toBe("cancelled");
     expect((await store.readOperation(key)).operation?.status).toBe(
       "cancelled",
     );

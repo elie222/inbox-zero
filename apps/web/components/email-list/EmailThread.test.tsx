@@ -249,6 +249,40 @@ describe("EmailThread reply composer", () => {
     expect(composerMounts).toBe(1);
   });
 
+  it("keeps one writer when sync trails several saves of the same draft", () => {
+    composerMounts = 0;
+    const parent = createReaderMessage("parent", "1000");
+    const original = createReaderDraft("lag-1", "2000");
+    const thread = (messages: ThreadMessage[]) => (
+      <EmailThread
+        messages={[parent, ...messages]}
+        refetch={vi.fn()}
+        showReplyButton
+      />
+    );
+    const view = render(thread([original]));
+    const editor = screen.getByRole("textbox", { name: "Email message" });
+    fireEvent.change(editor, { target: { value: "Still typing" } });
+    for (const version of [2, 3, 4]) {
+      rememberReplacedDraftMessage("account-1", "lag-1", `lag-${version}`);
+    }
+
+    const second = createReaderDraft("lag-2", "2000");
+    const third = createReaderDraft("lag-3", "2000");
+    for (const copies of [
+      [third, original, second],
+      [second, third],
+    ]) {
+      view.rerender(thread(copies));
+      expect(
+        screen.getAllByRole("textbox", { name: "Email message" }),
+      ).toHaveLength(1);
+      expect(editor.dataset.providerDraftMessageId).toBe("lag-3");
+      expect((editor as HTMLTextAreaElement).value).toBe("Still typing");
+      expect(composerMounts).toBe(1);
+    }
+  });
+
   // Gmail gives a draft a new message ID each time it is saved. When sync
   // brings that replacement in, the draft being edited must keep its composer
   // and local draft instead of reopening as a different, unloaded draft.

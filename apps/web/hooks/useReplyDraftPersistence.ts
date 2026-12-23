@@ -114,7 +114,7 @@ export function useReplyDraftPersistence({
     stopped.current = true;
     clearTimeout(timer.current);
     try {
-      await writer?.clear();
+      return await writer?.clear();
     } catch (error) {
       stopped.current = false;
       if (mounted.current) {

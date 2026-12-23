@@ -2641,6 +2641,7 @@ msgstr "已取消"
 msgid "Cancelled. Nothing changed."
 msgstr "已取消。未做任何更改。"
 
+#: app/(app)/[emailAccountId]/compose/undo-send.ts
 #: app/(app)/[emailAccountId]/meetings/recording-status.ts
 msgid "Cancelling"
 msgstr "正在取消"
@@ -3151,6 +3152,7 @@ msgstr "查看你的规则在过往邮件上的表现"
 msgid "Check how your the cold email blocker performs against previous emails."
 msgstr "查看冷邮件拦截器在过往邮件上的表现。"
 
+#: app/(app)/[emailAccountId]/compose/undo-send.ts
 #: app/(app)/[emailAccountId]/mail/ScheduledEmailList.tsx
 #: components/email-list/ThreadDeliveryStatus.tsx
 msgid "Check Sent"
@@ -10182,6 +10184,7 @@ msgstr "待处理"
 msgid "PENDING"
 msgstr "待处理"
 
+#: app/(app)/[emailAccountId]/compose/undo-send.ts
 #: components/assistant-chat/tools.tsx
 msgid "Pending confirmation"
 msgstr "待确认"
@@ -11820,6 +11823,10 @@ msgstr "仍要发送吗？"
 msgid "Send briefing before meeting"
 msgstr "会议前发送简报"
 
+#: app/(app)/[emailAccountId]/compose/undo-send.ts
+msgid "Send cancelled"
+msgstr "已取消发送"
+
 #: app/(app)/[emailAccountId]/settings/DigestSettingsForm.tsx
 msgid "Send digest to email"
 msgstr "将摘要发送到邮箱"
@@ -13323,6 +13330,7 @@ msgstr "此人以前给你发过邮件。这不是陌生推销邮件！"
 msgid "This reply is already queued with different content. Check the thread delivery status."
 msgstr "此回复已用不同内容排入队列。请查看该会话的发送状态。"
 
+#: app/(app)/[emailAccountId]/compose/undo-send.ts
 #: app/(app)/[emailAccountId]/compose/useComposeSend.ts
 msgid "This reply may have been sent. Check Sent before retrying."
 msgstr "此回复可能已发送。重试前请先查看已发送邮件。"
