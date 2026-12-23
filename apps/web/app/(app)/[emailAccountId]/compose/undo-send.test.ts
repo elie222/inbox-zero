@@ -12,12 +12,14 @@ import {
 const notifications = vi.hoisted(() => ({
   dismiss: vi.fn(),
   toastError: vi.fn(),
+  toastInfo: vi.fn(),
   toastSuccess: vi.fn(),
   toastUndo: vi.fn(),
 }));
 
 vi.mock("@/components/Toast", () => ({
   toastError: notifications.toastError,
+  toastInfo: notifications.toastInfo,
   toastSuccess: notifications.toastSuccess,
   toastUndo: notifications.toastUndo,
 }));
@@ -325,6 +327,60 @@ describe("undo send", () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  it.each([
+    "cancelled",
+    "unavailable",
+  ] as const)("keeps the draft until an undo outlasting the watcher returns %s", async (status) => {
+    const { client, handle } = createClient();
+    const request = Promise.withResolvers<{ status: typeof status }>();
+    client.cancelOperation.mockReturnValueOnce(request.promise);
+    const restoreComposer = vi.fn();
+    const finish = beginUndoSend({
+      i18n,
+      client,
+      operationId: "mutation",
+      emailAccountId: "account",
+      holdUntil: Date.now() + UNDO_SEND_DELAY_MS,
+      restoreComposer,
+    });
+    const attempt = undoPendingSend();
+    const discard = vi.fn();
+    const cleanup = Promise.resolve(finish({ status: "pending" })).then(
+      (undone) => {
+        if (!undone) discard();
+      },
+    );
+    await Promise.resolve();
+    expect(handle.close).toHaveBeenCalledOnce();
+    expect(notifications.toastError).not.toHaveBeenCalled();
+    expect(discard).not.toHaveBeenCalled();
+    expect(notifications.toastInfo).toHaveBeenCalledOnce();
+    request.resolve({ status });
+    await Promise.all([attempt, cleanup]);
+    expect(restoreComposer).toHaveBeenCalledTimes(
+      status === "cancelled" ? 1 : 0,
+    );
+    expect(discard).toHaveBeenCalledTimes(status === "cancelled" ? 0 : 1);
+    expect(notifications.toastError).toHaveBeenCalledTimes(
+      status === "cancelled" ? 0 : 1,
+    );
+  });
+
+  it("preserves a confirmed undo when the watcher times out afterward", async () => {
+    const { client } = createClient();
+    const finish = beginUndoSend({
+      i18n,
+      client,
+      operationId: "mutation",
+      emailAccountId: "account",
+      holdUntil: Date.now() + UNDO_SEND_DELAY_MS,
+      restoreComposer: vi.fn(),
+    });
+    expect(await undoPendingSend()).toBe(true);
+    expect(await finish({ status: "pending" })).toBe(true);
+    expect(notifications.toastError).not.toHaveBeenCalled();
   });
 
   it("releases the offer at expiry even if cancellation hangs", async () => {

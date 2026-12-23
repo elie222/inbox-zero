@@ -522,7 +522,7 @@ export function useComposeSend({
             threadId: outcome.threadId,
           })
             .then(async (settled) => {
-              finishUndo(
+              const undone = await finishUndo(
                 settled.status === "sent"
                   ? {
                       status: "sent",
@@ -536,9 +536,13 @@ export function useComposeSend({
                         settled.status === "queued" ? "pending" : "notSent",
                     },
               );
-              if (settled.status === "cancelled" || settled.status === "failed")
+              if (
+                undone ||
+                settled.status === "cancelled" ||
+                settled.status === "failed"
+              )
                 showDraftAgain();
-              if (settled.status === "cancelled") return;
+              if (undone || settled.status === "cancelled") return;
               await discardLocalDraft();
               if (settled.status === "sent") {
                 if (markDoneAfterSend) onMarkDone?.();
