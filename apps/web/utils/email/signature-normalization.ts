@@ -17,7 +17,7 @@ const SIGNATURE_SELECTORS = [
 // formatted header fields as a quote even when the exact CSS varies.
 const SIGNATURE_QUOTE_HEADER_SELECTOR = [
   QUOTE_HEADER_SELECTOR,
-  '.WordSection1 div[style*="border-top" i]:has(p.MsoNormal:has(b):has(br))',
+  '.WordSection1 div[style*="border-top" i][style*="padding" i]:has(p.MsoNormal:has(b):has(br))',
 ].join(", ");
 
 const PLAIN_TEXT_SIGNATURE_DELIMITER = /\r?\n-- ?\r?\n/;
@@ -63,27 +63,34 @@ export function getOwnSignatureHtml(html: string): string {
   $(`.gmail_quote, ${QUOTE_CONTAINER_SELECTOR}`).remove();
   const boundary = `blockquote, ${SIGNATURE_QUOTE_HEADER_SELECTOR}`;
   const signature = $(`${selector}, ${boundary}`).first();
-  if (
-    !signature.length ||
-    signature.is(boundary) ||
-    signature.find(SIGNATURE_QUOTE_HEADER_SELECTOR).length
-  ) {
-    return "";
-  }
+  if (!signature.length || signature.is(boundary)) return "";
 
   // A plain blockquote can style the signature. Walk up from nested markers
   // once per ancestor to remove only quotes containing a separate signature.
   const root = signature.get(0);
   const visited = new Set<object>();
-  signature.find(selector).each((_index, marker) => {
-    let node: typeof marker | null = marker;
-    while (node && node !== root && !visited.has(node)) {
-      visited.add(node);
-      const parent: typeof marker.parent = node.parent;
-      if (node.name === "blockquote") $(node).remove();
-      node = parent?.type === "tag" ? parent : null;
-    }
-  });
+  signature
+    .find(`${selector}, ${SIGNATURE_QUOTE_HEADER_SELECTOR}`)
+    .each((_index, marker) => {
+      let node: typeof marker | null = marker;
+      while (node && node !== root && !visited.has(node)) {
+        visited.add(node);
+        const parent: typeof marker.parent = node.parent;
+        if (node.name === "blockquote") $(node).remove();
+        node = parent?.type === "tag" ? parent : null;
+      }
+    });
+
+  // A reply header can share a wrapper with the sender's signature.
+  const header = signature.find(SIGNATURE_QUOTE_HEADER_SELECTOR).first();
+  let current = header;
+  while (current.length && !current.is(signature)) {
+    const parent = current.parent();
+    const siblings = parent.contents();
+    siblings.slice(siblings.index(current) + 1).remove();
+    if (current.is(header) || !current.contents().length) current.remove();
+    current = parent;
+  }
 
   return signature.html()?.trim() ?? "";
 }

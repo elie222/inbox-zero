@@ -142,6 +142,24 @@ describe("getSignatureSuggestions", () => {
     expect(createEmailProvider).not.toHaveBeenCalled();
   });
 
+  it("leaves a failed legacy refresh eligible for retry without serving stale results", async () => {
+    vi.mocked(createEmailProvider).mockRejectedValue(new Error("expired"));
+    prisma.emailAccount.findUnique.mockResolvedValue(
+      account({
+        sentSignatureScan: {
+          signatures: [{ html: german, count: 3 }],
+          providerSignature: true,
+        },
+        sentSignatureScannedAt: new Date(),
+      }),
+    );
+
+    expect(
+      await getSignatureSuggestions({ emailAccountId: "account", logger }),
+    ).toEqual({ suggestions: [], needsDefault: false });
+    expect(prisma.emailAccount.update).not.toHaveBeenCalled();
+  });
+
   it("stores an empty scan when the mailbox can't be read", async () => {
     vi.mocked(createEmailProvider).mockRejectedValue(new Error("expired"));
     prisma.emailAccount.findUnique.mockResolvedValue(account());

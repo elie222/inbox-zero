@@ -129,6 +129,32 @@ describe("findSentSignatures", () => {
     ).toEqual([{ html: english, count: 1 }]);
   });
 
+  it("preserves a bordered Outlook signature with a bold name", async () => {
+    const html = '<p class="MsoNormal"><b>Ada</b><br>Engineer</p>';
+    const emailProvider = providerWithSent([
+      getMockMessage({
+        textHtml: `<div class="WordSection1"><div id="Signature" style="border-top:1px solid black">${html}</div></div>`,
+      }),
+    ]);
+
+    expect(
+      await findSentSignatures({ emailProvider, knownSignatures: [] }),
+    ).toEqual([{ html, count: 1 }]);
+  });
+
+  it("keeps the signature before reply headers inside the same wrapper", async () => {
+    const history =
+      '<div class="moz-cite-prefix">Earlier reply</div>Earlier text<div id="Signature">Grace</div>';
+    const emailProvider = providerWithSent([
+      gmailMessage("Hi", `Ada<blockquote>${history}</blockquote>`),
+      gmailMessage("Hi", `Ada${history}`),
+    ]);
+
+    expect(
+      await findSentSignatures({ emailProvider, knownSignatures: [] }),
+    ).toEqual([{ html: "Ada", count: 2 }]);
+  });
+
   it("keeps the Inbox Zero footer and blank spacer out of a signature", async () => {
     const emailProvider = providerWithSent([
       getMockMessage({
