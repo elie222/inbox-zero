@@ -197,14 +197,16 @@ export function useChatThread({ id }: { id: string }) {
   const reconnectUrl = needsEmailConsent(error?.info?.errorCode)
     ? prefixPath(emailAccountId, "/permissions/consent")
     : undefined;
+  const localError = local.error && {
+    ...local.error,
+    message: local.error.error,
+  };
   return {
     data: preview,
     reconnectUrl,
     retryBody: local.localAvailability?.retryBody,
     missingBodyIds,
-    error: preview
-      ? undefined
-      : (error ?? (local.error && new Error(local.error.error))),
+    error: preview ? undefined : (error ?? localError),
     isLoading: !preview && (local.isLoading || isLoading),
     mutate: () => {
       if (!deletionSession)

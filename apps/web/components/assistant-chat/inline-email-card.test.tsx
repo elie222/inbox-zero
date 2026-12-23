@@ -213,7 +213,7 @@ describe("InlineEmailCard", () => {
     render(
       createElement(
         InlineEmailCard,
-        { id: "user-content-19cdca06580b38e9", action: "archive" },
+        { id: "user-content-19cdca06580b38e9" },
         "Follow up",
       ),
     );
@@ -254,7 +254,7 @@ describe("InlineEmailCard", () => {
     });
 
     render(
-      <InlineEmailCard threadid="outlook-thread-1" action="none">
+      <InlineEmailCard threadid="outlook-thread-1">
         Outlook message
       </InlineEmailCard>,
     );
@@ -278,9 +278,7 @@ describe("InlineEmailCard", () => {
     });
 
     render(
-      <InlineEmailCard threadid="thread-1" action="none">
-        Outlook message
-      </InlineEmailCard>,
+      <InlineEmailCard threadid="thread-1">Outlook message</InlineEmailCard>,
     );
 
     openMoreActions();
@@ -905,6 +903,19 @@ describe("InlineEmailCard", () => {
     expect(result.current.data?.thread.messages).toEqual([a, b]);
   });
 
+  it("preserves the mailbox error for both the overlay and inline card", () => {
+    const message = "Couldn't open this conversation.";
+    mockLocalThread.mockReturnValue({
+      deletionSession: undefined,
+      error: { error: message, info: { error: message } },
+    });
+    mockUseSWR.mockReturnValue({});
+    const { result } = renderHook(() => useChatThread({ id: "thread-1" }));
+    expect(result.current.error?.message).toBe(message);
+    expect(result.current.error?.info?.error).toBe(message);
+    expect(result.current.canRetryHistory).toBe(true);
+  });
+
   it("waits for deletion evidence before revealing cached provider bodies", () => {
     const messages = [{ id: "deleted" }, { id: "outside" }];
     const data = { thread: { id: "thread-1", messages } };
@@ -1399,11 +1410,7 @@ describe("InlineEmailCard", () => {
       error: null,
     });
 
-    render(
-      <InlineEmailCard threadid="thread-1" action="none">
-        Second
-      </InlineEmailCard>,
-    );
+    render(<InlineEmailCard threadid="thread-1">Second</InlineEmailCard>);
 
     openMoreActions();
     fireEvent.click(await screen.findByText("Show details"));
@@ -1418,11 +1425,7 @@ describe("InlineEmailCard", () => {
   it("does not link a card to a thread ID that no tool returned", () => {
     mockUseKnownThreadIds.mockReturnValue(new Map([["thread-1", "thread-1"]]));
 
-    render(
-      <InlineEmailCard threadid="thread-1x" action="none">
-        Mistyped
-      </InlineEmailCard>,
-    );
+    render(<InlineEmailCard threadid="thread-1x">Mistyped</InlineEmailCard>);
 
     expect(screen.getByText("Mistyped")).toBeTruthy();
     expect(screen.queryByRole("button", { name: "More actions" })).toBeNull();
@@ -1432,11 +1435,7 @@ describe("InlineEmailCard", () => {
   it("links a card to a thread ID that a tool returned", () => {
     mockUseKnownThreadIds.mockReturnValue(new Map([["thread-1", "thread-1"]]));
 
-    render(
-      <InlineEmailCard threadid="thread-1" action="none">
-        Known
-      </InlineEmailCard>,
-    );
+    render(<InlineEmailCard threadid="thread-1">Known</InlineEmailCard>);
 
     expect(screen.getByRole("button", { name: "More actions" })).toBeTruthy();
   });
@@ -1501,11 +1500,7 @@ describe("InlineEmailCard", () => {
   });
 
   it("shows the archive action even when action is none", async () => {
-    render(
-      <InlineEmailCard threadid="thread-1" action="none">
-        Second
-      </InlineEmailCard>,
-    );
+    render(<InlineEmailCard threadid="thread-1">Second</InlineEmailCard>);
 
     openMoreActions();
 
@@ -1535,11 +1530,7 @@ describe("InlineEmailCard", () => {
       error: null,
     });
 
-    render(
-      <InlineEmailCard threadid="thread-1" action="none">
-        Second
-      </InlineEmailCard>,
-    );
+    render(<InlineEmailCard threadid="thread-1">Second</InlineEmailCard>);
 
     fireEvent.click(screen.getByRole("button", { name: /Second/ }));
 
@@ -1575,16 +1566,8 @@ describe("InlineEmailList", () => {
       createElement(
         InlineEmailList,
         null,
-        createElement(
-          InlineEmailCard,
-          { threadid: "thread-1", action: "none" },
-          "First",
-        ),
-        createElement(
-          InlineEmailCard,
-          { threadid: "thread-2", action: "none" },
-          "Second",
-        ),
+        createElement(InlineEmailCard, { threadid: "thread-1" }, "First"),
+        createElement(InlineEmailCard, { threadid: "thread-2" }, "Second"),
       ),
     );
 
