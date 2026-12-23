@@ -687,6 +687,43 @@ describe("InlineEmailCard", () => {
     }
   });
 
+  it("keeps provider removals across a round trip to another thread", async () => {
+    const first = { id: "a" };
+    const local = {
+      thread: { id: "one", messages: [first, { id: "removed" }] },
+    };
+    const other = { thread: { id: "two", messages: [{ id: "other" }] } };
+    const mutate = vi.fn();
+    mockLocalThread.mockReturnValue({ data: local });
+    mockUseSWR.mockReturnValue({ data: local, mutate });
+    const { result, rerender } = renderHook(
+      (id: string) => useChatThread({ id }),
+      { initialProps: "one" },
+    );
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () =>
+        Response.json({ thread: { id: "one", messages: [first] } }),
+      ),
+    );
+    try {
+      const fetchOne = mockUseSWR.mock.lastCall?.[1].fetcher;
+      const cached = await fetchOne();
+      mockUseSWR.mockReturnValue({ data: cached, mutate });
+      rerender("one");
+      mockLocalThread.mockReturnValue({ data: other });
+      mockUseSWR.mockReturnValue({ data: other, mutate });
+      rerender("two");
+      const fresh = await fetchOne();
+      mockLocalThread.mockReturnValue({ data: local });
+      mockUseSWR.mockReturnValue({ data: fresh, mutate });
+      rerender("one");
+      expect(result.current.data?.thread.messages).toEqual([first]);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
   it("does not treat a reply synced during a provider read as deleted", async () => {
     const first = { id: "a", date: "2026-01-01" };
     const reply = { id: "b", date: first.date };
@@ -866,6 +903,32 @@ describe("InlineEmailCard", () => {
     mockUseSWR.mockReturnValue({ data: local, mutate });
     rerender();
     expect(result.current.data?.thread.messages).toEqual([a, b]);
+  });
+
+  it("withholds provider-only mail until unscoped deletions are checked", () => {
+    const messages = ["synced", "removed", "outside"].map((id) => ({ id }));
+    mockUseSWR.mockReturnValue({
+      data: { thread: { id: "thread-1", messages } },
+    });
+    mockLocalThread.mockReturnValue({
+      data: { thread: { id: "thread-1", messages: [messages[0]] } },
+      localAvailability: { hasUnscopedDeletions: true },
+    });
+    const { result, rerender } = renderHook(() =>
+      useChatThread({ id: "thread-1" }),
+    );
+    expect(result.current.data?.thread.messages).toEqual([messages[0]]);
+    expect(result.current.incomplete).toBe(true);
+    mockMembership.mockReturnValue({
+      matchedMessageIds: ["synced"],
+      deletedMessageIds: ["removed"],
+    });
+    rerender();
+    expect(result.current.data?.thread.messages).toEqual([
+      messages[0],
+      messages[2],
+    ]);
+    mockMembership.mockReset();
   });
 
   it("checks provider IDs beyond both local windows when deletions overflow", () => {

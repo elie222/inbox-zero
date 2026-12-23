@@ -84,6 +84,8 @@ export type ConversationView = {
   recentNonDraftMessageIds?: string[];
   /** A partial deletion list cannot safely filter cached provider messages. */
   deletedMessageIds?: string[] | "overflow";
+  /** Provider deletes without locally known conversation IDs require a targeted lookup. */
+  hasUnscopedDeletions?: boolean;
   nextPage: string | null;
   coverage: Coverage[];
 };

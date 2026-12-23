@@ -24,11 +24,12 @@ export function useChatThread({ id }: { id: string }) {
       ids.add(message.id);
     return ids;
   }, [local.data, local.localAvailability?.recentNonDraftMessageIds]);
+  const threadKey = JSON.stringify([emailAccountId, id]);
+  const observedByThread = useRef(new Map<string, Set<string>>());
   const previous = useRef({
     emailAccountId,
     id,
     synced: local.data ? synced : null,
-    providerIds: new Set<string>(),
   });
   const { data, error, isLoading, mutate } = useSWR<
     ChatSnapshot,
@@ -36,7 +37,7 @@ export function useChatThread({ id }: { id: string }) {
   >([url, emailAccountId], {
     fetcher: async () => {
       // Only a previously returned provider ID can disappear. Local sync may be ahead.
-      const before = previous.current;
+      const observed = observedByThread.current.get(threadKey);
       const response: ThreadResponse = await swrFetcher(
         url,
         undefined,
@@ -48,12 +49,11 @@ export function useChatThread({ id }: { id: string }) {
       const present = new Set(
         response.thread.messages.map((message) => message.id),
       );
-      const sameThread =
-        before.emailAccountId === emailAccountId && before.id === id;
+
       return {
         ...response,
-        absentIds: sameThread
-          ? [...before.providerIds].filter((key) => !present.has(key))
+        absentIds: observed
+          ? [...observed].filter((key) => !present.has(key))
           : [],
       };
     },
@@ -79,10 +79,14 @@ export function useChatThread({ id }: { id: string }) {
   }, [synced, providerIds, data]);
 
   const deletedIds = local.localAvailability?.deletedMessageIds;
+  const needsLookup =
+    deletedIds === "overflow" ||
+    (local.localAvailability?.hasUnscopedDeletions &&
+      [...providerIds].some((key) => !synced.has(key)));
   const membership = useConversationMembership(
     emailAccountId,
     id,
-    deletedIds === "overflow" ? providerIds : undefined,
+    needsLookup ? providerIds : undefined,
     local.revision,
   );
   const preview = useMemo(() => {
@@ -92,7 +96,7 @@ export function useChatThread({ id }: { id: string }) {
     // Until the targeted lookup completes, only synced IDs are safe to display.
     const evidence = membership ? membership.deletedMessageIds : deletedIds;
     const hiddenIds =
-      evidence === "overflow"
+      evidence === "overflow" || (needsLookup && !membership)
         ? [...providerIds].filter((key) => !synced.has(key))
         : evidence;
     return mergeLocalMessages(data, local.data, unconfirmed, hiddenIds);
@@ -104,6 +108,7 @@ export function useChatThread({ id }: { id: string }) {
     providerIds,
     synced,
     membership,
+    needsLookup,
   ]);
 
   useEffect(() => {
@@ -129,16 +134,17 @@ export function useChatThread({ id }: { id: string }) {
       if (synced.has(key) && (switched || !baseline || baseline.has(key)))
         observed.add(key);
     }
+    if (data) observedByThread.current.set(threadKey, observed);
     previous.current = {
       emailAccountId,
       id,
       synced: current,
-      providerIds: observed,
     };
     if (changed) refresh();
   }, [
     emailAccountId,
     id,
+    threadKey,
     data,
     error,
     refresh,
@@ -191,6 +197,7 @@ export function useChatThread({ id }: { id: string }) {
       const availability = local.localAvailability;
       const needsSync =
         missingBodyIds?.size ||
+        membership?.deletedMessageIds?.length ||
         deletedIds === "overflow" ||
         deletedIds?.some((key) => providerIds.has(key));
       if (!availability || !needsSync) return mutate();

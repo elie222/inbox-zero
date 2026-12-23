@@ -78,6 +78,43 @@ describe("sqlite mail store", () => {
     await store.close();
   });
 
+  it("remembers deletion of a provider-only message until sync restores it", async () => {
+    const store = await replyThreadStore("google");
+    const patch = messagePatch("remote", "c1", 2000, ["inbox"]);
+    const apply = (n: number, changes: ProviderChange[]) =>
+      store.applySyncPage({
+        ownerId: "owner",
+        page: {
+          session: { accountId: "acc-1", generation: "g1" },
+          requestId: `remote-${n}`,
+          from: { streamId: "inbox", generation: "g1", checkpoint: String(n) },
+          to: {
+            streamId: "inbox",
+            generation: "g1",
+            checkpoint: String(n + 1),
+          },
+          changes,
+          requiredHydration: [],
+          roundComplete: true,
+        },
+      });
+    const read = (checkMessageIds?: string[]) =>
+      store.readConversation(
+        { accountId: "acc-1", conversationId: "c1" },
+        { after: null, pageSize: 1, checkMessageIds },
+      );
+    await apply(1, [
+      { kind: "message_deleted", key: patch.key, evidence: "provider" },
+    ]);
+    expect((await read(["remote"])).view.deletedMessageIds).toEqual(["remote"]);
+    expect((await read(["other"])).view.deletedMessageIds).toBeUndefined();
+    expect((await read()).view.hasUnscopedDeletions).toBe(true);
+    await apply(2, [patch]);
+    expect((await read(["remote"])).view.deletedMessageIds).toBeUndefined();
+    expect((await read()).view.hasUnscopedDeletions).toBeFalsy();
+    await store.close();
+  });
+
   it("reports confirmed deletions only for the requested conversation", async () => {
     const store = await replyThreadStore("google");
     await store.applySyncPage({

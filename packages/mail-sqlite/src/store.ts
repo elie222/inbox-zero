@@ -244,6 +244,7 @@ export async function createSqliteMailStore(
           "sync_streams",
           "bootstrap_seen_messages",
           "bootstrap_existing_messages",
+          "unscoped_deletions",
           "bootstrap_scans",
           "coverage",
           "sync_jobs",
@@ -1255,6 +1256,13 @@ export async function createSqliteMailStore(
            WHERE account_id = ? AND conversation_id = ? AND deleted = 1 ${membershipFilter} LIMIT 1001`,
           membershipParams,
         );
+        const unscoped = await tx.query(
+          `SELECT message_id FROM unscoped_deletions WHERE account_id = ? ${membershipFilter} LIMIT ${checkedIds ? 1001 : 1}`,
+          checkedIds
+            ? [key.accountId, JSON.stringify(checkedIds)]
+            : [key.accountId],
+        );
+        const deletedRows = checkedIds ? [...deleted, ...unscoped] : deleted;
         const matched = checkedIds
           ? await tx.query(
               `SELECT message_id FROM effective_messages
@@ -1301,11 +1309,12 @@ export async function createSqliteMailStore(
             ...(matched && {
               matchedMessageIds: matched.map((row) => String(row.message_id)),
             }),
-            ...(deleted.length > 0 && {
+            ...(unscoped.length > 0 && { hasUnscopedDeletions: true }),
+            ...(deletedRows.length > 0 && {
               deletedMessageIds:
-                deleted.length > 1000
+                deletedRows.length > 1000
                   ? ("overflow" as const)
-                  : deleted.map((row) => String(row.message_id)),
+                  : deletedRows.map((row) => String(row.message_id)),
             }),
             ...(recentMessages.length > 0 && {
               recentNonDraftMessageIds: recentMessages.map((row) =>
@@ -2484,6 +2493,7 @@ async function resetAccountForGeneration(
     "sync_streams",
     "bootstrap_seen_messages",
     "bootstrap_existing_messages",
+    "unscoped_deletions",
     "bootstrap_scans",
     "coverage",
     "sync_jobs",
@@ -2991,6 +3001,17 @@ async function applyChange(
     return confirmed;
   }
   if (change.kind === "message_deleted") {
+    // Provider deletes can precede the first local copy and carry no conversation ID.
+    await tx.execute(
+      `INSERT OR IGNORE INTO unscoped_deletions(account_id, message_id)
+       SELECT ?, ? WHERE NOT EXISTS (SELECT 1 FROM messages WHERE account_id = ? AND message_id = ?)`,
+      [
+        change.key.accountId,
+        change.key.messageId,
+        change.key.accountId,
+        change.key.messageId,
+      ],
+    );
     await tx.execute(
       "UPDATE messages SET deleted = 1 WHERE account_id = ? AND message_id = ?",
       [change.key.accountId, change.key.messageId],

@@ -116,6 +116,7 @@ export function useThread(
       sendOperationIds: conversationSendOperationIds(view),
       recentNonDraftMessageIds: view.recentNonDraftMessageIds,
       deletedMessageIds: view.deletedMessageIds,
+      hasUnscopedDeletions: view.hasUnscopedDeletions,
       hasMore: Boolean(view.nextPage),
       loadingMore,
       loadMore: () =>
@@ -157,6 +158,7 @@ export function useConversationMembership(
   const snapshot = useQuerySnapshot(createHandle);
   // Never apply deletion evidence older than the current mailbox view.
   if (
+    snapshot.status !== "ready" ||
     !snapshot.data?.matchedMessageIds ||
     !revision ||
     !snapshot.revision ||
@@ -192,6 +194,7 @@ function useStableConversationView(view: ConversationView | null) {
       view.nextPage,
       view.recentNonDraftMessageIds,
       view.deletedMessageIds,
+      view.hasUnscopedDeletions,
     ]);
     if (previous.current?.key === key) return previous.current.view;
     previous.current = { key, view };

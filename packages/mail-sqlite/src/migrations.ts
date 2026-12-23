@@ -62,6 +62,18 @@ CREATE TABLE IF NOT EXISTS messages (
   FOREIGN KEY (account_id) REFERENCES accounts(account_id)
 );
 
+CREATE TABLE IF NOT EXISTS unscoped_deletions (
+  account_id TEXT NOT NULL,
+  message_id TEXT NOT NULL,
+  PRIMARY KEY (account_id, message_id)
+);
+
+CREATE TRIGGER IF NOT EXISTS clear_unscoped_deletion
+AFTER INSERT ON messages
+BEGIN
+  DELETE FROM unscoped_deletions WHERE account_id = NEW.account_id AND message_id = NEW.message_id;
+END;
+
 CREATE TABLE IF NOT EXISTS message_content (
   account_id TEXT NOT NULL,
   message_id TEXT NOT NULL,

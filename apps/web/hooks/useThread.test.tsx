@@ -59,6 +59,22 @@ describe("useThread", () => {
     expect(result.current).toBeUndefined();
   });
 
+  it("rejects retained membership data after a failed refresh", () => {
+    const ids = new Set(["removed"]);
+    const prior = readySnapshot(view({ matchedMessageIds: ["removed"] }));
+    mail.client.observeConversation.mockReturnValue(
+      handle({
+        ...prior,
+        status: "error",
+        error: { code: "unavailable", retryable: true },
+      }),
+    );
+    const { result } = renderHook(() =>
+      useConversationMembership("account", "c-1", ids, prior.revision),
+    );
+    expect(result.current).toBeUndefined();
+  });
+
   it("projects an engine conversation onto the reader thread", async () => {
     const snapshot = readySnapshot(view());
     mail.client.observeConversation.mockReturnValue(handle(snapshot));
