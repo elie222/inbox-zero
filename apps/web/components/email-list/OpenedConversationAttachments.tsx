@@ -115,21 +115,35 @@ export function useAttachmentDownloads() {
   return downloads;
 }
 
+type Download = { controller: AbortController } & (
+  | { status: "confirmed" }
+  | {
+      status: "checking";
+      timer: ReturnType<typeof setTimeout>;
+      save?: () => void;
+    }
+);
+
 function useDownloadOwner(
   messages: { id: string }[],
   partial?: PartialConversation,
 ) {
-  const controllers = useRef(new Map<string, AbortController>());
+  const transfers = useRef(new Map<string, Download>());
   const [active, setActive] = useState(new Map<string, string>());
   useLayoutEffect(() => {
-    const pending = controllers.current;
+    const pending = transfers.current;
     return () => {
-      for (const controller of pending.values()) controller.abort();
+      for (const transfer of pending.values()) {
+        if (transfer.status === "checking") clearTimeout(transfer.timer);
+        transfer.controller.abort();
+      }
       pending.clear();
     };
   }, []);
   const finish = useCallback((id: string) => {
-    controllers.current.delete(id);
+    const transfer = transfers.current.get(id);
+    if (transfer?.status === "checking") clearTimeout(transfer.timer);
+    transfers.current.delete(id);
     setActive((current) => {
       const next = new Map(current);
       next.delete(id);
@@ -149,20 +163,56 @@ function useDownloadOwner(
   );
   useLayoutEffect(() => {
     // A sync can push an active message past the reader's loaded page.
-    if (partial && !membership?.matchedMessageIds) return;
-    for (const id of missing) {
-      if (membership?.matchedMessageIds?.includes(id)) continue;
-      controllers.current.get(id)?.abort();
-      finish(id);
+    for (const [id, transfer] of transfers.current) {
+      const { controller } = transfer;
+      if (missing.has(id)) {
+        if (partial && membership.status === "pending") {
+          if (transfer.status === "confirmed") {
+            const timer = setTimeout(() => {
+              controller.abort();
+              finish(id);
+            }, 30_000);
+            transfers.current.set(id, {
+              status: "checking",
+              controller,
+              timer,
+            });
+          }
+          continue;
+        }
+        if (!membership.data?.matchedMessageIds?.includes(id)) {
+          controller.abort();
+          finish(id);
+          continue;
+        }
+      }
+      if (transfer.status === "checking") {
+        clearTimeout(transfer.timer);
+        transfers.current.set(id, { controller, status: "confirmed" });
+        if (transfer.save) {
+          finish(id);
+          transfer.save();
+        }
+      }
     }
-  }, [missing, partial, membership, finish]);
+  }, [missing, partial, membership.status, membership.data, finish]);
   return {
     active,
-    finish,
+    complete(id: string, signal: AbortSignal, save: () => void) {
+      const transfer = transfers.current.get(id);
+      if (!transfer || signal.aborted || transfer.controller.signal !== signal)
+        return;
+      if (transfer.status === "checking") {
+        transfer.save = save;
+        return;
+      }
+      finish(id);
+      save();
+    },
     start(messageId: string, attachmentId: string) {
-      if (controllers.current.has(messageId)) return;
+      if (transfers.current.has(messageId)) return;
       const controller = new AbortController();
-      controllers.current.set(messageId, controller);
+      transfers.current.set(messageId, { controller, status: "confirmed" });
       setActive((current) => new Map(current).set(messageId, attachmentId));
       return controller.signal;
     },

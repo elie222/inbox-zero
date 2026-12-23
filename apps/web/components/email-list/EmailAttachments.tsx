@@ -88,23 +88,22 @@ function AttachmentRows({ message }: { message: ThreadMessage }) {
         }),
       })),
     );
-    if (signal.aborted) return;
-    downloads.finish(message.id);
-
-    let failed = 0;
-    for (const result of results) {
-      if (result.status === "fulfilled")
-        saveBlob(result.value.blob, result.value.attachment.filename);
-      else failed++;
-    }
-    if (failed === 1 && targets.length === 1)
-      toastError({ description: t`Failed to download attachment` });
-    else if (failed) {
-      const total = targets.length;
-      toastError({
-        description: t`${failed} of ${total} attachments failed to download`,
-      });
-    }
+    downloads.complete(message.id, signal, () => {
+      let failed = 0;
+      for (const result of results) {
+        if (result.status === "fulfilled")
+          saveBlob(result.value.blob, result.value.attachment.filename);
+        else failed++;
+      }
+      if (failed === 1 && targets.length === 1)
+        toastError({ description: t`Failed to download attachment` });
+      else if (failed) {
+        const total = targets.length;
+        toastError({
+          description: t`${failed} of ${total} attachments failed to download`,
+        });
+      }
+    });
   };
 
   if (!attachments.length) return null;

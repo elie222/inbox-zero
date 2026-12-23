@@ -16,6 +16,8 @@ import {
   InlineEmailDetail,
   InlineEmailList,
 } from "@/components/assistant-chat/inline-email-card";
+import { EmailAttachments } from "@/components/email-list/EmailAttachments";
+import type { ThreadMessage } from "@/components/email-list/types";
 import {
   OpenedConversationAttachments,
   useAttachmentDownloads,
@@ -42,7 +44,11 @@ vi.mock("@/hooks/useThread", () => ({
     _account: string,
     _id: string,
     ids?: Set<string>,
-  ) => (ids?.size ? mockMembership(ids) : undefined),
+  ) => {
+    const data = ids?.size ? mockMembership(ids) : undefined;
+    if (data === null) return { status: "unavailable" };
+    return data ? { status: "ready", data } : { status: "pending" };
+  },
 }));
 const mockQueueAction = vi.fn();
 
@@ -1661,6 +1667,61 @@ describe("InlineEmailCard", () => {
     view.rerender(page(4));
     expect(signal?.aborted).toBe(true);
     mockMembership.mockReset();
+  });
+
+  it.each([
+    "present",
+    "removed",
+    "unavailable",
+    "timeout",
+  ])("holds a finished download while off-page membership is pending (%s)", async (outcome) => {
+    const message = {
+      id: "boundary",
+      attachments: [
+        {
+          filename: "file.zip",
+          attachmentId: "file",
+          mimeType: "application/zip",
+          size: 40,
+        },
+      ],
+    } as ThreadMessage;
+    const pending = Promise.withResolvers<Blob>();
+    vi.mocked(fetchAttachment).mockReturnValueOnce(pending.promise);
+    const page = (sequence: number) => (
+      <OpenedConversationAttachments
+        emailAccountId="account-1"
+        threadId="thread-1"
+        partialRevision={{ databaseEpoch: "epoch", sequence }}
+        messages={sequence === 1 ? [message] : [{ id: "older" }]}
+      >
+        {sequence === 1 && <EmailAttachments message={message} />}
+      </OpenedConversationAttachments>
+    );
+    const view = render(page(1));
+    fireEvent.click(screen.getByRole("button", { name: "Download file.zip" }));
+    vi.useFakeTimers();
+    try {
+      view.rerender(page(2));
+      await act(async () => pending.resolve(new Blob(["data"])));
+      expect(saveBlob).not.toHaveBeenCalled();
+      if (outcome === "timeout") act(() => vi.advanceTimersByTime(30_000));
+      else {
+        mockMembership.mockReturnValue(
+          outcome === "unavailable"
+            ? null
+            : { matchedMessageIds: outcome === "present" ? ["boundary"] : [] },
+        );
+        view.rerender(page(3));
+      }
+      expect(saveBlob).toHaveBeenCalledTimes(outcome === "present" ? 1 : 0);
+      expect(vi.mocked(fetchAttachment).mock.calls[0][0].signal?.aborted).toBe(
+        outcome !== "present",
+      );
+    } finally {
+      mockMembership.mockReset();
+      vi.useRealTimers();
+    }
   });
 
   it("shares the speculative attachment budget across conversation pages", () => {

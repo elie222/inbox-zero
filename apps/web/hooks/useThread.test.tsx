@@ -71,9 +71,9 @@ describe("useThread", () => {
       { accountId: "account", conversationId: "c-1" },
       expect.objectContaining({ checkMessageIds: ["middle", "removed"] }),
     );
-    expect(result.current?.matchedMessageIds).toEqual(["middle"]);
+    expect(result.current.data?.matchedMessageIds).toEqual(["middle"]);
     rerender(2);
-    expect(result.current).toBeUndefined();
+    expect(result.current.status).toBe("pending");
   });
 
   it("rejects retained membership data after a failed refresh", () => {
@@ -89,7 +89,7 @@ describe("useThread", () => {
     const { result } = renderHook(() =>
       useConversationMembership("account", "c-1", ids, prior.revision),
     );
-    expect(result.current).toBeUndefined();
+    expect(result.current).toEqual({ status: "unavailable", data: undefined });
   });
 
   it("keeps the ready legacy preview and provider fallback when the extended read fails", () => {

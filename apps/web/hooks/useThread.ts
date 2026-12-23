@@ -264,14 +264,23 @@ export function useConversationMembership(
     );
   }, [client, emailAccountId, id, messageIds]);
   const snapshot = useQuerySnapshot(createHandle);
+  if (
+    !client ||
+    !messageIds?.size ||
+    messageIds.size > 1000 ||
+    !revision ||
+    snapshot.status === "error" ||
+    snapshot.status === "unavailable" ||
+    (snapshot.status === "ready" && !snapshot.data?.matchedMessageIds)
+  )
+    return { status: "unavailable", data: undefined } as const;
   // Never apply deletion evidence older than the current mailbox view.
   if (
     snapshot.status !== "ready" ||
-    !snapshot.data?.matchedMessageIds ||
     !coversRevision(snapshot.revision, revision)
   )
-    return;
-  return snapshot.data;
+    return { status: "pending", data: undefined } as const;
+  return { status: "ready", data: snapshot.data } as const;
 }
 
 function coversRevision(

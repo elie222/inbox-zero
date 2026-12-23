@@ -97,7 +97,7 @@ export function useChatThread({ id }: { id: string }) {
   const needsLookup =
     deletedIds === "overflow" &&
     [...providerIds].some((key) => !synced.has(key));
-  const membership = useConversationMembership(
+  const { data: membership } = useConversationMembership(
     emailAccountId,
     id,
     needsLookup ? providerIds : undefined,
@@ -240,7 +240,7 @@ export function useChatThread({ id }: { id: string }) {
     local.localAvailability?.hasMore && removed?.size && !readerHasRemoved
       ? removed
       : undefined;
-  const removalMembership = useConversationMembership(
+  const { data: removalMembership } = useConversationMembership(
     emailAccountId,
     id,
     checkRemoved,
