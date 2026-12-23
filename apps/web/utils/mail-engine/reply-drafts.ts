@@ -6,6 +6,7 @@ import {
   keepDraftBackup,
   reconcileUndoSave,
   replySaveConflict,
+  rollbackFailedClear,
 } from "@/utils/mail-engine/compose-policy";
 import isEqual from "lodash/isEqual";
 import type {
@@ -79,7 +80,7 @@ type KeptReplyDraft = UnsavedReplyDraft & {
   engineRevision: number | null;
 };
 
-class DraftTooLargeError extends Error {}
+class DraftSaveError extends Error {}
 
 const EMPTY_DRAFT: DraftContent = {
   to: [],
@@ -528,7 +529,9 @@ export function createReplyDraftWriter(
         : undefined;
     if (unsaved) unsavedWrites.set(key, unsaved);
     // Clear immediately even when an offline save blocks the write queue.
-    else if (!content) discardWriterBackup(identity, writerId);
+    const pendingDiscard = !content
+      ? discardWriterBackup(identity, writerId)
+      : undefined;
     const previousPending = state.pending;
     const operation = enqueueDraftWrite(identity, async () => {
       await previousPending.catch(() => {});
@@ -577,21 +580,45 @@ export function createReplyDraftWriter(
           nextContent,
           epoch,
         ).catch((error) => {
-          if (error instanceof DraftTooLargeError) throw error;
+          if (error instanceof DraftSaveError) throw error;
           return "unavailable";
         });
         if (result === "conflict") {
-          throw new Error("Could not save draft on this device.");
+          throw new DraftSaveError("Could not save draft on this device.");
         }
         if (result === "saved" && unsaved) forgetUnsavedReplyDraft(unsaved);
         return;
       }
-      await clearEngineReplyDraft(
-        identity,
-        previous?.content,
-        epoch,
-        discarded,
-      ).catch(() => false);
+      try {
+        await clearEngineReplyDraft(
+          identity,
+          previous?.content,
+          epoch,
+          discarded,
+        );
+      } catch {
+        if (
+          previous &&
+          cleared &&
+          rollbackFailedClear(
+            drafts.get(key) === cleared,
+            currentEpoch(identity.emailAccountId) === epoch,
+          )
+        ) {
+          const restored = { ...previous, revision: cleared.revision + 1 };
+          drafts.set(key, restored);
+          const owner = draftWriters.get(previous);
+          if (owner) draftWriters.set(restored, owner);
+          const pending = discarded ?? pendingDiscard;
+          if (pending && !unsavedWrites.has(key)) {
+            unsavedWrites.set(key, pending);
+            keepUnsavedReplyDraft(key, pending);
+          }
+          state = { ...state, revision: restored.revision };
+          notifyReplyDraftChange(identity);
+        }
+        throw new Error("Could not discard this draft.");
+      }
       // Recovery checks ownership when Undo arrives. Omitting the callback
       // would let the composer reopen a different reply after a conflict.
       if (cleared && previous?.content) {
@@ -602,11 +629,10 @@ export function createReplyDraftWriter(
         );
       }
     });
-    // A write refused for a conflict or a cleared account isn't the user's
-    // latest copy to bring back.
+    // Only stale local writers and cleared accounts lose backup ownership.
     if (unsaved)
       operation.catch((error) => {
-        if (!(error instanceof DraftTooLargeError))
+        if (!(error instanceof DraftSaveError))
           forgetUnsavedReplyDraft(unsaved);
       });
     state = { ...state, pending: operation };
@@ -860,7 +886,7 @@ function recoveryForClearedDraft(
             }),
           });
         const saved = await saveRecovery().catch(async (error) => {
-          if (error instanceof DraftTooLargeError) return;
+          if (error instanceof DraftSaveError) return;
           // A lost response can hide a committed revision from the next discard.
           if (drafts.get(key) !== cleared || client !== getActiveMailClient())
             return;
@@ -1066,7 +1092,8 @@ async function clearEngineReplyDraft(
     if (!stillActive()) return false;
     if (cleared.status === "conflict") return exposeSurvivingReply();
   }
-  if (cleared.status !== "saved") return false;
+  if (cleared.status !== "saved")
+    throw new Error("Could not discard this draft.");
   engineRevisions.set(localKey, cleared.draftRevision);
   return true;
 }
@@ -1257,6 +1284,9 @@ function parseReplyDraftState(stored: DraftContent) {
       }
     }
     if (!content.draft || !content.values) return null;
+    // Earlier compact snapshots kept the draft object without the HTML.
+    content.draft.editableHtml ??= stored.editableHtml;
+    content.draft.quotedHtml ??= stored.quotedHtml;
     return {
       content,
       ...(recoveryId ? { recoveryId } : {}),
@@ -1338,7 +1368,7 @@ function engineDraftContent(
     content.draft.editableHtml.length > 1_000_000 ||
     content.draft.quotedHtml.length > 1_000_000
   ) {
-    throw new DraftTooLargeError("Could not save draft on this device.");
+    throw new DraftSaveError("Could not save draft on this device.");
   }
   return {
     to: splitRecipientList(content.values.to).slice(0, 100),

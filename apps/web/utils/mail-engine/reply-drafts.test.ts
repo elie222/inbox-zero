@@ -393,6 +393,49 @@ describe("local reply drafts", () => {
     }
   });
 
+  it("hydrates earlier compact drafts from both engine HTML fields", async () => {
+    const client = createRevisionCheckingClient();
+    setActiveMailClient(client as never);
+    await client.saveDraft({
+      key: { accountId: "account", draftId: replyIdentity.messageId },
+      expectedRevision: null,
+      content: {
+        ...content.draft,
+        quotedHtml: "quote",
+        clientState: JSON.stringify({
+          ...content,
+          draft: { mode: "original", signatureHtml: "" },
+        }),
+      },
+    });
+    expect((await getReplyDraft(replyIdentity))?.content?.draft).toEqual({
+      ...content.draft,
+      quotedHtml: "quote",
+    });
+  });
+
+  it.each([
+    "rejected",
+    "thrown",
+  ])("keeps a persisted reply available for retry after a %s clear", async (outcome) => {
+    const client = createRevisionCheckingClient();
+    setActiveMailClient(client as never);
+    const writer = createReplyDraftWriter(replyIdentity);
+    await writer.save(content);
+    if (outcome === "thrown")
+      client.saveDraft.mockRejectedValueOnce(new Error("offline"));
+    else
+      client.saveDraft.mockResolvedValueOnce({
+        status: "rejected",
+        code: "storage_unavailable",
+      } as never);
+    await expect(writer.clear()).rejects.toThrow();
+    expect((await getReplyDraft(replyIdentity))?.content).toEqual(content);
+    await writer.clear();
+    clearLocalReplyDrafts();
+    expect((await getReplyDraft(replyIdentity))?.content).toBeUndefined();
+  });
+
   it("reopens a large reply after Undo without truncating the stored JSON", async () => {
     const client = createRevisionCheckingClient();
     setActiveMailClient(client as never);
@@ -1690,6 +1733,33 @@ describe("drafts still saving when the page is left", () => {
     vi.resetModules();
   });
 
+  it("keeps the refused edit for page exit until the composer discards it", async () => {
+    const engine = createRevisionCheckingClient();
+    const page = await loadPage(engine);
+    const writer = page.drafts.createReplyDraftWriter(replyIdentity);
+    await writer.save(content);
+    await engine.saveDraft({
+      key: { accountId: "account", draftId: replyIdentity.messageId },
+      expectedRevision: 1,
+      content: {
+        clientState: JSON.stringify({
+          ...content,
+          updatedAt: Date.now() + 60_000,
+        }),
+      },
+    });
+    await expect(
+      writer.save({
+        ...content,
+        values: { ...content.values, subject: "Local" },
+      }),
+    ).rejects.toThrow();
+    window.dispatchEvent(new Event("pagehide"));
+    expect(localStorage.length).toBe(1);
+    await writer.clear();
+    expect(localStorage.length).toBe(0);
+  });
+
   it.each([
     "pending",
     "failed",
@@ -1777,6 +1847,7 @@ describe("drafts still saving when the page is left", () => {
     "provider metadata",
   ])("discards the current offline backup after %s", async (change) => {
     const page = await loadPage({
+      readDraft: async () => ({ status: "missing" }),
       saveDraft: async () => {
         throw new Error("offline");
       },

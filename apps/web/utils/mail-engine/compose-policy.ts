@@ -131,3 +131,7 @@ export function replySaveConflict(attempt: number, missing: boolean) {
   if (attempt >= 2) return "refuse";
   return missing ? "create" : "compare";
 }
+
+export function rollbackFailedClear(sameEntry: boolean, sameAccount: boolean) {
+  return sameEntry && sameAccount;
+}
