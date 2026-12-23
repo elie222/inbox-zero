@@ -24,6 +24,12 @@ export function useChatThread({ id }: { id: string }) {
   const hasLatest = data?.thread.messages.some(
     (message) => message.id === latestId,
   );
+  const synced = useMemo(() => {
+    const ids = new Set(local.localAvailability?.recentNonDraftMessageIds);
+    for (const message of local.data?.thread.messages ?? [])
+      ids.add(message.id);
+    return ids;
+  }, [local.data, local.localAvailability?.recentNonDraftMessageIds]);
   const previous = useRef({ emailAccountId, id, latestId });
   useEffect(() => {
     const before = previous.current;
@@ -34,39 +40,43 @@ export function useChatThread({ id }: { id: string }) {
     // Keep a change pending until we can compare it with the first response.
     if (!data && !error) return;
     previous.current = { emailAccountId, id, latestId };
-    if (!latestId || before.latestId === latestId || hasLatest) return;
-    if (data || before.latestId) mutate();
-  }, [emailAccountId, id, latestId, data, error, hasLatest, mutate]);
+    if (before.latestId === latestId || !local.data) return;
+    const removed = before.latestId && !synced.has(before.latestId);
+    if (removed || (latestId && !hasLatest && (data || before.latestId)))
+      mutate();
+  }, [
+    emailAccountId,
+    id,
+    latestId,
+    data,
+    error,
+    hasLatest,
+    mutate,
+    local.data,
+    synced,
+  ]);
 
   const preview = useMemo(() => {
     if (!error || !pageEndId || !local.data) return data;
     if (!data?.thread.messages.length) return local.data;
-    if (!hasLatest && pageEndId === latestId)
-      return appendLocalReplies(data, local.data);
-    return data;
-  }, [data, error, local.data, pageEndId, latestId, hasLatest]);
+    return hasLatest ? data : appendLocalReplies(data, local.data);
+  }, [data, error, local.data, pageEndId, hasLatest]);
 
   const readerHasPreview = useMemo(() => {
     if (!preview || !local.data) return false;
     if (preview === local.data) return true;
-    if (latestId !== preview.thread.messages.at(-1)?.id) return false;
+    if (!preview.thread.messages.some((message) => message.id === latestId))
+      return false;
     // A folder-scoped sync can have the newest reply but lack earlier mail.
-    const synced = new Set(local.localAvailability?.recentNonDraftMessageIds);
-    for (const message of local.data.thread.messages) synced.add(message.id);
     return preview.thread.messages.every((message) => synced.has(message.id));
-  }, [preview, local.data, local.localAvailability, latestId]);
+  }, [preview, local.data, synced, latestId]);
   return {
     data: preview,
     error: preview ? undefined : error,
     isLoading: !preview && isLoading,
     mutate,
     incomplete: Boolean(error && preview),
-    canOpenInReader: Boolean(
-      pageEndId &&
-        readerHasPreview &&
-        !local.error &&
-        !local.localAvailability?.missingBodyIds.has(pageEndId),
-    ),
+    canOpenInReader: Boolean(pageEndId && readerHasPreview && !local.error),
   };
 }
 

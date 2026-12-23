@@ -310,7 +310,8 @@ describe("InlineEmailCard", () => {
       localAvailability: { missingBodyIds: new Set(["b"]) },
     });
     rerender();
-    expect(result.current.canOpenInReader).toBe(false);
+    // The reader requests missing bodies itself.
+    expect(result.current.canOpenInReader).toBe(true);
     mockLocalThread.mockReturnValue({
       data,
       localAvailability: { missingBodyIds: new Set() },
@@ -319,9 +320,66 @@ describe("InlineEmailCard", () => {
     expect(result.current.canOpenInReader).toBe(true);
   });
 
+  it("allows the reader to order messages with equal timestamps differently", () => {
+    const messages = ["a", "b"].map((id) => ({
+      id,
+      date: "2026-01-01T00:00:00Z",
+    }));
+    mockUseSWR.mockReturnValue({ data: { thread: { messages } } });
+    mockLocalThread.mockReturnValue({
+      data: { thread: { messages: [...messages].reverse() } },
+    });
+    const { result } = renderHook(() => useChatThread({ id: "thread-1" }));
+    expect(result.current.canOpenInReader).toBe(true);
+  });
+
+  it("revalidates once when sync removes the newest reply", () => {
+    const mutate = vi.fn();
+    const data = { thread: { messages: [{ id: "a" }, { id: "b" }] } };
+    mockUseSWR.mockReturnValue({ data, mutate });
+    mockLocalThread.mockReturnValue({ data });
+    const { rerender } = renderHook(() => useChatThread({ id: "thread-1" }));
+    mockLocalThread.mockReturnValue({
+      data: { thread: { messages: [{ id: "a" }] } },
+    });
+    rerender();
+    rerender();
+    expect(mutate).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps merged replies when a new local page starts while offline", () => {
+    const cached = [{ id: "a" }, { id: "b" }];
+    const page = [{ id: "b" }, { id: "c" }];
+    mockUseSWR.mockReturnValue({
+      data: { thread: { messages: cached } },
+      error: new Error("Offline"),
+      mutate: vi.fn(),
+    });
+    const data = { thread: { messages: page } };
+    mockLocalThread.mockReturnValue({ data });
+    const { result, rerender } = renderHook(() =>
+      useChatThread({ id: "thread-1" }),
+    );
+    const expected = [...cached, { id: "c" }];
+    expect(result.current.data?.thread.messages).toEqual(expected);
+    mockLocalThread.mockReturnValue({
+      data,
+      localAvailability: {
+        hasMore: true,
+        recentNonDraftMessageIds: ["d", "c", "b", "a"],
+        missingBodyIds: new Set(),
+      },
+    });
+    rerender();
+    expect(result.current.data?.thread.messages).toEqual(expected);
+    expect(result.current.incomplete).toBe(true);
+    expect(result.current.canOpenInReader).toBe(false);
+  });
+
   it("allows a paginated handoff only after the newest previewed reply syncs", () => {
     const firstPage = [{ id: "a" }, { id: "b" }];
     mockUseSWR.mockReturnValue({
+      mutate: vi.fn(),
       data: {
         thread: {
           id: "thread-1",
