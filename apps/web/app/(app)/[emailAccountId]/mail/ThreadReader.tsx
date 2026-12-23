@@ -61,6 +61,7 @@ export type ThreadReaderProps = {
    */
   messages: ThreadMessage[];
   localAvailability?: {
+    allowRemoteImages?: boolean;
     missingBodyIds: Set<string>;
     failedBodyRetries?: ComponentProps<typeof EmailThread>["failedBodyRetries"];
     outgoing: OutgoingThreadMessage[];
@@ -269,6 +270,7 @@ export function ThreadReader({
           autoOpenForwardForMessageId={autoOpenForwardForMessageId}
           key={threadId}
           messages={messages}
+          allowRemoteImages={localAvailability?.allowRemoteImages}
           missingBodyIds={localAvailability?.missingBodyIds}
           failedBodyRetries={localAvailability?.failedBodyRetries}
           outgoing={localAvailability?.outgoing}

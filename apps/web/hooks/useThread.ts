@@ -89,18 +89,18 @@ export function useThread(
     requestMissingMessageContent(client, view, requestedContent.current.ids);
   }, [client, createHandle, view]);
 
-  const preview = options?.preview;
+  // Preserve the image policy for the entire handoff, even after local hydration.
+  const preview =
+    options?.preview?.emailAccountId === emailAccountId &&
+    options?.preview?.threadId === id
+      ? options.preview
+      : undefined;
   const projection = useMemo(() => {
     if (!id || !view) return;
     const data = conversationViewToThreadResponse(view, { includeDrafts });
     const missingBodyIds = missingConversationBodyIds(view);
     // Keep hydration running against the original view. Only local rows can borrow preview text.
-    if (
-      preview &&
-      preview.emailAccountId === emailAccountId &&
-      preview.threadId === id &&
-      missingBodyIds.size
-    ) {
+    if (preview && missingBodyIds.size) {
       const bodies = new Map(
         preview.messages.map((message) => [message.id, message]),
       );
@@ -114,7 +114,7 @@ export function useThread(
       }
     }
     return { data, missingBodyIds };
-  }, [id, includeDrafts, view, preview, emailAccountId]);
+  }, [id, includeDrafts, view, preview]);
   const data = projection?.data;
 
   const mutate = useCallback(async () => {
@@ -168,6 +168,7 @@ export function useThread(
         .filter((message) => message.metadata.roles.includes("draft"))
         .map((message) => message.key.messageId),
       requestSync: () => client?.requestSync([view.key.accountId]),
+      allowRemoteImages: !preview,
       missingBodyIds: projection.missingBodyIds,
       failedBodyRetries: new Map(
         view.messages
@@ -202,6 +203,7 @@ export function useThread(
   }, [
     client,
     projection,
+    preview,
     emailAccountId,
     id,
     loadingMore,

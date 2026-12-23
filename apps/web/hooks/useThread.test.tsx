@@ -162,6 +162,7 @@ describe("useThread", () => {
     );
     await waitFor(() => expect(result.current.data?.thread.id).toBe("c-1"));
     expect(result.current.data?.thread.messages[0]?.textPlain).toBe("Hi there");
+    expect(result.current.localAvailability?.allowRemoteImages).toBe(false);
     expect(result.current.isLoading).toBe(false);
     expect(result.current.localAvailability?.missingBodyIds.size).toBe(0);
   });
@@ -193,6 +194,7 @@ describe("useThread", () => {
       { id: "m-1", textHtml: "<p>Readable</p>" },
     ]);
     expect(result.current.localAvailability?.missingBodyIds.size).toBe(0);
+    expect(result.current.localAvailability?.allowRemoteImages).toBe(false);
     expect(mail.client.ensureMessageContent).toHaveBeenCalled();
     mail.client.ensureMessageContent.mockClear();
     await result.current.localAvailability?.failedBodyRetries.get("m-1")?.();
@@ -205,6 +207,7 @@ describe("useThread", () => {
       { ...preview, threadId: "other" },
     ]) {
       rerender(other);
+      expect(result.current.localAvailability?.allowRemoteImages).toBe(true);
       expect(result.current.localAvailability?.missingBodyIds.has("m-1")).toBe(
         true,
       );
