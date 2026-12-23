@@ -214,6 +214,28 @@ describe("runThreadMessageMutation", () => {
       }),
     ).rejects.toBe(accessDenied);
   });
+
+  it("preserves status and code when wrapping a plain-object rejection", async () => {
+    const messageHandler = vi.fn().mockRejectedValue({
+      statusCode: 404,
+      code: "ErrorItemNotFound",
+    });
+
+    await expect(
+      runThreadMessageMutation({
+        messageIds: ["msg1"],
+        threadId: "conv1",
+        logger: createTestLogger(),
+        failureMessage: "Failed to mutate message",
+        continueOnError: true,
+        throwIfAllFail: true,
+        messageHandler,
+      }),
+    ).rejects.toMatchObject({
+      statusCode: 404,
+      code: "ErrorItemNotFound",
+    });
+  });
 });
 
 describe("processThreadMessagesFallback", () => {

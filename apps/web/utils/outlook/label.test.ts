@@ -299,7 +299,7 @@ describe("archiveThread", () => {
     expect(post).not.toHaveBeenCalled();
   });
 
-  it("returns 404 when the fallback finds no matching messages", async () => {
+  it("rethrows the filter error when the fallback finds no matching messages", async () => {
     const { client, post } = createPagingClient([
       { error: Object.assign(new Error("Filter failed"), { statusCode: 400 }) },
       { value: [{ id: "other", conversationId: "other-thread" }] },
@@ -313,7 +313,7 @@ describe("archiveThread", () => {
         actionSource: "automation",
         logger: createTestLogger(),
       }),
-    ).resolves.toMatchObject({ status: 404 });
+    ).rejects.toThrow("Filter failed");
 
     expect(post).not.toHaveBeenCalled();
   });

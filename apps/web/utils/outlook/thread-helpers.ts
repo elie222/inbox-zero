@@ -142,8 +142,13 @@ export async function runThreadMessageMutation({
 
   const firstFailure = failures[0];
   if (!firstFailure) return;
-  const toError = (reason: unknown) =>
-    reason instanceof Error ? reason : new Error(String(reason));
+  const toError = (reason: unknown) => {
+    if (reason instanceof Error) return reason;
+    if (reason && typeof reason === "object") {
+      return Object.assign(new Error(String(reason)), reason);
+    }
+    return new Error(String(reason));
+  };
 
   if (!continueOnError) {
     throw toError(firstFailure.result.reason);

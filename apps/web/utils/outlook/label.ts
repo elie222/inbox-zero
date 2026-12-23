@@ -810,7 +810,7 @@ async function archiveThreadWithFallback({
     });
 
     if (matchedCount === 0) {
-      return { status: 404, message: "Thread not found" };
+      throw filterError;
     }
 
     try {
