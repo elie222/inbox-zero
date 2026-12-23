@@ -379,6 +379,67 @@ describe("InlineEmailCard", () => {
     }
   });
 
+  it("lets a fresh provider read supersede a deletion only if it was known before the request", async () => {
+    const data = {
+      thread: {
+        id: "thread-1",
+        messages: [{ id: "a", textPlain: "Restored" }],
+      },
+    };
+    const mutate = vi.fn();
+    mockUseSWR.mockReturnValue({ data, mutate });
+    mockLocalThread.mockReturnValue({ data });
+    const { result, rerender } = renderHook(() =>
+      useChatThread({ id: "thread-1" }),
+    );
+    vi.stubGlobal("fetch", async () => Response.json(data));
+    try {
+      const pending = mockUseSWR.mock.lastCall?.[1].fetcher();
+      mockLocalThread.mockReturnValue({
+        data: { thread: { id: "thread-1", messages: [] } },
+        localAvailability: { deletedMessageIds: ["a"] },
+      });
+      rerender();
+      mockUseSWR.mockReturnValue({ data: await pending, mutate });
+      rerender();
+      expect(result.current.data?.thread.messages).toEqual([]);
+      expect(result.current.canRetryHistory).toBe(true);
+      const fresh = await mockUseSWR.mock.lastCall?.[1].fetcher();
+      mockUseSWR.mockReturnValue({ data: fresh, mutate });
+      rerender();
+      expect(result.current.data?.thread.messages).toEqual(
+        data.thread.messages,
+      );
+      expect(result.current.incomplete).toBe(false);
+      expect(result.current.canOpenInReader).toBe(false);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("offers retry when a local deletion hides the whole cached thread", () => {
+    const mutate = vi.fn();
+    mockUseSWR.mockReturnValue({
+      data: {
+        thread: {
+          id: "thread-1",
+          messages: [{ id: "a", textPlain: "Deleted" }],
+        },
+      },
+      mutate,
+    });
+    mockLocalThread.mockReturnValue({
+      data: { thread: { id: "thread-1", messages: [] } },
+      localAvailability: { deletedMessageIds: ["a"] },
+    });
+    render(<InlineEmailCard threadid="thread-1">Summary</InlineEmailCard>);
+    fireEvent.click(screen.getByRole("button", { name: /Summary/ }));
+    expect(screen.queryByText("Deleted")).toBeNull();
+    expect(screen.getByText("This email history is incomplete.")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+    expect(mutate).toHaveBeenCalledTimes(1);
+  });
+
   it("hides a confirmed deletion during failed refresh without dropping unsynced history", () => {
     const messages = ["provider-only", "deleted", "last"].map((id) => ({ id }));
     const mutate = vi.fn();

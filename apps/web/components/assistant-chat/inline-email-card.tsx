@@ -823,7 +823,18 @@ function EmailPreview({
     );
   }
 
+  const historyNotice = incomplete && (
+    <p className="text-xs text-muted-foreground">
+      <Trans>This email history is incomplete.</Trans> {reconnect}
+      {canRetryHistory && !missingBodyIds?.size && (
+        <Button size="xs-2" variant="ghost" onClick={() => mutate()}>
+          <Trans>Retry</Trans>
+        </Button>
+      )}
+    </p>
+  );
   if (!data?.thread?.messages?.length) {
+    if (historyNotice) return historyNotice;
     return (
       <div className="px-3 py-2 text-xs text-muted-foreground">
         <Trans>No email content found.</Trans>
@@ -837,16 +848,7 @@ function EmailPreview({
       threadId={threadId}
       allowUncached
     >
-      {incomplete && (
-        <p className="text-xs text-muted-foreground">
-          <Trans>This email history is incomplete.</Trans> {reconnect}
-          {canRetryHistory && !missingBodyIds?.size && (
-            <Button size="xs-2" variant="ghost" onClick={() => mutate()}>
-              <Trans>Retry</Trans>
-            </Button>
-          )}
-        </p>
-      )}
+      {historyNotice}
       {data.thread.messages.map((message) => (
         <div
           key={message.id}

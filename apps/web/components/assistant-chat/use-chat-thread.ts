@@ -8,7 +8,10 @@ import { needsEmailConsent, swrFetcher } from "@/providers/swr-fetcher";
 import { prefixPath } from "@/utils/path";
 import { getMessageTimestamp } from "@/utils/email/message-timestamp";
 
-type ChatSnapshot = ThreadResponse & { absentIds?: string[] };
+type ChatSnapshot = ThreadResponse & {
+  absentIds?: string[];
+  restoredIds?: string[];
+};
 
 // Search can return conversations outside the locally synced mailbox.
 export function useChatThread({ id }: { id: string }) {
@@ -43,18 +46,20 @@ export function useChatThread({ id }: { id: string }) {
           redirectOnAuthError: false,
         },
       );
-      if (
-        before.emailAccountId !== emailAccountId ||
-        before.id !== id ||
-        !before.providerIds.size
-      )
-        return response;
       const present = new Set(
         response.thread.messages.map((message) => message.id),
       );
+      const sameThread =
+        before.emailAccountId === emailAccountId && before.id === id;
       return {
         ...response,
-        absentIds: [...before.providerIds].filter((key) => !present.has(key)),
+        absentIds: sameThread
+          ? [...before.providerIds].filter((key) => !present.has(key))
+          : [],
+        // A local deletion arriving during this read is newer than the request.
+        restoredIds: local.localAvailability?.deletedMessageIds?.filter((key) =>
+          present.has(key),
+        ),
       };
     },
     keepPreviousData: false,
@@ -152,7 +157,9 @@ export function useChatThread({ id }: { id: string }) {
     // The reader can paginate to newer replies, but must cover all visible history.
     return preview.thread.messages.every((message) => synced.has(message.id));
   }, [preview, local.data, synced, local.localAvailability?.hasMessages]);
-  const incomplete = Boolean(preview && (error || unconfirmed.size));
+  const incomplete = Boolean(
+    preview && (error || unconfirmed.size || preview !== data),
+  );
   const reconnectUrl = needsEmailConsent(error?.info?.errorCode)
     ? prefixPath(emailAccountId, "/permissions/consent")
     : undefined;
@@ -183,6 +190,7 @@ function mergeLocalMessages(
   if (cached.thread.id !== local.thread.id) return cached;
   // A missing local row can be outside the sync window. Only suppress explicit deletions.
   const deleted = new Set(deletedMessageIds);
+  for (const key of cached.restoredIds ?? []) deleted.delete(key);
   const history = deleted.size
     ? cached.thread.messages.filter((message) => !deleted.has(message.id))
     : cached.thread.messages;
