@@ -749,10 +749,10 @@ describe("mail engine idle catch-up scheduling", () => {
 
     expect(blockedExecutor.execute).toHaveBeenCalledTimes(1);
     expect(blockedExecutor.inspect).toHaveBeenCalledTimes(1);
-    expect(recordConnection).toHaveBeenCalledWith({
-      accountId: "acc-1",
-      connection: "blocked_auth",
-    });
+    const blockedCalls = recordConnection.mock.calls.filter(
+      ([arg]) => arg.accountId === "acc-1" && arg.connection === "blocked_auth",
+    );
+    expect(blockedCalls).toHaveLength(2);
     await engine.close();
     await harness.engine.close();
   });

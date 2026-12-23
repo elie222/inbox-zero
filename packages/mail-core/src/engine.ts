@@ -559,6 +559,7 @@ export function createMailEngine(input: {
           });
           if (settled.status === "committed") noteSettledMessages(result);
           if (
+            settled.status !== "stale" &&
             result.status === "not_dispatched" &&
             result.reason === "blocked_auth"
           ) {
@@ -580,6 +581,7 @@ export function createMailEngine(input: {
           });
           if (settled.status === "committed") noteSettledMessages(result);
           if (
+            settled.status !== "stale" &&
             result.status === "not_dispatched" &&
             result.reason === "blocked_auth"
           ) {
@@ -1385,6 +1387,7 @@ export function createMailEngine(input: {
     const discovery = shouldDiscoverScopes
       ? await discoverBootstrapScopes(session, signal)
       : undefined;
+    if (signal.aborted) return;
     if (shouldDiscoverScopes && discovery) {
       const manualSyncArrived = idleGate.requestCount !== discoveryRequestCount;
       if (discovery.status === "blocked_auth" && manualSyncArrived) {
