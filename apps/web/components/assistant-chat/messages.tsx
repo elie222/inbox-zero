@@ -204,6 +204,7 @@ const ACTIVITY_TOOL_TYPES = new Set([
   "tool-getLearnedPatterns",
   "tool-getAccountOverview",
   "tool-getAssistantCapabilities",
+  "tool-readInboxZeroDocs",
   "tool-getSenderCategoryOverview",
   "tool-getSenderCategorizationStatus",
   "tool-searchMemories",

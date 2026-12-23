@@ -3158,6 +3158,10 @@ msgstr "Soğuk e-posta engelleyicinin önceki e-postalarda nasıl performans gö
 msgid "Check Sent"
 msgstr "Gönderilenleri kontrol et"
 
+#: components/assistant-chat/message-part.tsx
+msgid "Checked Inbox Zero docs"
+msgstr "Inbox Zero belgeleri kontrol edildi"
+
 #: app/(app)/shared/[conversationId]/SharedConversationReader.tsx
 msgid "Checking access…"
 msgstr "Erişim kontrol ediliyor…"
@@ -3165,6 +3169,10 @@ msgstr "Erişim kontrol ediliyor…"
 #: components/assistant-chat/message-part.tsx
 msgid "Checking categorization progress..."
 msgstr "Kategorilere ayırma ilerlemesi kontrol ediliyor..."
+
+#: components/assistant-chat/message-part.tsx
+msgid "Checking Inbox Zero docs..."
+msgstr "Inbox Zero belgeleri kontrol ediliyor..."
 
 #: components/assistant-chat/message-part.tsx
 msgid "Checking sender categories..."

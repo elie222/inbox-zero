@@ -3158,6 +3158,10 @@ msgstr "過去のメールに対してコールドメールブロッカーがど
 msgid "Check Sent"
 msgstr "送信済みを確認"
 
+#: components/assistant-chat/message-part.tsx
+msgid "Checked Inbox Zero docs"
+msgstr "Inbox Zeroのドキュメントを確認しました"
+
 #: app/(app)/shared/[conversationId]/SharedConversationReader.tsx
 msgid "Checking access…"
 msgstr "アクセスを確認中…"
@@ -3165,6 +3169,10 @@ msgstr "アクセスを確認中…"
 #: components/assistant-chat/message-part.tsx
 msgid "Checking categorization progress..."
 msgstr "分類の進捗を確認中..."
+
+#: components/assistant-chat/message-part.tsx
+msgid "Checking Inbox Zero docs..."
+msgstr "Inbox Zeroのドキュメントを確認中..."
 
 #: components/assistant-chat/message-part.tsx
 msgid "Checking sender categories..."

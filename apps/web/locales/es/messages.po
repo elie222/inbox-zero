@@ -3158,6 +3158,10 @@ msgstr "Comprueba cómo funciona el bloqueador de correos en frío con correos a
 msgid "Check Sent"
 msgstr "Revisar Enviados"
 
+#: components/assistant-chat/message-part.tsx
+msgid "Checked Inbox Zero docs"
+msgstr "Documentación de Inbox Zero consultada"
+
 #: app/(app)/shared/[conversationId]/SharedConversationReader.tsx
 msgid "Checking access…"
 msgstr "Comprobando el acceso…"
@@ -3165,6 +3169,10 @@ msgstr "Comprobando el acceso…"
 #: components/assistant-chat/message-part.tsx
 msgid "Checking categorization progress..."
 msgstr "Comprobando el progreso de la categorización..."
+
+#: components/assistant-chat/message-part.tsx
+msgid "Checking Inbox Zero docs..."
+msgstr "Consultando la documentación de Inbox Zero..."
 
 #: components/assistant-chat/message-part.tsx
 msgid "Checking sender categories..."
