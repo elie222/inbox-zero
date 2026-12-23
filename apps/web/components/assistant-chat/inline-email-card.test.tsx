@@ -291,7 +291,7 @@ describe("InlineEmailCard", () => {
     expect(mockUseSWR).not.toHaveBeenCalled();
   });
 
-  it("only hands off to the reader once it can show the latest message", () => {
+  it("requires older messages as well as the latest reply before opening the reader", () => {
     const data = {
       thread: { id: "thread-1", messages: [{ id: "a" }, { id: "b" }] },
     };
@@ -299,6 +299,11 @@ describe("InlineEmailCard", () => {
     const { result, rerender } = renderHook(() =>
       useChatThread({ id: "thread-1" }),
     );
+    expect(result.current.canOpenInReader).toBe(false);
+    mockLocalThread.mockReturnValue({
+      data: { thread: { messages: [{ id: "b" }] } },
+    });
+    rerender();
     expect(result.current.canOpenInReader).toBe(false);
     mockLocalThread.mockReturnValue({
       data,
@@ -337,7 +342,7 @@ describe("InlineEmailCard", () => {
       data,
       localAvailability: {
         hasMore: true,
-        latestNonDraftMessageId: "c",
+        recentNonDraftMessageIds: ["c", "b", "a"],
         missingBodyIds: new Set(),
       },
     });
@@ -347,7 +352,17 @@ describe("InlineEmailCard", () => {
       data,
       localAvailability: {
         hasMore: true,
-        latestNonDraftMessageId: "d",
+        recentNonDraftMessageIds: ["d", "b", "a"],
+        missingBodyIds: new Set(),
+      },
+    });
+    rerender();
+    expect(result.current.canOpenInReader).toBe(false);
+    mockLocalThread.mockReturnValue({
+      data,
+      localAvailability: {
+        hasMore: true,
+        recentNonDraftMessageIds: ["d", "c", "b", "a"],
         missingBodyIds: new Set(),
       },
     });
@@ -435,7 +450,7 @@ describe("InlineEmailCard", () => {
         data: local,
         localAvailability: {
           hasMore: true,
-          latestNonDraftMessageId,
+          recentNonDraftMessageIds: [latestNonDraftMessageId, "c", "b", "a"],
           missingBodyIds: new Set(),
         },
       });

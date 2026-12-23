@@ -72,8 +72,8 @@ export type ConversationView = {
     metadata: MessageMetadata;
     html: string;
   }>;
-  /** Newest synced non-draft across the conversation when later pages exist. */
-  latestNonDraftMessageId?: string;
+  /** Up to 1000 synced non-draft IDs, newest first, when later pages exist. */
+  recentNonDraftMessageIds?: string[];
   nextPage: string | null;
   coverage: Coverage[];
 };

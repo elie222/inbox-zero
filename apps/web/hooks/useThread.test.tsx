@@ -119,12 +119,17 @@ describe("useThread", () => {
     expect(result.current.data).not.toBe(loaded);
 
     // A reply on a later page changes neither the visible messages nor the cursor.
-    const page = view({ nextPage: "m-1", latestNonDraftMessageId: "m-2" });
+    const page = view({
+      nextPage: "m-1",
+      recentNonDraftMessageIds: ["m-2", "m-1"],
+    });
     act(() => publish(page));
-    act(() => publish({ ...page, latestNonDraftMessageId: "m-3" }));
-    expect(result.current.localAvailability?.latestNonDraftMessageId).toBe(
-      "m-3",
+    act(() =>
+      publish({ ...page, recentNonDraftMessageIds: ["m-3", "m-2", "m-1"] }),
     );
+    expect(
+      result.current.localAvailability?.recentNonDraftMessageIds?.[0],
+    ).toBe("m-3");
   });
 
   it("shows a queued send that arrives with the same synced messages", async () => {

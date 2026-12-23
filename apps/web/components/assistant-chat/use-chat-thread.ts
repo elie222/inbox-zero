@@ -20,7 +20,7 @@ export function useChatThread({ id }: { id: string }) {
 
   const pageEndId = local.data?.thread.messages.at(-1)?.id;
   const latestId =
-    local.localAvailability?.latestNonDraftMessageId ?? pageEndId;
+    local.localAvailability?.recentNonDraftMessageIds?.[0] ?? pageEndId;
   const hasLatest = data?.thread.messages.some(
     (message) => message.id === latestId,
   );
@@ -38,19 +38,23 @@ export function useChatThread({ id }: { id: string }) {
     if (data || before.latestId) mutate();
   }, [emailAccountId, id, latestId, data, error, hasLatest, mutate]);
 
-  const { preview, readerHasPreview } = useMemo(() => {
-    if (error && pageEndId && local.data) {
-      if (!data?.thread.messages.length)
-        return { preview: local.data, readerHasPreview: true };
-      if (!hasLatest && pageEndId === latestId) {
-        return appendLocalReplies(data, local.data);
-      }
-    }
-    return {
-      preview: data,
-      readerHasPreview: latestId === data?.thread.messages.at(-1)?.id,
-    };
+  const preview = useMemo(() => {
+    if (!error || !pageEndId || !local.data) return data;
+    if (!data?.thread.messages.length) return local.data;
+    if (!hasLatest && pageEndId === latestId)
+      return appendLocalReplies(data, local.data);
+    return data;
   }, [data, error, local.data, pageEndId, latestId, hasLatest]);
+
+  const readerHasPreview = useMemo(() => {
+    if (!preview || !local.data) return false;
+    if (preview === local.data) return true;
+    if (latestId !== preview.thread.messages.at(-1)?.id) return false;
+    // A folder-scoped sync can have the newest reply but lack earlier mail.
+    const synced = new Set(local.localAvailability?.recentNonDraftMessageIds);
+    for (const message of local.data.thread.messages) synced.add(message.id);
+    return preview.thread.messages.every((message) => synced.has(message.id));
+  }, [preview, local.data, local.localAvailability, latestId]);
   return {
     data: preview,
     error: preview ? undefined : error,
@@ -73,18 +77,14 @@ function appendLocalReplies(cached: ThreadResponse, local: ThreadResponse) {
   const messages = local.thread.messages;
   const lastCachedId = history.at(-1)?.id;
   const overlap = messages.findIndex((message) => message.id === lastCachedId);
-  if (overlap === -1) return { preview: cached, readerHasPreview: false };
+  if (overlap === -1) return cached;
 
   const cachedIds = new Set(history.map((message) => message.id));
   const replies = messages
     .slice(overlap + 1)
     .filter((message) => !cachedIds.has(message.id));
-  const localIds = new Set(messages.map((message) => message.id));
   return {
-    preview: {
-      ...cached,
-      thread: { ...cached.thread, messages: [...history, ...replies] },
-    },
-    readerHasPreview: history.every((message) => localIds.has(message.id)),
+    ...cached,
+    thread: { ...cached.thread, messages: [...history, ...replies] },
   };
 }

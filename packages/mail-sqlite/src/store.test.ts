@@ -58,7 +58,7 @@ describe("sqlite mail store", () => {
     expect(view.messages.map((message) => message.key.messageId)).toEqual([
       "m1",
     ]);
-    expect(view.latestNonDraftMessageId).toBe("reply");
+    expect(view.recentNonDraftMessageIds).toEqual(["reply", "m1"]);
     await store.close();
   });
 
