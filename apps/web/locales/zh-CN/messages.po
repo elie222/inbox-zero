@@ -3158,6 +3158,10 @@ msgstr "查看冷邮件拦截器在过往邮件上的表现。"
 msgid "Check Sent"
 msgstr "检查已发送邮件"
 
+#: components/assistant-chat/message-part.tsx
+msgid "Checked Inbox Zero docs"
+msgstr "已查看 Inbox Zero 文档"
+
 #: app/(app)/shared/[conversationId]/SharedConversationReader.tsx
 msgid "Checking access…"
 msgstr "正在检查访问权限…"
@@ -3165,6 +3169,10 @@ msgstr "正在检查访问权限…"
 #: components/assistant-chat/message-part.tsx
 msgid "Checking categorization progress..."
 msgstr "正在检查分类进度..."
+
+#: components/assistant-chat/message-part.tsx
+msgid "Checking Inbox Zero docs..."
+msgstr "正在查看 Inbox Zero 文档..."
 
 #: components/assistant-chat/message-part.tsx
 msgid "Checking sender categories..."

@@ -45,6 +45,7 @@ import {
 } from "./chat-bulk-inbox-tool";
 import { buildBulkInboxActionStatusMessage } from "./bulk-inbox-action-status";
 import { getCalendarEventsTool } from "./chat-calendar-tools";
+import { readInboxZeroDocsTool } from "./chat-docs-tool";
 import { controlMailScreenTool } from "./chat-mail-screen-tool";
 import { manageSplitInboxTool } from "./chat-split-inbox-tool";
 import { hasUsableCalendarConnection } from "@/utils/calendar/event-provider";
@@ -65,7 +66,7 @@ import { guardChatTools } from "@/utils/ai/assistant/chat-tool-guards";
 
 export const maxDuration = 800;
 // Increment when chat prompts, tools, or routing change so run quality remains attributable.
-export const ASSISTANT_CHAT_PIPELINE_VERSION = 23;
+export const ASSISTANT_CHAT_PIPELINE_VERSION = 24;
 const ASSISTANT_CHAT_TOOL_BUDGET_MS = {
   web: 720_000,
   messaging: 60_000,
@@ -320,6 +321,7 @@ export async function aiProcessAssistantChat({
 
   const allTools = {
     getAssistantCapabilities: getAssistantCapabilitiesTool(toolOptions),
+    readInboxZeroDocs: readInboxZeroDocsTool({ logger }),
     getAccountOverview: getAccountOverviewTool(toolOptions),
     getSenderCategoryOverview: getSenderCategoryOverviewTool(toolOptions),
     startSenderCategorization: startSenderCategorizationTool(toolOptions),

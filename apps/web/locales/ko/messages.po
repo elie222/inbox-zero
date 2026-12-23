@@ -3158,6 +3158,10 @@ msgstr "이전 이메일에 대해 콜드 이메일 차단기가 어떻게 작�
 msgid "Check Sent"
 msgstr "보낸 편지함 확인"
 
+#: components/assistant-chat/message-part.tsx
+msgid "Checked Inbox Zero docs"
+msgstr "Inbox Zero 문서 확인 완료"
+
 #: app/(app)/shared/[conversationId]/SharedConversationReader.tsx
 msgid "Checking access…"
 msgstr "접근 권한 확인 중…"
@@ -3165,6 +3169,10 @@ msgstr "접근 권한 확인 중…"
 #: components/assistant-chat/message-part.tsx
 msgid "Checking categorization progress..."
 msgstr "분류 진행 상황 확인 중..."
+
+#: components/assistant-chat/message-part.tsx
+msgid "Checking Inbox Zero docs..."
+msgstr "Inbox Zero 문서 확인 중..."
 
 #: components/assistant-chat/message-part.tsx
 msgid "Checking sender categories..."

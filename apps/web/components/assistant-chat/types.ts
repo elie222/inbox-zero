@@ -30,6 +30,7 @@ import type {
   SearchMemoriesTool,
 } from "@/utils/ai/assistant/chat-memory-tools";
 import type { GetCalendarEventsTool } from "@/utils/ai/assistant/chat-calendar-tools";
+import type { ReadInboxZeroDocsTool } from "@/utils/ai/assistant/chat-docs-tool";
 import type { ControlMailScreenTool } from "@/utils/ai/assistant/chat-mail-screen-tool";
 import type { ManageSplitInboxTool } from "@/utils/ai/assistant/chat-split-inbox-tool";
 import type { BulkManageInboxTool } from "@/utils/ai/assistant/chat-bulk-inbox-tool";
@@ -42,6 +43,7 @@ import type { BulkManageInboxTool } from "@/utils/ai/assistant/chat-bulk-inbox-t
 
 export type ChatTools = {
   getAssistantCapabilities: GetAssistantCapabilitiesTool;
+  readInboxZeroDocs: ReadInboxZeroDocsTool;
   updateAssistantSettings: UpdateAssistantSettingsTool;
   getAccountOverview: GetAccountOverviewTool;
   getSenderCategoryOverview: GetSenderCategoryOverviewTool;

@@ -250,6 +250,16 @@ export function MessagePart({
     });
   }
 
+  if (part.type === "tool-readInboxZeroDocs") {
+    return renderToolStatus({
+      part,
+      loadingText: t`Checking Inbox Zero docs...`,
+      renderSuccess: ({ toolCallId }) => (
+        <BasicToolInfo key={toolCallId} text={t`Checked Inbox Zero docs`} />
+      ),
+    });
+  }
+
   if (part.type === "tool-updateAssistantSettings") {
     return renderToolStatus({
       part,
