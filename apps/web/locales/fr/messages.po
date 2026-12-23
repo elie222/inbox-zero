@@ -13352,8 +13352,8 @@ msgid "This rule no longer exists. It may have been deleted."
 msgstr "Cette règle n'existe plus. Elle a peut-être été supprimée."
 
 #: app/(app)/[emailAccountId]/cold-email-blocker/TestRules.tsx
-msgid "This sender is in your Google Contacts, so the cold email blocker skipped this email."
-msgstr "Cet expéditeur figure dans tes contacts Google. Le bloqueur d’e-mails de prospection a donc ignoré ce message."
+msgid "This sender is in your Google Contacts, so the cold email blocker would skip this email."
+msgstr "Cet expéditeur figure dans tes contacts Google. Le bloqueur d’e-mails de prospection ignorerait donc ce message."
 
 #: app/(app)/[emailAccountId]/assistant/settings/SignaturesSetting.tsx
 msgid "This signature is too long."

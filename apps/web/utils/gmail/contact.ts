@@ -55,6 +55,7 @@ export async function isSavedContact(client: people_v1.People, email: string) {
         {
           resourceName: "people/me",
           personFields: "emailAddresses",
+          sources: ["READ_SOURCE_TYPE_CONTACT"],
           pageSize: 1000,
           pageToken,
         },

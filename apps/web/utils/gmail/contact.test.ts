@@ -28,6 +28,27 @@ describe("isSavedContact", () => {
     ).toBe(true);
   });
 
+  it("excludes profile-only addresses from the saved contact fallback", async () => {
+    const list = vi.fn().mockImplementation(({ sources }) => ({
+      data: {
+        connections: [
+          {
+            emailAddresses:
+              sources?.length === 1 && sources[0] === "READ_SOURCE_TYPE_CONTACT"
+                ? [{ value: "saved@example.com" }]
+                : [
+                    { value: "saved@example.com" },
+                    { value: "profile@example.co" },
+                  ],
+          },
+        ],
+      },
+    }));
+    expect(
+      await isSavedContact(createFullSearchClient(list), "profile@example.co"),
+    ).toBe(false);
+  });
+
   it("bounds fallback requests even when more contact pages are available", async () => {
     const list = vi
       .fn()
