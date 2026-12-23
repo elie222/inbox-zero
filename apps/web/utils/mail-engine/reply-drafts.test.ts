@@ -99,6 +99,31 @@ describe("local reply drafts", () => {
     expect((await getReplyDraft(replyIdentity))?.content).toEqual(content);
   });
 
+  it.each([
+    "same",
+    "edited",
+  ])("after reload only restores a second tab's reply if edited (%s)", async (change) => {
+    const client = createRevisionCheckingClient();
+    setActiveMailClient(client as never);
+    const writer = createReplyDraftWriter(replyIdentity);
+    await writer.save(content);
+    const original = client.saveDraft.mock.calls[0][0].content;
+    const state = JSON.parse(String(original.clientState));
+    state.updatedAt += 1;
+    if (change === "edited") state.values.cc = "new@example.com";
+    await client.saveDraft({
+      key: { accountId: "account", draftId: replyIdentity.messageId },
+      expectedRevision: 1,
+      content: { ...original, clientState: JSON.stringify(state) },
+    });
+    await writer.clear();
+    clearLocalReplyDrafts();
+    await hydrateReplyDrafts("account");
+    const restored = await getReplyDraft(replyIdentity);
+    if (change === "same") expect(restored).toBeUndefined();
+    else expect(restored?.content?.values.cc).toBe("new@example.com");
+  });
+
   it("does not clear a newer reply saved by another tab while send is settling", async () => {
     const client = createRevisionCheckingClient();
     setActiveMailClient(client as never);
@@ -1254,9 +1279,10 @@ describe("drafts still saving when the page is left", () => {
   });
 
   it.each([
-    "older",
-    "newer",
-  ])("keeps the latest edit when Undo encounters a %s offline backup", async (age) => {
+    ["older", 1000],
+    ["same time", 2000],
+    ["newer", 3000],
+  ] as const)("keeps the latest edit when Undo encounters an offline backup (%s)", async (age, updatedAt) => {
     const engine = createRevisionCheckingClient();
     const page = await loadPage(engine);
     const writer = page.drafts.createReplyDraftWriter(replyIdentity);
@@ -1274,7 +1300,7 @@ describe("drafts still saving when the page is left", () => {
       JSON.stringify({
         identity: replyIdentity,
         content: offline,
-        updatedAt: age === "older" ? 1000 : 3000,
+        updatedAt,
         writerId: "other",
         editId: "offline",
         engineRevision: 2,

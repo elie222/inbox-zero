@@ -315,12 +315,12 @@ export async function getReplyDraftForSession(
     if (currentEpoch(identity.emailAccountId) !== epoch) return;
     const existing = drafts.get(draftKey(identity));
     if (existing) return existing;
-    const migrated: StoredReplyDraft = {
+    const migrated = {
       ...identity,
       content: { ...legacyContent, composeMode: mode },
       revision: 1,
       updatedAt: legacy.updatedAt,
-    };
+    } satisfies StoredReplyDraft;
     drafts.set(draftKey(identity), migrated);
     const persisted = await persistEngineReplyDraft(
       identity,
@@ -339,9 +339,11 @@ export async function getReplyDraftForSession(
           updatedAt: Date.now(),
         });
         if (persisted) {
-          await persistEngineReplyDraft(legacyIdentity, null, epoch).catch(
-            () => {},
-          );
+          await clearEngineReplyDraft(
+            legacyIdentity,
+            legacyContent,
+            epoch,
+          ).catch(() => {});
         }
       });
     }
@@ -534,10 +536,9 @@ export function createReplyDraftWriter(
       if (Boolean(previous?.content) !== Boolean(content)) {
         notifyReplyDraftChange(identity);
       }
-      const persisted = await persistEngineReplyDraft(
-        identity,
-        nextContent,
-        epoch,
+      const persisted = await (nextContent
+        ? persistEngineReplyDraft(identity, nextContent, epoch)
+        : clearEngineReplyDraft(identity, previous?.content, epoch)
       ).catch(() => false);
       if (persisted && unsaved) forgetUnsavedReplyDraft(unsaved);
       if (cleared && previous?.content && drafts.get(key) === cleared) {
@@ -884,22 +885,27 @@ function getComposeMode(
   return replyToEmail?.headerMessageId ? "reply" : "forward";
 }
 
-async function persistEngineReplyDraft(
+async function clearEngineReplyDraft(
   identity: ReplyDraftIdentity,
-  content: ReplyDraftContent | null,
-  epoch = currentEpoch(identity.emailAccountId),
+  previous: ReplyDraftContent | null | undefined,
+  epoch: number,
 ) {
   const client = getActiveMailClient();
-  if (!client || currentEpoch(identity.emailAccountId) !== epoch) return false;
-  const draftId = engineDraftId(identity);
-  if (content == null) {
-    // A fresh read would authorize clearing an edit committed by another tab.
-    const key = draftKey(identity);
-    const expectedRevision = engineRevisions.get(key);
-    if (expectedRevision === undefined) return false;
-    const cleared = await client.saveDraft({
-      key: { accountId: identity.emailAccountId, draftId },
-      expectedRevision,
+  const expectedRevision = engineRevisions.get(draftKey(identity));
+  if (
+    !client ||
+    expectedRevision === undefined ||
+    currentEpoch(identity.emailAccountId) !== epoch
+  )
+    return false;
+  const key = {
+    accountId: identity.emailAccountId,
+    draftId: engineDraftId(identity),
+  };
+  const clear = (revision: number) =>
+    client.saveDraft({
+      key,
+      expectedRevision: revision,
       content: {
         to: [],
         cc: [],
@@ -909,16 +915,40 @@ async function persistEngineReplyDraft(
         quotedHtml: "",
       },
     });
+  const stillActive = () =>
+    currentEpoch(identity.emailAccountId) === epoch &&
+    getActiveMailClient() === client;
+  let cleared = await clear(expectedRevision);
+  if (!stillActive()) return false;
+  if (cleared.status === "conflict" && previous) {
+    // Another tab may have flushed the identical snapshot with a later timestamp.
+    // Retry only against the revision we compared, never over a different edit.
+    const stored = await client.readDraft(key);
+    if (!stillActive() || stored.status !== "found") return false;
+    const state = parseReplyDraftState(stored.content);
     if (
-      currentEpoch(identity.emailAccountId) !== epoch ||
-      getActiveMailClient() !== client
+      !state ||
+      !isEqual(
+        stored.content,
+        engineDraftContent(identity, previous, state.updatedAt),
+      )
     )
       return false;
-    // Keep the local cleared entry on conflict. Rehydrating another tab's
-    // copy here would reopen the reply immediately after sending it.
-    rememberEngineRevision(identity, cleared);
-    return cleared.status === "saved";
+    cleared = await clear(stored.draftRevision);
+    if (!stillActive()) return false;
   }
+  rememberEngineRevision(identity, cleared);
+  return cleared.status === "saved";
+}
+
+async function persistEngineReplyDraft(
+  identity: ReplyDraftIdentity,
+  content: ReplyDraftContent,
+  epoch: number,
+) {
+  const client = getActiveMailClient();
+  if (!client || currentEpoch(identity.emailAccountId) !== epoch) return false;
+  const draftId = engineDraftId(identity);
   let expectedRevision = engineRevisions.get(draftKey(identity)) ?? null;
   for (let attempt = 0; attempt < 3; attempt += 1) {
     if (
@@ -1075,7 +1105,14 @@ function keepUnsavedReplyDraft(key: string, unsaved: UnsavedReplyDraft) {
   // Undo uses the original edit time so a late confirmation cannot
   // displace text typed in another tab while the send was pending.
   const existing = readKeptReplyDraft(storageKey);
-  if (existing && existing.updatedAt > unsaved.updatedAt) return;
+  if (
+    existing &&
+    (existing.updatedAt > unsaved.updatedAt ||
+      (existing.updatedAt === unsaved.updatedAt &&
+        unsaved.recoveryRevision !== undefined &&
+        existing.editId !== unsaved.editId))
+  )
+    return;
   const kept: KeptReplyDraft = {
     ...unsaved,
     // The edit may not have reached the writer, which would add these.
