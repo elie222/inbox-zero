@@ -82,6 +82,10 @@ describe("sqlite mail store", () => {
   it("preserves legacy deletion evidence on upgrade and expires only old records on reopen", async () => {
     const driver = createNodeSqliteDriver();
     await driver.write(async (tx) => {
+      await tx.exec(`CREATE TABLE accounts (
+        account_id TEXT PRIMARY KEY, provider TEXT, generation TEXT, assistant_cursor TEXT
+      );
+      INSERT INTO accounts VALUES ('acc-1','google','g1',NULL);`);
       await tx.exec(`CREATE TABLE unscoped_deletions (
         account_id TEXT NOT NULL, message_id TEXT NOT NULL,
         PRIMARY KEY(account_id, message_id)
@@ -92,13 +96,16 @@ describe("sqlite mail store", () => {
       await migrateMailbox(tx, "epoch");
       await tx.execute(`INSERT INTO unscoped_deletions VALUES
         ('acc-1','expired',unixepoch('now','-31 days')),
-        ('acc-1','recent',unixepoch('now','-29 days'))`);
+        ('acc-1','recent',unixepoch('now','-29 days')),
+        ('orphan','removed',unixepoch())`);
       await migrateMailbox(tx, "epoch");
       expect(
         await tx.query(
           "SELECT message_id FROM unscoped_deletions ORDER BY message_id",
         ),
       ).toEqual([{ message_id: "legacy" }, { message_id: "recent" }]);
+      await tx.execute("DELETE FROM accounts WHERE account_id = 'acc-1'");
+      expect(await tx.query("SELECT * FROM unscoped_deletions")).toEqual([]);
     });
     await driver.close();
   });

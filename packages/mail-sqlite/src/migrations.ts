@@ -70,6 +70,12 @@ CREATE TABLE IF NOT EXISTS unscoped_deletions (
 
 DROP TRIGGER IF EXISTS trim_unscoped_deletions;
 
+CREATE TRIGGER IF NOT EXISTS purge_unscoped_deletions
+AFTER DELETE ON accounts
+BEGIN
+  DELETE FROM unscoped_deletions WHERE account_id = OLD.account_id;
+END;
+
 CREATE TRIGGER IF NOT EXISTS clear_unscoped_deletion
 AFTER INSERT ON messages
 BEGIN
@@ -297,7 +303,9 @@ export async function migrateMailbox(
   }
   // Age out stale evidence on store open, never because unrelated mail was deleted.
   await tx.execute(
-    "DELETE FROM unscoped_deletions WHERE deleted_at < unixepoch('now', '-30 days')",
+    `DELETE FROM unscoped_deletions
+     WHERE deleted_at < unixepoch('now', '-30 days')
+        OR NOT EXISTS (SELECT 1 FROM accounts WHERE accounts.account_id = unscoped_deletions.account_id)`,
   );
   const existing = await tx.query(
     "SELECT database_epoch FROM profile_state WHERE id = 1",

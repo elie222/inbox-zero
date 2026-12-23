@@ -81,15 +81,13 @@ export function useThread(
 
   useEffect(() => {
     if (!client || !view) return;
-    // The extended legacy preview page checks reader membership only.
-    if (includeUnscopedDeletions && pageSize > CONVERSATION_PAGE_SIZE) return;
     // The view can republish several times before bodies arrive; one request
     // per message for each observation is enough.
     if (requestedContent.current.createHandle !== createHandle) {
       requestedContent.current = { createHandle, ids: new Set() };
     }
     requestMissingMessageContent(client, view, requestedContent.current.ids);
-  }, [client, createHandle, view, includeUnscopedDeletions, pageSize]);
+  }, [client, createHandle, view]);
 
   const preview = options?.preview;
   const projection = useMemo(() => {
@@ -139,11 +137,34 @@ export function useThread(
   // conversation actually changes.
   const error = useMemo(() => conversationQueryError(errorCode), [errorCode]);
   const loadingMore = snapshot.refreshing && pageSize > CONVERSATION_PAGE_SIZE;
+  // Keep the first page subscribed. Legacy desktop engines can reject the optional larger read.
+  const checkLegacyPage = Boolean(
+    includeUnscopedDeletions &&
+      snapshot.status === "ready" &&
+      view?.nextPage &&
+      !view.deletionSession &&
+      pageSize < 100,
+  );
+  const legacyPage = useQuerySnapshot(
+    useCallback(() => {
+      if (!client || !emailAccountId || !id || !checkLegacyPage)
+        return EMPTY_HANDLE;
+      return client.observeConversation(
+        { accountId: emailAccountId, conversationId: id },
+        { after: null, pageSize: 100 },
+      );
+    }, [client, emailAccountId, id, checkLegacyPage]),
+  );
+  const legacyMessages =
+    legacyPage.status === "ready" &&
+    coversRevision(legacyPage.revision, snapshot.revision)
+      ? legacyPage.data?.messages
+      : undefined;
   const localAvailability = useMemo(() => {
     if (!projection || !view) return;
     return {
       hasMessages: view.messages.length > 0,
-      draftIds: view.messages
+      draftIds: (legacyMessages ?? view.messages)
         .filter((message) => message.metadata.roles.includes("draft"))
         .map((message) => message.key.messageId),
       requestSync: () => client?.requestSync([view.key.accountId]),
@@ -154,7 +175,11 @@ export function useThread(
       },
       outgoing: conversationOutgoingMessages(view),
       sendOperationIds: conversationSendOperationIds(view),
-      recentNonDraftMessageIds: view.recentNonDraftMessageIds,
+      recentNonDraftMessageIds:
+        view.recentNonDraftMessageIds ??
+        legacyMessages
+          ?.filter((message) => !message.metadata.roles.includes("draft"))
+          .map((message) => message.key.messageId),
       deletedMessageIds: view.deletedMessageIds,
       unscopedDeletionIds: view.unscopedDeletionIds,
       hasMore: Boolean(view.nextPage),
@@ -166,24 +191,15 @@ export function useThread(
           pageSize: pageSize + CONVERSATION_PAGE_SIZE,
         }),
     };
-  }, [client, projection, emailAccountId, id, loadingMore, pageSize, view]);
-
-  // Older desktop engines lack the recent-ID projection and cap conversation reads at 100.
-  useEffect(() => {
-    if (
-      includeUnscopedDeletions &&
-      snapshot.status === "ready" &&
-      !view?.deletionSession &&
-      localAvailability?.hasMore &&
-      pageSize < 100
-    )
-      localAvailability.loadMore();
   }, [
-    includeUnscopedDeletions,
-    snapshot.status,
-    view,
-    localAvailability,
+    client,
+    projection,
+    emailAccountId,
+    id,
+    loadingMore,
     pageSize,
+    view,
+    legacyMessages,
   ]);
 
   return {
@@ -224,13 +240,22 @@ export function useConversationMembership(
   if (
     snapshot.status !== "ready" ||
     !snapshot.data?.matchedMessageIds ||
-    !revision ||
-    !snapshot.revision ||
-    snapshot.revision.databaseEpoch !== revision.databaseEpoch ||
-    snapshot.revision.sequence < revision.sequence
+    !coversRevision(snapshot.revision, revision)
   )
     return;
   return snapshot.data;
+}
+
+function coversRevision(
+  candidate: QuerySnapshot<ConversationView>["revision"],
+  current: QuerySnapshot<ConversationView>["revision"],
+) {
+  return (
+    candidate &&
+    current &&
+    candidate.databaseEpoch === current.databaseEpoch &&
+    candidate.sequence >= current.sequence
+  );
 }
 
 function conversationQueryError(

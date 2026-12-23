@@ -92,20 +92,50 @@ describe("useThread", () => {
     expect(result.current).toBeUndefined();
   });
 
+  it("keeps the ready legacy preview and provider fallback when the extended read fails", () => {
+    mail.client.observeConversation.mockImplementation((_key, page) =>
+      page.pageSize === 100
+        ? handle({
+            status: "error",
+            revision: null,
+            data: null,
+            refreshing: false,
+            error: { code: "unavailable", retryable: true },
+          })
+        : handle(readySnapshot(view({ nextPage: "more" }))),
+    );
+    const { result } = renderHook(() =>
+      useThread({ id: "c-1" }, { includeUnscopedDeletions: true }),
+    );
+    expect(result.current.data?.thread.messages[0]?.textPlain).toBe("Hi there");
+    expect(result.current.allowProviderFallback).toBe(true);
+    expect(result.current.error).toBeUndefined();
+  });
+
   it("checks up to the legacy reader limit when the engine lacks session metadata", () => {
-    mail.client.observeConversation.mockReturnValue(
+    const first = message({ content: { status: "not_requested" } });
+    const second = message({
+      key: { accountId: "account", messageId: "m-2" },
+      content: { status: "not_requested" },
+    });
+    mail.client.observeConversation.mockImplementation((_key, page) =>
       handle(
         readySnapshot(
-          view({
-            nextPage: "more",
-            messages: [message({ content: { status: "not_requested" } })],
-          }),
+          view(
+            page.pageSize === 100
+              ? { messages: [first, second] }
+              : { nextPage: "more", messages: [first] },
+          ),
         ),
       ),
     );
-    renderHook(() =>
+    const { result } = renderHook(() =>
       useThread({ id: "c-1" }, { includeUnscopedDeletions: true }),
     );
+    expect(result.current.localAvailability?.recentNonDraftMessageIds).toEqual([
+      "m-1",
+      "m-2",
+    ]);
     expect(mail.client.observeConversation).toHaveBeenLastCalledWith(
       expect.anything(),
       expect.objectContaining({ pageSize: 100 }),
