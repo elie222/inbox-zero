@@ -68,6 +68,7 @@ export async function getSignatureSuggestions({
           savedSignatures,
           refreshingLegacyScan:
             !cached.success && emailAccount.sentSignatureScan != null,
+          previousScannedAt: emailAccount.sentSignatureScannedAt,
           logger,
         });
 
@@ -91,12 +92,14 @@ async function scanSentSignatures({
   provider,
   savedSignatures,
   refreshingLegacyScan,
+  previousScannedAt,
   logger,
 }: {
   emailAccountId: string;
   provider: string;
   savedSignatures: string[];
   refreshingLegacyScan: boolean;
+  previousScannedAt: Date | null;
   logger: Logger;
 }) {
   let scan: SentSignatureScan = {
@@ -133,6 +136,14 @@ async function scanSentSignatures({
     logger.warn("Could not scan sent mail for signatures", { error });
     // A failed refresh must not replace a concurrent successful rescan.
     if (refreshingLegacyScan) return scan;
+    await prisma.emailAccount.updateMany({
+      where: {
+        id: emailAccountId,
+        sentSignatureScannedAt: previousScannedAt,
+      },
+      data: { sentSignatureScan: scan, sentSignatureScannedAt: new Date() },
+    });
+    return scan;
   }
 
   await prisma.emailAccount.update({

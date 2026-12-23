@@ -91,13 +91,7 @@ export function getOwnSignatureHtml(html: string): string {
         // A standard Outlook divider can split the sender and date fields
         // across several lines with only the sender label in bold.
         if (breaks < 2 || !/[:：]/.test(text)) return false;
-        const border = block
-          .css("border-top")
-          ?.replace(/\s+/g, "")
-          .toLowerCase();
-        return Boolean(
-          border?.includes("#e1e1e1") || border?.includes("rgb(225,225,225)"),
-        );
+        return hasOutlookDividerColor(block.attr("style"));
       });
     });
   const headers = $.root().find(QUOTE_HEADER_SELECTOR).add(desktopHeaders);
@@ -108,33 +102,40 @@ export function getOwnSignatureHtml(html: string): string {
   if (!signature.length || signature.is("blockquote") || signature.is(headers))
     return "";
 
+  // A reply header can share a wrapper with the sender's signature, including
+  // inside a blockquote. Trim from the header (or its outermost blockquote
+  // inside the signature) before removing other quoted blockquotes.
+  const root = signature.get(0);
+  const header = signature.find(headers).first();
+  if (header.length) {
+    let stopNode = header;
+    let ancestor = header.parent();
+    while (ancestor.length && !ancestor.is(signature)) {
+      if (ancestor.is("blockquote")) stopNode = ancestor;
+      ancestor = ancestor.parent();
+    }
+    let current = stopNode;
+    while (current.length && !current.is(signature)) {
+      const parent = current.parent();
+      const siblings = parent.contents();
+      siblings.slice(siblings.index(current) + 1).remove();
+      if (current.is(stopNode) || !current.contents().length) current.remove();
+      current = parent;
+    }
+  }
+
   // A plain blockquote can style the signature. Walk up from nested markers
   // once per ancestor to remove only quotes containing a separate signature.
-  const root = signature.get(0);
   const visited = new Set<object>();
-  signature
-    .find(selector)
-    .add(signature.find(headers))
-    .each((_index, marker) => {
-      let node: typeof marker | null = marker;
-      while (node && node !== root && !visited.has(node)) {
-        visited.add(node);
-        const parent: typeof marker.parent = node.parent;
-        if (node.name === "blockquote") $(node).remove();
-        node = parent?.type === "tag" ? parent : null;
-      }
-    });
-
-  // A reply header can share a wrapper with the sender's signature.
-  const header = signature.find(headers).first();
-  let current = header;
-  while (current.length && !current.is(signature)) {
-    const parent = current.parent();
-    const siblings = parent.contents();
-    siblings.slice(siblings.index(current) + 1).remove();
-    if (current.is(header) || !current.contents().length) current.remove();
-    current = parent;
-  }
+  signature.find(selector).each((_index, marker) => {
+    let node: typeof marker | null = marker;
+    while (node && node !== root && !visited.has(node)) {
+      visited.add(node);
+      const parent: typeof marker.parent = node.parent;
+      if (node.name === "blockquote") $(node).remove();
+      node = parent?.type === "tag" ? parent : null;
+    }
+  });
 
   return signature.html()?.trim() ?? "";
 }
@@ -203,4 +204,12 @@ function isBreakOrEmptyText(element: ReturnType<CheerioAPI>) {
 
 function looksLikeHtmlDocument(html: string) {
   return /<!doctype|<html[\s>]|<head[\s>]|<body[\s>]/i.test(html);
+}
+
+function hasOutlookDividerColor(style: string | undefined) {
+  if (!style) return false;
+  const normalized = style.toLowerCase().replace(/\s+/g, "");
+  return /(?:^|;)border-top(?:-color)?:[^;]*(?:#e1e1e1|rgb\(225,225,225\))/.test(
+    normalized,
+  );
 }

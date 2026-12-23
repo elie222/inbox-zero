@@ -260,17 +260,42 @@ describe("findSentSignatures", () => {
     ).toEqual([{ html: "Ada", count: 1 }]);
   });
 
+  it("recognizes equivalent uppercase and longhand Outlook border declarations", async () => {
+    const emailProvider = providerWithSent([
+      getMockMessage({
+        textHtml: `<div class="WordSection1">Thanks
+          <div style="BORDER-TOP:solid #E1E1E1 1pt">
+            <p class="MsoNormal"><b>From</b><br>Grace &lt;grace@example.com&gt;<br>Sent: Yesterday</p>
+          </div><div id="Signature">Grace</div></div>`,
+      }),
+      getMockMessage({
+        textHtml: `<div class="WordSection1">Thanks
+          <div style="border-top-style:solid;border-top-color:#E1E1E1;border-top-width:1pt">
+            <p class="MsoNormal"><b>From</b><br>Grace &lt;grace@example.com&gt;<br>Sent: Yesterday</p>
+          </div><div id="Signature">Grace</div></div>`,
+      }),
+    ]);
+
+    expect(
+      await findSentSignatures({ emailProvider, knownSignatures: [] }),
+    ).toEqual([]);
+  });
+
   it("keeps the signature before reply headers inside the same wrapper", async () => {
     const history =
       '<div class="moz-cite-prefix">Earlier reply</div>Earlier text<div id="Signature">Grace</div>';
     const emailProvider = providerWithSent([
       gmailMessage("Hi", `Ada<blockquote>${history}</blockquote>`),
+      gmailMessage(
+        "Hi",
+        `Ada<blockquote>${history}</blockquote><div>Quoted line</div>`,
+      ),
       gmailMessage("Hi", `Ada${history}`),
     ]);
 
     expect(
       await findSentSignatures({ emailProvider, knownSignatures: [] }),
-    ).toEqual([{ html: "Ada", count: 2 }]);
+    ).toEqual([{ html: "Ada", count: 3 }]);
   });
 
   it("keeps the Inbox Zero footer and blank spacer out of a signature", async () => {
