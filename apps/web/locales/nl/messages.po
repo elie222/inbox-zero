@@ -2641,6 +2641,7 @@ msgstr "Geannuleerd"
 msgid "Cancelled. Nothing changed."
 msgstr "Geannuleerd. Er is niets gewijzigd."
 
+#: app/(app)/[emailAccountId]/compose/undo-send.ts
 #: app/(app)/[emailAccountId]/meetings/recording-status.ts
 msgid "Cancelling"
 msgstr "Annuleren"
@@ -3151,6 +3152,7 @@ msgstr "Bekijk hoe je regels presteren op eerdere e-mails"
 msgid "Check how your the cold email blocker performs against previous emails."
 msgstr "Bekijk hoe de cold-emailblokkering presteert op eerdere e-mails."
 
+#: app/(app)/[emailAccountId]/compose/undo-send.ts
 #: app/(app)/[emailAccountId]/mail/ScheduledEmailList.tsx
 #: components/email-list/ThreadDeliveryStatus.tsx
 msgid "Check Sent"
@@ -10182,6 +10184,7 @@ msgstr "In behandeling"
 msgid "PENDING"
 msgstr "IN BEHANDELING"
 
+#: app/(app)/[emailAccountId]/compose/undo-send.ts
 #: components/assistant-chat/tools.tsx
 msgid "Pending confirmation"
 msgstr "Wacht op bevestiging"
@@ -11820,6 +11823,10 @@ msgstr "Toch verzenden?"
 msgid "Send briefing before meeting"
 msgstr "Briefing vóór de vergadering verzenden"
 
+#: app/(app)/[emailAccountId]/compose/undo-send.ts
+msgid "Send cancelled"
+msgstr "Verzenden geannuleerd"
+
 #: app/(app)/[emailAccountId]/settings/DigestSettingsForm.tsx
 msgid "Send digest to email"
 msgstr "Samenvatting naar e-mail sturen"
@@ -13323,6 +13330,7 @@ msgstr "Deze persoon heeft je eerder gemaild. Dit is geen cold e-mail!"
 msgid "This reply is already queued with different content. Check the thread delivery status."
 msgstr "Dit antwoord staat al in de wachtrij met andere inhoud. Controleer de bezorgstatus van de thread."
 
+#: app/(app)/[emailAccountId]/compose/undo-send.ts
 #: app/(app)/[emailAccountId]/compose/useComposeSend.ts
 msgid "This reply may have been sent. Check Sent before retrying."
 msgstr "Dit antwoord is mogelijk verzonden. Controleer Verzonden voordat je het opnieuw probeert."

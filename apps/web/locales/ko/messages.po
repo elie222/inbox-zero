@@ -2641,6 +2641,7 @@ msgstr "취소됨"
 msgid "Cancelled. Nothing changed."
 msgstr "취소했어요. 아무것도 바뀌지 않았어요."
 
+#: app/(app)/[emailAccountId]/compose/undo-send.ts
 #: app/(app)/[emailAccountId]/meetings/recording-status.ts
 msgid "Cancelling"
 msgstr "취소 중"
@@ -3151,6 +3152,7 @@ msgstr "이전 이메일에 규칙이 어떻게 작동하는지 확인하세요"
 msgid "Check how your the cold email blocker performs against previous emails."
 msgstr "이전 이메일에 대해 콜드 이메일 차단기가 어떻게 작동하는지 확인하세요."
 
+#: app/(app)/[emailAccountId]/compose/undo-send.ts
 #: app/(app)/[emailAccountId]/mail/ScheduledEmailList.tsx
 #: components/email-list/ThreadDeliveryStatus.tsx
 msgid "Check Sent"
@@ -10182,6 +10184,7 @@ msgstr "대기 중"
 msgid "PENDING"
 msgstr "대기 중"
 
+#: app/(app)/[emailAccountId]/compose/undo-send.ts
 #: components/assistant-chat/tools.tsx
 msgid "Pending confirmation"
 msgstr "확인 대기 중"
@@ -11820,6 +11823,10 @@ msgstr "그래도 보낼까요?"
 msgid "Send briefing before meeting"
 msgstr "회의 전에 브리핑 보내기"
 
+#: app/(app)/[emailAccountId]/compose/undo-send.ts
+msgid "Send cancelled"
+msgstr "전송이 취소되었습니다"
+
 #: app/(app)/[emailAccountId]/settings/DigestSettingsForm.tsx
 msgid "Send digest to email"
 msgstr "요약을 이메일로 보내기"
@@ -13323,6 +13330,7 @@ msgstr "이 사람은 이전에 이메일을 보낸 적이 있어요. 콜드 이
 msgid "This reply is already queued with different content. Check the thread delivery status."
 msgstr "이 답장은 이미 다른 내용으로 대기열에 있어요. 스레드 전송 상태를 확인하세요."
 
+#: app/(app)/[emailAccountId]/compose/undo-send.ts
 #: app/(app)/[emailAccountId]/compose/useComposeSend.ts
 msgid "This reply may have been sent. Check Sent before retrying."
 msgstr "이 답장이 이미 전송되었을 수 있어요. 다시 시도하기 전에 보낸편지함을 확인하세요."

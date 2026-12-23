@@ -466,6 +466,9 @@ describe("undo send", () => {
       request.resolve({ status: "cancelled" });
       await vi.advanceTimersByTimeAsync(0);
       expect(restoreComposer).toHaveBeenCalledOnce();
+      expect(notifications.toastSuccess).toHaveBeenCalledWith({
+        description: "Send cancelled",
+      });
       expect(notifications.dismiss).toHaveBeenCalledWith("warning");
       expect(notifications.toastError).toHaveBeenCalledOnce();
     } finally {

@@ -513,11 +513,11 @@ export function useComposeSend({
             emailAccountId: selectedEmailAccountId,
             holdUntil: outcome.holdUntil,
             restoreComposer: async () => {
+              showDraftAgain();
               if (cleanup) {
                 const recover = await cleanup;
                 if (recover && !(await recover().catch(() => false))) return;
               }
-              showDraftAgain();
               onRestore?.(selectedEmailAccountId);
             },
           });

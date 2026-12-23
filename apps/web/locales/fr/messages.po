@@ -2641,6 +2641,7 @@ msgstr "Annulé"
 msgid "Cancelled. Nothing changed."
 msgstr "Annulé. Rien n'a été modifié."
 
+#: app/(app)/[emailAccountId]/compose/undo-send.ts
 #: app/(app)/[emailAccountId]/meetings/recording-status.ts
 msgid "Cancelling"
 msgstr "Annulation"
@@ -3151,6 +3152,7 @@ msgstr "Vérifie les performances de tes règles sur des e-mails précédents"
 msgid "Check how your the cold email blocker performs against previous emails."
 msgstr "Vérifie les performances du bloqueur d’e-mails de prospection sur des e-mails précédents."
 
+#: app/(app)/[emailAccountId]/compose/undo-send.ts
 #: app/(app)/[emailAccountId]/mail/ScheduledEmailList.tsx
 #: components/email-list/ThreadDeliveryStatus.tsx
 msgid "Check Sent"
@@ -10182,6 +10184,7 @@ msgstr "En attente"
 msgid "PENDING"
 msgstr "EN ATTENTE"
 
+#: app/(app)/[emailAccountId]/compose/undo-send.ts
 #: components/assistant-chat/tools.tsx
 msgid "Pending confirmation"
 msgstr "Confirmation en attente"
@@ -11820,6 +11823,10 @@ msgstr "Envoyer quand même ?"
 msgid "Send briefing before meeting"
 msgstr "Envoyer le briefing avant la réunion"
 
+#: app/(app)/[emailAccountId]/compose/undo-send.ts
+msgid "Send cancelled"
+msgstr "Envoi annulé"
+
 #: app/(app)/[emailAccountId]/settings/DigestSettingsForm.tsx
 msgid "Send digest to email"
 msgstr "Envoyer le récapitulatif par e-mail"
@@ -13323,6 +13330,7 @@ msgstr "Cette personne t'a déjà écrit. Ce n'est pas un e-mail de prospection 
 msgid "This reply is already queued with different content. Check the thread delivery status."
 msgstr "Cette réponse est déjà en file d’attente avec un contenu différent. Vérifie le statut d’envoi de la conversation."
 
+#: app/(app)/[emailAccountId]/compose/undo-send.ts
 #: app/(app)/[emailAccountId]/compose/useComposeSend.ts
 msgid "This reply may have been sent. Check Sent before retrying."
 msgstr "Cette réponse a peut-être été envoyée. Vérifie les envoyés avant de réessayer."

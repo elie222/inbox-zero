@@ -298,6 +298,10 @@ async function cancelSend(current: PendingUndoSend) {
 function restoreCancelledSend(current: PendingUndoSend) {
   if ("warning" in current.state && current.state.warning !== undefined)
     toast.dismiss(current.state.warning);
+  // A newer draft can prevent reopening the composer. The cancellation
+  // still supersedes the earlier warning, even if recovery cannot proceed.
+  if (current.state.status === "timedOut")
+    toastSuccess({ description: t(current.i18n)`Send cancelled` });
   current.state = { status: "cancelled" };
   current.restoreComposer();
 }
