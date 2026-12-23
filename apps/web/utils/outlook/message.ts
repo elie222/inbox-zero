@@ -725,7 +725,7 @@ export async function queryBatchMessages(
 
     while (
       hasClientSideFilter &&
-      filteredMessages.length < maxResults &&
+      filteredMessages.length === 0 &&
       currentNextLink &&
       pagesFetched < MAX_SEARCH_FILTER_PAGES
     ) {

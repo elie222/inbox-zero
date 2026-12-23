@@ -1162,7 +1162,7 @@ describe("queryBatchMessages", () => {
     ]);
   });
 
-  it("accumulates sender-filtered search results across subsequent pages until maxResults", async () => {
+  it("continues past empty sender-filtered search pages and stops once matches are found", async () => {
     const request = createMockMessagesRequest();
     request.get
       .mockResolvedValueOnce({
@@ -1216,14 +1216,11 @@ describe("queryBatchMessages", () => {
       createTestLogger(),
     );
 
-    expect(result.messages.map((message) => message.id)).toEqual([
-      "match-1",
-      "match-2",
-    ]);
+    expect(result.messages.map((message) => message.id)).toEqual(["match-1"]);
     expect(result.nextPageToken).toBe(
-      "https://graph.microsoft.com/v1.0/me/messages?$search=invoice&$skip=6",
+      "https://graph.microsoft.com/v1.0/me/messages?$search=invoice&$skip=4",
     );
-    expect(request.get).toHaveBeenCalledTimes(3);
+    expect(request.get).toHaveBeenCalledTimes(2);
   });
 
   it("bounds client-filtered search pagination to 5 pages and returns the final cursor", async () => {

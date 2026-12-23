@@ -448,32 +448,13 @@ export async function archiveThread({
   const hasParentFolderIds = messages.some((message) =>
     Boolean(message.parentFolderId),
   );
-  let folderIds: Record<string, string> = {};
-  if (hasParentFolderIds) {
-    try {
-      folderIds = (await getFolderIds(client, logger)) ?? {};
-    } catch (error) {
-      logger.warn(
-        "Failed to resolve well-known folder IDs before moving thread",
-        {
-          threadId,
-          error,
-        },
-      );
-    }
-  }
-
-  const resolvedDestinationFolderId =
-    folderIds[folderId.toLowerCase()] ?? folderId;
-  const skippedFolderIds = new Set(
-    [
-      folderId,
-      resolvedDestinationFolderId,
-      folderIds.sentitems,
-      folderIds.drafts,
-      folderIds.deleteditems,
-    ].filter((id): id is string => Boolean(id)),
-  );
+  const skippedFolderIds = await resolveSkippedMoveFolderIds({
+    client,
+    folderId,
+    threadId,
+    lookupWellKnownFolders: hasParentFolderIds,
+    logger,
+  });
   const messagesToMove = messages.filter(
     (message) =>
       !message.parentFolderId || !skippedFolderIds.has(message.parentFolderId),
@@ -820,10 +801,21 @@ async function archiveThreadWithFallback({
   });
 
   try {
+    const skippedFolderIds = await resolveSkippedMoveFolderIds({
+      client,
+      folderId,
+      threadId,
+      lookupWellKnownFolders: true,
+      logger,
+    });
+
     const matchedCount = await processThreadMessagesFallback({
       client,
       threadId,
       logger,
+      shouldProcessMessage: (message) =>
+        !message.parentFolderId ||
+        !skippedFolderIds.has(message.parentFolderId),
       messageHandler: (messageId) =>
         withMicrosoftGraphWriteRetry(
           () =>
@@ -880,4 +872,45 @@ function getDefaultOutlookColor(name: string) {
   const colorName = getDefaultLabelColorName(name);
   if (colorName) return getDefaultOutlookCategoryColor(colorName);
   return OUTLOOK_COLORS[Math.floor(Math.random() * OUTLOOK_COLORS.length)];
+}
+
+async function resolveSkippedMoveFolderIds({
+  client,
+  folderId,
+  threadId,
+  lookupWellKnownFolders,
+  logger,
+}: {
+  client: OutlookClient;
+  folderId: string;
+  threadId: string;
+  lookupWellKnownFolders: boolean;
+  logger: Logger;
+}) {
+  let folderIds: Record<string, string> = {};
+  if (lookupWellKnownFolders) {
+    try {
+      folderIds = (await getFolderIds(client, logger)) ?? {};
+    } catch (error) {
+      logger.warn(
+        "Failed to resolve well-known folder IDs before moving thread",
+        {
+          threadId,
+          error,
+        },
+      );
+    }
+  }
+
+  const resolvedDestinationFolderId =
+    folderIds[folderId.toLowerCase()] ?? folderId;
+  return new Set(
+    [
+      folderId,
+      resolvedDestinationFolderId,
+      folderIds.sentitems,
+      folderIds.drafts,
+      folderIds.deleteditems,
+    ].filter((id): id is string => Boolean(id)),
+  );
 }

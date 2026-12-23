@@ -420,6 +420,60 @@ describe("archiveThread", () => {
       }),
     ).rejects.toThrow("Service unavailable");
   });
+
+  it("skips already-archived, sent, draft, and deleted messages in the fallback path", async () => {
+    mockGetFolderIds.mockResolvedValue({
+      inbox: "inbox-id",
+      archive: "archive-id",
+      sentitems: "sent-id",
+      drafts: "drafts-id",
+      deleteditems: "deleted-id",
+    });
+    const { client, postedPaths } = createPagingClient([
+      { error: Object.assign(new Error("Filter failed"), { statusCode: 400 }) },
+      {
+        value: [
+          {
+            id: "m-inbox",
+            conversationId: "thread-1",
+            parentFolderId: "inbox-id",
+          },
+          {
+            id: "m-archived",
+            conversationId: "thread-1",
+            parentFolderId: "archive-id",
+          },
+          {
+            id: "m-sent",
+            conversationId: "thread-1",
+            parentFolderId: "sent-id",
+          },
+          {
+            id: "m-draft",
+            conversationId: "thread-1",
+            parentFolderId: "drafts-id",
+          },
+          {
+            id: "m-deleted",
+            conversationId: "thread-1",
+            parentFolderId: "deleted-id",
+          },
+        ],
+      },
+    ]);
+
+    const result = await archiveThread({
+      client,
+      threadId: "thread-1",
+      ownerEmail: "user@example.com",
+      actionSource: "automation",
+      folderId: "archive",
+      logger: createTestLogger(),
+    });
+
+    expect(result).toEqual({ status: 200 });
+    expect(postedPaths).toEqual(["/me/messages/m-inbox/move"]);
+  });
 });
 
 describe("markReadThread", () => {
@@ -665,7 +719,14 @@ function createCategoryClient(
 
 function createPagingClient(
   pages: (
-    | { value: { id: string; conversationId?: string }[]; next?: string }
+    | {
+        value: {
+          id: string;
+          conversationId?: string;
+          parentFolderId?: string;
+        }[];
+        next?: string;
+      }
     | { error: Error }
   )[],
 ) {
