@@ -263,6 +263,12 @@ export function ThreadReader({
         ) : null
       }
     >
+      {localAvailability?.hasMore &&
+        localAvailability.canLoadMore === false && (
+          <p className="mb-4 text-muted-foreground text-sm" role="status">
+            <Trans>This email history is incomplete.</Trans>
+          </p>
+        )}
       {messages.length > 0 ? (
         <EmailThread
           renderToolbar={renderToolbar}

@@ -60,7 +60,7 @@ describe("ThreadReader", () => {
     ).toBeTruthy();
   });
 
-  it("hides the load button when later messages exceed the desktop limit", () => {
+  it("warns when later messages exceed the desktop limit", () => {
     renderReader({
       messages: [createMessage("message-1", "Preview", ["INBOX"])],
       refetch: vi.fn(),
@@ -77,6 +77,7 @@ describe("ThreadReader", () => {
     expect(
       screen.queryByRole("button", { name: "Load older messages" }),
     ).toBeNull();
+    expect(screen.getByText("This email history is incomplete.")).toBeTruthy();
   });
 
   it("explains a thread that failed to load and offers a retry", () => {
