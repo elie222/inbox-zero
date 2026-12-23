@@ -60,10 +60,10 @@ export function getOwnSignatureHtml(html: string): string {
   const selector = SIGNATURE_SELECTORS.filter(
     (item) => item !== ".gmail_signature_prefix",
   ).join(", ");
-  $(`blockquote, .gmail_quote, ${QUOTE_CONTAINER_SELECTOR}`).remove();
-  const signature = $(
-    `${selector}, ${SIGNATURE_QUOTE_HEADER_SELECTOR}`,
-  ).first();
+  $(`.gmail_quote, ${QUOTE_CONTAINER_SELECTOR}`).remove();
+  const signature = $(`${selector}, ${SIGNATURE_QUOTE_HEADER_SELECTOR}`)
+    .filter((_index, element) => !$(element).parents("blockquote").length)
+    .first();
   if (
     signature.is(SIGNATURE_QUOTE_HEADER_SELECTOR) ||
     signature.find(SIGNATURE_QUOTE_HEADER_SELECTOR).length
