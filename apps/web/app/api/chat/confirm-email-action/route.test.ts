@@ -1,12 +1,24 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { addTestEmailAccountAuth } from "@/__tests__/helpers";
-import type { ConfirmAssistantEmailActionBody } from "@/utils/actions/assistant-chat.validation";
+import type { ConfirmAssistantActionRouteBody } from "@/utils/actions/assistant-chat.validation";
 
-const { mockConfirmAssistantEmailActionForAccount, mockGetEmailAccountWithAi } =
-  vi.hoisted(() => ({
-    mockConfirmAssistantEmailActionForAccount: vi.fn(),
-    mockGetEmailAccountWithAi: vi.fn(),
-  }));
+const {
+  mockConfirmAssistantEmailActionForAccount,
+  mockConfirmAssistantBulkInboxActionForAccount,
+  mockConfirmAssistantTrashThreadsForAccount,
+  mockConfirmAssistantCreateRuleForAccount,
+  mockConfirmAssistantDeleteRuleForAccount,
+  mockConfirmAssistantSaveMemoryForAccount,
+  mockGetEmailAccountWithAi,
+} = vi.hoisted(() => ({
+  mockConfirmAssistantEmailActionForAccount: vi.fn(),
+  mockConfirmAssistantBulkInboxActionForAccount: vi.fn(),
+  mockConfirmAssistantTrashThreadsForAccount: vi.fn(),
+  mockConfirmAssistantCreateRuleForAccount: vi.fn(),
+  mockConfirmAssistantDeleteRuleForAccount: vi.fn(),
+  mockConfirmAssistantSaveMemoryForAccount: vi.fn(),
+  mockGetEmailAccountWithAi: vi.fn(),
+}));
 
 vi.mock("@/utils/middleware", async () => {
   const { createWithEmailAccountTestMiddleware } = await vi.importActual<
@@ -25,6 +37,16 @@ vi.mock("@/utils/middleware", async () => {
 vi.mock("@/utils/actions/assistant-chat-confirmation", () => ({
   confirmAssistantEmailActionForAccount:
     mockConfirmAssistantEmailActionForAccount,
+  confirmAssistantBulkInboxActionForAccount:
+    mockConfirmAssistantBulkInboxActionForAccount,
+  confirmAssistantTrashThreadsForAccount:
+    mockConfirmAssistantTrashThreadsForAccount,
+  confirmAssistantCreateRuleForAccount:
+    mockConfirmAssistantCreateRuleForAccount,
+  confirmAssistantDeleteRuleForAccount:
+    mockConfirmAssistantDeleteRuleForAccount,
+  confirmAssistantSaveMemoryForAccount:
+    mockConfirmAssistantSaveMemoryForAccount,
 }));
 
 vi.mock("@/utils/user/get", () => ({
@@ -32,6 +54,23 @@ vi.mock("@/utils/user/get", () => ({
 }));
 
 import { POST } from "./route";
+
+function createRequest(body: unknown) {
+  return addTestEmailAccountAuth(
+    new Request("http://localhost/api/chat/confirm-email-action", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: typeof body === "string" ? body : JSON.stringify(body),
+    }),
+    {
+      auth: {
+        userId: "user-1",
+        emailAccountId: "email-account-1",
+        email: "user@example.com",
+      },
+    },
+  );
+}
 
 describe("confirm email action route", () => {
   beforeEach(() => {
@@ -42,20 +81,7 @@ describe("confirm email action route", () => {
   });
 
   it("returns 400 when the request body is malformed JSON", async () => {
-    const request = addTestEmailAccountAuth(
-      new Request("http://localhost/api/chat/confirm-email-action", {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: "{invalid",
-      }),
-      {
-        auth: {
-          userId: "user-1",
-          emailAccountId: "email-account-1",
-          email: "user@example.com",
-        },
-      },
-    );
+    const request = createRequest("{invalid");
 
     const response = await POST(request as never);
 
@@ -66,8 +92,8 @@ describe("confirm email action route", () => {
     expect(mockConfirmAssistantEmailActionForAccount).not.toHaveBeenCalled();
   });
 
-  it("confirms the pending action for a valid request body", async () => {
-    const body: ConfirmAssistantEmailActionBody = {
+  it("confirms a pending email action", async () => {
+    const body: ConfirmAssistantActionRouteBody = {
       chatId: "chat-1",
       chatMessageId: "message-1",
       toolCallId: "tool-1",
@@ -76,27 +102,19 @@ describe("confirm email action route", () => {
     };
     mockConfirmAssistantEmailActionForAccount.mockResolvedValue({
       success: true,
+      confirmationState: "confirmed",
+      actionType: "reply_email",
     });
 
-    const request = addTestEmailAccountAuth(
-      new Request("http://localhost/api/chat/confirm-email-action", {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify(body),
-      }),
-      {
-        auth: {
-          userId: "user-1",
-          emailAccountId: "email-account-1",
-          email: "user@example.com",
-        },
-      },
-    );
-
+    const request = createRequest(body);
     const response = await POST(request as never);
 
     expect(response.status).toBe(200);
-    await expect(response.json()).resolves.toEqual({ success: true });
+    await expect(response.json()).resolves.toEqual({
+      success: true,
+      confirmationState: "confirmed",
+      actionType: "reply_email",
+    });
     expect(mockConfirmAssistantEmailActionForAccount).toHaveBeenCalledWith({
       ...body,
       waitForPersistence: true,
@@ -104,6 +122,157 @@ describe("confirm email action route", () => {
       emailAccountId: "email-account-1",
       logger: request.logger,
       provider: "google",
+    });
+  });
+
+  it("confirms a pending bulk inbox action", async () => {
+    const body: ConfirmAssistantActionRouteBody = {
+      chatId: "chat-1",
+      chatMessageId: "message-1",
+      toolCallId: "tool-2",
+      actionType: "bulk_inbox_action",
+    };
+    mockConfirmAssistantBulkInboxActionForAccount.mockResolvedValue({
+      success: true,
+      confirmationState: "confirmed",
+      actionType: "bulk_inbox_action",
+      confirmationResult: {
+        jobId: "job-1",
+        confirmedAt: "2026-12-23T00:00:00.000Z",
+      },
+    });
+
+    const request = createRequest(body);
+    const response = await POST(request as never);
+
+    expect(response.status).toBe(200);
+    await expect(response.json()).resolves.toMatchObject({
+      success: true,
+      confirmationState: "confirmed",
+      actionType: "bulk_inbox_action",
+    });
+    expect(mockConfirmAssistantBulkInboxActionForAccount).toHaveBeenCalledWith({
+      chatId: "chat-1",
+      chatMessageId: "message-1",
+      toolCallId: "tool-2",
+      waitForPersistence: true,
+      persistenceWaitMs: 10_000,
+      emailAccountId: "email-account-1",
+      logger: request.logger,
+    });
+  });
+
+  it("confirms pending trash_threads and delete_drafts actions", async () => {
+    for (const actionType of ["trash_threads", "delete_drafts"] as const) {
+      mockConfirmAssistantTrashThreadsForAccount.mockResolvedValueOnce({
+        success: true,
+        confirmationState: "confirmed",
+        actionType,
+        confirmationResult: {
+          successCount: 2,
+          failedThreadIds: [],
+          confirmedAt: "2026-12-23T00:00:00.000Z",
+        },
+      });
+
+      const request = createRequest({
+        chatId: "chat-1",
+        chatMessageId: "message-1",
+        toolCallId: `tool-${actionType}`,
+        actionType,
+      });
+      const response = await POST(request as never);
+
+      expect(response.status).toBe(200);
+      await expect(response.json()).resolves.toMatchObject({
+        success: true,
+        confirmationState: "confirmed",
+        actionType,
+      });
+      expect(mockConfirmAssistantTrashThreadsForAccount).toHaveBeenCalledWith({
+        chatId: "chat-1",
+        chatMessageId: "message-1",
+        toolCallId: `tool-${actionType}`,
+        expectedActionType: actionType,
+        waitForPersistence: true,
+        persistenceWaitMs: 10_000,
+        emailAccountId: "email-account-1",
+        provider: "google",
+        logger: request.logger,
+      });
+    }
+  });
+
+  it("confirms pending create_rule, delete_rule, and save_memory actions", async () => {
+    mockConfirmAssistantCreateRuleForAccount.mockResolvedValue({
+      success: true,
+      confirmationState: "confirmed",
+      actionType: "create_rule",
+      ruleId: "rule-1",
+    });
+    mockConfirmAssistantDeleteRuleForAccount.mockResolvedValue({
+      success: true,
+      confirmationState: "confirmed",
+      actionType: "delete_rule",
+      ruleId: "rule-2",
+    });
+    mockConfirmAssistantSaveMemoryForAccount.mockResolvedValue({
+      success: true,
+      confirmationState: "confirmed",
+      actionType: "save_memory",
+      content: "Remember this",
+    });
+
+    const createReq = createRequest({
+      chatId: "chat-1",
+      chatMessageId: "message-1",
+      toolCallId: "tool-create",
+      actionType: "create_rule",
+    });
+    expect((await POST(createReq as never)).status).toBe(200);
+    expect(mockConfirmAssistantCreateRuleForAccount).toHaveBeenCalledWith({
+      chatId: "chat-1",
+      chatMessageId: "message-1",
+      toolCallId: "tool-create",
+      waitForPersistence: true,
+      persistenceWaitMs: 10_000,
+      emailAccountId: "email-account-1",
+      provider: "google",
+      logger: createReq.logger,
+    });
+
+    const deleteReq = createRequest({
+      chatId: "chat-1",
+      chatMessageId: "message-1",
+      toolCallId: "tool-delete",
+      actionType: "delete_rule",
+    });
+    expect((await POST(deleteReq as never)).status).toBe(200);
+    expect(mockConfirmAssistantDeleteRuleForAccount).toHaveBeenCalledWith({
+      chatId: "chat-1",
+      chatMessageId: "message-1",
+      toolCallId: "tool-delete",
+      waitForPersistence: true,
+      persistenceWaitMs: 10_000,
+      emailAccountId: "email-account-1",
+      logger: deleteReq.logger,
+    });
+
+    const memoryReq = createRequest({
+      chatId: "chat-1",
+      chatMessageId: "message-1",
+      toolCallId: "tool-memory",
+      actionType: "save_memory",
+    });
+    expect((await POST(memoryReq as never)).status).toBe(200);
+    expect(mockConfirmAssistantSaveMemoryForAccount).toHaveBeenCalledWith({
+      chatId: "chat-1",
+      chatMessageId: "message-1",
+      toolCallId: "tool-memory",
+      waitForPersistence: true,
+      persistenceWaitMs: 10_000,
+      emailAccountId: "email-account-1",
+      logger: memoryReq.logger,
     });
   });
 });
