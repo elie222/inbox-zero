@@ -1,6 +1,7 @@
 import {
   afterUndoSave,
   keepDraftBackup,
+  reconcileUndoSave,
 } from "@/utils/mail-engine/compose-policy";
 import isEqual from "lodash/isEqual";
 import type {
@@ -817,16 +818,28 @@ function recoveryForClearedDraft(
       unsavedWrites.set(key, backup);
       keepUnsavedReplyDraft(key, backup);
       if (client) {
-        const saved = await client
-          .saveDraft({
-            key: {
-              accountId: cleared.emailAccountId,
-              draftId: engineDraftId(cleared),
-            },
-            expectedRevision,
-            content: engineDraftContent(cleared, content, updatedAt),
-          })
-          .catch(() => undefined);
+        const draft = {
+          key: {
+            accountId: cleared.emailAccountId,
+            draftId: engineDraftId(cleared),
+          },
+          expectedRevision,
+          content: engineDraftContent(cleared, content, updatedAt),
+        };
+        const saved = await client.saveDraft(draft).catch(async () => {
+          // A lost response can hide a committed revision from the next discard.
+          if (drafts.get(key) !== cleared || client !== getActiveMailClient())
+            return;
+          const stored = await client
+            .readDraft(draft.key)
+            .catch(() => undefined);
+          if (stored?.status !== "found") return;
+          const status = reconcileUndoSave(
+            isEqual(stored.content, draft.content),
+            stored.draftRevision !== expectedRevision,
+          );
+          if (status) return { status, draftRevision: stored.draftRevision };
+        });
         if (saved?.status === "saved" || saved?.status === "conflict") {
           if (unsavedWrites.get(key) === backup) unsavedWrites.delete(key);
           forgetKeptReplyDraft(cleared, backup.editId);
@@ -838,7 +851,8 @@ function recoveryForClearedDraft(
           claimedClears.has(cleared),
         );
         if (decision === "ignore") return false;
-        if (saved) rememberEngineRevision(cleared, saved);
+        if (saved?.status === "saved")
+          engineRevisions.set(key, saved.draftRevision);
         if (decision === "yield") return false;
       }
       const restored = {

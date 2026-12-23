@@ -252,6 +252,8 @@ describe("local reply drafts", () => {
   it.each([
     ["edit", "saved"],
     ["edit", "offline"],
+    ["edit", "lost response"],
+    ["discard", "lost response"],
     ["discard", "saved"],
     ["discard", "offline"],
   ])("honors a queued %s while late Undo is saving (%s)", async (action, outcome) => {
@@ -269,7 +271,9 @@ describe("local reply drafts", () => {
       started.resolve();
       await resume.promise;
       if (outcome === "offline") throw new Error("offline");
-      return save(input);
+      const saved = await save(input);
+      if (outcome === "lost response") throw new Error("lost response");
+      return saved;
     });
     const recovery = recover!();
     await started.promise;

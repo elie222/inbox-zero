@@ -19,7 +19,7 @@ including when sync has removed that copy. It runs outside the app.
 
 | Model | Bounded inputs and guarantee | Implementation exercised |
 | --- | --- | --- |
-| recovery | One late Undo save, one queued edit or discard, offline failure, competing tab, client change and sign-out. Publishing over a queued writer violates `preserveOwnership`. | afterUndoSave |
+| recovery | One late Undo save, one queued edit or discard, offline failure, lost response with successful readback, competing tab, client change and sign-out. Publishing over a queued writer violates `preserveOwnership`. | afterUndoSave and reconcileUndoSave |
 | backup | Three edit times relative to a recovered snapshot. Replacing a different edit on a tie violates `preserveNewest`. | keepDraftBackup |
 | outbox | One matching attempt ID. Accept, lose response, retry, confirm or cancel. Accepting another result after releasing the worker claim violates `settleOnce`. | canSettleAttempt |
 | delivery | Up to 52 autosaves and one open. Dropping the opened ID when limiting delivery to 50 copies violates `preserveOpenedCopy`. | draftMessageIdsForDelivery |

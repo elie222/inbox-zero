@@ -60,3 +60,11 @@ export function draftMessageIdsForDelivery(ids: string[], openedId?: string) {
   if (!openedId || recent.includes(openedId)) return recent;
   return [openedId, ...recent.slice(-49)];
 }
+
+export function reconcileUndoSave(
+  sameSnapshot: boolean,
+  revisionChanged: boolean,
+) {
+  if (sameSnapshot) return "saved";
+  return revisionChanged ? "conflict" : undefined;
+}
