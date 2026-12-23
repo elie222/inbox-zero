@@ -813,17 +813,28 @@ describe("InlineEmailCard", () => {
     expect(result.current.data?.thread.messages).toEqual([a, b]);
   });
 
-  it("uses only local history when the deletion lookup overflows", () => {
-    const a = { id: "a" };
+  it("keeps provider bodies and later synced pages when the deletion lookup overflows", () => {
+    const a = { id: "a", textPlain: "Provider body" };
+    const reply = { id: "reply" };
     mockUseSWR.mockReturnValue({
-      data: { thread: { messages: [a, { id: "old-deletion" }] } },
+      data: {
+        thread: {
+          id: "thread-1",
+          messages: [a, { id: "old-deletion" }, reply],
+        },
+      },
     });
     mockLocalThread.mockReturnValue({
-      data: { thread: { messages: [a] } },
-      localAvailability: { deletedMessageIds: "overflow" },
+      data: { thread: { id: "thread-1", messages: [{ id: "a" }] } },
+      localAvailability: {
+        deletedMessageIds: "overflow",
+        recentNonDraftMessageIds: ["reply", "a"],
+        missingBodyIds: new Set(["a"]),
+      },
     });
     const { result } = renderHook(() => useChatThread({ id: "thread-1" }));
-    expect(result.current.data?.thread.messages).toEqual([a]);
+    expect(result.current.data?.thread.messages).toEqual([a, reply]);
+    expect(result.current.missingBodyIds?.size).toBe(0);
     expect(result.current.incomplete).toBe(true);
   });
 

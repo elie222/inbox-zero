@@ -81,11 +81,16 @@ export function useChatThread({ id }: { id: string }) {
   const deletedIds = local.localAvailability?.deletedMessageIds;
   const preview = useMemo(() => {
     if (!local.data) return data;
-    if (deletedIds === "overflow") return local.data;
     if (!data || (!data.thread.messages.length && !data.absentIds?.length))
       return local.data.thread.messages.length ? local.data : data;
-    return mergeLocalMessages(data, local.data, unconfirmed, deletedIds);
-  }, [data, local.data, unconfirmed, deletedIds]);
+    // With incomplete deletion evidence, only synced IDs are safe to display.
+    // Keep their provider bodies, including replies beyond the first local page.
+    const hiddenIds =
+      deletedIds === "overflow"
+        ? [...providerIds].filter((key) => !synced.has(key))
+        : deletedIds;
+    return mergeLocalMessages(data, local.data, unconfirmed, hiddenIds);
+  }, [data, local.data, unconfirmed, deletedIds, providerIds, synced]);
 
   useEffect(() => {
     const before = previous.current;
