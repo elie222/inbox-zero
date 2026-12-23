@@ -62,7 +62,7 @@ export function getOwnSignatureHtml(html: string): string {
   ).join(", ");
   $(`.gmail_quote, ${QUOTE_CONTAINER_SELECTOR}`).remove();
   const signature = $(`${selector}, ${SIGNATURE_QUOTE_HEADER_SELECTOR}`)
-    .filter((_index, element) => !$(element).parents("blockquote").length)
+    .filter((_index, element) => !$(element).closest("blockquote").length)
     .first();
   if (
     signature.is(SIGNATURE_QUOTE_HEADER_SELECTOR) ||
@@ -70,6 +70,16 @@ export function getOwnSignatureHtml(html: string): string {
   ) {
     return "";
   }
+
+  // Plain blockquotes can style a signature. A separate signature marker
+  // inside the quote identifies quoted mail instead.
+  signature
+    .find("blockquote")
+    .filter(
+      (_index, element) =>
+        $(element).is(selector) || $(element).find(selector).length > 0,
+    )
+    .remove();
 
   return signature.html()?.trim() ?? "";
 }
