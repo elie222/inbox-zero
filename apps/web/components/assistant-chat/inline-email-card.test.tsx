@@ -944,6 +944,78 @@ describe("InlineEmailCard", () => {
     expect(result.current.data?.thread.messages).toEqual([]);
   });
 
+  it.each([
+    "legacy",
+    "unavailable",
+  ])("reads fresh mail and retries when the mailbox is %s", async (mode) => {
+    const data = { thread: { id: "thread-1", messages: [{ id: "outside" }] } };
+    mockLocalThread.mockReturnValue({
+      deletionSession: undefined,
+      allowProviderFallback: true,
+      isLoading: mode === "unavailable",
+      data:
+        mode === "legacy"
+          ? { thread: { id: "thread-1", messages: [] } }
+          : undefined,
+    });
+    const mutate = vi.fn();
+    mockUseSWR.mockReturnValue({ mutate, error: new Error("Offline") });
+    const { result, rerender } = renderHook(() =>
+      useChatThread({ id: "thread-1" }),
+    );
+    expect(mockUseSWR.mock.lastCall?.[0]).toBeTruthy();
+    expect(result.current.canRetryHistory).toBe(true);
+    await result.current.mutate();
+    expect(mutate).toHaveBeenCalledOnce();
+    vi.stubGlobal("fetch", async () => Response.json(data));
+    try {
+      const fresh = await mockUseSWR.mock.lastCall?.[1].fetcher();
+      mockUseSWR.mockReturnValue({ data: fresh, mutate });
+      rerender();
+      expect(result.current.data?.thread.messages).toEqual(
+        data.thread.messages,
+      );
+      expect(result.current.canOpenInReader).toBe(false);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("keeps provider removals while a recovered store still contains the deleted reply", async () => {
+    const first = { id: "first" };
+    const local = {
+      thread: { id: "thread-1", messages: [first, { id: "deleted" }] },
+    };
+    const mutate = vi.fn();
+    mockLocalThread.mockReturnValue({ data: local });
+    mockUseSWR.mockReturnValue({ data: local, mutate });
+    const { result, rerender } = renderHook(() =>
+      useChatThread({ id: "thread-1" }),
+    );
+    vi.stubGlobal("fetch", async () =>
+      Response.json({ thread: { id: "thread-1", messages: [first] } }),
+    );
+    try {
+      const read = async () => {
+        const data = await mockUseSWR.mock.lastCall?.[1].fetcher();
+        mockUseSWR.mockReturnValue({ data, mutate });
+        rerender();
+        expect(result.current.data?.thread.messages).toEqual([first]);
+      };
+      await read();
+      mockLocalThread.mockReturnValue({
+        data: local,
+        deletionSession: "session-2",
+      });
+      mockUseSWR.mockReturnValue({ isLoading: true, mutate });
+      rerender();
+      expect(result.current.data?.thread.messages).toEqual([first]);
+      await read();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
   it("does not reuse an old owner's cached provider history on recovery", () => {
     const local = { thread: { id: "thread-1", messages: [] } };
     const cached = {

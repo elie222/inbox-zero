@@ -78,12 +78,25 @@ const MailEngineRuntimeStatusContext = createContext<MailEngineRuntimeStatus>({
 });
 
 export function useMailEngineDemand(enabled = true) {
-  const { requestBrowserEngine } = useContext(MailEngineRuntimeStatusContext);
+  const { requestBrowserEngine, mounted, failed, client } = useContext(
+    MailEngineRuntimeStatusContext,
+  );
   useEffect(() => {
     if (enabled) {
       requestBrowserEngine();
     }
   }, [enabled, requestBrowserEngine]);
+  return enabled &&
+    !client &&
+    (!mounted ||
+      failed ||
+      (typeof window !== "undefined" &&
+        selectMailEngineRuntimeMode({
+          desktopIpc: hasDesktopMailEngineIpc(),
+          ...browserMailEngineCapabilities(),
+        }) === "unavailable"))
+    ? "unavailable"
+    : undefined;
 }
 
 export function MailEngineRuntime({ children }: { children: ReactNode }) {

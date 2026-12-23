@@ -41,7 +41,7 @@ export function useThread(
     parseReplies?: boolean;
   },
 ) {
-  useMailEngineDemand(Boolean(id));
+  const engineStatus = useMailEngineDemand(Boolean(id));
   const { emailAccountId: currentEmailAccountId } = useAccount();
   const emailAccountId = explicitEmailAccountId ?? currentEmailAccountId;
   const client = useOptionalMailClient();
@@ -136,6 +136,10 @@ export function useThread(
     isLoading,
     isValidating: snapshot.refreshing,
     revision: snapshot.revision,
+    allowProviderFallback:
+      engineStatus === "unavailable" ||
+      snapshot.status === "unavailable" ||
+      (snapshot.status === "ready" && !view?.deletionSession),
     deletionSession:
       snapshot.status === "ready" ? view?.deletionSession : undefined,
     mutate,

@@ -33,6 +33,23 @@ describe("useThread", () => {
     mail.client.requestSync.mockResolvedValue({ status: "scheduled" });
   });
 
+  it("distinguishes an unavailable engine from a pending deletion check", () => {
+    mail.client.observeConversation.mockReturnValue(
+      handle({
+        status: "loading",
+        revision: null,
+        data: null,
+        refreshing: false,
+        error: null,
+      }),
+    );
+    const { result, rerender } = renderHook(() => useThread({ id: "c-1" }));
+    expect(result.current.allowProviderFallback).toBe(false);
+    mockDemand.mockReturnValueOnce("unavailable");
+    rerender();
+    expect(result.current.allowProviderFallback).toBe(true);
+  });
+
   it("only uses targeted deletion checks current with the mailbox", () => {
     const ids = new Set(["middle", "removed"]);
     const checked = view({

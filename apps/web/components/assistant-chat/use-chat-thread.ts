@@ -1,5 +1,5 @@
 import throttle from "lodash/throttle";
-import { useEffect, useMemo, useRef } from "react";
+import { useEffect, useId, useMemo, useRef } from "react";
 import useSWR from "swr";
 import type { ThreadResponse } from "@/app/api/threads/[id]/route";
 import { useConversationMembership, useThread } from "@/hooks/useThread";
@@ -26,8 +26,13 @@ export function useChatThread({ id }: { id: string }) {
   }, [local.data, local.localAvailability?.recentNonDraftMessageIds]);
   // A recovered mailbox can have expired deletion records. Never carry over its old provider cache.
   const { deletionSession } = local;
-  const threadKey = JSON.stringify([emailAccountId, id, deletionSession]);
+  const threadKey = JSON.stringify([emailAccountId, id]);
+  // Legacy or unavailable engines cannot validate a cached provider response.
+  const previewId = useId();
+  const providerSession =
+    deletionSession ?? (local.allowProviderFallback ? previewId : undefined);
   const observedByThread = useRef(new Map<string, Set<string>>());
+  const removedByThread = useRef(new Map<string, Set<string>>());
   const previous = useRef({
     emailAccountId,
     id,
@@ -41,7 +46,7 @@ export function useChatThread({ id }: { id: string }) {
   } = useSWR<
     ChatSnapshot,
     Error & { info?: { error?: string; errorCode?: string }; status?: number }
-  >(deletionSession ? [url, emailAccountId, deletionSession] : null, {
+  >(providerSession ? [url, emailAccountId, providerSession] : null, {
     fetcher: async () => {
       // Only a previously returned provider ID can disappear. Local sync may be ahead.
       const observed = observedByThread.current.get(threadKey);
@@ -70,7 +75,7 @@ export function useChatThread({ id }: { id: string }) {
     shouldRetryOnError: false,
   });
 
-  const data = deletionSession ? providerData : undefined;
+  const data = providerSession ? providerData : undefined;
 
   // A complete read can fetch up to 1,000 messages. Coalesce bursts of replies.
   const refresh = useMemo(() => throttle(() => mutate(), 30_000), [mutate]);
@@ -99,7 +104,22 @@ export function useChatThread({ id }: { id: string }) {
     local.revision,
   );
   const preview = useMemo(() => {
-    if (!deletionSession) return local.data;
+    if (!data && local.data) {
+      const removed = removedByThread.current.get(threadKey);
+      if (removed?.size) {
+        const thread = local.data.thread;
+        return {
+          ...local.data,
+          thread: {
+            ...thread,
+            messages: thread.messages.filter(
+              (message) => !removed.has(message.id),
+            ),
+          },
+        };
+      }
+    }
+    if (!providerSession) return local.data;
     if (!local.data) return data;
     if (!data || (!data.thread.messages.length && !data.absentIds?.length))
       return local.data.thread.messages.length ? local.data : data;
@@ -119,7 +139,8 @@ export function useChatThread({ id }: { id: string }) {
     synced,
     membership,
     unscopedIds,
-    deletionSession,
+    providerSession,
+    threadKey,
   ]);
 
   useEffect(() => {
@@ -145,7 +166,12 @@ export function useChatThread({ id }: { id: string }) {
       if (synced.has(key) && (switched || !baseline || baseline.has(key)))
         observed.add(key);
     }
-    if (data) observedByThread.current.set(threadKey, observed);
+    if (data) {
+      observedByThread.current.set(threadKey, observed);
+      if (data.absentIds?.length)
+        removedByThread.current.set(threadKey, new Set(data.absentIds));
+      else removedByThread.current.delete(threadKey);
+    }
     previous.current = {
       emailAccountId,
       id,
@@ -207,9 +233,9 @@ export function useChatThread({ id }: { id: string }) {
     retryBody: local.localAvailability?.retryBody,
     missingBodyIds,
     error: preview ? undefined : (error ?? localError),
-    isLoading: !preview && (local.isLoading || isLoading),
+    isLoading: !preview && ((!providerSession && local.isLoading) || isLoading),
     mutate: () => {
-      if (!deletionSession)
+      if (!providerSession)
         return local.localAvailability
           ? local.localAvailability.requestSync()
           : local.mutate();
@@ -231,7 +257,7 @@ export function useChatThread({ id }: { id: string }) {
       (error || incomplete || local.error) &&
         !isLoading &&
         !reconnectUrl &&
-        (deletionSession || local.error),
+        (providerSession || local.error),
     ),
     canOpenInReader:
       readerHasPreview && !local.error && (!needsLookup || Boolean(membership)),
