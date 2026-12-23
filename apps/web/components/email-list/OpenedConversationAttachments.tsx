@@ -10,7 +10,7 @@ import {
   type ReactNode,
 } from "react";
 import { useLingui } from "@lingui/react/macro";
-import { draftDownloadReplaced } from "@/utils/mail-engine/preview-policy";
+import { draftDownloadReplaced } from "@/utils/mail-engine/compose-policy";
 import { getDraftSessionMessageIds } from "@/utils/mail-engine/reply-drafts";
 import { toastError } from "@/components/Toast";
 import type { LocalRevision } from "@inboxzero/mail-core/identities";
@@ -28,6 +28,7 @@ export function OpenedConversationAttachments({
   emailAccountId,
   threadId,
   partialRevision,
+  draftCopies,
   messages,
   children,
   allowUncached = false,
@@ -35,6 +36,7 @@ export function OpenedConversationAttachments({
   emailAccountId: string;
   threadId: string;
   partialRevision?: LocalRevision | null;
+  draftCopies?: string[][];
   messages: { id: string }[];
   children: ReactNode;
   allowUncached?: boolean;
@@ -78,6 +80,7 @@ export function OpenedConversationAttachments({
       <AttachmentPreviewProvider key={`${emailAccountId}:${threadId}`}>
         <AttachmentDownloads
           emailAccountId={emailAccountId}
+          draftCopies={draftCopies}
           messages={messages}
           partial={
             partialRevision === undefined
@@ -105,14 +108,21 @@ export function AttachmentDownloads({
   emailAccountId,
   partial,
   children,
+  draftCopies,
   messages,
 }: {
   children: ReactNode;
   emailAccountId?: string;
   partial?: PartialConversation;
+  draftCopies?: string[][];
   messages: { id: string }[];
 }) {
-  const downloads = useDownloadOwner(messages, emailAccountId, partial);
+  const downloads = useDownloadOwner(
+    messages,
+    emailAccountId,
+    partial,
+    draftCopies,
+  );
   return <Downloads.Provider value={downloads}>{children}</Downloads.Provider>;
 }
 
@@ -135,6 +145,7 @@ function useDownloadOwner(
   messages: { id: string }[],
   emailAccountId?: string,
   partial?: PartialConversation,
+  draftCopies?: string[][],
 ) {
   const { t } = useLingui();
   const transfers = useRef(new Map<string, Download>());
@@ -159,22 +170,23 @@ function useDownloadOwner(
       return next;
     });
   }, []);
-  const cancelReplacedDraft = useCallback(
-    (id: string, controller: AbortController) => {
+  const replaced = useMemo(() => {
+    const ids = new Set<string>();
+    if (!emailAccountId || !active.size) return ids;
+    const available = new Set(messages.map((message) => message.id));
+    for (const id of active.keys()) {
+      const session = getDraftSessionMessageIds(emailAccountId, id);
       if (
-        !emailAccountId ||
-        !draftDownloadReplaced(
-          id,
-          getDraftSessionMessageIds(emailAccountId, id),
+        draftDownloadReplaced(id, session, available) ||
+        draftCopies?.some(
+          (copies) =>
+            copies.includes(id) && draftDownloadReplaced(id, copies, available),
         )
       )
-        return false;
-      controller.abort();
-      finish(id);
-      return true;
-    },
-    [emailAccountId, finish],
-  );
+        ids.add(id);
+    }
+    return ids;
+  }, [active, emailAccountId, messages, draftCopies]);
   const missing = useMemo(() => {
     const ids = new Set(active.keys());
     if (ids.size) for (const message of messages) ids.delete(message.id);
@@ -190,7 +202,11 @@ function useDownloadOwner(
     // A sync can push an active message past the reader's loaded page.
     for (const [id, transfer] of transfers.current) {
       const { controller } = transfer;
-      if (cancelReplacedDraft(id, controller)) continue;
+      if (replaced.has(id)) {
+        controller.abort();
+        finish(id);
+        continue;
+      }
       if (missing.has(id)) {
         if (partial && membership.status !== "ready") {
           if (transfer.status === "confirmed") {
@@ -228,7 +244,7 @@ function useDownloadOwner(
     membership.status,
     membership.data,
     finish,
-    cancelReplacedDraft,
+    replaced,
     t,
   ]);
   return {
@@ -237,7 +253,6 @@ function useDownloadOwner(
       const transfer = transfers.current.get(id);
       if (!transfer || signal.aborted || transfer.controller.signal !== signal)
         return;
-      if (cancelReplacedDraft(id, transfer.controller)) return;
       if (transfer.status === "checking") {
         transfer.save = save;
         return;

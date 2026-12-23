@@ -39,7 +39,7 @@ const models = {
   sync: 5,
   projection: 16,
   preview: 11,
-  downloads: 8,
+  downloads: 16,
 };
 const files = (await readdir(import.meta.dirname)).filter((file) =>
   file.endsWith(".tla.ts"),
@@ -56,7 +56,7 @@ try {
     compose: ["compose", "current === null", 'current !== "send"', "exclusive"],
     copies: ["compose", "copies.findLast", "copies.find", "oneEditor"],
     preview: ["preview", "!input.previewOpen", "true", "restoreOnceWhenFree"],
-    downloads: ["preview", "copies.at(-1) !== messageId", "false", "noSupersededSave"],
+    downloads: ["compose", "newestAvailableCopy(copies, available)", "copies.at(-1)", "noSupersededSave"],
   };
   for (const [name, [source, original, replacement]] of Object.entries(mutations)) {
     const policyPath = `apps/web/utils/mail-engine/${source}-policy.ts`;

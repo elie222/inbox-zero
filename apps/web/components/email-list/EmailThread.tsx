@@ -397,6 +397,13 @@ export function EmailThread({
   return (
     <OpenedConversationAttachments
       messages={threadMessages}
+      draftCopies={localDrafts
+        .filter(
+          (draft) =>
+            draft.emailAccountId === emailAccountId &&
+            draft.threadId === threadId,
+        )
+        .map((draft) => draft.content?.providerDraftMessageIds ?? [])}
       partialRevision={partialRevision}
       allowUncached
       emailAccountId={emailAccountId}
