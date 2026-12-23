@@ -1,3 +1,4 @@
+import { publishArchive } from "@inboxzero/tinybird";
 import type { OutlookCategory } from "@microsoft/microsoft-graph-types";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { resolveLabelNameAndId } from "@/utils/label/resolve-label";
@@ -239,6 +240,7 @@ describe("archiveThread", () => {
     const { client, post } = createPagingClient([{ value: [{ id: "m1" }] }]);
     post.mockRejectedValue(Object.assign(new Error("Graph"), graphError));
 
+    vi.mocked(publishArchive).mockClear();
     const move = archiveThread({
       client,
       threadId: "thread-1",
@@ -252,6 +254,7 @@ describe("archiveThread", () => {
     } else {
       await expect(move).resolves.toMatchObject({ status: 404 });
     }
+    expect(publishArchive).not.toHaveBeenCalled();
   });
 
   it("propagates a non-404 error when a thread move fails with mixed 404 and 403 errors", async () => {
@@ -580,7 +583,10 @@ function createCategoryClient(
 }
 
 function createPagingClient(
-  pages: ({ value: { id: string }[]; next?: string } | { error: Error })[],
+  pages: (
+    | { value: { id: string; conversationId?: string }[]; next?: string }
+    | { error: Error }
+  )[],
 ) {
   const post = vi.fn().mockResolvedValue(undefined);
   const patch = vi.fn().mockResolvedValue(undefined);

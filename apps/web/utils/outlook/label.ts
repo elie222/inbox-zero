@@ -442,47 +442,24 @@ export async function archiveThread({
     return { status: 404, message: "Thread not found" };
   }
 
-  const archivePromise = runThreadMessageMutation({
-    messageIds: messages.map((message) => message.id),
-    threadId,
-    logger,
-    messageHandler: (messageId) =>
-      withMicrosoftGraphWriteRetry(
-        () =>
-          client.getClient().api(`/me/messages/${messageId}/move`).post({
-            destinationId: folderId,
-          }),
-        logger,
-      ),
-    failureMessage: "Failed to move message to folder",
-    continueOnError: true,
-    throwIfAllFail: true,
-  });
-
-  const publishPromise = publishArchive({
-    ownerEmail,
-    threadId,
-    actionSource,
-    timestamp: Date.now(),
-  });
-
-  const [archiveResult, publishResult] = await Promise.allSettled([
-    archivePromise,
-    publishPromise,
-  ]);
-
-  // Handle publish errors as non-fatal (just log)
-  if (publishResult.status === "rejected") {
-    logger.error("Failed to publish action to move thread to folder", {
-      folderId,
+  try {
+    await runThreadMessageMutation({
+      messageIds: messages.map((message) => message.id),
       threadId,
-      error: publishResult.reason,
+      logger,
+      messageHandler: (messageId) =>
+        withMicrosoftGraphWriteRetry(
+          () =>
+            client.getClient().api(`/me/messages/${messageId}/move`).post({
+              destinationId: folderId,
+            }),
+          logger,
+        ),
+      failureMessage: "Failed to move message to folder",
+      continueOnError: true,
+      throwIfAllFail: true,
     });
-  }
-
-  // Handle archive errors
-  if (archiveResult.status === "rejected") {
-    const error = archiveResult.reason;
+  } catch (error) {
     if (isNotFoundError(error) || isOutlookItemNotFoundError(error)) {
       logger.warn("Thread not found", { threadId, userEmail: ownerEmail });
       return { status: 404, message: "Thread not found" };
@@ -493,6 +470,21 @@ export async function archiveThread({
       error,
     });
     throw error;
+  }
+
+  try {
+    await publishArchive({
+      ownerEmail,
+      threadId,
+      actionSource,
+      timestamp: Date.now(),
+    });
+  } catch (publishError) {
+    logger.error("Failed to publish action to move thread to folder", {
+      folderId,
+      threadId,
+      error: publishError,
+    });
   }
 
   return { status: 200 };
