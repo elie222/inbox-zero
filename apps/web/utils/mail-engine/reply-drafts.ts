@@ -547,7 +547,9 @@ export function createReplyDraftWriter(
         : clearEngineReplyDraft(identity, previous?.content, epoch)
       ).catch(() => false);
       if (persisted && unsaved) forgetUnsavedReplyDraft(unsaved);
-      if (cleared && previous?.content && drafts.get(key) === cleared) {
+      // Recovery checks ownership when Undo arrives. Omitting the callback
+      // would let the composer reopen a different reply after a conflict.
+      if (cleared && previous?.content) {
         return recoveryForClearedDraft(
           cleared,
           previous.content,

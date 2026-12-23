@@ -242,7 +242,8 @@ describe("local reply drafts", () => {
         }),
       },
     });
-    await writer.clear();
+    const recover = await writer.clear();
+    expect(await recover?.()).toBe(false);
     expect(getReplyDraftThreadKeys()).toBe("");
     expect((await getReplyDraft(replyIdentity))?.content?.values.subject).toBe(
       "New tab",
