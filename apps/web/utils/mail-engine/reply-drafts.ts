@@ -61,6 +61,7 @@ type UnsavedReplyDraft = {
   identity: ReplyDraftIdentity;
   content: ReplyDraftContent;
   updatedAt: number;
+  writerId: string;
   editId: string;
 };
 type KeptReplyDraft = UnsavedReplyDraft & {
@@ -69,6 +70,7 @@ type KeptReplyDraft = UnsavedReplyDraft & {
 };
 
 const drafts = new Map<string, StoredReplyDraft>();
+const draftWriters = new WeakMap<StoredReplyDraft, string>();
 const pendingWrites = new Map<string, Promise<unknown>>();
 const engineRevisions = new Map<string, number>();
 // Gmail stores every draft save as a new message. Remembering which message a
@@ -477,7 +479,8 @@ export function createReplyDraftWriter(
     pending: Promise.resolve(),
   };
   const epoch = currentEpoch(identity.emailAccountId);
-  let lastEditId: string | undefined;
+  const writerId = randomUuid();
+  const key = draftKey(identity);
   const write = (content: ReplyDraftContent | null) => {
     const updatedAt = Date.now();
     // Nothing is kept for an account cleared since this writer opened, such as
@@ -488,30 +491,26 @@ export function createReplyDraftWriter(
             identity: pickIdentity(identity),
             content,
             updatedAt,
+            writerId,
             editId: randomUuid(),
           }
         : undefined;
-    const key = draftKey(identity);
-    if (unsaved) {
-      lastEditId = unsaved.editId;
-      unsavedWrites.set(key, unsaved);
-    } else if (!content && lastEditId) {
-      // A discard can race pagehide before the write queue runs. Only drop
-      // this writer's edit, never one from a reopened composer or another tab.
-      if (unsavedWrites.get(key)?.editId === lastEditId)
-        unsavedWrites.delete(key);
-      forgetKeptReplyDraft(identity, lastEditId);
-    }
+    if (unsaved) unsavedWrites.set(key, unsaved);
+    // Clear immediately even when an offline save blocks the write queue.
+    else if (!content) discardWriterBackup(identity, writerId);
     const previousPending = state.pending;
     const operation = enqueueDraftWrite(identity, async () => {
       await previousPending.catch(() => {});
       assertAccountEpoch(identity.emailAccountId, epoch);
-      const previous = drafts.get(draftKey(identity));
+      const previous = drafts.get(key);
       if ((previous?.revision ?? 0) !== state.revision) {
         throw new Error(
           "This draft has newer edits. Reopen the composer to load them.",
         );
       }
+      // A reopened composer may discard without typing. Only inherit cleanup
+      // rights after verifying that the revision it opened is still current.
+      if (!content && previous) discardDraftBackup(previous);
       const nextContent =
         content && withProviderReferences(content, previous?.content);
       // Flushing the same snapshot mustn't invalidate a composer that just
@@ -522,12 +521,14 @@ export function createReplyDraftWriter(
         !isEqual(previous.content, nextContent)
       ) {
         state = { ...state, revision: state.revision + 1 };
-        drafts.set(draftKey(identity), {
+        const next = {
           ...identity,
           content: nextContent,
           revision: state.revision,
           updatedAt,
-        });
+        };
+        drafts.set(key, next);
+        if (content) draftWriters.set(next, writerId);
       }
       // The list marks the thread as a draft from this change, so it
       // mustn't wait on the local save.
@@ -656,6 +657,7 @@ export async function dropReplyDraftDeletedFromMailbox(
     } catch {
       return "stale" as const;
     }
+    discardDraftBackup(draft);
     drafts.set(key, {
       ...draft,
       content: null,
@@ -1128,6 +1130,19 @@ function readKeptReplyDraft(storageKey: string) {
     )
       return parsed;
   } catch {}
+}
+
+function discardDraftBackup(draft: StoredReplyDraft) {
+  const writerId = draftWriters.get(draft);
+  if (writerId) discardWriterBackup(draft, writerId);
+}
+
+function discardWriterBackup(identity: ReplyDraftIdentity, writerId: string) {
+  const key = draftKey(identity);
+  if (unsavedWrites.get(key)?.writerId === writerId) unsavedWrites.delete(key);
+  // Pagehide may have kept an earlier edit from this same composer.
+  const kept = readKeptReplyDraft(`${UNSAVED_DRAFT_KEY_PREFIX}${key}`);
+  if (kept?.writerId === writerId) forgetKeptReplyDraft(identity, kept.editId);
 }
 
 function forgetUnsavedReplyDraft(unsaved: UnsavedReplyDraft) {

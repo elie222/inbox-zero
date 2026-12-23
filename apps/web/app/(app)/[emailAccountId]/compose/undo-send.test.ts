@@ -393,6 +393,34 @@ describe("undo send", () => {
     );
   });
 
+  it.each([
+    "cancelled",
+    "too_late",
+  ] as const)("preserves the draft during uncertain delivery until undo returns %s", async (cancelStatus) => {
+    const { client, handle } = createClient({ cancelStatus });
+    const restoreComposer = vi.fn();
+    const { finish } = beginUndoSend({
+      i18n,
+      client,
+      operationId: "mutation",
+      emailAccountId: "account",
+      holdUntil: Date.now() + UNDO_SEND_DELAY_MS,
+      restoreComposer,
+    });
+    const attempt = undoPendingSend();
+    handle.set("uncertain");
+    expect(finish({ status: "uncertain" })).toBe("unresolved");
+    expect(await attempt).toBe(cancelStatus === "cancelled");
+    expect(restoreComposer).toHaveBeenCalledTimes(
+      cancelStatus === "cancelled" ? 1 : 0,
+    );
+    expect(notifications.toastError.mock.calls).toEqual(
+      cancelStatus === "cancelled"
+        ? []
+        : [[{ title: "Couldn't undo send", description: "Check Sent" }]],
+    );
+  });
+
   it("preserves a confirmed undo when the watcher times out afterward", async () => {
     const { client } = createClient();
     const { finish } = beginUndoSend({

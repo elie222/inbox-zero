@@ -1369,6 +1369,33 @@ describe("drafts still saving when the page is left", () => {
     });
   });
 
+  it.each([
+    "edit",
+    "reopen",
+  ])("discards an offline backup after %s", async (action) => {
+    const page = await loadPage({
+      saveDraft: async () => {
+        throw new Error("offline");
+      },
+      readDraft: async () => ({ status: "missing" }),
+    });
+    const writer = page.drafts.createReplyDraftWriter(replyIdentity);
+    await writer.save(content);
+    window.dispatchEvent(new Event("pagehide"));
+    expect(localStorage.length).toBe(1);
+    if (action === "edit") {
+      await writer.save({
+        ...content,
+        draft: { ...content.draft, editableHtml: "<p>Later</p>" },
+      });
+      await writer.clear();
+    } else {
+      await page.drafts.createReplyDraftWriter(replyIdentity, 1).clear();
+    }
+    window.dispatchEvent(new Event("pagehide"));
+    expect(localStorage.length).toBe(0);
+  });
+
   it("doesn't bring back an edit discarded before its save finished", async () => {
     const leaving = await loadPage({
       saveDraft: () => new Promise(() => {}),

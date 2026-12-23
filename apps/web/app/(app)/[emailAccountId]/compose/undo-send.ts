@@ -34,7 +34,7 @@ type PendingUndoSend = {
   restoreComposer: () => void;
   state:
     | { status: "offered" | "closed" | "cancelled" }
-    | { status: "cancelling"; result: Promise<boolean> };
+    | { status: "cancelling" | "uncertain"; result: Promise<boolean> };
   holdUntil: number;
   release: () => void;
   toastId: string;
@@ -100,9 +100,7 @@ export function beginUndoSend({
     if (status && !UNDOABLE_STATUSES.has(status)) {
       if (status === "succeeded") clearUndoSendOffer(current);
       else dismissOffer(current);
-      if (status === "cancelled" && current.state.status === "cancelling")
-        restoreCancelledSend(current);
-      else current.state = { status: "closed" };
+      settleUndo(current, status);
     }
   };
   unsubscribe = handle.subscribe(inspect);
@@ -120,7 +118,7 @@ export function beginUndoSend({
   inspect();
   return {
     pendingCancellation() {
-      if (current.state.status !== "cancelling") return;
+      if (!("result" in current.state)) return;
       toastInfo({
         id: toastId,
         title: t(i18n)`Cancelling`,
@@ -131,16 +129,7 @@ export function beginUndoSend({
     finish(outcome: SendOutcome) {
       releaseOffer(current);
       finishUndoSendToast(toastId, outcome, i18n);
-      if (
-        outcome.status === "cancelled" &&
-        current.state.status === "cancelling"
-      )
-        restoreCancelledSend(current);
-      if (current.state.status === "cancelled") return "undone" as const;
-      if (outcome.status === "pending" && current.state.status === "cancelling")
-        return "unresolved" as const;
-      current.state = { status: "closed" };
-      return "complete" as const;
+      return settleUndo(current, outcome.status);
     },
   };
 }
@@ -148,6 +137,24 @@ export function beginUndoSend({
 type SendOutcome =
   | { status: "sent"; onView: (() => void) | null }
   | { status: "failed" | "uncertain" | "pending" | "cancelled" | "held" };
+
+function settleUndo(
+  current: PendingUndoSend,
+  status: OperationStatus | SendOutcome["status"],
+) {
+  if ("result" in current.state) {
+    // The server can still confirm a held cancellation after uncertain delivery.
+    if (status === "uncertain") {
+      current.state = { status, result: current.state.result };
+      return "unresolved" as const;
+    }
+    if (status === "pending") return "unresolved" as const;
+    if (status === "cancelled") restoreCancelledSend(current);
+  }
+  if (current.state.status === "cancelled") return "undone" as const;
+  current.state = { status: "closed" };
+  return "complete" as const;
+}
 
 function finishUndoSendToast(
   toastId: string,
@@ -187,8 +194,7 @@ async function cancelSend(current: PendingUndoSend) {
       operationId: current.operationId,
     })
     .catch(() => ({ status: "unavailable" as const }));
-  if (current.state.status !== "cancelling")
-    return current.state.status === "cancelled";
+  if (!("result" in current.state)) return current.state.status === "cancelled";
   if (result.status === "cancelled") {
     dismissOffer(current);
     restoreCancelledSend(current);
@@ -208,8 +214,10 @@ async function cancelSend(current: PendingUndoSend) {
     return false;
   }
   dismissOffer(current);
+  const uncertain = current.state.status === "uncertain";
   current.state = { status: "closed" };
-  if (result.status === "unavailable") reportUnconfirmedUndo(current.i18n);
+  if (uncertain || result.status === "unavailable")
+    reportUnconfirmedUndo(current.i18n);
   else {
     toastError({
       description:
