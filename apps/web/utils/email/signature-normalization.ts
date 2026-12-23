@@ -13,6 +13,13 @@ const SIGNATURE_SELECTORS = [
   "[id^='signature']",
 ];
 
+// Cheerio lacks browser CSS normalization. Treat a Word divider with
+// formatted header fields as a quote even when the exact CSS varies.
+const SIGNATURE_QUOTE_HEADER_SELECTOR = [
+  QUOTE_HEADER_SELECTOR,
+  '.WordSection1 div[style*="border-top" i]:has(p.MsoNormal:has(b):has(br))',
+].join(", ");
+
 const PLAIN_TEXT_SIGNATURE_DELIMITER = /\r?\n-- ?\r?\n/;
 
 export function stripProviderSignatureHtml(html: string): string {
@@ -54,10 +61,12 @@ export function getOwnSignatureHtml(html: string): string {
     (item) => item !== ".gmail_signature_prefix",
   ).join(", ");
   $(`blockquote, .gmail_quote, ${QUOTE_CONTAINER_SELECTOR}`).remove();
-  const signature = $(`${selector}, ${QUOTE_HEADER_SELECTOR}`).first();
+  const signature = $(
+    `${selector}, ${SIGNATURE_QUOTE_HEADER_SELECTOR}`,
+  ).first();
   if (
-    signature.is(QUOTE_HEADER_SELECTOR) ||
-    signature.find(QUOTE_HEADER_SELECTOR).length
+    signature.is(SIGNATURE_QUOTE_HEADER_SELECTOR) ||
+    signature.find(SIGNATURE_QUOTE_HEADER_SELECTOR).length
   ) {
     return "";
   }

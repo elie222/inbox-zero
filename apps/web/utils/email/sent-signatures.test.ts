@@ -62,6 +62,25 @@ describe("findSentSignatures", () => {
     ).toEqual([{ html: english, count: 1 }]);
   });
 
+  it("stops at Outlook desktop reply headers without a provider id", async () => {
+    const history = `<div style="border:none;border-top:solid #E1E1E1 1.0pt;padding:3.0pt 0cm 0cm 0cm">
+      <p class="MsoNormal"><b>From:</b> Grace<br><b>Sent:</b> Earlier</p>
+      </div><div id="Signature">Grace Hopper</div>`;
+    const emailProvider = providerWithSent([
+      getMockMessage({
+        textHtml: `<div class="WordSection1"><p>Thanks</p>${history}</div>`,
+      }),
+      getMockMessage({
+        textHtml: `<div class="WordSection1"><div style="border-top:solid #E1E1E1 1pt">Section</div>
+          <div id="Signature">${english}</div>${history}</div>`,
+      }),
+    ]);
+
+    expect(
+      await findSentSignatures({ emailProvider, knownSignatures: [] }),
+    ).toEqual([{ html: english, count: 1 }]);
+  });
+
   it("keeps the Inbox Zero footer and blank spacer out of a signature", async () => {
     const emailProvider = providerWithSent([
       getMockMessage({
