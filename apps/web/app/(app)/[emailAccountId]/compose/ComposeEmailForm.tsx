@@ -70,6 +70,7 @@ import {
 import { getReplyToEmailPayload } from "./reply-to-email-payload";
 import { SendWarningsDialog } from "./SendWarningsDialog";
 import { useComposeDraftAttachments } from "./useComposeDraftAttachments";
+import { useComposeAction } from "./useComposeAction";
 import { useComposeDraft } from "./useComposeDraft";
 import { useComposeAttachments } from "./useComposeAttachments";
 import { useComposeSend } from "./useComposeSend";
@@ -382,7 +383,7 @@ function ComposeEmailFormContent({
     register,
     getValues,
     handleSubmit,
-    formState: { errors, isSubmitting },
+    formState: { errors },
     watch,
     setValue,
   } = useForm<ComposeFormValues>({
@@ -437,8 +438,9 @@ function ComposeEmailFormContent({
     draftSaveError,
     providerAutosaveError,
     discard,
-    isDiscarding,
   } = draft;
+  const { action, run } = useComposeAction();
+  const busy = action !== null;
   const {
     forwardedAttachments,
     addFiles,
@@ -449,7 +451,7 @@ function ComposeEmailFormContent({
     draft,
     emailAccountId: selectedEmailAccountId,
     editorRef,
-    isSubmitting,
+    isSubmitting: busy,
     replyingToEmail,
   });
 
@@ -552,22 +554,23 @@ function ComposeEmailFormContent({
     captureDraft({ remindAt: value });
   };
   const handleDiscard = useCallback(async () => {
-    if (!onDiscard || isSubmitting) return;
-    await discard(onDiscard);
-  }, [discard, isSubmitting, onDiscard]);
+    if (onDiscard) await run("discard", () => discard(onDiscard));
+  }, [discard, run, onDiscard]);
 
   // The popped-out composer reopens from the local draft, so keep writing
   // here if the latest edits could not be saved.
   const handlePopOut = async () => {
-    if (!onPopOut || isSubmitting) return;
-    if (await flushDraft()) onPopOut();
+    if (!onPopOut) return;
+    await run("popOut", async () => {
+      if (await flushDraft()) onPopOut();
+    });
   };
   const popOutButton = onPopOut && (
     <Tooltip shortcuts={["popOutDraft"]}>
       <Button
         aria-label={t`Pop out draft`}
         className="ml-auto size-7 shrink-0 hover:bg-transparent"
-        disabled={isSubmitting}
+        disabled={busy}
         onClick={handlePopOut}
         size="icon"
         type="button"
@@ -585,25 +588,24 @@ function ComposeEmailFormContent({
     };
   useShortcuts({
     send: forThisForm(() => {
-      if (!isSubmitting) formRef.current?.requestSubmit();
+      if (!busy) formRef.current?.requestSubmit();
     }),
     sendAndMarkDone: onMarkDone
       ? forThisForm(() => {
           const submitter = sendAndMarkDoneButtonRef.current;
-          if (submitter && !isSubmitting)
-            formRef.current?.requestSubmit(submitter);
+          if (submitter && !busy) formRef.current?.requestSubmit(submitter);
         })
       : undefined,
     sendLater:
-      canScheduleDelivery && !isSubmitting
+      canScheduleDelivery && !busy
         ? forThisForm(() => deliveryOptionsRef.current?.open("sendLater"))
         : undefined,
     remindMe:
-      canScheduleDelivery && !isSubmitting
+      canScheduleDelivery && !busy
         ? forThisForm(() => deliveryOptionsRef.current?.open("remindMe"))
         : undefined,
     attachFiles: forThisForm(() => {
-      if (!isSubmitting) attachmentInputRef.current?.click();
+      if (!busy) attachmentInputRef.current?.click();
     }),
     popOutDraft: onPopOut ? forThisForm(handlePopOut) : undefined,
     discardDraft: onDiscard ? forThisForm(handleDiscard) : undefined,
@@ -622,7 +624,10 @@ function ComposeEmailFormContent({
           : undefined
       }
       onInput={onWrite}
-      onSubmit={handleSubmit(onSubmit)}
+      onSubmit={(event) => {
+        event.preventDefault();
+        return run("send", () => handleSubmit(onSubmit)(event));
+      }}
       className={cn(
         isComposeWindow
           ? "flex h-full min-h-0 flex-col overflow-hidden [&_[data-email-editor-root]]:min-h-0 [&_[data-email-editor-root]]:flex-1"
@@ -712,8 +717,8 @@ function ComposeEmailFormContent({
             shortcuts={onMarkDone ? ["send", "sendAndMarkDone"] : ["send"]}
             showShortcutLabels={!!onMarkDone}
           >
-            <Button disabled={isSubmitting} type="submit" variant="gradient">
-              {isSubmitting && <ButtonLoader />}
+            <Button disabled={busy} type="submit" variant="gradient">
+              {action === "send" && <ButtonLoader />}
               <Trans>Send</Trans>
             </Button>
           </Tooltip>
@@ -729,7 +734,7 @@ function ComposeEmailFormContent({
               ref={deliveryOptionsRef}
               sendAt={sendAt}
               remindAt={remindAt}
-              disabled={isSubmitting}
+              disabled={busy}
               onSendAtChange={handleSendAtChange}
               onRemindAtChange={handleRemindAtChange}
               shortcutOwnerId={shortcutOwnerId}
@@ -742,7 +747,7 @@ function ComposeEmailFormContent({
           <ComposeSignaturePicker
             signatures={signatures}
             selectedId={signatureId}
-            disabled={isSubmitting || !editorReady}
+            disabled={busy || !editorReady}
             onSelect={(signature) => {
               if (
                 editorRef.current?.replaceSignature(
@@ -779,7 +784,7 @@ function ComposeEmailFormContent({
             <Button
               aria-label={t`Attach files`}
               className="hover:bg-transparent"
-              disabled={isSubmitting}
+              disabled={busy}
               onClick={() => attachmentInputRef.current?.click()}
               size="icon"
               type="button"
@@ -800,7 +805,7 @@ function ComposeEmailFormContent({
           <Button
             aria-label={t`Insert inline images`}
             className="hover:bg-transparent"
-            disabled={isSubmitting}
+            disabled={busy}
             onClick={() => inlineImageInputRef.current?.click()}
             size="icon"
             type="button"
@@ -813,7 +818,7 @@ function ComposeEmailFormContent({
               <Button
                 aria-label={t`Discard draft`}
                 className="hover:bg-transparent"
-                disabled={isSubmitting || isDiscarding}
+                disabled={busy}
                 onClick={handleDiscard}
                 size="icon"
                 type="button"

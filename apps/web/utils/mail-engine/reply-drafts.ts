@@ -73,8 +73,8 @@ const pendingWrites = new Map<string, Promise<unknown>>();
 const engineRevisions = new Map<string, number>();
 // Gmail stores every draft save as a new message. Remembering which message a
 // draft was first opened from keeps its composer and local draft across saves.
-const draftSessionMessageIds = new Map<string, Map<string, string>>();
-const latestDraftMessageIds = new Map<string, Map<string, string>>();
+type DraftSession = { originalId: string; copies: Set<string> };
+const draftSessions = new Map<string, Map<string, DraftSession>>();
 const listeners = new Set<(scope: ReplyDraftScope) => void>();
 // Drafts other tabs hold aren't loaded here, but their threads still show as
 // drafts in this tab's list.
@@ -112,18 +112,18 @@ export function rememberReplacedDraftMessage(
   previousMessageId: string,
   nextMessageId: string,
 ) {
-  const sessionMessageId = getDraftSessionMessageId(
-    emailAccountId,
-    previousMessageId,
-  );
-  accountMap(draftSessionMessageIds, emailAccountId).set(
-    nextMessageId,
-    sessionMessageId,
-  );
-  accountMap(latestDraftMessageIds, emailAccountId).set(
-    sessionMessageId,
-    nextMessageId,
-  );
+  let sessions = draftSessions.get(emailAccountId);
+  if (!sessions) {
+    sessions = new Map();
+    draftSessions.set(emailAccountId, sessions);
+  }
+  const session = sessions.get(previousMessageId) ?? {
+    originalId: previousMessageId,
+    copies: new Set([previousMessageId]),
+  };
+  session.copies.add(nextMessageId);
+  sessions.set(previousMessageId, session);
+  sessions.set(nextMessageId, session);
 }
 
 export function getDraftSessionMessageId(
@@ -131,7 +131,7 @@ export function getDraftSessionMessageId(
   draftMessageId: string,
 ) {
   return (
-    draftSessionMessageIds.get(emailAccountId)?.get(draftMessageId) ??
+    draftSessions.get(emailAccountId)?.get(draftMessageId)?.originalId ??
     draftMessageId
   );
 }
@@ -141,25 +141,8 @@ export function getDraftSessionMessageIds(
   emailAccountId: string,
   draftMessageId: string,
 ) {
-  const sessionMessageId = getDraftSessionMessageId(
-    emailAccountId,
-    draftMessageId,
-  );
-  const ids = new Set([sessionMessageId, draftMessageId]);
-  for (const [messageId, session] of draftSessionMessageIds.get(
-    emailAccountId,
-  ) ?? []) {
-    if (session === sessionMessageId) ids.add(messageId);
-  }
-  ids.delete(draftMessageId);
-  return [...ids, draftMessageId];
-}
-
-export function getLatestDraftMessageId(
-  emailAccountId: string,
-  sessionMessageId: string,
-) {
-  return latestDraftMessageIds.get(emailAccountId)?.get(sessionMessageId);
+  const session = draftSessions.get(emailAccountId)?.get(draftMessageId);
+  return session ? [...session.copies] : [draftMessageId];
 }
 
 channel?.addEventListener("message", (event) => {
@@ -690,8 +673,7 @@ export function clearLocalReplyDrafts(emailAccountId?: string) {
     drafts.clear();
     otherTabDraftThreads.clear();
     engineRevisions.clear();
-    draftSessionMessageIds.clear();
-    latestDraftMessageIds.clear();
+    draftSessions.clear();
     forgetUnsavedReplyDrafts();
     return;
   }
@@ -702,24 +684,11 @@ export function clearLocalReplyDrafts(emailAccountId?: string) {
     drafts.delete(key);
     engineRevisions.delete(key);
   }
-  draftSessionMessageIds.delete(emailAccountId);
-  latestDraftMessageIds.delete(emailAccountId);
+  draftSessions.delete(emailAccountId);
   for (const [key, thread] of otherTabDraftThreads) {
     if (thread.startsWith(`${emailAccountId}:`))
       otherTabDraftThreads.delete(key);
   }
-}
-
-function accountMap(
-  maps: Map<string, Map<string, string>>,
-  emailAccountId: string,
-) {
-  let map = maps.get(emailAccountId);
-  if (!map) {
-    map = new Map();
-    maps.set(emailAccountId, map);
-  }
-  return map;
 }
 
 function draftKey(identity: ReplyDraftIdentity) {

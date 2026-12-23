@@ -37,7 +37,7 @@ describe("undo send", () => {
     vi.clearAllMocks();
   });
 
-  it("holds online sends for 30 seconds and skips the delay when offline", () => {
+  it("holds online sends for 10 seconds and skips the delay when offline", () => {
     expect(getUndoSendHoldUntil(false, 1000)).toBeUndefined();
     expect(getUndoSendHoldUntil(true, 1000)).toBe(11_000);
   });
@@ -155,6 +155,45 @@ describe("undo send", () => {
     vi.useRealTimers();
   });
 
+  it("checks the deadline even when a background tab has delayed the timer", async () => {
+    vi.useFakeTimers();
+    try {
+      const { client } = createClient();
+      const holdUntil = Date.now() + UNDO_SEND_DELAY_MS;
+      beginUndoSend({
+        i18n,
+        client,
+        operationId: "mutation",
+        emailAccountId: "account",
+        holdUntil,
+        restoreComposer: vi.fn(),
+      });
+      vi.setSystemTime(holdUntil);
+      expect(await undoPendingSend()).toBe(false);
+      expect(client.cancelOperation).not.toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("restores a confirmed undo even when sync reports cancellation first", async () => {
+    const { client, handle } = createClient();
+    const restoreComposer = vi.fn();
+    beginUndoSend({
+      i18n,
+      client,
+      operationId: "mutation",
+      emailAccountId: "account",
+      holdUntil: Date.now() + UNDO_SEND_DELAY_MS,
+      restoreComposer,
+    });
+    const attempt = undoPendingSend();
+    handle.set("cancelled");
+    expect(await attempt).toBe(true);
+    expect(restoreComposer).toHaveBeenCalledOnce();
+    expect(handle.close).toHaveBeenCalledOnce();
+  });
+
   it("offers to view the email once it has been sent", () => {
     const onView = vi.fn();
     finishUndoSendToast("mutation", { sent: true, onView }, i18n);
@@ -255,6 +294,55 @@ describe("undo send", () => {
       description: "Too late to undo. This email was already sent.",
     });
     await expect(undoPendingSend()).resolves.toBe(false);
+  });
+
+  it.each([
+    "expiry",
+    "sync",
+    "settlement",
+  ])("does not revive undo after %s during cancellation", async (event) => {
+    vi.useFakeTimers();
+    try {
+      const { client, handle } = createClient({ cancelStatus: "unavailable" });
+      beginUndoSend({
+        i18n,
+        client,
+        operationId: "mutation",
+        emailAccountId: "account",
+        holdUntil: Date.now() + UNDO_SEND_DELAY_MS,
+        restoreComposer: vi.fn(),
+      });
+      const attempt = undoPendingSend();
+      if (event === "expiry") vi.advanceTimersByTime(UNDO_SEND_DELAY_MS);
+      if (event === "sync") handle.set("succeeded");
+      if (event === "settlement")
+        finishUndoSendToast("mutation", { sent: true, onView: null }, i18n);
+      expect(await attempt).toBe(false);
+      expect(handle.close).toHaveBeenCalledOnce();
+      expect(await undoPendingSend()).toBe(false);
+      expect(client.cancelOperation).toHaveBeenCalledOnce();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("allows retry after a rejected cancellation request", async () => {
+    const { client } = createClient();
+    vi.mocked(
+      (client as { cancelOperation: ReturnType<typeof vi.fn> }).cancelOperation,
+    ).mockRejectedValueOnce(new Error("offline"));
+    const restoreComposer = vi.fn();
+    beginUndoSend({
+      i18n,
+      client,
+      operationId: "mutation",
+      emailAccountId: "account",
+      holdUntil: Date.now() + UNDO_SEND_DELAY_MS,
+      restoreComposer,
+    });
+    expect(await undoPendingSend()).toBe(false);
+    expect(await undoPendingSend()).toBe(true);
+    expect(restoreComposer).toHaveBeenCalledOnce();
   });
 
   it("lets the user retry undo when the server can't be reached", async () => {
