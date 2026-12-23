@@ -60,6 +60,25 @@ describe("ThreadReader", () => {
     ).toBeTruthy();
   });
 
+  it("hides the load button when later messages exceed the desktop limit", () => {
+    renderReader({
+      messages: [createMessage("message-1", "Preview", ["INBOX"])],
+      refetch: vi.fn(),
+      localAvailability: {
+        missingBodyIds: new Set(),
+        outgoing: [],
+        sendOperationIds: new Map(),
+        hasMore: true,
+        canLoadMore: false,
+        loadingMore: false,
+        loadMore: vi.fn(),
+      },
+    });
+    expect(
+      screen.queryByRole("button", { name: "Load older messages" }),
+    ).toBeNull();
+  });
+
   it("explains a thread that failed to load and offers a retry", () => {
     const refetch = vi.fn();
 

@@ -55,7 +55,16 @@ export function useThread(
   const { emailAccountId: currentEmailAccountId } = useAccount();
   const emailAccountId = explicitEmailAccountId ?? currentEmailAccountId;
   const client = useOptionalMailClient();
-  const includeUnscopedDeletions = options?.includeUnscopedDeletions;
+  const preview =
+    options?.preview?.emailAccountId === emailAccountId &&
+    options?.preview?.threadId === id
+      ? options.preview
+      : undefined;
+  const includeUnscopedDeletions = preview
+    ? true
+    : options?.includeUnscopedDeletions;
+  const retryEngine =
+    typeof engineStatus === "object" ? engineStatus.retry : undefined;
   const includeDrafts = options?.includeDrafts;
   const [pagination, setPagination] = useState({
     accountId: emailAccountId,
@@ -90,11 +99,6 @@ export function useThread(
   }, [client, createHandle, view]);
 
   // Preserve the image policy for the entire handoff, even after local hydration.
-  const preview =
-    options?.preview?.emailAccountId === emailAccountId &&
-    options?.preview?.threadId === id
-      ? options.preview
-      : undefined;
   const projection = useMemo(() => {
     if (!id || !view) return;
     const data = conversationViewToThreadResponse(view, { includeDrafts });
@@ -129,6 +133,10 @@ export function useThread(
   const data = projection?.data;
 
   const mutate = useCallback(async () => {
+    if (retryEngine) {
+      retryEngine();
+      return data;
+    }
     if (!client || !emailAccountId) return data;
     await client.requestSync([emailAccountId]);
     if (view) {
@@ -139,18 +147,24 @@ export function useThread(
       );
     }
     return data;
-  }, [client, data, emailAccountId, view]);
+  }, [client, data, emailAccountId, view, retryEngine]);
 
+  const mailboxUnavailable =
+    Boolean(retryEngine) || snapshot.status === "unavailable";
   const isLoading =
-    Boolean(id) && (!client || !data) && snapshot.status !== "error";
-  const errorCode = snapshot.error?.code;
+    Boolean(id) &&
+    !mailboxUnavailable &&
+    (!client || !data) &&
+    snapshot.status !== "error";
+  const errorCode =
+    snapshot.error?.code ?? (mailboxUnavailable ? "unavailable" : undefined);
   // Kept referentially stable so a memoized reader only re-renders when the
   // conversation actually changes.
   const error = useMemo(() => conversationQueryError(errorCode), [errorCode]);
   const loadingMore = snapshot.refreshing && pageSize > CONVERSATION_PAGE_SIZE;
   // Keep the first page subscribed. Legacy desktop engines can reject the optional larger read.
   const checkLegacyPage = Boolean(
-    includeUnscopedDeletions &&
+    options?.includeUnscopedDeletions &&
       snapshot.status === "ready" &&
       view?.nextPage &&
       !view.deletionSession &&
@@ -173,6 +187,16 @@ export function useThread(
       : undefined;
   const localAvailability = useMemo(() => {
     if (!projection || !view) return;
+    const limit = view.readerPageLimit ?? Number.POSITIVE_INFINITY;
+    const canLoadMore = Boolean(view.nextPage) && pageSize < limit;
+    const reachable =
+      preview && view.readerMessageIds
+        ? new Set(view.readerMessageIds)
+        : undefined;
+    const previewOutOfReach = Boolean(
+      reachable &&
+        preview?.messages.some((message) => !reachable.has(message.id)),
+    );
     return {
       hasMessages: view.messages.length > 0,
       draftIds: (legacyMessages ?? view.messages)
@@ -210,13 +234,17 @@ export function useThread(
       unscopedDeletionIds: view.unscopedDeletionIds,
       partialRevision: view.nextPage ? snapshot.revision : undefined,
       hasMore: Boolean(view.nextPage),
+      canLoadMore,
+      previewOutOfReach,
       loadingMore,
-      loadMore: () =>
+      loadMore: () => {
+        if (!canLoadMore) return;
         setPagination({
           accountId: emailAccountId,
           id,
-          pageSize: pageSize + CONVERSATION_PAGE_SIZE,
-        }),
+          pageSize: Math.min(limit, pageSize + CONVERSATION_PAGE_SIZE),
+        });
+      },
     };
   }, [
     client,
@@ -238,9 +266,9 @@ export function useThread(
     isValidating: snapshot.refreshing,
     revision: snapshot.revision,
     allowProviderFallback:
-      engineStatus === "unavailable" ||
-      snapshot.status === "unavailable" ||
-      (snapshot.status === "ready" && !view?.deletionSession),
+      !mailboxUnavailable &&
+      (engineStatus === "unavailable" ||
+        (snapshot.status === "ready" && !view?.deletionSession)),
     deletionSession:
       snapshot.status === "ready" ? view?.deletionSession : undefined,
     mutate,
@@ -320,6 +348,7 @@ function useStableConversationView(view: ConversationView | null) {
       view.outgoing,
       view.nextPage,
       view.recentNonDraftMessageIds,
+      view.readerPageLimit,
       view.readerMessageIds,
       view.deletedMessageIds,
       view.unscopedDeletionIds,

@@ -1350,6 +1350,8 @@ export async function createSqliteMailStore(
                 : deletedRows.map((row) => String(row.message_id)),
             }),
             ...(readerPageLimit &&
+              rows.length > page.pageSize && { readerPageLimit }),
+            ...(readerPageLimit &&
               readerRows.length > readerPageLimit && {
                 readerMessageIds: readerRows
                   .slice(0, readerPageLimit)

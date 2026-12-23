@@ -759,6 +759,31 @@ export function MailShell() {
     },
     { includeDrafts: true, localMail: true, preview: readerPreview },
   );
+  // Sync may move a reply past Desktop's page limit between the two observations.
+  const restoredPreview = useRef(false);
+  useEffect(() => {
+    if (
+      !readerPreview ||
+      restoredPreview.current ||
+      !readerSelectionSettled ||
+      getThreadSelectionKey(readerPreview) !== openReaderThreadKey ||
+      !openThreadLocalAvailability?.previewOutOfReach
+    )
+      return;
+    restoredPreview.current = true;
+    if (!preview)
+      setPreview({
+        emailAccountId: readerPreview.emailAccountId,
+        threadId: readerPreview.threadId,
+      });
+  }, [
+    readerPreview,
+    readerSelectionSettled,
+    openReaderThreadKey,
+    openThreadLocalAvailability?.previewOutOfReach,
+    preview,
+    setPreview,
+  ]);
   // Withheld until the deferred id catches up, so a fast J/K can't pair the new
   // thread's header with the previous thread's body.
   const openMessages = readerSelectionSettled
@@ -2160,6 +2185,7 @@ export function MailShell() {
     (messages: ThreadMessage[]) => {
       if (!previewThreadId) return;
       const selection = { emailAccountId, threadId: previewThreadId };
+      restoredPreview.current = false;
       setReaderPreview({
         ...selection,
         messages: messages.map(

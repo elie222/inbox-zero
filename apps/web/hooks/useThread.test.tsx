@@ -50,6 +50,77 @@ describe("useThread", () => {
     expect(result.current.allowProviderFallback).toBe(true);
   });
 
+  it("withholds provider history when an existing mailbox becomes unavailable", () => {
+    mail.client.observeConversation.mockReturnValue(
+      handle({
+        status: "unavailable",
+        data: null,
+        error: null,
+        refreshing: false,
+        revision: null,
+      }),
+    );
+    const { result } = renderHook(() =>
+      useThread({ id: "c-1" }, { includeUnscopedDeletions: true }),
+    );
+    expect(result.current.allowProviderFallback).toBe(false);
+    expect(result.current.isLoading).toBe(false);
+    expect(result.current.error).toBeTruthy();
+  });
+
+  it("retries a failed mailbox startup before reading unverified history", async () => {
+    const retry = vi.fn();
+    mockDemand.mockReturnValue({ retry });
+    mail.client.observeConversation.mockReturnValue(
+      handle({
+        status: "loading",
+        data: null,
+        error: null,
+        refreshing: false,
+        revision: null,
+      }),
+    );
+    const { result } = renderHook(() =>
+      useThread({ id: "c-1" }, { includeUnscopedDeletions: true }),
+    );
+    mockDemand.mockReset();
+    expect(result.current.error).toBeTruthy();
+    await result.current.mutate();
+    expect(retry).toHaveBeenCalledOnce();
+  });
+
+  it("stops pagination at the reader ceiling and flags a displaced preview reply", () => {
+    mail.client.observeConversation.mockReturnValue(
+      handle(
+        readySnapshot(
+          view({
+            nextPage: "m-1",
+            deletionSession: "current",
+            readerPageLimit: 50,
+            readerMessageIds: ["m-1"],
+          }),
+        ),
+      ),
+    );
+    const { result } = renderHook(() =>
+      useThread(
+        { id: "c-1" },
+        {
+          preview: {
+            emailAccountId: "account",
+            threadId: "c-1",
+            messages: [{ id: "later", textPlain: "Reply", inline: [] }],
+          },
+        },
+      ),
+    );
+    expect(result.current.localAvailability?.hasMore).toBe(true);
+    expect(result.current.localAvailability?.canLoadMore).toBe(false);
+    expect(result.current.localAvailability?.previewOutOfReach).toBe(true);
+    act(() => result.current.localAvailability?.loadMore());
+    expect(mail.client.observeConversation).toHaveBeenCalledTimes(1);
+  });
+
   it("only uses targeted deletion checks current with the mailbox", () => {
     const ids = new Set(["middle", "removed"]);
     const checked = view({

@@ -285,6 +285,7 @@ describe("sqlite mail store", () => {
       { pageSize: 1, after: null, includeUnscopedDeletions: true },
     );
     expect(view.recentNonDraftMessageIds).toContain("reply-1");
+    expect(view.readerPageLimit).toBe(3);
     expect(view.readerMessageIds).toHaveLength(3);
     expect(view.readerMessageIds).toContain("draft-1");
     expect(view.readerMessageIds?.at(-1)).toBe("reply-0");

@@ -68,6 +68,7 @@ export type ThreadReaderProps = {
     sendOperationIds: Map<string, string>;
     partialRevision?: ComponentProps<typeof EmailThread>["partialRevision"];
     hasMore: boolean;
+    canLoadMore?: boolean;
     loadingMore: boolean;
     loadMore: () => unknown;
   };
