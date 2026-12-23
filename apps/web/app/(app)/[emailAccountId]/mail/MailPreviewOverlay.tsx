@@ -40,6 +40,7 @@ export function MailPreviewOverlay({
     missingBodyIds,
     reconnectUrl,
     canRetryHistory,
+    canRetryReader,
   } = useChatThread({ id: threadId });
   // The chat's cards live in another part of the page, so their order is read
   // from the document. It's re-read on every step, so new cards are picked up.
@@ -172,7 +173,9 @@ export function MailPreviewOverlay({
             </a>
           )}
           {!reconnectUrl &&
-            (canRetryHistory || Boolean(missingBodyIds?.size)) && (
+            (canRetryHistory ||
+              canRetryReader ||
+              Boolean(missingBodyIds?.size)) && (
               <Button size="xs-2" variant="ghost" onClick={() => mutate()}>
                 <Trans>Retry</Trans>
               </Button>

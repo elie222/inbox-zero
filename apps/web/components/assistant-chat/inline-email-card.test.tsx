@@ -305,7 +305,7 @@ describe("InlineEmailCard", () => {
     expect(mockUseSWR).not.toHaveBeenCalled();
   });
 
-  it("requires older messages as well as the latest reply before opening the reader", () => {
+  it("requires older messages as well as the latest reply before opening the reader", async () => {
     const data = {
       thread: { id: "thread-1", messages: [{ id: "a" }, { id: "b" }] },
     };
@@ -322,13 +322,32 @@ describe("InlineEmailCard", () => {
     rerender();
     expect(result.current.canOpenInReader).toBe(false);
     expect(result.current).not.toHaveProperty("syncReader");
+    const retryBody = vi.fn();
     mockLocalThread.mockReturnValue({
       data,
-      localAvailability: { requestSync, missingBodyIds: new Set(["b"]) },
+      localAvailability: {
+        requestSync,
+        retryBody,
+        missingBodyIds: new Set(["b"]),
+      },
     });
     rerender();
-    // The reader requests missing bodies itself.
-    expect(result.current.canOpenInReader).toBe(true);
+    mockUseSWR.mockReturnValue({
+      data: {
+        thread: {
+          id: "thread-1",
+          messages: [
+            { id: "a" },
+            { id: "b", textHtml: "<p>Readable reply</p>" },
+          ],
+        },
+      },
+    });
+    rerender();
+    expect(result.current.canOpenInReader).toBe(false);
+    expect(result.current.canRetryReader).toBe(true);
+    await result.current.mutate();
+    expect(retryBody).toHaveBeenCalledWith("b");
 
     mockLocalThread.mockReturnValue({
       data,
@@ -1028,6 +1047,34 @@ describe("InlineEmailCard", () => {
     }
   });
 
+  it("shows a locally restored reply after recovery while provider reads fail", () => {
+    const first = { id: "first" };
+    const local = {
+      thread: { id: "thread-1", messages: [first, { id: "b" }] },
+    };
+    const single = { thread: { id: "thread-1", messages: [first] } };
+    const mutate = vi.fn();
+    mockLocalThread.mockReturnValue({ data: local });
+    mockUseSWR.mockReturnValue({
+      data: { ...single, absentIds: ["b"] },
+      mutate,
+    });
+    const { result, rerender } = renderHook(() =>
+      useChatThread({ id: "thread-1" }),
+    );
+    mockUseSWR.mockReturnValue({ error: new Error("offline"), mutate });
+    const recovered = { data: local, deletionSession: "new" };
+    mockLocalThread.mockReturnValue(recovered);
+    rerender();
+    expect(result.current.data?.thread.messages).toEqual([first]);
+    mockLocalThread.mockReturnValue({ ...recovered, data: single });
+    rerender();
+    mockLocalThread.mockReturnValue(recovered);
+    rerender();
+    expect(result.current.data?.thread.messages).toEqual(local.thread.messages);
+    expect(result.current.incomplete).toBe(true);
+  });
+
   it("blocks reader handoff while a removed reply is still a local draft", () => {
     const thread = { id: "thread-1", messages: [{ id: "first" }] };
     mockUseSWR.mockReturnValue({ data: { thread, absentIds: ["removed"] } });
@@ -1183,7 +1230,7 @@ describe("InlineEmailCard", () => {
       data: { thread: { id: "thread-1", messages: [a, reply] } },
     });
     rerender();
-    expect(result.current.canOpenInReader).toBe(true);
+    expect(result.current.canOpenInReader).toBe(false);
   });
 
   it("offers explicit reconnect when the background read needs consent", () => {

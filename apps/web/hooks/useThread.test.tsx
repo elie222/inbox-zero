@@ -92,6 +92,19 @@ describe("useThread", () => {
     expect(result.current).toBeUndefined();
   });
 
+  it("checks up to the legacy reader limit when the engine lacks session metadata", () => {
+    mail.client.observeConversation.mockReturnValue(
+      handle(readySnapshot(view({ nextPage: "more" }))),
+    );
+    renderHook(() =>
+      useThread({ id: "c-1" }, { includeUnscopedDeletions: true }),
+    );
+    expect(mail.client.observeConversation).toHaveBeenLastCalledWith(
+      expect.anything(),
+      expect.objectContaining({ pageSize: 100 }),
+    );
+  });
+
   it("projects an engine conversation onto the reader thread", async () => {
     const snapshot = readySnapshot(view());
     mail.client.observeConversation.mockReturnValue(handle(snapshot));

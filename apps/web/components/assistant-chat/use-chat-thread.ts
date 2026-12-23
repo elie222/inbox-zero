@@ -103,11 +103,31 @@ export function useChatThread({ id }: { id: string }) {
     needsLookup ? providerIds : undefined,
     local.revision,
   );
-  const removed = useMemo(
-    () =>
-      data ? new Set(data.absentIds) : removedByThread.current.get(threadKey),
-    [data, threadKey],
-  );
+  const removed = useMemo(() => {
+    if (data) return new Set(data.absentIds);
+    const remembered = removedByThread.current.get(threadKey);
+    // A complete local snapshot can confirm a disappearance even while the provider is offline.
+    if (
+      !remembered ||
+      !local.data ||
+      !deletionSession ||
+      local.localAvailability?.hasMore
+    )
+      return remembered;
+    return new Set(
+      [...remembered].filter(
+        (key) =>
+          synced.has(key) || local.localAvailability?.draftIds?.includes(key),
+      ),
+    );
+  }, [
+    data,
+    threadKey,
+    local.data,
+    deletionSession,
+    local.localAvailability,
+    synced,
+  ]);
   const preview = useMemo(() => {
     if (!data && local.data) {
       if (removed?.size) {
@@ -154,6 +174,14 @@ export function useChatThread({ id }: { id: string }) {
     if (switched) refresh.cancel();
     // The first local snapshot is a baseline, not a reason for a second complete read.
     const current = local.data ? synced : null;
+    if (!data) {
+      for (const key of removedByThread.current.get(threadKey) ?? []) {
+        if (!removed?.has(key))
+          observedByThread.current.get(threadKey)?.delete(key);
+      }
+    }
+    if (removed?.size) removedByThread.current.set(threadKey, removed);
+    else removedByThread.current.delete(threadKey);
     if (!switched && !data && !error && before.synced) return;
     const baseline = before.synced;
     const changed =
@@ -172,8 +200,6 @@ export function useChatThread({ id }: { id: string }) {
     }
     if (data) {
       observedByThread.current.set(threadKey, observed);
-      if (removed?.size) removedByThread.current.set(threadKey, removed);
-      else removedByThread.current.delete(threadKey);
     }
     previous.current = {
       emailAccountId,
@@ -242,6 +268,14 @@ export function useChatThread({ id }: { id: string }) {
     local.localAvailability?.hasMessages,
     membership,
   ]);
+  const readerMissingBodies = preview?.thread.messages.filter(
+    (message) =>
+      (message.textHtml || message.textPlain) &&
+      local.localAvailability?.missingBodyIds?.has(message.id),
+  );
+  const canRetryReader = Boolean(
+    readerHasPreview && readerMissingBodies?.length,
+  );
   const incomplete = Boolean(
     preview && (error || unconfirmed.size || preview !== data),
   );
@@ -265,16 +299,26 @@ export function useChatThread({ id }: { id: string }) {
           ? local.localAvailability.requestSync()
           : local.mutate();
       const availability = local.localAvailability;
+      if (!availability) return mutate();
+      const retryIds = new Set(missingBodyIds);
+      if (canRetryReader) {
+        for (const message of readerMissingBodies ?? [])
+          retryIds.add(message.id);
+        if (!incomplete)
+          return Promise.allSettled(
+            Array.from(retryIds, (id) => availability.retryBody(id)),
+          );
+      }
       const needsSync =
-        missingBodyIds?.size ||
+        retryIds.size ||
         unscopedIds?.some((key) => providerIds.has(key)) ||
         deletedIds === "overflow" ||
         deletedIds?.some((key) => providerIds.has(key));
-      if (!availability || !needsSync) return mutate();
+      if (!needsSync) return mutate();
       return Promise.allSettled([
         mutate(),
         availability.requestSync(),
-        ...Array.from(missingBodyIds ?? [], (id) => availability.retryBody(id)),
+        ...Array.from(retryIds, (id) => availability.retryBody(id)),
       ]);
     },
     incomplete,
@@ -284,8 +328,12 @@ export function useChatThread({ id }: { id: string }) {
         !reconnectUrl &&
         (providerSession || local.error),
     ),
+    canRetryReader,
     canOpenInReader:
-      readerHasPreview && !local.error && (!needsLookup || Boolean(membership)),
+      readerHasPreview &&
+      !canRetryReader &&
+      !local.error &&
+      (!needsLookup || Boolean(membership)),
   };
 }
 

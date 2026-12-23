@@ -133,6 +133,24 @@ export function useThread(
     };
   }, [client, data, emailAccountId, id, loadingMore, pageSize, view]);
 
+  // Older desktop engines lack the recent-ID projection and cap conversation reads at 100.
+  useEffect(() => {
+    if (
+      includeUnscopedDeletions &&
+      snapshot.status === "ready" &&
+      !view?.deletionSession &&
+      localAvailability?.hasMore &&
+      pageSize < 100
+    )
+      localAvailability.loadMore();
+  }, [
+    includeUnscopedDeletions,
+    snapshot.status,
+    view,
+    localAvailability,
+    pageSize,
+  ]);
+
   return {
     data,
     error,
