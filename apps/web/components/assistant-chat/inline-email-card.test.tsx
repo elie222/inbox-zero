@@ -1663,6 +1663,40 @@ describe("InlineEmailCard", () => {
     );
   });
 
+  it("discards a late download from a superseded draft still present in the conversation", async () => {
+    const draft = {
+      id: "old-copy",
+      labelIds: ["DRAFT"],
+      attachments: [
+        {
+          filename: "draft.zip",
+          attachmentId: "file",
+          mimeType: "application/zip",
+          size: 40,
+        },
+      ],
+    } as ThreadMessage;
+    const pending = Promise.withResolvers<Blob>();
+    vi.mocked(fetchAttachment).mockReturnValueOnce(pending.promise);
+    const reader = (superseded: boolean) => (
+      <OpenedConversationAttachments
+        emailAccountId="account-1"
+        threadId="thread-1"
+        messages={superseded ? [draft, { id: "new-copy" }] : [draft]}
+      >
+        {!superseded && <EmailAttachments message={draft} />}
+      </OpenedConversationAttachments>
+    );
+    const view = render(reader(false));
+    fireEvent.click(screen.getByRole("button", { name: "Download draft.zip" }));
+    view.rerender(reader(true));
+    await act(async () => pending.resolve(new Blob(["data"])));
+    expect(saveBlob).not.toHaveBeenCalled();
+    expect(vi.mocked(fetchAttachment).mock.calls[0][0].signal?.aborted).toBe(
+      true,
+    );
+  });
+
   it("checks off-page download membership before cancelling a reader download", () => {
     let signal: AbortSignal | undefined;
     function Download() {

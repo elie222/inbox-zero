@@ -7,8 +7,6 @@ import { project } from "./projection.ts";
 
 const root = resolve(import.meta.dirname, "../..");
 const cli = join(root, "apps/web/node_modules/tla/dist/cli.js");
-const policyPath = join(root, "apps/web/utils/mail-engine/compose-policy.ts");
-const policy = await readFile(policyPath, "utf8");
 const cases = [];
 for (const inbox of [false, true]) {
   for (const archived of [false, true]) {
@@ -41,6 +39,7 @@ const models = {
   sync: 5,
   projection: 16,
   preview: 11,
+  downloads: 4,
 };
 const files = (await readdir(import.meta.dirname)).filter((file) =>
   file.endsWith(".tla.ts"),
@@ -54,10 +53,14 @@ try {
   // Exercise the same checker with a broken production decision. A parse error,
   // timeout or missing import must never count as detecting the regression.
   const mutations = {
-    compose: ["current === null", 'current !== "send"', "exclusive"],
-    copies: ["copies.findLast", "copies.find", "oneEditor"],
+    compose: ["compose", "current === null", 'current !== "send"', "exclusive"],
+    copies: ["compose", "copies.findLast", "copies.find", "oneEditor"],
+    preview: ["preview", "!input.previewOpen", "true", "restoreOnceWhenFree"],
+    downloads: ["preview", "!isDraft", "true", "noSupersededSave"],
   };
-  for (const [name, [original, replacement]] of Object.entries(mutations)) {
+  for (const [name, [source, original, replacement]] of Object.entries(mutations)) {
+    const policyPath = `apps/web/utils/mail-engine/${source}-policy.ts`;
+    const policy = await readFile(join(root, policyPath), "utf8");
     const model = await readFile(
       join(import.meta.dirname, `${name}.tla.ts`),
       "utf8",
@@ -71,7 +74,7 @@ try {
     await writeFile(
       join(temp, `${name}.ts`),
       model.replace(
-        "../../apps/web/utils/mail-engine/compose-policy.ts",
+        `../../${policyPath}`,
         `./${name}-policy.ts`,
       ),
     );
@@ -81,7 +84,7 @@ try {
       name,
       file: join(import.meta.dirname, `${name}.tla.ts`),
     })),
-    ...Object.entries(mutations).map(([name, [, , invariant]]) => ({
+    ...Object.entries(mutations).map(([name, [, , , invariant]]) => ({
       name,
       file: join(temp, `${name}.ts`),
       invariant,

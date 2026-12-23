@@ -1,6 +1,8 @@
 "use client";
 
 import { Trans, useLingui } from "@lingui/react/macro";
+import { GmailLabel } from "@/utils/gmail/label";
+import { downloadOwner } from "@/utils/mail-engine/preview-policy";
 import { useAttachmentPreview } from "./AttachmentPreview";
 import { getAttachmentFileType } from "./attachment-file-type";
 import {
@@ -32,7 +34,14 @@ export function EmailAttachments({ message }: { message: ThreadMessage }) {
   const session = useOpenedConversationAttachments();
   const { emailAccountId } = useAccount();
   const rows = <AttachmentRows message={message} />;
-  if (session) return rows;
+  // A replaced draft can remain a conversation member after its editor disappears.
+  if (
+    downloadOwner(
+      Boolean(session),
+      Boolean(message.labelIds?.includes(GmailLabel.DRAFT)),
+    ) === "conversation"
+  )
+    return rows;
   return (
     <AttachmentDownloads
       messages={[message]}

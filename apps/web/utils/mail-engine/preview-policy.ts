@@ -7,3 +7,7 @@ export function shouldRestorePreview(input: {
     input.displaced && input.restoration === "pending" && !input.previewOpen
   );
 }
+
+export function downloadOwner(hasSession: boolean, isDraft: boolean) {
+  return hasSession && !isDraft ? "conversation" : "row";
+}
