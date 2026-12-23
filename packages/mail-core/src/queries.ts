@@ -6,6 +6,7 @@ import {
 } from "./identities";
 import { inboxSectionSchema, mailboxRoleSchema } from "./messages";
 
+export const MAX_CONVERSATION_PAGE_SIZE = 1000;
 export const MAX_MESSAGE_PREDICATE_IDS = 10_000;
 
 export const wellKnownMailboxSchema = z.enum([

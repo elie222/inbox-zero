@@ -83,6 +83,8 @@ export type ConversationView = {
   }>;
   /** Up to 1000 synced non-draft IDs, newest first, when later pages exist. */
   recentNonDraftMessageIds?: string[];
+  /** Reachable prefix when a preview exceeds the desktop reader's page limit. */
+  readerMessageIds?: string[];
   /** A partial deletion list cannot safely filter cached provider messages. */
   deletedMessageIds?: string[] | "overflow";
   /** Recent provider deletes without a known conversation, only for remote previews. */

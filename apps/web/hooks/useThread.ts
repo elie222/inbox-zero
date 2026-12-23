@@ -200,6 +200,7 @@ export function useThread(
       },
       outgoing: conversationOutgoingMessages(view),
       sendOperationIds: conversationSendOperationIds(view),
+      readerMessageIds: view.readerMessageIds,
       recentNonDraftMessageIds:
         view.recentNonDraftMessageIds ??
         legacyMessages

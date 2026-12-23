@@ -264,6 +264,33 @@ describe("sqlite mail store", () => {
     await store.close();
   });
 
+  it("limits preview handoff to rows reachable in reader order", async () => {
+    const store = await replyThreadStore("google", 3);
+    await store.applySyncPage({
+      ownerId: "owner",
+      page: {
+        session: { accountId: "acc-1", generation: "g1" },
+        requestId: "more-replies",
+        from: { streamId: "inbox", generation: "g1", checkpoint: "1" },
+        to: { streamId: "inbox", generation: "g1", checkpoint: "2" },
+        changes: Array.from({ length: 2 }, (_, index) =>
+          messagePatch(`reply-${index}`, "c1", 2000 + index, ["inbox"]),
+        ),
+        requiredHydration: [],
+        roundComplete: true,
+      },
+    });
+    const { view } = await store.readConversation(
+      { accountId: "acc-1", conversationId: "c1" },
+      { pageSize: 1, after: null, includeUnscopedDeletions: true },
+    );
+    expect(view.recentNonDraftMessageIds).toContain("reply-1");
+    expect(view.readerMessageIds).toHaveLength(3);
+    expect(view.readerMessageIds).toContain("draft-1");
+    expect(view.readerMessageIds?.at(-1)).toBe("reply-0");
+    await store.close();
+  });
+
   it("reports the newest non-draft beyond the first conversation page", async () => {
     const store = await replyThreadStore("google");
     await store.applySyncPage({
@@ -5309,8 +5336,13 @@ describe("outgoing sends in the conversation view", () => {
   });
 });
 
-async function replyThreadStore(provider: "google" | "microsoft") {
-  const store = await createSqliteMailStore(createNodeSqliteDriver());
+async function replyThreadStore(
+  provider: "google" | "microsoft",
+  readerPageLimit?: number,
+) {
+  const store = await createSqliteMailStore(createNodeSqliteDriver(), {
+    readerPageLimit,
+  });
   await store.ensureAccount({ accountId: "acc-1", provider, generation: "g1" });
   await store.applySyncPage({
     ownerId: "owner",

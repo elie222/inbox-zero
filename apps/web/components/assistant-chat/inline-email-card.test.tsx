@@ -1247,6 +1247,37 @@ describe("InlineEmailCard", () => {
     mockMembership.mockReset();
   });
 
+  it("keeps the preview open when an older local row pushes a reply past the reader limit", () => {
+    const first = { id: "first" };
+    const last = { id: "last" };
+    mockUseSWR.mockReturnValue({
+      data: { thread: { messages: [first, last] } },
+    });
+    const availability = {
+      hasMore: true,
+      recentNonDraftMessageIds: ["last", "first"],
+      readerMessageIds: ["older", "first"],
+    };
+    mockLocalThread.mockReturnValue({
+      data: { thread: { messages: [first] } },
+      localAvailability: availability,
+    });
+    const { result, rerender } = renderHook(() =>
+      useChatThread({ id: "thread-1" }),
+    );
+    expect(result.current.data?.thread.messages).toContainEqual(last);
+    expect(result.current.canOpenInReader).toBe(false);
+    mockLocalThread.mockReturnValue({
+      data: { thread: { messages: [first] } },
+      localAvailability: {
+        ...availability,
+        readerMessageIds: ["first", "last"],
+      },
+    });
+    rerender();
+    expect(result.current.canOpenInReader).toBe(true);
+  });
+
   it("keeps provider bodies and later synced pages when the deletion lookup overflows", () => {
     const a = { id: "a", textPlain: "Provider body" };
     const reply = { id: "reply" };

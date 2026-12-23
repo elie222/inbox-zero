@@ -106,6 +106,7 @@ const HYDRATION_JOB_KEY_LIMIT = 20;
 
 export type SqliteMailStoreOptions = {
   maxPendingOperations?: number;
+  readerPageLimit?: number;
   runtime?: Pick<HostRuntime, "randomId" | "sha256" | "nowMs">;
   /** Defaults to the Compression Streams API; Node hosts pass zlib. */
   bodyCodec?: MessageBodyCodec;
@@ -1224,6 +1225,8 @@ export async function createSqliteMailStore(
               messageId: String(after[0].message_id),
             }
           : null;
+        const readerOrder = `${replacedDrafts.length ? `AND NOT (in_draft = 1 AND message_id IN (${replacedDrafts.map(() => "?").join(",")}))` : ""}
+           ORDER BY received_at_ms ASC, message_id ASC`;
         const rows = await tx.query(
           `SELECT * FROM effective_messages
            WHERE account_id = ? AND conversation_id = ?
@@ -1232,8 +1235,7 @@ export async function createSqliteMailStore(
                OR received_at_ms > ?
                OR (received_at_ms = ? AND message_id > ?)
              )
-             ${replacedDrafts.length ? `AND NOT (in_draft = 1 AND message_id IN (${replacedDrafts.map(() => "?").join(",")}))` : ""}
-           ORDER BY received_at_ms ASC, message_id ASC
+             ${readerOrder}
            LIMIT ?`,
           [
             key.accountId,
@@ -1246,6 +1248,25 @@ export async function createSqliteMailStore(
             page.pageSize + 1,
           ],
         );
+        // Desktop grows the first page in place. Extra local rows (including drafts)
+        // can push a provider reply past its ceiling even if the reply is synced.
+        const { readerPageLimit } = options;
+        const readerRows =
+          readerPageLimit &&
+          page.includeUnscopedDeletions &&
+          rows.length > page.pageSize
+            ? await tx.query(
+                `SELECT message_id FROM effective_messages
+               WHERE account_id = ? AND conversation_id = ?
+               ${readerOrder} LIMIT ?`,
+                [
+                  key.accountId,
+                  key.conversationId,
+                  ...replacedDrafts,
+                  readerPageLimit + 1,
+                ],
+              )
+            : [];
         const checkedIds = page.checkMessageIds;
         const membershipFilter = checkedIds
           ? "AND message_id IN (SELECT value FROM json_each(?))"
@@ -1328,6 +1349,12 @@ export async function createSqliteMailStore(
                 ? ("overflow" as const)
                 : deletedRows.map((row) => String(row.message_id)),
             }),
+            ...(readerPageLimit &&
+              readerRows.length > readerPageLimit && {
+                readerMessageIds: readerRows
+                  .slice(0, readerPageLimit)
+                  .map((row) => String(row.message_id)),
+              }),
             ...(recentMessages.length > 0 && {
               recentNonDraftMessageIds: recentMessages.map((row) =>
                 String(row.message_id),

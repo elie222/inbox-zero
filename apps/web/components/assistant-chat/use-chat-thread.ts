@@ -253,6 +253,12 @@ export function useChatThread({ id }: { id: string }) {
     // A drafts-only first page can hide synced replies that the reader can page to.
     if (!preview?.thread.messages.length)
       return synced.size > 0 || Boolean(local.localAvailability?.hasMessages);
+    if (local.localAvailability?.readerMessageIds) {
+      const reachable = new Set(local.localAvailability.readerMessageIds);
+      return preview.thread.messages.every((message) =>
+        reachable.has(message.id),
+      );
+    }
     // The reader can paginate to newer replies, but must cover all visible history.
     const matched = new Set(membership?.matchedMessageIds);
     return preview.thread.messages.every(
@@ -266,6 +272,7 @@ export function useChatThread({ id }: { id: string }) {
     local.data,
     synced,
     local.localAvailability?.hasMessages,
+    local.localAvailability?.readerMessageIds,
     membership,
   ]);
   const incomplete = Boolean(
