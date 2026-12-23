@@ -21,6 +21,7 @@ import { useAccount } from "@/providers/EmailAccountProvider";
 import { scheduleEmailAction } from "@/utils/actions/scheduled-email";
 import { publishOutgoingInlineImages } from "@/utils/email/outgoing-inline-images";
 import { getActionErrorMessage } from "@/utils/error";
+import { draftMessageIdsForDelivery } from "@/utils/mail-engine/draft-content";
 import {
   getDraftSessionMessageIds,
   getReplyDraft,
@@ -338,6 +339,10 @@ export function useComposeSend({
             ? ((await getReplyDraft(localDraftIdentity))?.content
                 ?.providerDraftMessageIds ?? [])
             : [];
+        const deliveryDraftIds = draftMessageIdsForDelivery(
+          draftMessageIds,
+          providerDraftMessageId,
+        );
         const isScheduled = isInlineReply
           ? deliveryPath.current === "scheduled"
           : canScheduleDelivery && Boolean(sendAt || remindAt);
@@ -359,7 +364,7 @@ export function useComposeSend({
             threadId: scheduledThreadId,
             messageIds: draftKeyMessageId ? [draftKeyMessageId] : [],
             email: enrichedData,
-            draftMessageIds: draftMessageIds.slice(-50),
+            draftMessageIds: deliveryDraftIds,
             sendAt: deliveryTimes.sendAt,
             remindAt: deliveryTimes.remindAt,
           });
@@ -435,7 +440,7 @@ export function useComposeSend({
             emailAccountId: selectedEmailAccountId,
             holdForUndo: online,
             messageIds: isNewCompose ? [] : [readerMessageId],
-            providerDraftMessageIds: draftMessageIds,
+            providerDraftMessageIds: deliveryDraftIds,
             attachments: attachments.flatMap(toAttachmentReference),
             online,
             threadId: readerThreadId,

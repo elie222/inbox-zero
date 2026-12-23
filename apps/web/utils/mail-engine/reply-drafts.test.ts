@@ -1,6 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { setActiveMailClient } from "./active-client";
-import { sendEmailToDraftContent } from "./draft-content";
+import {
+  draftMessageIdsForDelivery,
+  sendEmailToDraftContent,
+} from "./draft-content";
 import {
   clearLocalReplyDrafts,
   createReplyDraftWriter,
@@ -85,6 +88,69 @@ describe("local reply drafts", () => {
     const draft = await getReplyDraft(replyIdentity);
     if (action === "signed out") expect(draft).toBeUndefined();
     else expect(draft?.content).toEqual(action === "edited" ? newer : content);
+  });
+
+  it("keeps the opened copy and most recent saves when scheduling a long draft session", () => {
+    for (let n = 1; n <= 60; n++)
+      rememberReplacedDraftMessage("account", String(n - 1), String(n));
+    const copies = getDraftSessionMessageIds("account", "3");
+    const ids = draftMessageIdsForDelivery(copies, "3");
+    expect(ids).toEqual(["3", ...copies.slice(-49)]);
+    expect(copies).toHaveLength(61);
+    expect(draftMessageIdsForDelivery(copies, "60")).toEqual(copies.slice(-50));
+  });
+
+  it.each([
+    "handoff",
+    "sign-out",
+  ])("only restores a confirmed recovery for the same account after %s", async (action) => {
+    const client = createRevisionCheckingClient();
+    setActiveMailClient(client as never);
+    const writer = createReplyDraftWriter(replyIdentity);
+    await writer.save(content);
+    const recover = await writer.clear();
+    const save = client.saveDraft.getMockImplementation()!;
+    client.saveDraft.mockImplementationOnce(async (input) => {
+      const saved = await save(input);
+      if (action === "sign-out") clearLocalReplyDrafts("account");
+      setActiveMailClient({ ...client } as never);
+      return saved;
+    });
+    expect(await recover?.()).toBe(action === "handoff");
+    expect(getReplyDraftThreadKeys()).toBe(
+      action === "handoff" ? "account:thread" : "",
+    );
+  });
+
+  it.each([
+    "same",
+    "changed",
+    "missing",
+  ])("checks the stored copy after a lost first-save acknowledgement (%s)", async (change) => {
+    const client = createRevisionCheckingClient();
+    const save = client.saveDraft.getMockImplementation()!;
+    client.saveDraft.mockImplementationOnce(async (input) => {
+      if (change !== "missing") await save(input);
+      throw new Error("worker stopped");
+    });
+    setActiveMailClient(client as never);
+    const writer = createReplyDraftWriter(replyIdentity);
+    await writer.save(content);
+    const key = { accountId: "account", draftId: replyIdentity.messageId };
+    if (change === "changed")
+      await client.saveDraft({
+        key,
+        expectedRevision: 1,
+        content: { subject: "Another edit" },
+      });
+    setActiveMailClient({ ...client } as never);
+    await writer.clear();
+    const stored = await client.readDraft(key);
+    if (change === "missing") expect(stored.status).toBe("missing");
+    else
+      expect(stored.content?.subject).toBe(
+        change === "changed" ? "Another edit" : "",
+      );
   });
 
   it("persists the original reply again after confirmed late Undo", async () => {
@@ -1374,6 +1440,23 @@ describe("drafts still saving when the page is left", () => {
     await page.drafts.createReplyDraftWriter(replyIdentity, 1).clear();
     window.dispatchEvent(new Event("pagehide"));
     expect(localStorage.length).toBe(0);
+  });
+
+  it("discards a predecessor's offline backup when a reopened writer flushes identical text", async () => {
+    const page = await loadPage({
+      saveDraft: async () => {
+        throw new Error("offline");
+      },
+      readDraft: async () => ({ status: "missing" }),
+    });
+    await page.drafts.createReplyDraftWriter(replyIdentity).save(content);
+    window.dispatchEvent(new Event("pagehide"));
+    const reopened = page.drafts.createReplyDraftWriter(replyIdentity, 1);
+    await reopened.save(content);
+    await reopened.clear();
+    vi.resetModules();
+    const reload = await loadPage(createRevisionCheckingClient());
+    expect(await reload.drafts.getReplyDraft(replyIdentity)).toBeUndefined();
   });
 
   it("brings back the last keystrokes after a reload cuts their save short", async () => {

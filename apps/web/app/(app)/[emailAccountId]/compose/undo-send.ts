@@ -39,7 +39,7 @@ type PendingUndoSend = {
     | { status: "offered" | "closed" | "cancelled" }
     | { status: "cancelling"; result: Promise<boolean> }
     | {
-        status: "uncertain";
+        status: "uncertain" | "failed";
         result: Promise<boolean>;
         warning?: string | number;
       }
@@ -151,13 +151,14 @@ function settleUndo(
   status: OperationStatus | SendOutcome["status"],
 ) {
   if (current.state.status === "timedOut") {
-    if (status === "pending" || status === "uncertain")
+    if (status === "pending" || status === "uncertain" || status === "failed")
       return "complete" as const;
     if (status === "cancelled") restoreCancelledSend(current);
   }
   if ("result" in current.state) {
-    // The server can still confirm a held cancellation after uncertain delivery.
-    if (status === "uncertain") {
+    // Polling can project the server's cancellation as a failed send
+    // before the cancellation request itself confirms it.
+    if (status === "uncertain" || status === "failed") {
       current.state = { status, result: current.state.result };
       return "unresolved" as const;
     }
@@ -250,7 +251,7 @@ async function cancelSend(current: PendingUndoSend) {
   if (result.status === "timedOut") {
     dismissOffer(current);
     const warning =
-      current.state.status === "uncertain"
+      current.state.status !== "cancelling"
         ? current.state.warning
         : reportUnconfirmedUndo(current.i18n);
     current.state = { status: "timedOut", warning };
@@ -281,9 +282,9 @@ async function cancelSend(current: PendingUndoSend) {
     return false;
   }
   dismissOffer(current);
-  const uncertain = current.state.status === "uncertain";
+  const deliveryReported = current.state.status !== "cancelling";
   current.state = { status: "closed" };
-  if (uncertain) return false;
+  if (deliveryReported) return false;
   if (result.status === "unavailable") reportUnconfirmedUndo(current.i18n);
   else {
     toastError({

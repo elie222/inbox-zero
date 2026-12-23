@@ -476,6 +476,29 @@ describe("undo send", () => {
     }
   });
 
+  it.each([
+    "observer",
+    "settlement",
+  ])("restores a confirmed undo after a failed %s", async (order) => {
+    const { client, handle } = createClient();
+    const restoreComposer = vi.fn();
+    const { finish } = beginUndoSend({
+      i18n,
+      client,
+      operationId: "mutation",
+      emailAccountId: "account",
+      holdUntil: Date.now() + UNDO_SEND_DELAY_MS,
+      restoreComposer,
+    });
+    const attempt = undoPendingSend();
+    if (order === "observer") handle.set("failed");
+    const result = finish({ status: "failed" });
+    expect(await attempt).toBe(true);
+    expect(await result).toBe("undone");
+    expect(restoreComposer).toHaveBeenCalledOnce();
+    expect(notifications.toastError).not.toHaveBeenCalled();
+  });
+
   it("resumes pending draft cleanup when cancellation fails", async () => {
     const { client } = createClient({ cancelStatus: "too_late" });
     const { finish } = beginUndoSend({

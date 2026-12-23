@@ -71,7 +71,10 @@ type KeptReplyDraft = UnsavedReplyDraft & {
 };
 
 const drafts = new Map<string, StoredReplyDraft>();
-const draftWriters = new WeakMap<StoredReplyDraft, string>();
+const draftWriters = new WeakMap<
+  StoredReplyDraft,
+  { writerId: string; inheritedEditId?: string }
+>();
 const pendingWrites = new Map<string, Promise<unknown>>();
 const engineRevisions = new Map<string, number>();
 // Gmail stores every draft save as a new message. Remembering which message a
@@ -528,8 +531,11 @@ export function createReplyDraftWriter(
           updatedAt,
         };
         drafts.set(key, next);
-        if (content) draftWriters.set(next, writerId);
-      } else draftWriters.set(previous, writerId);
+      }
+      if (unsaved) {
+        const current = drafts.get(key);
+        if (current) recordDraftWriter(current, previous, unsaved);
+      }
       const cleared = !content ? drafts.get(key) : undefined;
       // The list marks the thread as a draft from this change, so it
       // mustn't wait on the local save.
@@ -810,7 +816,7 @@ function recoveryForClearedDraft(
         }
         if (
           drafts.get(key) !== cleared ||
-          client !== getActiveMailClient() ||
+          (saved?.status !== "saved" && client !== getActiveMailClient()) ||
           saved?.status === "conflict"
         )
           return false;
@@ -823,7 +829,7 @@ function recoveryForClearedDraft(
         updatedAt,
       };
       drafts.set(key, restored);
-      draftWriters.set(restored, backup.writerId);
+      draftWriters.set(restored, { writerId: backup.writerId });
       notifyReplyDraftChange(cleared);
       return true;
     });
@@ -892,12 +898,7 @@ async function clearEngineReplyDraft(
 ) {
   const client = getActiveMailClient();
   const expectedRevision = engineRevisions.get(draftKey(identity));
-  if (
-    !client ||
-    expectedRevision === undefined ||
-    currentEpoch(identity.emailAccountId) !== epoch
-  )
-    return false;
+  if (!client || currentEpoch(identity.emailAccountId) !== epoch) return false;
   const key = {
     accountId: identity.emailAccountId,
     draftId: engineDraftId(identity),
@@ -918,9 +919,11 @@ async function clearEngineReplyDraft(
   const stillActive = () =>
     currentEpoch(identity.emailAccountId) === epoch &&
     getActiveMailClient() === client;
-  let cleared = await clear(expectedRevision);
+  let cleared =
+    expectedRevision === undefined ? undefined : await clear(expectedRevision);
   if (!stillActive()) return false;
-  if (cleared.status === "conflict" && previous) {
+  if (!cleared || cleared.status === "conflict") {
+    if (!previous) return false;
     // Autosave can replace mailbox IDs without changing the reply. Retry
     // only against the exact revision whose compose content we compared.
     const stored = await client.readDraft(key);
@@ -1271,9 +1274,35 @@ function replaceProviderMetadata(
   if (owner) draftWriters.set(next, owner);
 }
 
+// A reopened writer can take over before pagehide replaces the old backup.
+// Inherit only that exact edit, and only discard it after revision validation.
+function recordDraftWriter(
+  current: StoredReplyDraft,
+  previous: StoredReplyDraft | undefined,
+  edit: UnsavedReplyDraft,
+) {
+  const owner = previous && draftWriters.get(previous);
+  if (owner?.writerId === edit.writerId) {
+    draftWriters.set(current, owner);
+    return;
+  }
+  const kept =
+    owner &&
+    readKeptReplyDraft(`${UNSAVED_DRAFT_KEY_PREFIX}${draftKey(current)}`);
+  const inheritedEditId =
+    kept &&
+    kept.writerId === owner?.writerId &&
+    kept.updatedAt <= edit.updatedAt
+      ? kept.editId
+      : owner?.inheritedEditId;
+  draftWriters.set(current, { writerId: edit.writerId, inheritedEditId });
+}
+
 function discardDraftBackup(draft: StoredReplyDraft) {
-  const writerId = draftWriters.get(draft);
-  if (writerId) discardWriterBackup(draft, writerId);
+  const owner = draftWriters.get(draft);
+  if (!owner) return;
+  discardWriterBackup(draft, owner.writerId);
+  if (owner.inheritedEditId) forgetKeptReplyDraft(draft, owner.inheritedEditId);
 }
 
 function discardWriterBackup(identity: ReplyDraftIdentity, writerId: string) {
