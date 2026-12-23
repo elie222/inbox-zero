@@ -1342,6 +1342,33 @@ describe("drafts still saving when the page is left", () => {
     });
   });
 
+  it.each([
+    "before",
+    "after",
+  ])("preserves a reopened draft when stale cleanup runs %s pagehide", async (when) => {
+    const page = await loadPage({
+      saveDraft: async () => {
+        throw new Error("offline");
+      },
+      readDraft: async () => ({ status: "missing" }),
+    });
+    const old = page.drafts.createReplyDraftWriter(replyIdentity);
+    await old.save(content);
+    const reopened = page.drafts.createReplyDraftWriter(replyIdentity, 1);
+    await reopened.save({
+      ...content,
+      draft: { ...content.draft, editableHtml: "<p>New edit</p>" },
+    });
+    if (when === "after") window.dispatchEvent(new Event("pagehide"));
+    await expect(old.clear()).rejects.toThrow();
+    if (when === "before") window.dispatchEvent(new Event("pagehide"));
+    vi.resetModules();
+    const reloaded = await loadPage(createRevisionCheckingClient());
+    expect(await reloaded.drafts.getReplyDraft(replyIdentity)).toMatchObject({
+      content: { draft: { editableHtml: "<p>New edit</p>" } },
+    });
+  });
+
   it("doesn't bring back an edit discarded before its save finished", async () => {
     const leaving = await loadPage({
       saveDraft: () => new Promise(() => {}),

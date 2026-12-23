@@ -477,6 +477,7 @@ export function createReplyDraftWriter(
     pending: Promise.resolve(),
   };
   const epoch = currentEpoch(identity.emailAccountId);
+  let lastEditId: string | undefined;
   const write = (content: ReplyDraftContent | null) => {
     const updatedAt = Date.now();
     // Nothing is kept for an account cleared since this writer opened, such as
@@ -490,12 +491,16 @@ export function createReplyDraftWriter(
             editId: randomUuid(),
           }
         : undefined;
-    if (unsaved) unsavedWrites.set(draftKey(identity), unsaved);
-    else {
-      // A discard isn't kept: replaying it could erase another tab's edits.
-      // Nor is the edit it discards, which may not have reached the engine.
-      unsavedWrites.delete(draftKey(identity));
-      forgetKeptReplyDraft(identity);
+    const key = draftKey(identity);
+    if (unsaved) {
+      lastEditId = unsaved.editId;
+      unsavedWrites.set(key, unsaved);
+    } else if (!content && lastEditId) {
+      // A discard can race pagehide before the write queue runs. Only drop
+      // this writer's edit, never one from a reopened composer or another tab.
+      if (unsavedWrites.get(key)?.editId === lastEditId)
+        unsavedWrites.delete(key);
+      forgetKeptReplyDraft(identity, lastEditId);
     }
     const previousPending = state.pending;
     const operation = enqueueDraftWrite(identity, async () => {
@@ -1134,13 +1139,12 @@ function forgetUnsavedReplyDraft(unsaved: UnsavedReplyDraft) {
     kept &&
     (kept.editId === unsaved.editId || kept.updatedAt < unsaved.updatedAt)
   )
-    forgetKeptReplyDraft(unsaved.identity);
+    forgetKeptReplyDraft(unsaved.identity, kept.editId);
 }
 
-/** With `editId`, only that edit's copy: another tab may have kept a later one. */
-function forgetKeptReplyDraft(identity: ReplyDraftIdentity, editId?: string) {
+function forgetKeptReplyDraft(identity: ReplyDraftIdentity, editId: string) {
   const storageKey = `${UNSAVED_DRAFT_KEY_PREFIX}${draftKey(identity)}`;
-  if (editId && readKeptReplyDraft(storageKey)?.editId !== editId) return;
+  if (readKeptReplyDraft(storageKey)?.editId !== editId) return;
   try {
     localStorage.removeItem(storageKey);
   } catch {}

@@ -505,15 +505,19 @@ export function useComposeSend({
           }
         };
         if (outcome.status === "held") {
-          const finishUndo = beginUndoSend({
+          const undo = beginUndoSend({
             i18n,
             client,
             operationId: outcome.mutationId,
             emailAccountId: selectedEmailAccountId,
             holdUntil: outcome.holdUntil,
-            restoreComposer: () => onRestore?.(selectedEmailAccountId),
+            restoreComposer: () => {
+              showDraftAgain();
+              onRestore?.(selectedEmailAccountId);
+            },
           });
           waitForReaderEmailSettlement({
+            pendingCancellation: undo.pendingCancellation,
             client,
             accountId: selectedEmailAccountId,
             mutationId: outcome.mutationId,
@@ -522,7 +526,7 @@ export function useComposeSend({
             threadId: outcome.threadId,
           })
             .then(async (settled) => {
-              const undone = await finishUndo(
+              const result = undo.finish(
                 settled.status === "sent"
                   ? {
                       status: "sent",
@@ -533,16 +537,15 @@ export function useComposeSend({
                     }
                   : {
                       status:
-                        settled.status === "queued" ? "pending" : "notSent",
+                        settled.status === "queued"
+                          ? "pending"
+                          : settled.status,
                     },
               );
-              if (
-                undone ||
-                settled.status === "cancelled" ||
-                settled.status === "failed"
-              )
+              if (result !== "complete") return;
+              if (settled.status === "cancelled" || settled.status === "failed")
                 showDraftAgain();
-              if (undone || settled.status === "cancelled") return;
+              if (settled.status === "cancelled") return;
               await discardLocalDraft();
               if (settled.status === "sent") {
                 if (markDoneAfterSend) onMarkDone?.();
@@ -563,7 +566,7 @@ export function useComposeSend({
                 });
               }
             })
-            .catch(() => finishUndo({ status: "pending" }));
+            .catch(() => undo.finish({ status: "pending" }));
           return;
         }
         if (outcome.status === "failed" || outcome.status === "cancelled")
