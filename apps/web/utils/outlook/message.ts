@@ -621,24 +621,26 @@ export async function queryBatchMessages(
     hasAttachment: options.mailboxSearch?.hasAttachment,
   });
 
+  const matchesClientSideFilters = (message: Message) => {
+    if (
+      expectedParentFolderId &&
+      message.parentFolderId !== expectedParentFolderId
+    )
+      return false;
+    if (
+      normalizedFromEmail &&
+      !matchesOutlookSender(message, normalizedFromEmail)
+    ) {
+      return false;
+    }
+    return matchesOutlookMetadataFilters(message, metadataSearch.filters);
+  };
+
   const nextLink = resolveMicrosoftGraphNextLink(pageToken);
   if (nextLink) {
     const response = await getContinuationPage(client, nextLink, logger);
 
-    const filteredMessages = response.value.filter((message) => {
-      if (
-        expectedParentFolderId &&
-        message.parentFolderId !== expectedParentFolderId
-      )
-        return false;
-      if (
-        normalizedFromEmail &&
-        !matchesOutlookSender(message, normalizedFromEmail)
-      ) {
-        return false;
-      }
-      return matchesOutlookMetadataFilters(message, metadataSearch.filters);
-    });
+    const filteredMessages = response.value.filter(matchesClientSideFilters);
     const isSearchPage = new URL(
       nextLink,
       "https://graph.microsoft.com",
@@ -701,31 +703,52 @@ export async function queryBatchMessages(
     // The Graph SDK does not URL-encode $search, so a raw "#" or "&" would cut the query off.
     request = request.search(encodeURIComponent(effectiveSearchQuery!));
 
-    const response: { value: Message[]; "@odata.nextLink"?: string } =
-      await withMicrosoftGraphRetry(() => request.get(), logger);
+    const pagination = new GraphPagination();
+    let response: MessagesPage = await withMicrosoftGraphRetry(
+      () => request.get(),
+      logger,
+    );
 
-    const filteredMessages = response.value.filter((message) => {
-      if (
-        expectedParentFolderId &&
-        message.parentFolderId !== expectedParentFolderId
-      )
-        return false;
-      if (
-        normalizedFromEmail &&
-        !matchesOutlookSender(message, normalizedFromEmail)
-      ) {
-        return false;
+    let totalFound = response.value.length;
+    const filteredMessages = response.value.filter(matchesClientSideFilters);
+    let pagesFetched = 1;
+    let currentNextLink = pagination.next(response["@odata.nextLink"]);
+    if (response["@odata.nextLink"] && !currentNextLink) {
+      logger.warn("Stopping Outlook pagination on a non-advancing next link");
+    }
+
+    const hasClientSideFilter = Boolean(
+      expectedParentFolderId ||
+        normalizedFromEmail ||
+        metadataSearch.odataFilters.length > 0,
+    );
+
+    while (
+      hasClientSideFilter &&
+      filteredMessages.length === 0 &&
+      currentNextLink &&
+      pagesFetched < MAX_SEARCH_FILTER_PAGES
+    ) {
+      response = await getContinuationPage(client, currentNextLink, logger);
+      pagesFetched += 1;
+      totalFound += response.value.length;
+      filteredMessages.push(...response.value.filter(matchesClientSideFilters));
+      const nextCandidate = response["@odata.nextLink"];
+      currentNextLink = pagination.next(nextCandidate);
+      if (nextCandidate && !currentNextLink) {
+        logger.warn("Stopping Outlook pagination on a non-advancing next link");
       }
-      return matchesOutlookMetadataFilters(message, metadataSearch.filters);
-    });
+    }
+
     const messages = await parseMessages(
       await normalizeOutlookSearchIds(client, filteredMessages, logger),
     );
 
-    nextPageToken = nextMessagePage(nextLink, response, logger);
+    nextPageToken = currentNextLink;
 
     logger.info("Search results", {
-      totalFound: response.value.length,
+      totalFound,
+      pagesFetched,
       filteredByFolder: folderId ? filteredMessages.length : undefined,
       messageCount: messages.length,
       hasNextPageToken: !!nextPageToken,
@@ -1440,6 +1463,7 @@ type MessagesPage = { value: Message[]; "@odata.nextLink"?: string };
 
 // Page tokens come from the client, so cap how many single reads one can trigger.
 const MAX_CONTINUATION_PAGE_SIZE = 20;
+const MAX_SEARCH_FILTER_PAGES = 5;
 
 // Graph fails a whole page with a 404 when one message in it can't be read,
 // and that page fails the same way on every retry. Reading the page one message

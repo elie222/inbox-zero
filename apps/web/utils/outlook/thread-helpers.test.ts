@@ -149,10 +149,13 @@ describe("runThreadMessageMutation", () => {
     expect(maxInFlight).toBeLessThanOrEqual(3);
   });
 
-  it("continues when continueOnError is enabled", async () => {
-    const error = new Error("move failed");
+  it("continues and tolerates 404 item-not-found errors when continueOnError is enabled", async () => {
+    const notFound = Object.assign(new Error("Not found"), {
+      statusCode: 404,
+      code: "ErrorItemNotFound",
+    });
     const messageHandler = vi.fn(async (messageId: string) => {
-      if (messageId === "msg2") throw error;
+      if (messageId === "msg2") throw notFound;
     });
 
     await expect(
@@ -166,6 +169,29 @@ describe("runThreadMessageMutation", () => {
         messageHandler,
       }),
     ).resolves.toBeUndefined();
+
+    expect(messageHandler).toHaveBeenCalledTimes(2);
+  });
+
+  it("throws after processing all messages when a non-404 error occurs with continueOnError enabled", async () => {
+    const serverError = Object.assign(new Error("Internal server error"), {
+      statusCode: 500,
+    });
+    const messageHandler = vi.fn(async (messageId: string) => {
+      if (messageId === "msg1") throw serverError;
+    });
+
+    await expect(
+      runThreadMessageMutation({
+        messageIds: ["msg1", "msg2"],
+        threadId: "conv1",
+        logger: createTestLogger(),
+        failureMessage: "Failed to mutate message",
+        continueOnError: true,
+        throwIfAllFail: true,
+        messageHandler,
+      }),
+    ).rejects.toBe(serverError);
 
     expect(messageHandler).toHaveBeenCalledTimes(2);
   });
@@ -258,6 +284,7 @@ describe("processThreadMessagesFallback", () => {
     expect(handler).toHaveBeenCalledTimes(2);
     expect(handler).toHaveBeenCalledWith("msg1");
     expect(handler).toHaveBeenCalledWith("msg2");
+    expect(client.top).toHaveBeenCalledWith(100);
   });
 
   it("does not call handler when no messages match the conversationId", async () => {
@@ -276,16 +303,19 @@ describe("processThreadMessagesFallback", () => {
     expect(handler).not.toHaveBeenCalled();
   });
 
-  it("continues after rejected message handlers", async () => {
+  it("continues after 404 rejected message handlers", async () => {
     const client = mockClient([
       { id: "msg1", conversationId: "conv1" },
       { id: "msg2", conversationId: "conv1" },
     ]);
-    const error = new Error("move failed");
+    const notFound = Object.assign(new Error("Not found"), {
+      statusCode: 404,
+      code: "ErrorItemNotFound",
+    });
     const handler = vi
       .fn()
       .mockResolvedValueOnce(null)
-      .mockRejectedValueOnce(error);
+      .mockRejectedValueOnce(notFound);
 
     await processThreadMessagesFallback({
       client: client as any,
@@ -294,6 +324,30 @@ describe("processThreadMessagesFallback", () => {
       messageHandler: handler,
       noMessagesMessage: "No messages",
     });
+
+    expect(handler).toHaveBeenCalledTimes(2);
+  });
+
+  it("throws after processing fallback messages when a non-404 error occurs", async () => {
+    const client = mockClient([
+      { id: "msg1", conversationId: "conv1" },
+      { id: "msg2", conversationId: "conv1" },
+    ]);
+    const error = Object.assign(new Error("Throttled"), { statusCode: 429 });
+    const handler = vi
+      .fn()
+      .mockRejectedValueOnce(error)
+      .mockResolvedValueOnce(null);
+
+    await expect(
+      processThreadMessagesFallback({
+        client: client as any,
+        threadId: "conv1",
+        logger: createTestLogger(),
+        messageHandler: handler,
+        noMessagesMessage: "No messages",
+      }),
+    ).rejects.toBe(error);
 
     expect(handler).toHaveBeenCalledTimes(2);
   });
@@ -330,13 +384,15 @@ describe("processThreadMessagesFallback", () => {
 
 function mockClient(messages: { id: string; conversationId: string }[]) {
   const get = vi.fn().mockResolvedValue({ value: messages });
+  const top = vi.fn().mockReturnValue({ get });
   return {
     getClient: () => ({
       api: () => ({
-        select: () => ({ get }),
+        select: () => ({ top }),
       }),
     }),
     get,
+    top,
   };
 }
 

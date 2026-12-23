@@ -2837,3 +2837,22 @@ describe("OutlookProvider.moveThreadToFolder", () => {
     ).rejects.toBeInstanceOf(MailThreadNotFoundError);
   });
 });
+
+describe("OutlookProvider.archiveThread", () => {
+  afterEach(() => vi.restoreAllMocks());
+
+  it("throws MailThreadNotFoundError when archiveThread returns 404", async () => {
+    vi.spyOn(outlookLabelModule, "archiveThread").mockResolvedValue({
+      status: 404,
+      message: "Thread not found",
+    });
+    const provider = new OutlookProvider(
+      {} as ConstructorParameters<typeof OutlookProvider>[0],
+      createTestLogger(),
+    );
+
+    await expect(
+      provider.archiveThread("thread-1", "user@example.com"),
+    ).rejects.toBeInstanceOf(MailThreadNotFoundError);
+  });
+});
