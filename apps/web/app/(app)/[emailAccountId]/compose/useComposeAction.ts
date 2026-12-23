@@ -1,20 +1,23 @@
 import { useCallback, useRef, useState } from "react";
-
-type ComposeAction = "send" | "discard" | "popOut";
+import {
+  claimComposeAction,
+  type ComposeAction,
+} from "@/utils/mail-engine/compose-policy";
 
 export function useComposeAction() {
   const [action, setAction] = useState<ComposeAction | null>(null);
   // Claim the form before async validation, even for two shortcuts in one render.
-  const busy = useRef(false);
+  const owner = useRef<ComposeAction | null>(null);
   const run = useCallback(
     async (next: ComposeAction, perform: () => Promise<unknown>) => {
-      if (busy.current) return;
-      busy.current = true;
-      setAction(next);
+      const claimed = claimComposeAction(owner.current, next);
+      if (!claimed) return;
+      owner.current = claimed;
+      setAction(claimed);
       try {
         await perform();
       } finally {
-        busy.current = false;
+        owner.current = null;
         setAction(null);
       }
     },

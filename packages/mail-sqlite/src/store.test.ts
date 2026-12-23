@@ -1,4 +1,4 @@
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -3890,6 +3890,81 @@ describe("drafts, freeze, and uncertain settlement", () => {
 });
 
 describe("sqlite crash recovery", () => {
+  it("preserves the modelled inbox across offline edits, sync and restart", async () => {
+    const file = new URL(
+      "../../../scripts/mail-models/projection.json",
+      import.meta.url,
+    );
+    const { cases } = JSON.parse(await readFile(file, "utf8"));
+    const directory = await mkdtemp(join(tmpdir(), "mail-projection-"));
+    try {
+      for (const [index, vector] of cases.entries()) {
+        const path = join(directory, `${index}.sqlite`);
+        let store = await createSqliteMailStore(createNodeSqliteDriver(path));
+        try {
+          for (const accountId of ["acc-1", "acc-2"]) {
+            const session = { accountId, generation: "g1" };
+            await store.ensureAccount({ ...session, provider: "google" });
+            const apply = async (inbox: boolean, initial: boolean) => {
+              const patch = messagePatch(
+                "m",
+                "c",
+                1000,
+                inbox ? ["inbox"] : [],
+              );
+              patch.key.accountId = accountId;
+              patch.reference.version = initial ? "1" : "2";
+              await store.applySyncPage({
+                ownerId: "owner",
+                page: {
+                  session,
+                  requestId: accountId + patch.reference.version,
+                  from: {
+                    streamId: "primary",
+                    generation: "g1",
+                    checkpoint: initial ? null : "1",
+                  },
+                  to: {
+                    streamId: "primary",
+                    generation: "g1",
+                    checkpoint: patch.reference.version,
+                  },
+                  changes: [patch],
+                  requiredHydration: [],
+                  roundComplete: true,
+                },
+              });
+            };
+            await apply(!vector.inbox, true);
+            const admit = (kind: "archive" | "unarchive") =>
+              store.admitMetadata({
+                accountId,
+                commandId: accountId + kind,
+                targets: [{ accountId, messageId: "m" }],
+                change: { kind },
+              });
+            if (accountId === "acc-1" ? vector.archived : vector.foreign)
+              await admit("archive");
+            if (accountId === "acc-1" && vector.restored)
+              await admit("unarchive");
+            await apply(vector.inbox, false);
+          }
+          await store.close();
+          store = await createSqliteMailStore(createNodeSqliteDriver(path));
+          const { view } = await store.readMailboxView(inboxQuery);
+          expect(
+            view.counts.matchingConversations,
+            JSON.stringify(vector),
+          ).toBe(vector.visible ? 1 : 0);
+        } finally {
+          await store.close();
+        }
+      }
+    } finally {
+      await rm(directory, { recursive: true, force: true });
+    }
+  });
+
   it("discards an uncommitted write after the connection closes", async () => {
     const directory = await mkdtemp(join(tmpdir(), "mail-sqlite-crash-"));
     const path = join(directory, "mailbox.sqlite");

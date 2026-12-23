@@ -1,3 +1,4 @@
+import { newestAvailableCopy } from "@/utils/mail-engine/compose-policy";
 import { OpenedConversationAttachments } from "./OpenedConversationAttachments";
 import {
   useEffect,
@@ -679,10 +680,7 @@ function withoutReplacedDrafts(
     // even when Gmail gives them identical timestamps.
     if (!visible.has(session)) {
       const copies = getDraftSessionMessageIds(emailAccountId, session);
-      visible.set(
-        session,
-        copies.findLast((id) => draftIds.has(id)) ?? message.id,
-      );
+      visible.set(session, newestAvailableCopy(copies, draftIds) ?? message.id);
     }
     return visible.get(session) === message.id;
   });
