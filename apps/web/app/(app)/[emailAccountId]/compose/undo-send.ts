@@ -27,7 +27,7 @@ type PendingUndoSend = {
   operationId: string;
   emailAccountId: string;
   restoreComposer: () => void;
-  status: "offered" | "cancelling";
+  status: "offered" | "cancelling" | "closed";
   holdUntil: number;
   release: () => void;
   toastId: string;
@@ -55,14 +55,16 @@ export function beginUndoSend({
   i18n: I18n;
 }) {
   const duration = holdUntil - Date.now();
-  if (duration <= 0) return;
-  releasePreviousOffer();
+  const toastId = undoSendToastId(operationId);
+  if (duration <= 0)
+    return (outcome: SendOutcome) =>
+      finishUndoSendToast(toastId, outcome, i18n);
+  if (pending) dismissOffer(pending);
   const handle = client.observeOperation({
     accountId: emailAccountId,
     operationId,
   });
   let unsubscribe = () => {};
-  const toastId = undoSendToastId(operationId);
   const current: PendingUndoSend = {
     i18n,
     client,
@@ -78,17 +80,16 @@ export function beginUndoSend({
       handle.close();
     },
   };
-  const timeout = setTimeout(() => {
-    // An attempt started in time still needs an outcome. Keep observing it
-    // while the server responds, without offering another undo.
-    if (current.status === "cancelling") toast.dismiss(current.toastId);
-    else clearUndoSendOffer(current);
-  }, duration);
+  const timeout = setTimeout(() => clearUndoSendOffer(current), duration);
   pending = current;
   const inspect = () => {
     if (pending !== current) return;
     const status = handle.getSnapshot().data?.status;
-    if (status && !UNDOABLE_STATUSES.has(status)) clearUndoSendOffer(current);
+    if (status && !UNDOABLE_STATUSES.has(status)) {
+      if (status === "succeeded") clearUndoSendOffer(current);
+      else dismissOffer(current);
+      current.status = "closed";
+    }
   };
   unsubscribe = handle.subscribe(inspect);
   toastUndo({
@@ -103,23 +104,26 @@ export function beginUndoSend({
     },
   });
   inspect();
+  // Settlement belongs to this send even after its offer expires or is replaced.
+  return (outcome: SendOutcome) => {
+    releaseOffer(current);
+    if (outcome.status === "pending" && current.status === "cancelling")
+      reportUnconfirmedUndo(i18n);
+    current.status = "closed";
+    finishUndoSendToast(toastId, outcome, i18n);
+  };
 }
 
-/** Confirms a send that went out, with View when it can be shown, or closes the toast. */
-export function finishUndoSendToast(
-  operationId: string,
-  outcome: { sent: false } | { sent: true; onView: (() => void) | null },
+type SendOutcome =
+  | { status: "sent"; onView: (() => void) | null }
+  | { status: "notSent" | "pending" };
+
+function finishUndoSendToast(
+  toastId: string,
+  outcome: SendOutcome,
   i18n: I18n,
 ) {
-  if (
-    pending?.operationId === operationId &&
-    (outcome.sent || pending.status !== "cancelling")
-  ) {
-    pending.release();
-    pending = null;
-  }
-  const toastId = undoSendToastId(operationId);
-  if (!outcome.sent) {
+  if (outcome.status !== "sent") {
     toast.dismiss(toastId);
     return;
   }
@@ -135,7 +139,7 @@ export function finishUndoSendToast(
 
 export async function undoPendingSend() {
   const current = pending;
-  if (!current || current.status === "cancelling") return false;
+  if (current?.status !== "offered") return false;
   if (Date.now() >= current.holdUntil) {
     clearUndoSendOffer(current);
     return false;
@@ -147,17 +151,18 @@ export async function undoPendingSend() {
       operationId: current.operationId,
     })
     .catch(() => ({ status: "unavailable" as const }));
-  if (result.status === "unavailable") {
-    if (pending !== current) return false;
-    if (Date.now() >= current.holdUntil) {
-      clearUndoSendOffer(current);
-      toastError({
-        title: t(current.i18n)`Couldn't undo send`,
-        description: t(current.i18n)`Check Sent`,
-      });
-      return false;
-    }
-    // The send is still held, so the user can try again within the window.
+  if (result.status === "cancelled") {
+    dismissOffer(current);
+    current.status = "closed";
+    current.restoreComposer();
+    return true;
+  }
+  if (current.status !== "cancelling") return false;
+  if (
+    result.status === "unavailable" &&
+    pending === current &&
+    Date.now() < current.holdUntil
+  ) {
     current.status = "offered";
     toastError({
       description: t(
@@ -166,36 +171,40 @@ export async function undoPendingSend() {
     });
     return false;
   }
-  if (pending === current) {
-    pending = null;
-    current.release();
-    toast.dismiss(current.toastId);
-  } else if (result.status !== "cancelled") return false;
-  if (result.status !== "cancelled") {
+  dismissOffer(current);
+  current.status = "closed";
+  if (result.status === "unavailable") reportUnconfirmedUndo(current.i18n);
+  else {
     toastError({
       description:
         result.status === "too_late"
           ? t(current.i18n)`Too late to undo. This email was already sent.`
           : t(current.i18n)`Couldn't undo send`,
     });
-    return false;
   }
-  current.restoreComposer();
+  return false;
+}
+
+function reportUnconfirmedUndo(i18n: I18n) {
+  toastError({
+    title: t(i18n)`Couldn't undo send`,
+    description: t(i18n)`Check Sent`,
+  });
+}
+
+function dismissOffer(offer: PendingUndoSend) {
+  if (releaseOffer(offer)) toast.dismiss(offer.toastId);
+}
+
+function releaseOffer(offer: PendingUndoSend) {
+  if (pending !== offer) return false;
+  pending = null;
+  offer.release();
   return true;
 }
 
-function releasePreviousOffer() {
-  const previous = pending;
-  if (!previous) return;
-  pending = null;
-  previous.release();
-  toast.dismiss(previous.toastId);
-}
-
 function clearUndoSendOffer(offer: PendingUndoSend) {
-  if (pending !== offer) return;
-  pending = null;
-  offer.release();
+  if (!releaseOffer(offer)) return;
   if (offer.status === "cancelling") {
     toast.dismiss(offer.toastId);
     return;

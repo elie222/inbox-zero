@@ -56,11 +56,7 @@ import {
   getSendWarnings,
   type SendWarning,
 } from "./send-warnings";
-import {
-  beginUndoSend,
-  finishUndoSendToast,
-  UNDO_SEND_DELAY_MS,
-} from "./undo-send";
+import { beginUndoSend, UNDO_SEND_DELAY_MS } from "./undo-send";
 import type { useComposeDraft } from "./useComposeDraft";
 
 export function useComposeSend({
@@ -509,7 +505,7 @@ export function useComposeSend({
           }
         };
         if (outcome.status === "held") {
-          beginUndoSend({
+          const finishUndo = beginUndoSend({
             i18n,
             client,
             operationId: outcome.mutationId,
@@ -526,18 +522,19 @@ export function useComposeSend({
             threadId: outcome.threadId,
           })
             .then(async (settled) => {
-              finishUndoSendToast(
-                outcome.mutationId,
+              finishUndo(
                 settled.status === "sent"
                   ? {
-                      sent: true,
+                      status: "sent",
                       onView: getViewSentEmail(
                         settled.messageId,
                         settled.threadId,
                       ),
                     }
-                  : { sent: false },
-                i18n,
+                  : {
+                      status:
+                        settled.status === "queued" ? "pending" : "notSent",
+                    },
               );
               if (settled.status === "cancelled" || settled.status === "failed")
                 showDraftAgain();
@@ -562,9 +559,7 @@ export function useComposeSend({
                 });
               }
             })
-            .catch(() =>
-              finishUndoSendToast(outcome.mutationId, { sent: false }, i18n),
-            );
+            .catch(() => finishUndo({ status: "pending" }));
           return;
         }
         if (outcome.status === "failed" || outcome.status === "cancelled")
