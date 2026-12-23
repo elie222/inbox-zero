@@ -1,6 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { setActiveMailClient } from "./active-client";
-import { draftMessageIdsForDelivery } from "./compose-policy";
+import {
+  draftMessageIdsForDelivery,
+  lateDraftCopiesToHide,
+} from "./compose-policy";
 import { sendEmailToDraftContent } from "./draft-content";
 import {
   clearLocalReplyDrafts,
@@ -54,6 +57,33 @@ describe("local reply drafts", () => {
   });
 
   afterEach(() => setActiveMailClient(null));
+
+  it("does not let an old send hide a new reply in the same slot", async () => {
+    const writer = createReplyDraftWriter(replyIdentity);
+    await writer.save({ ...content, requestId: "first" });
+    await rememberProviderDraftMessage(replyIdentity, "first", "original");
+    await rememberProviderDraftMessage(replyIdentity, "first", "rotated");
+    const copies = async (restored: boolean) =>
+      lateDraftCopiesToHide(
+        "first",
+        (await getReplyDraft(replyIdentity))?.content,
+        restored,
+        ["original"],
+      );
+    expect(await copies(false)).toEqual(["rotated"]);
+    expect(await copies(true)).toEqual([]);
+
+    await writer.clear();
+    const cleared = await getReplyDraft(replyIdentity);
+    const next = createReplyDraftWriter(replyIdentity, cleared!.revision);
+    await next.save({ ...content, requestId: "second" });
+    await rememberProviderDraftMessage(replyIdentity, "second", "new-reply");
+    await rememberProviderDraftMessage(replyIdentity, "first", "late");
+    expect(await copies(false)).toEqual([]);
+    expect(
+      (await getReplyDraft(replyIdentity))?.content?.providerDraftMessageIds,
+    ).toEqual(["new-reply"]);
+  });
 
   it("lists a thread with an unsent reply until the reply is cleared", async () => {
     const writer = createReplyDraftWriter(replyIdentity);

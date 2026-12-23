@@ -81,3 +81,19 @@ export function reconcileUndoSave(
   if (sameSnapshot) return "saved";
   return revisionChanged ? "conflict" : undefined;
 }
+
+// A reply slot can be reused while the previous send waits for autosave.
+export function lateDraftCopiesToHide(
+  requestId: string,
+  saved:
+    | { requestId?: string; providerDraftMessageIds?: string[] }
+    | null
+    | undefined,
+  restored: boolean,
+  hidden: string[],
+) {
+  if (restored || saved?.requestId !== requestId) return [];
+  return (saved.providerDraftMessageIds ?? []).filter(
+    (id) => !hidden.includes(id),
+  );
+}
