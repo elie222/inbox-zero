@@ -22,6 +22,7 @@ import {
   setReferencePending,
 } from "@inboxzero/mail-core/test-support/reference-model";
 import { archiveThenNewMailScenario } from "@inboxzero/mail-core/test-support/scenarios";
+import { migrateMailbox } from "./migrations";
 import { createNodeSqliteDriver } from "./node-sqlite";
 import { clampMaxPendingOperations, createSqliteMailStore } from "./store";
 
@@ -76,6 +77,30 @@ describe("sqlite mail store", () => {
     expect(checked.view.deletedMessageIds).toHaveLength(2);
     expect(checked.view.matchedMessageIds).toEqual(["m1"]);
     await store.close();
+  });
+
+  it("preserves legacy deletion evidence on upgrade and expires only old records on reopen", async () => {
+    const driver = createNodeSqliteDriver();
+    await driver.write(async (tx) => {
+      await tx.exec(`CREATE TABLE unscoped_deletions (
+        account_id TEXT NOT NULL, message_id TEXT NOT NULL,
+        PRIMARY KEY(account_id, message_id)
+      )`);
+      await tx.execute(
+        "INSERT INTO unscoped_deletions VALUES ('acc-1','legacy')",
+      );
+      await migrateMailbox(tx, "epoch");
+      await tx.execute(`INSERT INTO unscoped_deletions VALUES
+        ('acc-1','expired',unixepoch('now','-31 days')),
+        ('acc-1','recent',unixepoch('now','-29 days'))`);
+      await migrateMailbox(tx, "epoch");
+      expect(
+        await tx.query(
+          "SELECT message_id FROM unscoped_deletions ORDER BY message_id",
+        ),
+      ).toEqual([{ message_id: "legacy" }, { message_id: "recent" }]);
+    });
+    await driver.close();
   });
 
   it("remembers deletion of a provider-only message until sync restores it", async () => {
@@ -133,10 +158,14 @@ describe("sqlite mail store", () => {
         evidence: "provider",
       })),
     );
-    const recent = (await read()).view.unscopedDeletionIds;
-    expect(recent).toHaveLength(1000);
-    expect(recent).toContain("gone-1000");
-    expect((await read(["gone-0"])).view.deletedMessageIds).toBeUndefined();
+    const targeted = await read(["gone-0", "gone-1000", "unrelated"]);
+    expect(targeted.view.deletedMessageIds?.length).toBe(2);
+    expect(targeted.view.deletedMessageIds).toEqual(
+      expect.arrayContaining(["gone-0", "gone-1000"]),
+    );
+    const preview = (await read()).view;
+    expect(preview.deletedMessageIds).toBe("overflow");
+    expect(preview.unscopedDeletionIds).toBeUndefined();
     const ordinary = await store.readConversation(
       { accountId: "acc-1", conversationId: "c1" },
       { after: null, pageSize: 1 },

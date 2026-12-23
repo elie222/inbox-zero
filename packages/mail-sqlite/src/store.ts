@@ -1259,13 +1259,15 @@ export async function createSqliteMailStore(
         const unscoped =
           checkedIds || page.includeUnscopedDeletions
             ? await tx.query(
-                `SELECT message_id FROM unscoped_deletions WHERE account_id = ? ${membershipFilter} ORDER BY rowid DESC LIMIT 1000`,
+                `SELECT message_id FROM unscoped_deletions WHERE account_id = ? ${membershipFilter} LIMIT 1001`,
                 checkedIds
                   ? [key.accountId, JSON.stringify(checkedIds)]
                   : [key.accountId],
               )
             : [];
         const deletedRows = checkedIds ? [...deleted, ...unscoped] : deleted;
+        const deletionOverflow =
+          deletedRows.length > 1000 || unscoped.length > 1000;
         const matched = checkedIds
           ? await tx.query(
               `SELECT message_id FROM effective_messages
@@ -1313,16 +1315,16 @@ export async function createSqliteMailStore(
               matchedMessageIds: matched.map((row) => String(row.message_id)),
             }),
             ...(page.includeUnscopedDeletions &&
-              unscoped.length > 0 && {
+              unscoped.length > 0 &&
+              unscoped.length <= 1000 && {
                 unscopedDeletionIds: unscoped.map((row) =>
                   String(row.message_id),
                 ),
               }),
-            ...(deletedRows.length > 0 && {
-              deletedMessageIds:
-                deletedRows.length > 1000
-                  ? ("overflow" as const)
-                  : deletedRows.map((row) => String(row.message_id)),
+            ...((deletedRows.length > 0 || deletionOverflow) && {
+              deletedMessageIds: deletionOverflow
+                ? ("overflow" as const)
+                : deletedRows.map((row) => String(row.message_id)),
             }),
             ...(recentMessages.length > 0 && {
               recentNonDraftMessageIds: recentMessages.map((row) =>
@@ -3012,8 +3014,8 @@ async function applyChange(
     // Provider deletes can precede the first local copy and carry no conversation ID.
     if (change.evidence !== "discard_draft") {
       await tx.execute(
-        `INSERT OR REPLACE INTO unscoped_deletions(account_id, message_id)
-       SELECT ?, ? WHERE NOT EXISTS (SELECT 1 FROM messages WHERE account_id = ? AND message_id = ?)`,
+        `INSERT OR REPLACE INTO unscoped_deletions(account_id, message_id, deleted_at)
+       SELECT ?, ?, unixepoch() WHERE NOT EXISTS (SELECT 1 FROM messages WHERE account_id = ? AND message_id = ?)`,
         [
           change.key.accountId,
           change.key.messageId,

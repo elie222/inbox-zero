@@ -68,16 +68,7 @@ CREATE TABLE IF NOT EXISTS unscoped_deletions (
   PRIMARY KEY (account_id, message_id)
 );
 
-CREATE INDEX IF NOT EXISTS unscoped_deletions_by_account ON unscoped_deletions(account_id);
-
-CREATE TRIGGER IF NOT EXISTS trim_unscoped_deletions
-AFTER INSERT ON unscoped_deletions
-BEGIN
-  DELETE FROM unscoped_deletions WHERE account_id = NEW.account_id AND rowid <= (
-    SELECT rowid FROM unscoped_deletions WHERE account_id = NEW.account_id
-    ORDER BY rowid DESC LIMIT 1 OFFSET 1000
-  );
-END;
+DROP TRIGGER IF EXISTS trim_unscoped_deletions;
 
 CREATE TRIGGER IF NOT EXISTS clear_unscoped_deletion
 AFTER INSERT ON messages
@@ -295,6 +286,19 @@ export async function migrateMailbox(
   epoch: string,
 ): Promise<void> {
   await tx.exec(MAILBOX_SCHEMA_SQL);
+  const deletionColumns = await tx.query(
+    "PRAGMA table_info(unscoped_deletions)",
+  );
+  if (!deletionColumns.some((column) => column.name === "deleted_at")) {
+    await tx.exec(
+      "ALTER TABLE unscoped_deletions ADD COLUMN deleted_at INTEGER",
+    );
+    await tx.execute("UPDATE unscoped_deletions SET deleted_at = unixepoch()");
+  }
+  // Age out stale evidence on store open, never because unrelated mail was deleted.
+  await tx.execute(
+    "DELETE FROM unscoped_deletions WHERE deleted_at < unixepoch('now', '-30 days')",
+  );
   const existing = await tx.query(
     "SELECT database_epoch FROM profile_state WHERE id = 1",
   );
