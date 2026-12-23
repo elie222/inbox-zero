@@ -1527,6 +1527,57 @@ describe("InlineEmailCard", () => {
     expect(mutate).toHaveBeenCalledTimes(1);
   });
 
+  it("mounts only one page of bodies and keeps every older reply reachable", () => {
+    const messages = Array.from({ length: 13 }, (_, index) => ({
+      id: String(index),
+      textHtml: `<p>Reply ${index}</p>`,
+    }));
+    mockUseSWR.mockReturnValue({ data: { thread: { messages } } });
+    render(<InlineEmailCard threadid="thread-1">Summary</InlineEmailCard>);
+    fireEvent.click(screen.getByRole("button", { name: /Summary/ }));
+    const bodies = () =>
+      screen
+        .getAllByTitle("Email content preview")
+        .map((frame) => frame.getAttribute("srcdoc"));
+    const latest = bodies();
+    expect(latest.length).toBeLessThanOrEqual(5);
+    expect(latest.at(-1)).toBe(messages.at(-1)?.textHtml);
+    const seen = [...latest];
+    for (let i = 0; i < 2; i++) {
+      fireEvent.click(
+        screen.getByRole("button", { name: "Previous messages" }),
+      );
+      expect(bodies().length).toBeLessThanOrEqual(5);
+      seen.unshift(...bodies());
+    }
+    expect(seen).toEqual(messages.map((message) => message.textHtml));
+    for (let i = 0; i < 2; i++)
+      fireEvent.click(screen.getByRole("button", { name: "Next messages" }));
+    expect(bodies()).toEqual(latest);
+  });
+
+  it("isolates a large body from other replies without truncating it", () => {
+    const large = "x".repeat(300_000);
+    mockUseSWR.mockReturnValue({
+      data: {
+        thread: {
+          messages: [
+            { id: "a", textHtml: large },
+            { id: "b", textPlain: "Latest reply" },
+          ],
+        },
+      },
+    });
+    render(<InlineEmailCard threadid="thread-1">Summary</InlineEmailCard>);
+    fireEvent.click(screen.getByRole("button", { name: /Summary/ }));
+    expect(screen.queryAllByTitle("Email content preview")).toHaveLength(0);
+    fireEvent.click(screen.getByRole("button", { name: "Previous messages" }));
+    expect(
+      screen.getByTitle("Email content preview").getAttribute("srcdoc")?.length,
+    ).toBe(large.length);
+    expect(screen.queryByText("Latest reply")).toBeNull();
+  });
+
   it("blocks remote image loads even for a provider-only latest reply", () => {
     mockUseSWR.mockReturnValue({
       data: {

@@ -1,5 +1,6 @@
 "use client";
 
+import type { ThreadMessage } from "@/components/email-list/types";
 import { OpenedConversationAttachments } from "@/components/email-list/OpenedConversationAttachments";
 import {
   Children,
@@ -804,6 +805,10 @@ function EmailPreview({
     id: threadId,
   });
 
+  const [anchor, setAnchor] = useState<string>();
+  const messages = data?.thread.messages;
+  const pages = useMemo(() => previewPages(messages ?? []), [messages]);
+
   const reconnect = reconnectUrl && (
     <a className="underline" href={reconnectUrl}>
       <Trans>Reconnect</Trans>
@@ -846,6 +851,40 @@ function EmailPreview({
     );
   }
 
+  // Follow new replies by default, but keep a selected older reply in view during sync.
+  const selected = anchor
+    ? pages.findIndex((page) => page.some((message) => message.id === anchor))
+    : -1;
+  const index = selected < 0 ? pages.length - 1 : selected;
+  const controls = pages.length > 1 && (
+    <div className="flex flex-wrap items-center justify-between gap-1 border-b px-2 py-1 text-xs text-muted-foreground">
+      <Button
+        size="xs-2"
+        variant="ghost"
+        disabled={index === 0}
+        onClick={() => setAnchor(pages[index - 1]?.[0]?.id)}
+      >
+        <Trans>Previous messages</Trans>
+      </Button>
+      <span className="tabular-nums">
+        {index + 1} / {pages.length}
+      </span>
+      <Button
+        size="xs-2"
+        variant="ghost"
+        disabled={index === pages.length - 1}
+        onClick={() =>
+          setAnchor(
+            index + 1 === pages.length - 1
+              ? undefined
+              : pages[index + 1]?.[0]?.id,
+          )
+        }
+      >
+        <Trans>Next messages</Trans>
+      </Button>
+    </div>
+  );
   const body = (
     <OpenedConversationAttachments
       emailAccountId={emailAccountId}
@@ -853,7 +892,7 @@ function EmailPreview({
       allowUncached
     >
       {historyNotice}
-      {data.thread.messages.map((message) => (
+      {pages[index].map((message) => (
         <div
           key={message.id}
           className="border-b py-3 first:pt-0 last:border-0 last:pb-0"
@@ -902,17 +941,46 @@ function EmailPreview({
     </OpenedConversationAttachments>
   );
 
-  if (compact) {
-    return <div className="max-h-[32rem] overflow-auto px-4 py-3">{body}</div>;
-  }
+  const content = (
+    <>
+      {controls}
+      <div key={index} className="max-h-[32rem] overflow-auto px-4 py-3">
+        {body}
+      </div>
+    </>
+  );
+  if (compact) return content;
 
   return (
     <div className="border-t bg-muted/40 p-3">
-      <div className="max-h-[32rem] overflow-auto rounded-md border bg-background px-4 py-3 shadow-xs">
-        {body}
-      </div>
+      <div className="rounded-md border bg-background shadow-xs">{content}</div>
     </div>
   );
+}
+
+// Each HTML message mounts a separate frame. Bound both frame count and combined
+// text per page, leaving a single oversized message intact on its own page.
+function previewPages(messages: ThreadMessage[]) {
+  const pages: ThreadMessage[][] = [];
+  let page: ThreadMessage[] = [];
+  let length = 0;
+  for (const message of messages) {
+    const size = (
+      message.textHtml ||
+      message.textPlain ||
+      message.snippet ||
+      ""
+    ).length;
+    if (page.length && (page.length >= 5 || length + size > 256 * 1024)) {
+      pages.push(page);
+      page = [];
+      length = 0;
+    }
+    page.push(message);
+    length += size;
+  }
+  if (page.length) pages.push(page);
+  return pages;
 }
 
 // Models sometimes drop or change a character when copying a thread ID. Only

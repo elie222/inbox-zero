@@ -221,6 +221,25 @@ test("email details fetch the conversation only after a click", async ({
   });
   await expect(detail).toBeVisible({ timeout: 60_000 });
   expect(reads).toEqual([]);
+  // Extend the real provider reply to exercise paging in the narrow chat panel.
+  await page.route("**/api/threads/*?complete=true", async (route) => {
+    const response = await route.fetch();
+    const json = await response.json();
+    const messages = json.thread.messages;
+    const older = Array.from({ length: 5 }, (_, index) => ({
+      ...messages[0],
+      id: `older-${index}`,
+      textHtml: undefined,
+      textPlain: `Earlier reply ${index + 1}`,
+    }));
+    await route.fulfill({
+      response,
+      json: {
+        ...json,
+        thread: { ...json.thread, messages: [...older, ...messages] },
+      },
+    });
+  });
   await detail.click();
   await expect(
     page
@@ -228,7 +247,21 @@ test("email details fetch the conversation only after a click", async ({
       .getByText("Please reply to this seeded conversation.", { exact: true }),
   ).toBeVisible({ timeout: 30_000 });
   expect(reads).toEqual([`/api/threads/${encodeURIComponent(item.threadId)}`]);
+  const expanded = page.locator("[data-inline-email-detail]");
+  await expect(
+    expanded.getByRole("button", { name: "Previous messages" }),
+  ).toBeEnabled();
   await capturePlaywrightCheckpoint(page, testInfo, "chat-detail-open");
+  await expanded.getByRole("button", { name: "Previous messages" }).click();
+  await expect(expanded.getByText("Earlier reply 1")).toBeVisible();
+  await expect(
+    expanded.getByText("Please reply to this seeded conversation."),
+  ).toHaveCount(0);
+  await expanded.getByRole("button", { name: "Next messages" }).click();
+  await expect(
+    expanded.getByText("Please reply to this seeded conversation."),
+  ).toBeVisible();
+  expect(reads).toHaveLength(1);
 });
 
 async function withThreadIds<T extends { subject: string }>(
