@@ -2641,6 +2641,7 @@ msgstr "キャンセル済み"
 msgid "Cancelled. Nothing changed."
 msgstr "キャンセルしました。何も変更されていません。"
 
+#: app/(app)/[emailAccountId]/compose/undo-send.ts
 #: app/(app)/[emailAccountId]/meetings/recording-status.ts
 msgid "Cancelling"
 msgstr "キャンセル中"
@@ -3151,6 +3152,7 @@ msgstr "過去のメールに対してルールがどう動作するか確認し
 msgid "Check how your the cold email blocker performs against previous emails."
 msgstr "過去のメールに対してコールドメールブロッカーがどう動作するか確認します。"
 
+#: app/(app)/[emailAccountId]/compose/undo-send.ts
 #: app/(app)/[emailAccountId]/mail/ScheduledEmailList.tsx
 #: components/email-list/ThreadDeliveryStatus.tsx
 msgid "Check Sent"
@@ -10182,6 +10184,7 @@ msgstr "保留中"
 msgid "PENDING"
 msgstr "保留中"
 
+#: app/(app)/[emailAccountId]/compose/undo-send.ts
 #: components/assistant-chat/tools.tsx
 msgid "Pending confirmation"
 msgstr "確認待ち"
@@ -11820,6 +11823,10 @@ msgstr "そのまま送信しますか?"
 msgid "Send briefing before meeting"
 msgstr "ミーティング前にブリーフィングを送信"
 
+#: app/(app)/[emailAccountId]/compose/undo-send.ts
+msgid "Send cancelled"
+msgstr "送信を取り消しました"
+
 #: app/(app)/[emailAccountId]/settings/DigestSettingsForm.tsx
 msgid "Send digest to email"
 msgstr "ダイジェストをメールで送信"
@@ -13323,6 +13330,7 @@ msgstr "この人は以前にあなたへメールを送ったことがありま
 msgid "This reply is already queued with different content. Check the thread delivery status."
 msgstr "この返信は別の内容ですでにキューに追加されています。スレッドの配信状況を確認してください。"
 
+#: app/(app)/[emailAccountId]/compose/undo-send.ts
 #: app/(app)/[emailAccountId]/compose/useComposeSend.ts
 msgid "This reply may have been sent. Check Sent before retrying."
 msgstr "この返信はすでに送信された可能性があります。再試行する前に送信済みを確認してください。"
@@ -13350,6 +13358,10 @@ msgstr "このルールはメールを自動送信する場合があります。
 #: app/(app)/[emailAccountId]/assistant/RuleNotFoundState.tsx
 msgid "This rule no longer exists. It may have been deleted."
 msgstr "このルールは存在しません。削除された可能性があります。"
+
+#: app/(app)/[emailAccountId]/cold-email-blocker/TestRules.tsx
+msgid "This sender is in your Google Contacts, so the cold email blocker would skip this email."
+msgstr "この送信者は Google コンタクトに登録されているため、コールドメールブロッカーはこのメールをスキップします。"
 
 #: app/(app)/[emailAccountId]/assistant/settings/SignaturesSetting.tsx
 msgid "This signature is too long."

@@ -431,6 +431,7 @@ export interface EmailProvider {
     messageId: string;
   }): Promise<boolean>;
   isReplyInThread(message: ParsedMessage): boolean;
+  isSavedContact?(email: string): Promise<boolean>;
   isSentMessage(message: ParsedMessage): boolean;
   labelMessage(options: {
     messageId: string;

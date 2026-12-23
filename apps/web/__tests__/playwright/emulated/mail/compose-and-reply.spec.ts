@@ -711,7 +711,7 @@ test("sends a reply after its tab closes during the undo window", async ({
   }
   await withClient((client) =>
     client.query(
-      `UPDATE "ScheduledEmail" SET "sendAt" = now() - interval '1 second' WHERE id = $1`,
+      `UPDATE "ScheduledEmail" SET "sendAt" = (now() AT TIME ZONE 'UTC') - interval '1 second' WHERE id = $1`,
       [held.id],
     ),
   );
@@ -794,7 +794,7 @@ test("removes a reply's draft after its tab closed mid-save", async ({
   }
   await withClient((client) =>
     client.query(
-      `UPDATE "ScheduledEmail" SET "sendAt" = now() - interval '1 second' WHERE id = $1`,
+      `UPDATE "ScheduledEmail" SET "sendAt" = (now() AT TIME ZONE 'UTC') - interval '1 second' WHERE id = $1`,
       [held.id],
     ),
   );

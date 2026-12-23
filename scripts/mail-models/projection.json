@@ -1,0 +1,132 @@
+{
+  "cases": [
+    {
+      "inbox": false,
+      "archived": false,
+      "restored": false,
+      "foreign": false,
+      "visible": false,
+      "pending": 0
+    },
+    {
+      "inbox": false,
+      "archived": false,
+      "restored": false,
+      "foreign": true,
+      "visible": false,
+      "pending": 0
+    },
+    {
+      "inbox": false,
+      "archived": false,
+      "restored": true,
+      "foreign": false,
+      "visible": true,
+      "pending": 1
+    },
+    {
+      "inbox": false,
+      "archived": false,
+      "restored": true,
+      "foreign": true,
+      "visible": true,
+      "pending": 1
+    },
+    {
+      "inbox": false,
+      "archived": true,
+      "restored": false,
+      "foreign": false,
+      "visible": false,
+      "pending": 1
+    },
+    {
+      "inbox": false,
+      "archived": true,
+      "restored": false,
+      "foreign": true,
+      "visible": false,
+      "pending": 1
+    },
+    {
+      "inbox": false,
+      "archived": true,
+      "restored": true,
+      "foreign": false,
+      "visible": true,
+      "pending": 2
+    },
+    {
+      "inbox": false,
+      "archived": true,
+      "restored": true,
+      "foreign": true,
+      "visible": true,
+      "pending": 2
+    },
+    {
+      "inbox": true,
+      "archived": false,
+      "restored": false,
+      "foreign": false,
+      "visible": true,
+      "pending": 0
+    },
+    {
+      "inbox": true,
+      "archived": false,
+      "restored": false,
+      "foreign": true,
+      "visible": true,
+      "pending": 0
+    },
+    {
+      "inbox": true,
+      "archived": false,
+      "restored": true,
+      "foreign": false,
+      "visible": true,
+      "pending": 1
+    },
+    {
+      "inbox": true,
+      "archived": false,
+      "restored": true,
+      "foreign": true,
+      "visible": true,
+      "pending": 1
+    },
+    {
+      "inbox": true,
+      "archived": true,
+      "restored": false,
+      "foreign": false,
+      "visible": false,
+      "pending": 1
+    },
+    {
+      "inbox": true,
+      "archived": true,
+      "restored": false,
+      "foreign": true,
+      "visible": false,
+      "pending": 1
+    },
+    {
+      "inbox": true,
+      "archived": true,
+      "restored": true,
+      "foreign": false,
+      "visible": true,
+      "pending": 2
+    },
+    {
+      "inbox": true,
+      "archived": true,
+      "restored": true,
+      "foreign": true,
+      "visible": true,
+      "pending": 2
+    }
+  ]
+}

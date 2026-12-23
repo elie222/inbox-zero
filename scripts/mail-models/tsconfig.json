@@ -1,0 +1,13 @@
+{
+  "compilerOptions": {
+    "noEmit": true,
+    "strict": true,
+    "target": "ES2023",
+    "module": "Preserve",
+    "allowImportingTsExtensions": true,
+    "lib": ["ES2023"],
+    "types": [],
+    "skipLibCheck": true
+  },
+  "include": ["*.ts"]
+}

@@ -168,12 +168,14 @@ export function waitForReaderEmailSettlement(options: {
   accountId: string;
   mutationId: string;
   settlementTimeoutMs?: number;
+  pendingCancellation?: () => Promise<boolean> | undefined;
   threadId: string;
 }) {
   return waitForSettlement({
     accountId: options.accountId,
     client: options.client,
     operationId: options.mutationId,
+    pendingCancellation: options.pendingCancellation,
     settlementTimeoutMs:
       options.settlementTimeoutMs ?? READER_EMAIL_SETTLEMENT_TIMEOUT_MS,
     threadId: options.threadId,
@@ -254,12 +256,14 @@ async function waitForSettlement({
   accountId,
   operationId,
   settlementTimeoutMs,
+  pendingCancellation,
   threadId,
 }: {
   client: MailClient;
   accountId: string;
   operationId: string;
   settlementTimeoutMs: number;
+  pendingCancellation?: () => Promise<boolean> | undefined;
   threadId: string;
 }): Promise<ReaderEmailOutcome> {
   const handle = client.observeOperation({
@@ -282,10 +286,18 @@ async function waitForSettlement({
       if (outcome) finish(outcome);
     };
     const unsubscribe = handle.subscribe(inspect);
-    const timeout = setTimeout(
-      () => finish({ status: "queued", reason: "pending", threadId }),
-      settlementTimeoutMs,
-    );
+    const pending = () =>
+      finish({ status: "queued", reason: "pending", threadId });
+    let timeout = setTimeout(() => {
+      const cancellation = pendingCancellation?.();
+      if (!cancellation) return pending();
+      // An unavailable cancellation can still have committed. Give the
+      // mailbox poll a bounded chance to confirm the outcome.
+      timeout = setTimeout(pending, READER_EMAIL_SETTLEMENT_TIMEOUT_MS);
+      cancellation.then((undone) => {
+        if (undone) finish({ status: "cancelled" });
+      }, pending);
+    }, settlementTimeoutMs);
     inspect();
   });
 }

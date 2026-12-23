@@ -1,5 +1,6 @@
 import type { LocalRevision } from "@inboxzero/mail-core/identities";
 import type { BodyRetry } from "./MessageBodyRetry";
+import { newestAvailableCopy } from "@/utils/mail-engine/compose-policy";
 import { OpenedConversationAttachments } from "./OpenedConversationAttachments";
 import {
   useEffect,
@@ -25,7 +26,7 @@ import { Button } from "@/components/ui/button";
 import { cn } from "@/utils";
 import {
   getDraftSessionMessageId,
-  getLatestDraftMessageId,
+  getDraftSessionMessageIds,
   getReplyDraftMode,
   getReplyDraftSessionId,
   type ReplyDraftMode,
@@ -682,14 +683,18 @@ function withoutReplacedDrafts(
   messages: ThreadMessage[],
   emailAccountId: string,
 ) {
-  const messageIds = new Set(messages.map((message) => message.id));
+  const draftIds = new Set(messages.filter(isDraftMessage).map(({ id }) => id));
+  const visible = new Map<string, string>();
   return messages.filter((message) => {
-    if (!message.labelIds?.includes(GmailLabel.DRAFT)) return true;
-    const latest = getLatestDraftMessageId(
-      emailAccountId,
-      getDraftSessionMessageId(emailAccountId, message.id),
-    );
-    return !latest || latest === message.id || !messageIds.has(latest);
+    if (!isDraftMessage(message)) return true;
+    const session = getDraftSessionMessageId(emailAccountId, message.id);
+    // Sync can trail several saves. Pick one available copy in save order,
+    // even when Gmail gives them identical timestamps.
+    if (!visible.has(session)) {
+      const copies = getDraftSessionMessageIds(emailAccountId, session);
+      visible.set(session, newestAvailableCopy(copies, draftIds) ?? message.id);
+    }
+    return visible.get(session) === message.id;
   });
 }
 

@@ -17,7 +17,7 @@ import type {
   MessageKey,
   OperationKey,
 } from "./identities";
-import type { OperationState } from "./operations";
+import { HELD_SEND_CANCEL_TIMEOUT_MS, type OperationState } from "./operations";
 import {
   MAX_CHANGES_BATCH_READS,
   type MailboxSource,
@@ -30,6 +30,7 @@ import type {
   SyncStreamPosition,
 } from "./ports/mail-store";
 import type {
+  CancelResult,
   ExecutionResult,
   OperationExecutor,
 } from "./ports/operation-executor";
@@ -70,6 +71,7 @@ const SYNC_LANE_RETRY_MAX_MS = 60_000;
 // Folder discovery and low-priority streams (such as custom Outlook folders)
 // change rarely and cost a provider call each, so they run on a slower clock.
 const LOW_PRIORITY_CATCH_UP_INTERVAL_MS = 10 * 60_000;
+const BLOCKED_AUTH_RETRY_INTERVAL_MS = 15 * 60_000;
 // A sync request (a provider push, the tab coming back) refreshes them only
 // when they have not run recently, so a burst of pushes stays cheap.
 const LOW_PRIORITY_REQUESTED_MIN_INTERVAL_MS = 2 * 60_000;
@@ -348,14 +350,35 @@ export function createMailEngine(input: {
       }
       const held = await store.readHeldSend(key);
       if (!held || !executor.cancel) return local;
-      const remote = await executor.cancel({
-        operation: held,
-        signal: new AbortController().signal,
-      });
-      if (remote.status !== "cancelled") return { status: remote.status };
-      const result = await store.cancelHeldSend(key);
-      await queries.refreshAccount(key.accountId);
-      return result;
+      // The server may commit before the HTTP timeout. Repeating the same
+      // cancellation returns its recorded result without sending again.
+      const retryMs = 5000;
+      for (const timeoutMs of [
+        HELD_SEND_CANCEL_TIMEOUT_MS - retryMs,
+        retryMs,
+      ]) {
+        const controller = new AbortController();
+        const timer = setTimeout(() => controller.abort(), timeoutMs);
+        let remote: CancelResult;
+        try {
+          remote = await executor.cancel({
+            operation: held,
+            signal: controller.signal,
+          });
+        } catch (error) {
+          if (!controller.signal.aborted) throw error;
+          continue;
+        } finally {
+          clearTimeout(timer);
+        }
+        if (remote.status === "unavailable" && controller.signal.aborted)
+          continue;
+        if (remote.status !== "cancelled") return { status: remote.status };
+        const result = await store.cancelHeldSend(key);
+        await queries.refreshAccount(key.accountId);
+        return result;
+      }
+      return { status: "unavailable" };
     },
     async requestSync(accountIds) {
       if (accountIds.length === 0) {
@@ -559,6 +582,13 @@ export function createMailEngine(input: {
             result,
           });
           if (settled.status === "committed") noteSettledMessages(result);
+          if (
+            settled.status !== "stale" &&
+            result.status === "not_dispatched" &&
+            result.reason === "blocked_auth"
+          ) {
+            await noteConnection(work.operation.key.accountId, "blocked_auth");
+          }
           await queries.refreshAccount(work.operation.key.accountId);
           continue;
         }
@@ -574,6 +604,13 @@ export function createMailEngine(input: {
             result,
           });
           if (settled.status === "committed") noteSettledMessages(result);
+          if (
+            settled.status !== "stale" &&
+            result.status === "not_dispatched" &&
+            result.reason === "blocked_auth"
+          ) {
+            await noteConnection(work.operation.key.accountId, "blocked_auth");
+          }
           await queries.refreshAccount(work.operation.key.accountId);
           continue;
         }
@@ -1357,7 +1394,10 @@ export function createMailEngine(input: {
       idleGateDue(
         idleGate.nextScopeDiscoveryAtMs,
         runtime.nowMs(),
-        LOW_PRIORITY_CATCH_UP_INTERVAL_MS,
+        Math.max(
+          LOW_PRIORITY_CATCH_UP_INTERVAL_MS,
+          BLOCKED_AUTH_RETRY_INTERVAL_MS,
+        ),
       ) ||
       requestedSince(
         idleGate,
@@ -1367,18 +1407,32 @@ export function createMailEngine(input: {
     if (shouldDiscoverScopes) {
       idleGate.scopesDiscoveredAt = checkStamp(idleGate);
     }
-    const discoveredScopes = shouldDiscoverScopes
+    const discoveryRequestCount = idleGate.requestCount;
+    const discovery = shouldDiscoverScopes
       ? await discoverBootstrapScopes(session, signal)
       : undefined;
-    if (shouldDiscoverScopes) {
-      // A failed discovery retries on the normal clock; an account with no
-      // streams cannot start syncing until it succeeds.
-      idleGate.nextScopeDiscoveryAtMs =
-        runtime.nowMs() +
-        (discoveredScopes
-          ? LOW_PRIORITY_CATCH_UP_INTERVAL_MS
-          : idleCatchUpIntervalMs);
+    if (signal.aborted) return;
+    if (shouldDiscoverScopes && discovery) {
+      const manualSyncArrived = idleGate.requestCount !== discoveryRequestCount;
+      if (discovery.status === "blocked_auth" && manualSyncArrived) {
+        idleGate.scopeDiscoveryBlockedAuth = false;
+        idleGate.nextScopeDiscoveryAtMs = 0;
+      } else {
+        idleGate.scopeDiscoveryBlockedAuth =
+          discovery.status === "blocked_auth";
+        // A failed discovery retries on the normal clock, except blocked auth
+        // which backs off until the user reconnects or triggers a manual sync.
+        idleGate.nextScopeDiscoveryAtMs =
+          runtime.nowMs() +
+          (discovery.status === "ok"
+            ? LOW_PRIORITY_CATCH_UP_INTERVAL_MS
+            : discovery.status === "blocked_auth"
+              ? BLOCKED_AUTH_RETRY_INTERVAL_MS
+              : idleCatchUpIntervalMs);
+      }
     }
+    const discoveredScopes =
+      discovery?.status === "ok" ? discovery.scopes : undefined;
     if (discoveredScopes) {
       // Keep the last known priority when discovery omits a missing folder.
       for (const scope of discoveredScopes) {
@@ -1901,6 +1955,7 @@ export function createMailEngine(input: {
         nextCustomStreamId: null,
       },
       nextScopeDiscoveryAtMs: 0,
+      scopeDiscoveryBlockedAuth: false,
       nextStreamCatchUpAtMs: new Map(),
       pendingStreamDeferrals: new Map(),
       requestCount: 0,
@@ -1926,6 +1981,10 @@ export function createMailEngine(input: {
   function requestCatchUp(idleGate: IdleCatchUpGate) {
     idleGate.requestCount += 1;
     idleGate.nextAssistantCatchUpAtMs = 0;
+    if (idleGate.scopeDiscoveryBlockedAuth) {
+      idleGate.scopeDiscoveryBlockedAuth = false;
+      idleGate.nextScopeDiscoveryAtMs = 0;
+    }
   }
 
   function checkStamp(idleGate: IdleCatchUpGate): CheckStamp {
@@ -1987,7 +2046,10 @@ export function createMailEngine(input: {
   async function discoverBootstrapScopes(
     session: { accountId: string; generation: string },
     signal?: AbortSignal,
-  ): Promise<ScopeDescriptor[] | null> {
+  ): Promise<
+    | { status: "ok"; scopes: ScopeDescriptor[] }
+    | { status: "blocked_auth" | "paused" }
+  > {
     const discovered = await source.discoverScopes({
       session,
       requestId: "bootstrap-scopes",
@@ -1995,13 +2057,19 @@ export function createMailEngine(input: {
       page: null,
     });
     if (discovered.status === "ok" && discovered.value.scopes.length > 0) {
-      return discovered.value.scopes;
+      return { status: "ok", scopes: discovered.value.scopes };
     }
     if (discovered.status !== "ok") {
       await noteConnection(session.accountId, discovered.status);
-      return null;
+      return {
+        status:
+          discovered.status === "blocked_auth" ? "blocked_auth" : "paused",
+      };
     }
-    return [{ id: "primary", kind: "account", folderId: null }];
+    return {
+      status: "ok",
+      scopes: [{ id: "primary", kind: "account", folderId: null }],
+    };
   }
 
   async function catchUpAssistantIfDue(
@@ -2017,16 +2085,26 @@ export function createMailEngine(input: {
       !idleGateDue(
         idleGate.nextAssistantCatchUpAtMs,
         runtime.nowMs(),
-        idleCatchUpIntervalMs,
+        Math.max(idleCatchUpIntervalMs, BLOCKED_AUTH_RETRY_INTERVAL_MS),
       )
     ) {
       return;
     }
-    const advanced = await catchUpAssistant(account, signal);
+    const requestCountBeforeRead = idleGate.requestCount;
+    const outcome = await catchUpAssistant(account, signal);
     if (signal?.aborted) return;
-    idleGate.nextAssistantCatchUpAtMs = advanced
-      ? 0
-      : runtime.nowMs() + idleCatchUpIntervalMs;
+    if (
+      outcome === "advanced" ||
+      idleGate.requestCount !== requestCountBeforeRead
+    ) {
+      idleGate.nextAssistantCatchUpAtMs = 0;
+    } else if (outcome === "blocked_auth") {
+      idleGate.nextAssistantCatchUpAtMs =
+        runtime.nowMs() + BLOCKED_AUTH_RETRY_INTERVAL_MS;
+    } else {
+      idleGate.nextAssistantCatchUpAtMs =
+        runtime.nowMs() + idleCatchUpIntervalMs;
+    }
   }
 
   async function catchUpAssistant(
@@ -2035,8 +2113,8 @@ export function createMailEngine(input: {
       "accountId" | "generation" | "assistantCursor"
     >,
     signal?: AbortSignal,
-  ) {
-    if (!assistant) return false;
+  ): Promise<"advanced" | "caught_up" | "paused" | "blocked_auth"> {
+    if (!assistant) return "caught_up";
     const session = {
       accountId: account.accountId,
       generation: account.generation,
@@ -2046,7 +2124,14 @@ export function createMailEngine(input: {
       cursor: account?.assistantCursor ?? null,
       signal: signal ?? new AbortController().signal,
     });
-    if (signal?.aborted || page.status !== "ok") return false;
+    if (signal?.aborted) return "paused";
+    if (page.status !== "ok") {
+      if (page.status === "blocked_auth") {
+        await noteConnection(account.accountId, "blocked_auth");
+        return "blocked_auth";
+      }
+      return "paused";
+    }
     await store.applyAssistantEntries({
       accountId: session.accountId,
       cursor: page.page.nextCursor,
@@ -2060,7 +2145,9 @@ export function createMailEngine(input: {
       })),
     });
     await queries.refreshAccount(account.accountId);
-    return page.page.nextCursor !== (account.assistantCursor ?? null);
+    return page.page.nextCursor !== (account.assistantCursor ?? null)
+      ? "advanced"
+      : "caught_up";
   }
 
   async function resolveScope(
@@ -2146,6 +2233,7 @@ type IdleCatchUpGate = {
     nextCustomStreamId: string | null;
   };
   nextScopeDiscoveryAtMs: number;
+  scopeDiscoveryBlockedAuth: boolean;
   nextStreamCatchUpAtMs: Map<string, number>;
   pendingStreamDeferrals: Map<string, StreamDeferral>;
   requestCount: number;

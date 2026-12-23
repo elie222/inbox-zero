@@ -416,12 +416,15 @@ export async function archiveThread({
 
   // In Outlook, archiving is moving to a folder
   // We need to move each message in the thread individually
-  let messages: { id: string }[];
+  let messages: { id: string; parentFolderId?: string }[];
   try {
-    messages = await listThreadMessages({
+    messages = await listThreadMessages<{
+      id: string;
+      parentFolderId?: string;
+    }>({
       client,
       threadId,
-      select: "id",
+      select: "id,parentFolderId",
       logger,
     });
   } catch (error) {
@@ -442,9 +445,24 @@ export async function archiveThread({
     return { status: 404, message: "Thread not found" };
   }
 
+  const hasParentFolderIds = messages.some((message) =>
+    Boolean(message.parentFolderId),
+  );
+  const skippedFolderIds = await resolveSkippedMoveFolderIds({
+    client,
+    folderId,
+    threadId,
+    lookupWellKnownFolders: hasParentFolderIds,
+    logger,
+  });
+  const messagesToMove = messages.filter(
+    (message) =>
+      !message.parentFolderId || !skippedFolderIds.has(message.parentFolderId),
+  );
+
   try {
     await runThreadMessageMutation({
-      messageIds: messages.map((message) => message.id),
+      messageIds: messagesToMove.map((message) => message.id),
       threadId,
       logger,
       messageHandler: (messageId) =>
@@ -783,10 +801,21 @@ async function archiveThreadWithFallback({
   });
 
   try {
+    const skippedFolderIds = await resolveSkippedMoveFolderIds({
+      client,
+      folderId,
+      threadId,
+      lookupWellKnownFolders: true,
+      logger,
+    });
+
     const matchedCount = await processThreadMessagesFallback({
       client,
       threadId,
       logger,
+      shouldProcessMessage: (message) =>
+        !message.parentFolderId ||
+        !skippedFolderIds.has(message.parentFolderId),
       messageHandler: (messageId) =>
         withMicrosoftGraphWriteRetry(
           () =>
@@ -843,4 +872,45 @@ function getDefaultOutlookColor(name: string) {
   const colorName = getDefaultLabelColorName(name);
   if (colorName) return getDefaultOutlookCategoryColor(colorName);
   return OUTLOOK_COLORS[Math.floor(Math.random() * OUTLOOK_COLORS.length)];
+}
+
+async function resolveSkippedMoveFolderIds({
+  client,
+  folderId,
+  threadId,
+  lookupWellKnownFolders,
+  logger,
+}: {
+  client: OutlookClient;
+  folderId: string;
+  threadId: string;
+  lookupWellKnownFolders: boolean;
+  logger: Logger;
+}) {
+  let folderIds: Record<string, string> = {};
+  if (lookupWellKnownFolders) {
+    try {
+      folderIds = (await getFolderIds(client, logger)) ?? {};
+    } catch (error) {
+      logger.warn(
+        "Failed to resolve well-known folder IDs before moving thread",
+        {
+          threadId,
+          error,
+        },
+      );
+    }
+  }
+
+  const resolvedDestinationFolderId =
+    folderIds[folderId.toLowerCase()] ?? folderId;
+  return new Set(
+    [
+      folderId,
+      resolvedDestinationFolderId,
+      folderIds.sentitems,
+      folderIds.drafts,
+      folderIds.deleteditems,
+    ].filter((id): id is string => Boolean(id)),
+  );
 }

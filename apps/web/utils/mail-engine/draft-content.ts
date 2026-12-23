@@ -25,11 +25,23 @@ export function sendEmailToDraftContent(
       ? { replacesDraftOfSession: email.replacesDraftOfSession }
       : {}),
     ...(providerDraftMessageIds.length
-      ? { providerDraftMessageIds: providerDraftMessageIds.slice(-50) }
+      ? {
+          providerDraftMessageIds: draftMessageIdsForDelivery(
+            providerDraftMessageIds,
+          ),
+        }
       : {}),
     // Restoring the send for editing lists these without asking the mailbox.
     ...(attachments.length
       ? { clientState: JSON.stringify({ attachments }) }
       : {}),
   };
+}
+
+// The server keeps at most 50 IDs. The opened message can still be visible
+// after reload even when Gmail has rotated it through many autosaves.
+export function draftMessageIdsForDelivery(ids: string[], openedId?: string) {
+  const recent = ids.slice(-50);
+  if (!openedId || recent.includes(openedId)) return recent;
+  return [openedId, ...recent.slice(-49)];
 }

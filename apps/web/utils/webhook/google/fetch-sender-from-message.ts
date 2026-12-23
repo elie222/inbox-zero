@@ -1,4 +1,6 @@
 import { extractEmailAddress } from "@/utils/email";
+import { isEmailProviderRateLimitError } from "@/utils/email/is-provider-rate-limit-error";
+import { classifyEmailAccountProviderIssue } from "@/utils/email/provider-health";
 import type { EmailProvider } from "@/utils/email/types";
 import {
   isGmailRateLimitExceededError,
@@ -27,6 +29,13 @@ export async function fetchSenderFromMessage(
     if (errorMessage === "Requested entity was not found.") {
       logger.warn("Message not found - may have been deleted", { messageId });
       return null;
+    }
+
+    if (
+      classifyEmailAccountProviderIssue({ error, provider: "google" }) ||
+      isEmailProviderRateLimitError({ error, provider: "google" })
+    ) {
+      throw error;
     }
 
     if (isGmailRateLimitExceededError(error)) {

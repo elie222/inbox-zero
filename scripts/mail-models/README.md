@@ -1,0 +1,44 @@
+# Mail workflow checks
+
+Run `pnpm verify:models` from the root with Node 24 and installed dependencies.
+The second web test shard runs this command. The checker runs in a temporary
+directory, with two processes at most and a 90 second timeout per model.
+The web app imports only the decision functions. No checker runs in the app.
+
+Each TypeScript model exports actions and an invariant. TLA-ts explores
+reachable states until its queue is empty. The runner checks minimum state
+counts and also requires specific counterexamples from two temporary mutations
+of the production policy. Removing the lock during discard must violate
+`exclusive`. Picking the oldest available draft must violate `oneEditor`.
+
+| Model | Bounded inputs and guarantee | Implementation exercised |
+| --- | --- | --- |
+| compose | One owner, send, discard, pop-out, completion. Only idle accepts a claim. | claimComposeAction |
+| copies | One original and two replacements. Sync can add and remove copies out of order. Select the newest available one. | newestAvailableCopy |
+| handoff | Two text values, one in-flight save, close, reopen, close again, send. The send barrier must see an unfinished write. | closeDraftSession and an abstract session registry |
+| undo | A cancellation can lose its offer or reach the deadline before failure. Retry requires a live offer. | canRetryUndo |
+| sync | One queued send and one late save. Undo or failure keeps the restored copy visible. | Design model only |
+| projection | One message ID shared by two accounts, one archive then one restore, sync and retirement. Only matching active changes apply, in order. | deriveEffectiveMessage |
+
+## Changing a workflow
+
+1. Keep the decision deterministic. Pass in time and identity. Represent
+   external completions, including failure and timeout, as separate actions.
+   Keep I/O in the caller. The model type check excludes browser and Node
+   globals. Konsistent checks the import boundary for the compose policy.
+2. Write an invariant independent of the implementation. Register the model
+   and its minimum reachable state count in `verify.mjs`. Check a broken
+   version and keep the counterexample as a regression test.
+3. Exercise the real callers. The web suites for EmailThread, useComposeAction,
+   useProviderDraftAutosave, undo-send and reply-drafts cover lifecycle and
+   rendering behavior outside these models. The [Quint send model](../../apps/web/specs/README.md)
+   covers server cleanup when a tab closes.
+4. The projection fixture enumerates the 16 input combinations. SQLite replays
+   each with a sync update and a file-backed restart. To intentionally change
+   the contract run `node scripts/mail-models/verify.mjs --write-vectors`,
+   review the JSON diff and synchronize the fixture with client test suites.
+
+These checks cover safety within the stated bounds. They do not prove eventual
+delivery, provider behavior, React scheduling, arbitrary numbers of writers,
+or process crashes at every instruction. SQLite reopen checks durable state
+after a clean close. The separate crash tests cover interrupted transactions.

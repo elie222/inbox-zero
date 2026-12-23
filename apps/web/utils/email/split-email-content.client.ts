@@ -1,12 +1,5 @@
-const QUOTED_CONTENT_SELECTOR = [
-  ".gmail_quote_container",
-  "div.gmail_quote",
-  'div[id$="divRplyFwdMsg"]',
-  'div[id$="appendonsend"]',
-  ".yahoo_quoted",
-  ".moz-cite-prefix",
-  'blockquote[type="cite"]',
-].join(", ");
+import { QUOTED_CONTENT_SELECTOR } from "./quote-selectors";
+
 const DOCUMENT_STRUCTURE_PATTERN = /<(?:html|body)(?:\s|>)/i;
 
 export function splitEmailContent(html: string): {

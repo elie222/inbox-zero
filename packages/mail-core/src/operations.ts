@@ -106,6 +106,8 @@ export const PENDING_EFFECT_STATUSES = [
   "needs_attention",
 ] as const;
 
+export const HELD_SEND_CANCEL_TIMEOUT_MS = 25_000;
+
 /** Undo/throttle delays stay below this; connectivity holds are much longer. */
 export const DEFERRED_DISPATCH_MIN_HOLD_MS = 60 * 60 * 1000;
 export const OFFLINE_DISPATCH_HOLD_MS = 365 * 24 * 60 * 60 * 1000;

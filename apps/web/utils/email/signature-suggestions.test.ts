@@ -35,7 +35,7 @@ describe("getSignatureSuggestions", () => {
     vi.clearAllMocks();
   });
 
-  it("scans sent mail once and suggests a signature used more than once", async () => {
+  it("refreshes a legacy scan and suggests a signature used more than once", async () => {
     vi.mocked(createEmailProvider).mockResolvedValue(
       createMockEmailProvider({
         getSendAsAddresses: vi
@@ -53,7 +53,15 @@ describe("getSignatureSuggestions", () => {
           ]),
       }),
     );
-    prisma.emailAccount.findUnique.mockResolvedValue(account());
+    prisma.emailAccount.findUnique.mockResolvedValue(
+      account({
+        sentSignatureScan: {
+          signatures: [{ html: "Previous correspondent", count: 3 }],
+          providerSignature: true,
+        },
+        sentSignatureScannedAt: new Date(),
+      }),
+    );
 
     const result = await getSignatureSuggestions({
       emailAccountId: "account",
@@ -68,6 +76,7 @@ describe("getSignatureSuggestions", () => {
       expect.objectContaining({
         data: expect.objectContaining({
           sentSignatureScan: {
+            version: 2,
             signatures: [
               { html: german, count: 2 },
               { html: "<div>Thanks!</div>", count: 1 },
@@ -83,6 +92,7 @@ describe("getSignatureSuggestions", () => {
     prisma.emailAccount.findUnique.mockResolvedValue(
       account({
         sentSignatureScan: {
+          version: 2,
           signatures: [{ html: german, count: 3 }],
           providerSignature: true,
         },
@@ -103,6 +113,7 @@ describe("getSignatureSuggestions", () => {
         signature: null,
         account: { provider: "microsoft" },
         sentSignatureScan: {
+          version: 2,
           signatures: [{ html: english, count: 4 }],
           providerSignature: false,
         },
@@ -131,14 +142,74 @@ describe("getSignatureSuggestions", () => {
     expect(createEmailProvider).not.toHaveBeenCalled();
   });
 
-  it("stores an empty scan when the mailbox can't be read", async () => {
+  it("leaves a failed legacy refresh eligible for retry without serving stale results", async () => {
+    vi.mocked(createEmailProvider).mockRejectedValue(new Error("expired"));
+    prisma.emailAccount.findUnique.mockResolvedValue(
+      account({
+        sentSignatureScan: {
+          signatures: [{ html: german, count: 3 }],
+          providerSignature: true,
+        },
+        sentSignatureScannedAt: new Date(),
+      }),
+    );
+
+    expect(
+      await getSignatureSuggestions({ emailAccountId: "account", logger }),
+    ).toEqual({ suggestions: [], needsDefault: false });
+    expect(prisma.emailAccount.update).not.toHaveBeenCalled();
+  });
+
+  it("stores an empty scan conditionally when the mailbox can't be read", async () => {
     vi.mocked(createEmailProvider).mockRejectedValue(new Error("expired"));
     prisma.emailAccount.findUnique.mockResolvedValue(account());
 
     expect(
       await getSignatureSuggestions({ emailAccountId: "account", logger }),
     ).toEqual({ suggestions: [], needsDefault: false });
-    expect(prisma.emailAccount.update).toHaveBeenCalled();
+    expect(prisma.emailAccount.updateMany).toHaveBeenCalledWith({
+      where: { id: "account", sentSignatureScannedAt: null },
+      data: expect.objectContaining({
+        sentSignatureScan: {
+          version: 2,
+          signatures: [],
+          providerSignature: false,
+        },
+        sentSignatureScannedAt: expect.any(Date),
+      }),
+    });
+    expect(prisma.emailAccount.update).not.toHaveBeenCalled();
+  });
+
+  it("guards a failed expired refresh against overwriting a concurrent successful scan", async () => {
+    const previousScannedAt = new Date("2025-01-01T00:00:00.000Z");
+    vi.mocked(createEmailProvider).mockRejectedValue(new Error("expired"));
+    prisma.emailAccount.findUnique.mockResolvedValue(
+      account({
+        sentSignatureScan: {
+          version: 2,
+          signatures: [{ html: german, count: 2 }],
+          providerSignature: true,
+        },
+        sentSignatureScannedAt: previousScannedAt,
+      }),
+    );
+
+    expect(
+      await getSignatureSuggestions({ emailAccountId: "account", logger }),
+    ).toEqual({ suggestions: [], needsDefault: false });
+    expect(prisma.emailAccount.updateMany).toHaveBeenCalledWith({
+      where: { id: "account", sentSignatureScannedAt: previousScannedAt },
+      data: expect.objectContaining({
+        sentSignatureScan: {
+          version: 2,
+          signatures: [],
+          providerSignature: false,
+        },
+        sentSignatureScannedAt: expect.any(Date),
+      }),
+    });
+    expect(prisma.emailAccount.update).not.toHaveBeenCalled();
   });
 
   it("still scans sent mail when the provider signature can't be read, without claiming none", async () => {

@@ -4,6 +4,7 @@ import type { EmailThread } from "@/utils/email/types";
 import type { ParsedMessage } from "@/utils/types";
 import { GmailLabel } from "@/utils/gmail/label";
 import * as gmailLabelModule from "@/utils/gmail/label";
+import * as gmailMessageModule from "@/utils/gmail/message";
 import * as gmailThreadModule from "@/utils/gmail/thread";
 import { DraftNotFoundError } from "@/utils/error";
 import { GmailProvider } from "./google";
@@ -1419,6 +1420,50 @@ describe("GmailProvider.searchContacts", () => {
     const provider = new GmailProvider({} as never);
 
     await expect(provider.searchContacts("ada")).resolves.toEqual([]);
+  });
+});
+
+describe("GmailProvider.getMessagesWithPagination", () => {
+  it("skips a concurrently deleted message that 404s when re-fetched after batch omission", async () => {
+    vi.spyOn(gmailMessageModule, "getMessages").mockResolvedValue({
+      messages: [
+        { id: "m1", threadId: "t1" },
+        { id: "m2-deleted", threadId: "t2" },
+      ],
+      nextPageToken: "next-page",
+    });
+    const provider = new GmailProvider(createGmailClient({}));
+    const m1 = createParsedMessage({ id: "m1", internalDate: "1000" });
+    vi.spyOn(provider, "getMessagesBatch").mockResolvedValue([m1]);
+    vi.spyOn(provider, "getMessage").mockRejectedValue(
+      Object.assign(new Error("Requested entity was not found."), {
+        code: 404,
+      }),
+    );
+
+    const result = await provider.getMessagesWithPagination({ maxResults: 10 });
+
+    expect(result.messages).toEqual([m1]);
+    expect(result.nextPageToken).toBe("next-page");
+  });
+
+  it("rethrows non-404 errors when re-fetching an omitted batch message", async () => {
+    vi.spyOn(gmailMessageModule, "getMessages").mockResolvedValue({
+      messages: [
+        { id: "m1", threadId: "t1" },
+        { id: "m2-failed", threadId: "t2" },
+      ],
+    });
+    const provider = new GmailProvider(createGmailClient({}));
+    const m1 = createParsedMessage({ id: "m1", internalDate: "1000" });
+    vi.spyOn(provider, "getMessagesBatch").mockResolvedValue([m1]);
+    vi.spyOn(provider, "getMessage").mockRejectedValue(
+      Object.assign(new Error("Backend error"), { status: 500 }),
+    );
+
+    await expect(
+      provider.getMessagesWithPagination({ maxResults: 10 }),
+    ).rejects.toThrow("Backend error");
   });
 });
 

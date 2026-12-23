@@ -1220,9 +1220,16 @@ const buildManageInboxTool = ({
             const successfulSenders = unsubscribeResults
               .filter((result) => result.success)
               .map((result) => result.senderEmail);
-            const failedSenders = unsubscribeResults
-              .filter((result) => !result.success)
-              .map((result) => result.senderEmail);
+            const failedResults = unsubscribeResults.filter(
+              (result) => !result.success,
+            );
+            const failedSenders = failedResults.map(
+              (result) => result.senderEmail,
+            );
+            const failedSenderDetails = failedResults.map((result) => ({
+              senderEmail: result.senderEmail,
+              reason: result.unsubscribe.reason ?? null,
+            }));
             const successCount = successfulSenders.length;
             const autoUnsubscribeCount = unsubscribeResults.filter(
               (result) => result.success && result.unsubscribe.success,
@@ -1249,6 +1256,7 @@ const buildManageInboxTool = ({
                 successCount,
                 failedCount: failedSenders.length,
                 failedSenders,
+                failedSenderDetails,
                 autoUnsubscribeCount,
                 autoUnsubscribeAttemptedCount,
               },

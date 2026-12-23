@@ -611,6 +611,170 @@ describe("runActionFunction", () => {
       expect(client.getOrCreateFolderIdByName).not.toHaveBeenCalled();
       expect(prisma.action.updateMany).not.toHaveBeenCalled();
     });
+
+    it("reports a failure when folderName still contains an unresolved template variable", async () => {
+      const client = createMockEmailProvider();
+      const result = await runActionFunction({
+        client,
+        email,
+        action: {
+          id: "action-1",
+          type: ActionType.MOVE_FOLDER,
+          folderName: "{{folder}}",
+        },
+        emailAccount,
+        executedRule: {
+          id: "executed-rule-1",
+          threadId: "thread-1",
+          emailAccountId: "account-1",
+          ruleId: "rule-1",
+        } as any,
+        logger,
+      });
+
+      expect(
+        getActionResultError(ActionType.MOVE_FOLDER, result),
+      ).toMatchObject({ code: "UNRESOLVED_TEMPLATE_VARIABLE" });
+      expect(client.getOrCreateFolderIdByName).not.toHaveBeenCalled();
+    });
+
+    it("reports a failure when folderName cannot be resolved to a folder ID", async () => {
+      const client = createMockEmailProvider({
+        getOrCreateFolderIdByName: vi.fn().mockResolvedValue(null),
+      });
+      const result = await runActionFunction({
+        client,
+        email,
+        action: {
+          id: "action-1",
+          type: ActionType.MOVE_FOLDER,
+          folderName: "Receipts",
+        },
+        emailAccount,
+        executedRule: {
+          id: "executed-rule-1",
+          threadId: "thread-1",
+          emailAccountId: "account-1",
+          ruleId: "rule-1",
+        } as any,
+        logger,
+      });
+
+      expect(
+        getActionResultError(ActionType.MOVE_FOLDER, result),
+      ).toMatchObject({ code: "FOLDER_RESOLUTION_FAILED" });
+      expect(client.moveThreadToFolder).not.toHaveBeenCalled();
+    });
+  });
+
+  describe("ARCHIVE", () => {
+    it("records a skip when archiveThread throws MailThreadNotFoundError", async () => {
+      const client = createMockEmailProvider({
+        archiveThread: vi.fn().mockRejectedValue(new MailThreadNotFoundError()),
+      });
+
+      const result = await runActionFunction({
+        client,
+        email,
+        action: {
+          id: "action-1",
+          type: ActionType.ARCHIVE,
+        },
+        emailAccount,
+        executedRule: {
+          id: "executed-rule-1",
+          threadId: "thread-1",
+          emailAccountId: "account-1",
+          ruleId: "rule-1",
+        } as any,
+        logger,
+      });
+
+      expect(isActionResultSkipped(result)).toBe(true);
+    });
+  });
+
+  describe("LABEL", () => {
+    it("reports a failure when label still contains an unresolved template variable", async () => {
+      const client = createMockEmailProvider();
+
+      const result = await runActionFunction({
+        client,
+        email,
+        action: {
+          id: "action-1",
+          type: ActionType.LABEL,
+          label: "{{category}}",
+        },
+        emailAccount,
+        executedRule: {
+          id: "executed-rule-1",
+          threadId: "thread-1",
+          emailAccountId: "account-1",
+          ruleId: "rule-1",
+        } as any,
+        logger,
+      });
+
+      expect(getActionResultError(ActionType.LABEL, result)).toMatchObject({
+        code: "UNRESOLVED_TEMPLATE_VARIABLE",
+      });
+      expect(client.getLabelByName).not.toHaveBeenCalled();
+    });
+
+    it("reports a failure when creating a missing label returns no ID", async () => {
+      const client = createMockEmailProvider({
+        getLabelByName: vi.fn().mockResolvedValue(null),
+        createLabel: vi.fn().mockResolvedValue({ id: "" }),
+      });
+
+      const result = await runActionFunction({
+        client,
+        email,
+        action: {
+          id: "action-1",
+          type: ActionType.LABEL,
+          label: "Receipts",
+        },
+        emailAccount,
+        executedRule: {
+          id: "executed-rule-1",
+          threadId: "thread-1",
+          emailAccountId: "account-1",
+          ruleId: "rule-1",
+        } as any,
+        logger,
+      });
+
+      expect(getActionResultError(ActionType.LABEL, result)).toMatchObject({
+        code: "LABEL_CREATION_FAILED",
+      });
+    });
+
+    it("reports a failure when both label and labelId are missing", async () => {
+      const client = createMockEmailProvider();
+
+      const result = await runActionFunction({
+        client,
+        email,
+        action: {
+          id: "action-1",
+          type: ActionType.LABEL,
+        },
+        emailAccount,
+        executedRule: {
+          id: "executed-rule-1",
+          threadId: "thread-1",
+          emailAccountId: "account-1",
+          ruleId: "rule-1",
+        } as any,
+        logger,
+      });
+
+      expect(getActionResultError(ActionType.LABEL, result)).toMatchObject({
+        code: "MISSING_LABEL",
+      });
+    });
   });
 
   it("marks notify messaging actions failed when missing a channel id", async () => {

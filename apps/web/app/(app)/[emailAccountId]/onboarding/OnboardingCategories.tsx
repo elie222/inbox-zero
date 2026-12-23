@@ -25,6 +25,7 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { createRulesOnboardingAction } from "@/utils/actions/rule";
+import { captureException } from "@/utils/error";
 import type {
   CategoryAction,
   CategoryConfig,
@@ -99,7 +100,11 @@ export function CategoriesSetup({
     const allCategories = [...suggestedCategories, ...basicCategories];
 
     // runs in background so we can move on to next step faster
-    createRulesOnboardingAction(emailAccountId, allCategories);
+    createRulesOnboardingAction(emailAccountId, allCategories).catch(
+      (error) => {
+        captureException(error);
+      },
+    );
 
     onNext();
   }, [onNext, emailAccountId, suggestedCategories, basicCategories]);

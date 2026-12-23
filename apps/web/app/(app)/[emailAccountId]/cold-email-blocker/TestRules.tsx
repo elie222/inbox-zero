@@ -212,6 +212,8 @@ function Result(props: { coldEmailResponse: ColdEmailBlockerResponse | null }) {
   let title = t`Our AI determined this is not a cold email!`;
   if (coldEmailResponse.reason === "hasPreviousEmail") {
     title = t`This person has previously emailed you. This is not a cold email!`;
+  } else if (coldEmailResponse.reason === "savedContact") {
+    title = t`This sender is in your Google Contacts, so the cold email blocker would skip this email.`;
   } else if (coldEmailResponse.reason === "applicationSender") {
     title = t`This is an application notification, not a cold email!`;
   }

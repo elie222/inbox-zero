@@ -2641,6 +2641,7 @@ msgstr "Anulowano"
 msgid "Cancelled. Nothing changed."
 msgstr "Anulowano. Nic nie zostało zmienione."
 
+#: app/(app)/[emailAccountId]/compose/undo-send.ts
 #: app/(app)/[emailAccountId]/meetings/recording-status.ts
 msgid "Cancelling"
 msgstr "Anulowanie"
@@ -3151,6 +3152,7 @@ msgstr "Sprawdź, jak twoje reguły działają na poprzednich e-mailach"
 msgid "Check how your the cold email blocker performs against previous emails."
 msgstr "Sprawdź, jak blokada cold e-maili działa na poprzednich e-mailach."
 
+#: app/(app)/[emailAccountId]/compose/undo-send.ts
 #: app/(app)/[emailAccountId]/mail/ScheduledEmailList.tsx
 #: components/email-list/ThreadDeliveryStatus.tsx
 msgid "Check Sent"
@@ -10182,6 +10184,7 @@ msgstr "Oczekujące"
 msgid "PENDING"
 msgstr "OCZEKUJĄCE"
 
+#: app/(app)/[emailAccountId]/compose/undo-send.ts
 #: components/assistant-chat/tools.tsx
 msgid "Pending confirmation"
 msgstr "Oczekuje na potwierdzenie"
@@ -11820,6 +11823,10 @@ msgstr "Wysłać mimo to?"
 msgid "Send briefing before meeting"
 msgstr "Wyślij brief przed spotkaniem"
 
+#: app/(app)/[emailAccountId]/compose/undo-send.ts
+msgid "Send cancelled"
+msgstr "Anulowano wysyłanie"
+
 #: app/(app)/[emailAccountId]/settings/DigestSettingsForm.tsx
 msgid "Send digest to email"
 msgstr "Wyślij podsumowanie e-mailem"
@@ -13323,6 +13330,7 @@ msgstr "Ta osoba już wcześniej do ciebie pisała. To nie jest zimny e-mail!"
 msgid "This reply is already queued with different content. Check the thread delivery status."
 msgstr "Ta odpowiedź jest już w kolejce z inną treścią. Sprawdź status dostarczenia wątku."
 
+#: app/(app)/[emailAccountId]/compose/undo-send.ts
 #: app/(app)/[emailAccountId]/compose/useComposeSend.ts
 msgid "This reply may have been sent. Check Sent before retrying."
 msgstr "Ta odpowiedź mogła zostać wysłana. Sprawdź folder Wysłane przed ponowną próbą."
@@ -13350,6 +13358,10 @@ msgstr "Ta reguła może automatycznie wysyłać e-maile. Przejrzyj ją przed w�
 #: app/(app)/[emailAccountId]/assistant/RuleNotFoundState.tsx
 msgid "This rule no longer exists. It may have been deleted."
 msgstr "Ta reguła już nie istnieje. Mogła zostać usunięta."
+
+#: app/(app)/[emailAccountId]/cold-email-blocker/TestRules.tsx
+msgid "This sender is in your Google Contacts, so the cold email blocker would skip this email."
+msgstr "Ten nadawca jest w Twoich Kontaktach Google, więc filtr zimnych e-maili pominąłby tę wiadomość."
 
 #: app/(app)/[emailAccountId]/assistant/settings/SignaturesSetting.tsx
 msgid "This signature is too long."

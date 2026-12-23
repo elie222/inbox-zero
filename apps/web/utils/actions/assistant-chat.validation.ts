@@ -24,6 +24,21 @@ export type AssistantPendingEmailActionType = z.infer<
   typeof assistantPendingEmailActionTypeSchema
 >;
 
+export const assistantConfirmableActionTypeSchema = z.enum([
+  "send_email",
+  "reply_email",
+  "forward_email",
+  "bulk_inbox_action",
+  "trash_threads",
+  "delete_drafts",
+  "create_rule",
+  "delete_rule",
+  "save_memory",
+]);
+export type AssistantConfirmableActionType = z.infer<
+  typeof assistantConfirmableActionTypeSchema
+>;
+
 const confirmationResultSchema = z.object({
   actionType: assistantPendingEmailActionTypeSchema,
   messageId: z.string().nullish(),
@@ -130,6 +145,35 @@ export const confirmAssistantEmailActionBody =
   });
 export type ConfirmAssistantEmailActionBody = z.infer<
   typeof confirmAssistantEmailActionBody
+>;
+
+export const confirmAssistantActionRouteBody =
+  confirmAssistantActionBaseBody.extend({
+    actionType: assistantConfirmableActionTypeSchema,
+    contentOverride: z.string().trim().min(1).optional(),
+  });
+export type ConfirmAssistantActionRouteBody = z.infer<
+  typeof confirmAssistantActionRouteBody
+>;
+
+export const pendingDeleteRuleToolOutputSchema = z.object({
+  success: z.literal(true),
+  actionType: z.literal("delete_rule"),
+  requiresConfirmation: z.literal(true),
+  confirmationState: z.enum(["pending", "processing", "confirmed"]),
+  confirmationProcessingAt: z.string().optional(),
+  ruleId: z.string().trim().min(1),
+  ruleName: z.string().trim().min(1),
+  wasEnabled: z.boolean().optional(),
+  confirmationResult: z
+    .object({
+      ruleId: z.string().trim().min(1),
+      confirmedAt: z.string().min(1),
+    })
+    .optional(),
+});
+export type PendingDeleteRuleToolOutput = z.infer<
+  typeof pendingDeleteRuleToolOutputSchema
 >;
 
 export const pendingCreateRuleToolOutputSchema = z.object({

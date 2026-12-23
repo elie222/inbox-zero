@@ -1,6 +1,7 @@
 import sortBy from "lodash/sortBy";
 import { mailHealthLogger } from "@/utils/email/mail-health";
-import type { Logger } from "@/utils/logger";
+import { isEmailProviderRateLimitError } from "@/utils/email/is-provider-rate-limit-error";
+import { createScopedLogger, type Logger } from "@/utils/logger";
 import { GRAPH_PAGINATION_ERROR } from "@/utils/outlook/page-token";
 import { messageMatchesPredicate } from "@inboxzero/mail-core/query-semantics";
 import type { MailPredicate } from "@inboxzero/mail-core/queries";
@@ -25,8 +26,10 @@ import {
   parsedMessageBodyObservation,
   parsedMessagePatch,
 } from "@/utils/mail-api/observations";
-import { isProviderRateLimitModeError } from "@/utils/email/rate-limit-mode-error";
-import { isOutlookItemNotFoundError } from "@/utils/error";
+import {
+  isGmailInsufficientPermissionsError,
+  isOutlookItemNotFoundError,
+} from "@/utils/error";
 import { extractErrorInfo as extractGmailErrorInfo } from "@/utils/gmail/retry";
 import { OutlookSyncFolderUnavailableError } from "@/utils/outlook/errors";
 import { extractErrorInfo as extractOutlookErrorInfo } from "@/utils/outlook/retry";
@@ -35,6 +38,8 @@ import { getRetryAfterDelayMs } from "@/utils/retry/provider-retry";
 import type { ParsedMessage } from "@/utils/types";
 import { mapWithConcurrency } from "@/utils/async";
 import { convertEmailHtmlToText } from "@/utils/mail";
+
+const sourceLogger = createScopedLogger("mail-api/source");
 
 // Outlook allows four concurrent Graph requests per mailbox, shared with
 // webhook processing, so batched folder reads stay below that.
@@ -143,7 +148,7 @@ export function createEmailProviderMailboxSource(input: {
           },
         };
       } catch (error) {
-        return mapProviderError(error, mailHealthLogger);
+        return mapProviderError(error, provider.name, mailHealthLogger);
       }
     },
     async enumerate({ page, session, pageSize }) {
@@ -208,7 +213,7 @@ export function createEmailProviderMailboxSource(input: {
         if (error instanceof InvalidMailboxSyncCursorError) {
           return { status: "reset_required", scopeId: "primary" };
         }
-        return mapProviderError(error, mailHealthLogger);
+        return mapProviderError(error, provider.name, mailHealthLogger);
       }
     },
     async readChanges({ position, session, requestId, pageSize, signal }) {
@@ -327,7 +332,7 @@ export function createEmailProviderMailboxSource(input: {
                 : 15_000,
           };
         }
-        return mapProviderError(error, mailHealthLogger);
+        return mapProviderError(error, provider.name, mailHealthLogger);
       }
     },
     async hydrate({ keys, purpose }) {
@@ -384,7 +389,7 @@ export function createEmailProviderMailboxSource(input: {
           value: { changes, bodies, unresolved },
         };
       } catch (error) {
-        return mapProviderError(error, mailHealthLogger);
+        return mapProviderError(error, provider.name, mailHealthLogger);
       }
     },
     async readConversationMembership({
@@ -426,7 +431,8 @@ export function createEmailProviderMailboxSource(input: {
           },
         };
       } catch (error) {
-        if (!isMissingProviderResource(error)) return mapProviderError(error);
+        if (!isMissingProviderResource(error))
+          return mapProviderError(error, provider.name);
         return { status: "ok", value: { status: "not_found" } };
       }
     },
@@ -445,7 +451,7 @@ export function createEmailProviderMailboxSource(input: {
         // A rejected query fails the same way every time, so the client
         // must drop it rather than retry it.
         if (isRejectedProviderRequest(error)) return { status: "unsupported" };
-        return mapProviderError(error);
+        return mapProviderError(error, provider.name);
       }
       const candidates = await mapWithConcurrency(
         result.messages,
@@ -501,7 +507,7 @@ export function createEmailProviderMailboxSource(input: {
         if (isMissingProviderResource(error)) {
           return { status: "not_found" as const };
         }
-        return mapProviderError(error);
+        return mapProviderError(error, provider.name);
       }
     },
   };
@@ -679,13 +685,20 @@ function isRejectedProviderRequest(error: unknown) {
   );
 }
 
-function mapProviderError(error: unknown, logger?: Logger) {
-  if (isProviderRateLimitModeError(error)) {
+function mapProviderError(
+  error: unknown,
+  provider: Provider,
+  healthLogger?: Logger,
+) {
+  if (isEmailProviderRateLimitError({ error, provider })) {
     return {
       status: "paused" as const,
       retryAfterMs: 15_000,
       reason: "throttled" as const,
     };
+  }
+  if (isGmailInsufficientPermissionsError(error)) {
+    return { status: "blocked_auth" as const };
   }
   const message = error instanceof Error ? error.message : "";
   const lowered = message.toLowerCase();
@@ -696,9 +709,11 @@ function mapProviderError(error: unknown, logger?: Logger) {
   ) {
     return { status: "blocked_auth" as const };
   }
-  const status = extractOutlookErrorInfo(error).status;
+  const outlookInfo = extractOutlookErrorInfo(error);
+  const gmailInfo = extractGmailErrorInfo(error);
+  const status = outlookInfo.status ?? gmailInfo.status;
   if (message === GRAPH_PAGINATION_ERROR) {
-    logger?.warn("Mail sync provider unavailable", {
+    healthLogger?.warn("Mail sync provider unavailable", {
       errorMessage: GRAPH_PAGINATION_ERROR,
     });
   } else if (
@@ -707,7 +722,17 @@ function mapProviderError(error: unknown, logger?: Logger) {
     status < 600 &&
     !(error instanceof Error && error.name === "AbortError")
   ) {
-    logger?.warn("Mail sync provider unavailable");
+    healthLogger?.warn("Mail sync provider unavailable");
+  }
+  if (!(error instanceof Error && error.name === "AbortError")) {
+    sourceLogger.warn("Mail sync provider error mapped to unavailable", {
+      provider,
+      errorName: error instanceof Error ? error.name : typeof error,
+      errorMessage: message || undefined,
+      status,
+      gmailReason: gmailInfo.reason,
+      outlookCode: outlookInfo.code,
+    });
   }
   return {
     status: "paused" as const,

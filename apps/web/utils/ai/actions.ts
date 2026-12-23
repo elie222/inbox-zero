@@ -136,7 +136,12 @@ const archive: ActionFunction<Record<string, unknown>> = async ({
   email,
   emailAccount,
 }) => {
-  await client.archiveThread(email.threadId, emailAccount.email);
+  try {
+    await client.archiveThread(email.threadId, emailAccount.email);
+  } catch (error) {
+    if (error instanceof MailThreadNotFoundError) return { skipped: true };
+    throw error;
+  }
 };
 
 const label: ActionFunction<{
@@ -154,7 +159,11 @@ const label: ActionFunction<{
   if (!labelIdToUse && args.label) {
     if (hasVariables(args.label)) {
       logger.error("Template label not processed by AI", { label: args.label });
-      return;
+      return {
+        success: false,
+        errorCode: "UNRESOLVED_TEMPLATE_VARIABLE",
+        errorMessage: "Template label was not resolved",
+      };
     }
 
     const matchingLabel = await client.getLabelByName(args.label);
@@ -168,12 +177,22 @@ const label: ActionFunction<{
 
       if (!labelIdToUse) {
         logger.error("Failed to create label", { labelName: args.label });
-        return;
+        return {
+          success: false,
+          errorCode: "LABEL_CREATION_FAILED",
+          errorMessage: "Failed to create label",
+        };
       }
     }
   }
 
-  if (!labelIdToUse) return;
+  if (!labelIdToUse) {
+    return {
+      success: false,
+      errorCode: "MISSING_LABEL",
+      errorMessage: "Label is missing",
+    };
+  }
 
   await labelMessageAndSync({
     provider: client,
@@ -573,7 +592,11 @@ const move_folder: ActionFunction<{
       logger.error("Template folder name not processed by AI", {
         folderName: args.folderName,
       });
-      return;
+      return {
+        success: false,
+        errorCode: "UNRESOLVED_TEMPLATE_VARIABLE",
+        errorMessage: "Template folder name was not resolved",
+      };
     }
 
     logger.info("Resolving folder name to ID", { folderName: args.folderName });
@@ -581,11 +604,21 @@ const move_folder: ActionFunction<{
 
     if (!folderIdToUse) {
       logger.error("Failed to resolve folder", { folderName: args.folderName });
-      return;
+      return {
+        success: false,
+        errorCode: "FOLDER_RESOLUTION_FAILED",
+        errorMessage: "Failed to resolve destination folder",
+      };
     }
   }
 
-  if (!folderIdToUse) return;
+  if (!folderIdToUse) {
+    return {
+      success: false,
+      errorCode: "MISSING_FOLDER",
+      errorMessage: "Destination folder is missing",
+    };
+  }
 
   const moveThread = (folderId: string) =>
     moveThreadToFolder({

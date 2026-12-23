@@ -154,18 +154,10 @@ function SuggestedActionBadgeList({ actions }: { actions: SuggestedAction[] }) {
           <Badge
             key={`${action.type}-${action.label ?? index}`}
             color={getActionColor(action.type)}
-            className="w-fit shrink-0"
+            className="w-fit max-w-full shrink-0 whitespace-normal break-words"
           >
-            <Icon className="mr-1.5 size-3" />
-            {getActionDisplay(
-              {
-                type: action.type,
-                label: action.label,
-                notificationDestination: action.notificationDestination,
-              },
-              "",
-              [],
-            )}
+            <Icon className="mr-1.5 size-3 shrink-0" />
+            {formatSuggestedAction(action)}
           </Badge>
         );
       })}
@@ -203,10 +195,16 @@ function buildSuggestedActions({
   return actions;
 }
 
-function getSuggestedActionInstruction(actions: SuggestedAction[]) {
-  return actions
-    .map((action) =>
-      getActionDisplay(
+function formatSuggestedAction(action: SuggestedAction) {
+  switch (action.type) {
+    case ActionType.LABEL:
+      return action.label ? `Label as '${action.label}'` : "Label";
+    case ActionType.NOTIFY_MESSAGING_CHANNEL:
+      return action.notificationDestination
+        ? `Notify on ${action.notificationDestination}`
+        : "Notify";
+    default:
+      return getActionDisplay(
         {
           type: action.type,
           label: action.label,
@@ -214,9 +212,12 @@ function getSuggestedActionInstruction(actions: SuggestedAction[]) {
         },
         "",
         [],
-      ),
-    )
-    .join(", ");
+      );
+  }
+}
+
+function getSuggestedActionInstruction(actions: SuggestedAction[]) {
+  return actions.map(formatSuggestedAction).join(", ");
 }
 
 function isEnabledAttribute(value: string | undefined) {
@@ -224,7 +225,12 @@ function isEnabledAttribute(value: string | undefined) {
 }
 
 function normalizeTagAttribute(value: string | undefined) {
-  return value?.replace(/^user-content-/, "").trim() || "";
+  return (
+    value
+      ?.replace(/^user-content-/, "")
+      .replace(/\s+/g, " ")
+      .trim() || ""
+  );
 }
 
 function nodeToText(node: ReactNode): string {

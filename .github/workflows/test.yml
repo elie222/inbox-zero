@@ -78,6 +78,10 @@ jobs:
         if: matrix.shard == 1
         run: pnpm -F inbox-zero-ai check-test-fixtures
 
+      - name: Check mail workflow models and regression witness
+        if: matrix.shard == 2
+        run: pnpm verify:models
+
       - name: Run tests
         run: pnpm -F inbox-zero-ai test --run --shard=${{ matrix.shard }}/2
         env:

@@ -278,6 +278,7 @@
     "postcss": "8.5.6",
     "serwist": "9.5.13",
     "tailwindcss": "3.4.17",
+    "tla": "0.0.24",
     "tsconfig": "workspace:*",
     "typescript": "6.0.3",
     "vite-tsconfig-paths": "6.1.1",
