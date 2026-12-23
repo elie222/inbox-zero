@@ -12,7 +12,7 @@ import type { Logger } from "@/utils/logger";
 import prisma from "@/utils/prisma";
 import { sleep } from "@/utils/sleep";
 import { convertNewlinesToBr, escapeHtml, truncate } from "@/utils/string";
-import { isDuplicateError } from "@/utils/prisma-helpers";
+import { isDuplicateError, isNotFoundError } from "@/utils/prisma-helpers";
 import {
   ASSISTANT_CONFIRMATION_PROCESSING_LEASE_MS,
   type AssistantEmailConfirmationResult,
@@ -20,6 +20,7 @@ import {
   type AssistantPendingEmailToolOutput,
   pendingBulkInboxActionToolOutputSchema,
   pendingCreateRuleToolOutputSchema,
+  pendingDeleteRuleToolOutputSchema,
   pendingForwardEmailToolOutputSchema,
   pendingReplyEmailToolOutputSchema,
   pendingSaveMemoryToolOutputSchema,
@@ -33,7 +34,7 @@ import {
   buildCreateRuleSchemaFromChatToolInput,
   type ChatCreateRuleToolInvocation,
 } from "@/utils/ai/assistant/tools/rules/shared";
-import { createRule } from "@/utils/rule/rule";
+import { createRule, deleteRule } from "@/utils/rule/rule";
 import { enqueueBulkInboxActionChunk } from "@/utils/bulk-inbox-action/enqueue";
 import {
   deleteChatDrafts,
@@ -50,6 +51,8 @@ const TRASH_THREADS_CONFIRMATION_IN_PROGRESS_ERROR =
   "Trash confirmation already in progress";
 const SAVE_MEMORY_CONFIRMATION_IN_PROGRESS_ERROR =
   "Memory save confirmation already in progress";
+const DELETE_RULE_CONFIRMATION_IN_PROGRESS_ERROR =
+  "Rule deletion confirmation already in progress";
 const CONFIRMATION_PERSIST_MAX_ATTEMPTS = 3;
 const PENDING_ACTION_PERSIST_WAIT_MS = 2000;
 const PENDING_ACTION_POLL_INTERVAL_MS = 250;
@@ -243,6 +246,7 @@ export async function confirmAssistantCreateRuleForAccount({
   chatMessageId,
   toolCallId,
   waitForPersistence,
+  persistenceWaitMs,
   emailAccountId,
   provider,
   logger,
@@ -251,6 +255,7 @@ export async function confirmAssistantCreateRuleForAccount({
   chatMessageId?: string;
   toolCallId: string;
   waitForPersistence?: boolean;
+  persistenceWaitMs?: number;
   emailAccountId: string;
   provider: string;
   logger: Logger;
@@ -275,6 +280,7 @@ export async function confirmAssistantCreateRuleForAccount({
         : null,
     logPrefix: "Assistant create rule confirmation",
     waitForPersistence,
+    persistenceWaitMs,
     inProgressError: CONFIRMATION_IN_PROGRESS_ERROR,
     notFoundError: "Pending rule creation not found",
   });
@@ -283,6 +289,7 @@ export async function confirmAssistantCreateRuleForAccount({
     return {
       success: true,
       confirmationState: "confirmed" as const,
+      actionType: "create_rule" as const,
       ruleId: reservation.value,
     };
   }
@@ -338,6 +345,7 @@ export async function confirmAssistantCreateRuleForAccount({
     return {
       success: true,
       confirmationState: "confirmed" as const,
+      actionType: "create_rule" as const,
       ruleId,
       confirmationResult,
     };
@@ -387,11 +395,12 @@ export async function confirmAssistantCreateRuleForAccount({
   return persistConfirmedRule(rule.id);
 }
 
-export async function confirmAssistantSaveMemoryForAccount({
+export async function confirmAssistantDeleteRuleForAccount({
   chatId,
   chatMessageId,
   toolCallId,
   waitForPersistence,
+  persistenceWaitMs,
   emailAccountId,
   logger,
 }: {
@@ -399,6 +408,160 @@ export async function confirmAssistantSaveMemoryForAccount({
   chatMessageId?: string;
   toolCallId: string;
   waitForPersistence?: boolean;
+  persistenceWaitMs?: number;
+  emailAccountId: string;
+  logger: Logger;
+}) {
+  const findPart = (parts: unknown) =>
+    findPendingToolPart({
+      parts,
+      toolCallId,
+      toolType: "tool-deleteRule",
+      schema: pendingDeleteRuleToolOutputSchema,
+    });
+
+  const reservation = await reservePendingAssistantPart({
+    chatId,
+    chatMessageId,
+    emailAccountId,
+    logger: logger.with({ toolCallId }),
+    findPart,
+    getConfirmed: (lookup) =>
+      lookup.output.confirmationState === "confirmed"
+        ? (lookup.output.confirmationResult ?? {
+            ruleId: lookup.output.ruleId,
+            confirmedAt: new Date().toISOString(),
+          })
+        : null,
+    logPrefix: "Assistant delete rule confirmation",
+    waitForPersistence,
+    persistenceWaitMs,
+    inProgressError: DELETE_RULE_CONFIRMATION_IN_PROGRESS_ERROR,
+    notFoundError: "Pending rule deletion not found",
+  });
+
+  if (reservation.status === "confirmed") {
+    return {
+      success: true,
+      confirmationState: "confirmed" as const,
+      actionType: "delete_rule" as const,
+      ruleId: reservation.value.ruleId,
+      confirmationResult: reservation.value,
+    };
+  }
+
+  const { ruleId } = reservation.lookup.output;
+
+  try {
+    const rule = await prisma.rule.findUnique({
+      where: {
+        id_emailAccountId: {
+          id: ruleId,
+          emailAccountId,
+        },
+      },
+      select: { systemType: true, groupId: true, organizationRuleId: true },
+    });
+
+    if (rule) {
+      if (rule.organizationRuleId) {
+        throw new SafeError(
+          "This rule is managed by your organization and can't be deleted here.",
+        );
+      }
+      if (rule.systemType) {
+        throw new SafeError(
+          "Default rules cannot be deleted. Disable them instead.",
+        );
+      }
+
+      try {
+        await deleteRule({
+          ruleId,
+          emailAccountId,
+          groupId: rule.groupId,
+        });
+      } catch (error) {
+        if (!isNotFoundError(error)) throw error;
+      }
+    }
+  } catch (error) {
+    await clearPendingPartProcessing({
+      chatMessageId: reservation.chatMessageId,
+      processingAt: reservation.processingAt,
+      emailAccountId,
+      findPart,
+    }).catch((processingError) => {
+      logger.error("Failed to clear processing state for delete rule", {
+        error: processingError,
+        ruleId,
+      });
+    });
+
+    if (error instanceof SafeError) throw error;
+    logger.error("Failed to confirm assistant delete rule", { error, ruleId });
+    throw new SafeError("Failed to delete rule");
+  }
+
+  const confirmationResult = {
+    ruleId,
+    confirmedAt: new Date().toISOString(),
+  };
+
+  try {
+    await persistConfirmedAssistantPart({
+      chatMessageId: reservation.chatMessageId,
+      emailAccountId,
+      logger: logger.with({
+        chatMessageId: reservation.chatMessageId,
+        toolCallId,
+        ruleId,
+      }),
+      findPart,
+      isConfirmed: (lookup) => lookup.output.confirmationState === "confirmed",
+      buildParts: ({ parts, partIndex }) =>
+        updateAssistantPartOutput({
+          parts,
+          partIndex,
+          outputPatch: {
+            confirmationState: "confirmed",
+            confirmationResult,
+          },
+        }),
+    });
+  } catch (persistError) {
+    logger.error("Failed to persist confirmed assistant delete rule", {
+      error: persistError,
+      ruleId,
+    });
+    throw new SafeError(
+      "Rule was deleted but confirmation state could not be saved. Please refresh.",
+    );
+  }
+
+  return {
+    success: true,
+    confirmationState: "confirmed" as const,
+    actionType: "delete_rule" as const,
+    ruleId,
+    confirmationResult,
+  };
+}
+
+export async function confirmAssistantSaveMemoryForAccount({
+  chatId,
+  chatMessageId,
+  toolCallId,
+  waitForPersistence,
+  persistenceWaitMs,
+  emailAccountId,
+  logger,
+}: {
+  chatId: string;
+  chatMessageId?: string;
+  toolCallId: string;
+  waitForPersistence?: boolean;
+  persistenceWaitMs?: number;
   emailAccountId: string;
   logger: Logger;
 }) {
@@ -419,6 +582,7 @@ export async function confirmAssistantSaveMemoryForAccount({
     getConfirmed: getConfirmationResult,
     logPrefix: "Assistant save memory confirmation",
     waitForPersistence,
+    persistenceWaitMs,
     inProgressError: SAVE_MEMORY_CONFIRMATION_IN_PROGRESS_ERROR,
     notFoundError: "Pending memory save not found",
   });
@@ -427,6 +591,7 @@ export async function confirmAssistantSaveMemoryForAccount({
     return {
       success: true,
       confirmationState: "confirmed" as const,
+      actionType: "save_memory" as const,
       content: reservation.value.content,
       confirmationResult: reservation.value,
     };
@@ -498,6 +663,7 @@ export async function confirmAssistantSaveMemoryForAccount({
   return {
     success: true,
     confirmationState: "confirmed" as const,
+    actionType: "save_memory" as const,
     content,
     confirmationResult,
   };
@@ -508,6 +674,7 @@ export async function confirmAssistantBulkInboxActionForAccount({
   chatMessageId,
   toolCallId,
   waitForPersistence,
+  persistenceWaitMs,
   emailAccountId,
   logger,
 }: {
@@ -515,6 +682,7 @@ export async function confirmAssistantBulkInboxActionForAccount({
   chatMessageId?: string;
   toolCallId: string;
   waitForPersistence?: boolean;
+  persistenceWaitMs?: number;
   emailAccountId: string;
   logger: Logger;
 }) {
@@ -531,6 +699,7 @@ export async function confirmAssistantBulkInboxActionForAccount({
     validateLookup: throwIfCancelled,
     logPrefix: "Assistant bulk inbox action confirmation",
     waitForPersistence,
+    persistenceWaitMs,
     inProgressError: BULK_INBOX_ACTION_CONFIRMATION_IN_PROGRESS_ERROR,
     notFoundError: "Pending bulk action not found",
   });
@@ -539,6 +708,7 @@ export async function confirmAssistantBulkInboxActionForAccount({
     return {
       success: true,
       confirmationState: "confirmed" as const,
+      actionType: "bulk_inbox_action" as const,
       confirmationResult: reservation.value,
     };
   }
@@ -654,6 +824,7 @@ export async function confirmAssistantBulkInboxActionForAccount({
   return {
     success: true,
     confirmationState: "confirmed" as const,
+    actionType: "bulk_inbox_action" as const,
     confirmationResult,
   };
 }
@@ -699,7 +870,9 @@ export async function confirmAssistantTrashThreadsForAccount({
   chatId,
   chatMessageId,
   toolCallId,
+  expectedActionType,
   waitForPersistence,
+  persistenceWaitMs,
   emailAccountId,
   provider,
   logger,
@@ -707,13 +880,24 @@ export async function confirmAssistantTrashThreadsForAccount({
   chatId: string;
   chatMessageId?: string;
   toolCallId: string;
+  expectedActionType?: "trash_threads" | "delete_drafts";
   waitForPersistence?: boolean;
+  persistenceWaitMs?: number;
   emailAccountId: string;
   provider: string;
   logger: Logger;
 }) {
-  const findPart = (parts: unknown) =>
-    findPendingTrashThreadsPart({ parts, toolCallId });
+  const findPart = (parts: unknown) => {
+    const found = findPendingTrashThreadsPart({ parts, toolCallId });
+    if (
+      found &&
+      expectedActionType &&
+      found.output.actionType !== expectedActionType
+    ) {
+      return null;
+    }
+    return found;
+  };
 
   const reservation = await reservePendingAssistantPart({
     chatId,
@@ -721,10 +905,16 @@ export async function confirmAssistantTrashThreadsForAccount({
     emailAccountId,
     logger: logger.with({ toolCallId }),
     findPart,
-    getConfirmed: getConfirmationResult,
+    getConfirmed: (lookup) => {
+      const result = getConfirmationResult(lookup);
+      return result
+        ? { actionType: lookup.output.actionType, confirmationResult: result }
+        : null;
+    },
     validateLookup: throwIfCancelled,
     logPrefix: "Assistant trash confirmation",
     waitForPersistence,
+    persistenceWaitMs,
     inProgressError: TRASH_THREADS_CONFIRMATION_IN_PROGRESS_ERROR,
     notFoundError: "Pending trash action not found",
   });
@@ -733,7 +923,8 @@ export async function confirmAssistantTrashThreadsForAccount({
     return {
       success: true,
       confirmationState: "confirmed" as const,
-      confirmationResult: reservation.value,
+      actionType: reservation.value.actionType,
+      confirmationResult: reservation.value.confirmationResult,
     };
   }
 
@@ -842,6 +1033,7 @@ export async function confirmAssistantTrashThreadsForAccount({
   return {
     success: true,
     confirmationState: "confirmed" as const,
+    actionType,
     confirmationResult,
   };
 }
