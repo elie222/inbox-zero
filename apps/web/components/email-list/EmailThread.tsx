@@ -40,7 +40,7 @@ const NO_OUTGOING: OutgoingThreadMessage[] = [];
 const SENT_REPLY_HANDOFF_TIMEOUT_MS = 1000;
 
 export function EmailThread({
-  allowDirectImages,
+  allowRemoteImages,
   messages,
   missingBodyIds,
   outgoing = NO_OUTGOING,
@@ -60,7 +60,7 @@ export function EmailThread({
   enableMessageNavigation = false,
 }: {
   messages: ThreadMessage[];
-  allowDirectImages?: boolean;
+  allowRemoteImages?: boolean;
   missingBodyIds?: Set<string>;
   /** Sends queued on this device, shown after the thread until they sync. */
   outgoing?: OutgoingThreadMessage[];
@@ -465,7 +465,7 @@ export function EmailThread({
               recoveredMode ?? autoOpenMode ?? localDraftModeFor(message);
             return (
               <EmailMessage
-                allowDirectImages={allowDirectImages}
+                allowRemoteImages={allowRemoteImages}
                 bodyAvailable={!missingBodyIds?.has(message.id)}
                 missingBodyIds={missingBodyIds}
                 onNavigateMessage={

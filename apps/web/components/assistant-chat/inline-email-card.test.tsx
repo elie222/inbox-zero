@@ -112,15 +112,15 @@ vi.mock("@/components/email-list/EmailDetails", () => ({
 vi.mock("@/components/email-list/EmailContents", () => ({
   HtmlEmail: ({
     html,
-    allowDirectImages = true,
+    allowRemoteImages = true,
   }: {
     html: string;
-    allowDirectImages?: boolean;
+    allowRemoteImages?: boolean;
   }) => (
     <iframe
       title="Email content preview"
       srcDoc={html}
-      data-direct-images={allowDirectImages}
+      data-remote-images={allowRemoteImages}
     />
   ),
   PlainEmail: ({ text }: { text: string }) => <pre>{text}</pre>,
@@ -422,6 +422,26 @@ describe("InlineEmailCard", () => {
     expect(result.current.canOpenInReader).toBe(true);
   });
 
+  it("allows synced mail to open during the provider read and retries local hydration on failure", async () => {
+    const mutate = vi.fn();
+    const hydrate = vi.fn();
+    mockLocalThread.mockReturnValue({
+      data: { thread: { messages: [{ id: "a" }] } },
+      localAvailability: { missingBodyIds: new Set(["a"]) },
+      mutate: hydrate,
+    });
+    mockUseSWR.mockReturnValue({ isLoading: true, mutate });
+    const { result, rerender } = renderHook(() =>
+      useChatThread({ id: "thread-1" }),
+    );
+    expect(result.current.canOpenInReader).toBe(true);
+    mockUseSWR.mockReturnValue({ error: new Error("Offline"), mutate });
+    rerender();
+    await result.current.mutate();
+    expect(hydrate).toHaveBeenCalledTimes(1);
+    expect(mutate).toHaveBeenCalledTimes(1);
+  });
+
   it("allows reader recovery after a cold provider failure with only drafts on page one", () => {
     mockUseSWR.mockReturnValue({
       error: new Error("Offline"),
@@ -640,7 +660,7 @@ describe("InlineEmailCard", () => {
     expect(mutate).toHaveBeenCalledTimes(1);
   });
 
-  it("blocks direct image loads even for a provider-only latest reply", () => {
+  it("blocks remote image loads even for a provider-only latest reply", () => {
     mockUseSWR.mockReturnValue({
       data: {
         thread: {
@@ -656,7 +676,7 @@ describe("InlineEmailCard", () => {
     expect(
       screen
         .getAllByTitle("Email content preview")
-        .map((frame) => frame.dataset.directImages),
+        .map((frame) => frame.dataset.remoteImages),
     ).toEqual(["false", "false"]);
   });
 

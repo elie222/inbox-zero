@@ -71,16 +71,20 @@ export function useChatThread({ id }: { id: string }) {
   const readerHasPreview = useMemo(() => {
     if (!local.data) return false;
     // A drafts-only first page can hide synced replies that the reader can page to.
-    if (!preview) return Boolean(error && synced.size);
+    if (!preview) return synced.size > 0;
     if (!preview.thread.messages.length) return false;
     // The reader can paginate to newer replies, but must cover all visible history.
     return preview.thread.messages.every((message) => synced.has(message.id));
-  }, [preview, local.data, synced, error]);
+  }, [preview, local.data, synced]);
   return {
     data: preview,
     error: preview ? undefined : error,
     isLoading: !preview && isLoading,
-    mutate,
+    mutate: () => {
+      if (error && local.localAvailability?.missingBodyIds.size)
+        return Promise.allSettled([mutate(), local.mutate()]);
+      return mutate();
+    },
     incomplete: Boolean(error && preview),
     canOpenInReader: readerHasPreview && !local.error,
   };

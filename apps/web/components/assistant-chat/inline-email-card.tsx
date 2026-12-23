@@ -843,7 +843,7 @@ function EmailPreview({
           )}
           {message.textHtml ? (
             <HtmlEmail
-              allowDirectImages={false}
+              allowRemoteImages={false}
               emailAccountId={emailAccountId}
               html={message.textHtml}
               inlineAttachments={message.inline}
