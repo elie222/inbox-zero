@@ -65,12 +65,16 @@ export function getOwnSignatureHtml(html: string): string {
   const signature = $(`${selector}, ${boundary}`).first();
   if (!signature.length || signature.is(boundary)) return "";
 
+  // Outlook's WordSection1 ancestor can be outside the signature wrapper.
+  const headers = $.root().find(SIGNATURE_QUOTE_HEADER_SELECTOR);
+
   // A plain blockquote can style the signature. Walk up from nested markers
   // once per ancestor to remove only quotes containing a separate signature.
   const root = signature.get(0);
   const visited = new Set<object>();
   signature
-    .find(`${selector}, ${SIGNATURE_QUOTE_HEADER_SELECTOR}`)
+    .find(selector)
+    .add(signature.find(headers))
     .each((_index, marker) => {
       let node: typeof marker | null = marker;
       while (node && node !== root && !visited.has(node)) {
@@ -82,7 +86,7 @@ export function getOwnSignatureHtml(html: string): string {
     });
 
   // A reply header can share a wrapper with the sender's signature.
-  const header = signature.find(SIGNATURE_QUOTE_HEADER_SELECTOR).first();
+  const header = signature.find(headers).first();
   let current = header;
   while (current.length && !current.is(signature)) {
     const parent = current.parent();

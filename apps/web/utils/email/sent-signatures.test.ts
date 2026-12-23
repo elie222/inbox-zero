@@ -129,6 +129,21 @@ describe("findSentSignatures", () => {
     ).toEqual([{ html: english, count: 1 }]);
   });
 
+  it("trims a desktop reply inside a signature when WordSection1 wraps both", async () => {
+    const emailProvider = providerWithSent([
+      getMockMessage({
+        textHtml: `<div class="WordSection1"><div id="Signature">Ada
+          <div style="border-top:solid #E1E1E1 1pt;padding:3pt 0cm 0cm 0cm">
+            <p class="MsoNormal"><b>From:</b> Grace<br><b>Sent:</b> Earlier</p>
+          </div>Earlier message</div></div>`,
+      }),
+    ]);
+
+    expect(
+      await findSentSignatures({ emailProvider, knownSignatures: [] }),
+    ).toEqual([{ html: "Ada", count: 1 }]);
+  });
+
   it("preserves a bordered Outlook signature with a bold name", async () => {
     const html = '<p class="MsoNormal"><b>Ada</b><br>Engineer</p>';
     const emailProvider = providerWithSent([
