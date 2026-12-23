@@ -38,7 +38,14 @@ export function useChatThread({ id }: { id: string }) {
     if (data || before.latestId) mutate();
   }, [emailAccountId, id, latestId, data, error, hasLatest, mutate]);
 
-  const useLocal = Boolean(error && pageEndId && !hasLatest);
+  // A reply on a later page triggers a refresh, but the oldest local page
+  // cannot supply that reply or replace the history already in the cache.
+  const useLocal = Boolean(
+    error &&
+      pageEndId &&
+      !hasLatest &&
+      (!data?.thread.messages.length || pageEndId === latestId),
+  );
   const preview = useLocal ? local.data : data;
   const readerHasPreview =
     useLocal || latestId === preview?.thread.messages.at(-1)?.id;

@@ -408,6 +408,39 @@ describe("InlineEmailCard", () => {
     expect(result.current.data).toEqual(updated);
   });
 
+  it("keeps cached replies beyond the first local page when refreshing a new reply fails", () => {
+    const messages = ["a", "b", "c", "d"].map((id) => ({ id }));
+    const cached = { thread: { messages } };
+    const mutate = vi.fn();
+    mockUseSWR.mockReturnValue({ data: cached, mutate });
+    const local = { thread: { messages: messages.slice(0, 2) } };
+    const sync = (latestNonDraftMessageId: string) =>
+      mockLocalThread.mockReturnValue({
+        data: local,
+        localAvailability: {
+          hasMore: true,
+          latestNonDraftMessageId,
+          missingBodyIds: new Set(),
+        },
+      });
+    sync("d");
+    const { result, rerender } = renderHook(() =>
+      useChatThread({ id: "thread-1" }),
+    );
+    sync("e");
+    rerender();
+    expect(mutate).toHaveBeenCalledTimes(1);
+    const error = new Error("Offline");
+    mockUseSWR.mockReturnValue({ data: cached, error, mutate });
+    rerender();
+    expect(result.current.data).toEqual(cached);
+    expect(result.current.incomplete).toBe(true);
+    expect(result.current.canOpenInReader).toBe(false);
+    mockUseSWR.mockReturnValue({ error, mutate });
+    rerender();
+    expect(result.current.data).toEqual(local);
+  });
+
   it("refreshes an open card when a reply arrives, but not for a body update", () => {
     const mutate = vi.fn().mockResolvedValue(undefined);
     const messages = [{ id: "a", textPlain: "Original" }];
