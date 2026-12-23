@@ -2,7 +2,12 @@ import { expect, type Locator, type Page } from "@playwright/test";
 import type { LlmEmulatorReply } from "@/__tests__/emulators/llm";
 import { capturePlaywrightCheckpoint } from "../playwright-evidence";
 import { test } from "../playwright-test";
+import { isMicrosoftPlaywright } from "../mail-provider";
 import { openMail } from "../mail/mail-test-helpers";
+
+const inboxSearch = isMicrosoftPlaywright()
+  ? { folderName: "Inbox", limit: 20 }
+  : { query: "in:inbox", limit: 20 };
 
 const URGENT = [
   {
@@ -55,7 +60,7 @@ test("inline email cards stay readable when the reply wraps them in a numbered l
     match: "go through the ones needing replies",
     toolCall: {
       name: "searchInbox",
-      arguments: { query: "in:inbox", limit: 20 },
+      arguments: inboxSearch,
     },
   });
   let index = 0;
@@ -106,7 +111,7 @@ test("freeform text with an empty card under each email", async ({
     match: "go through the ones needing replies",
     toolCall: {
       name: "searchInbox",
-      arguments: { query: "in:inbox", limit: 20 },
+      arguments: inboxSearch,
     },
   });
   let index = 0;
@@ -171,6 +176,92 @@ test("freeform text with an empty card under each email", async ({
   await expect(overlay).toHaveCount(0);
   await expect(conversations).toBeVisible();
   await expect(firstCard).not.toHaveAttribute("aria-current", "true");
+
+  // Below lg the chat covers the reader, so the conversation must open inline.
+  await page.setViewportSize({ width: 900, height: 1000 });
+  await expect(firstCard).not.toHaveAttribute("data-chat-email-thread-id");
+  await firstCard.click();
+  const inline = page
+    .locator("[data-inline-email-card]")
+    .filter({ hasText: URGENT[0].subject });
+  await expect(
+    inline.getByText("Please reply to this seeded conversation."),
+  ).toBeVisible();
+  await expect(overlay).toHaveCount(0);
+  await capturePlaywrightCheckpoint(page, testInfo, "chat-email-inline");
+});
+
+test("email details fetch the conversation only after a click", async ({
+  page,
+}, testInfo) => {
+  const { conversations } = await openMail(page);
+  const [item] = await withThreadIds(conversations, [URGENT[0]]);
+  await page.getByRole("button", { name: "Toggle the assistant" }).click();
+  const reads: string[] = [];
+  page.on("request", (request) => {
+    const url = new URL(request.url());
+    if (
+      url.pathname.startsWith("/api/threads/") &&
+      url.searchParams.get("complete") === "true"
+    )
+      reads.push(url.pathname);
+  });
+  await scriptReply({
+    match: "show me the refund request",
+    toolCall: { name: "searchInbox", arguments: inboxSearch },
+  });
+  await scriptReply({
+    match: "totalReturned",
+    text: `<email-detail threadid="${item.threadId}"></email-detail>`,
+  });
+  await sendChatMessage(page, "Please show me the refund request");
+  const detail = page.getByRole("button", {
+    name: new RegExp(item.subject),
+    expanded: false,
+  });
+  await expect(detail).toBeVisible({ timeout: 60_000 });
+  expect(reads).toEqual([]);
+  // Extend the real provider reply to exercise paging in the narrow chat panel.
+  await page.route("**/api/threads/*?complete=true", async (route) => {
+    const response = await route.fetch();
+    const json = await response.json();
+    const messages = json.thread.messages;
+    const older = Array.from({ length: 5 }, (_, index) => ({
+      ...messages[0],
+      id: `older-${index}`,
+      textHtml: undefined,
+      textPlain: `Earlier reply ${index + 1}`,
+    }));
+    await route.fulfill({
+      response,
+      json: {
+        ...json,
+        thread: { ...json.thread, messages: [...older, ...messages] },
+      },
+    });
+  });
+  await detail.click();
+  await expect(
+    page
+      .locator("[data-inline-email-detail]")
+      .getByText("Please reply to this seeded conversation.", { exact: true }),
+  ).toBeVisible({ timeout: 30_000 });
+  expect(reads).toEqual([`/api/threads/${encodeURIComponent(item.threadId)}`]);
+  const expanded = page.locator("[data-inline-email-detail]");
+  await expect(
+    expanded.getByRole("button", { name: "Previous messages" }),
+  ).toBeEnabled();
+  await capturePlaywrightCheckpoint(page, testInfo, "chat-detail-open");
+  await expanded.getByRole("button", { name: "Previous messages" }).click();
+  await expect(expanded.getByText("Earlier reply 1")).toBeVisible();
+  await expect(
+    expanded.getByText("Please reply to this seeded conversation."),
+  ).toHaveCount(0);
+  await expanded.getByRole("button", { name: "Next messages" }).click();
+  await expect(
+    expanded.getByText("Please reply to this seeded conversation."),
+  ).toBeVisible();
+  expect(reads).toHaveLength(1);
 });
 
 async function withThreadIds<T extends { subject: string }>(

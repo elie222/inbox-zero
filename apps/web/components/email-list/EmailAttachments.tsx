@@ -3,9 +3,13 @@
 import { Trans, useLingui } from "@lingui/react/macro";
 import { useAttachmentPreview } from "./AttachmentPreview";
 import { getAttachmentFileType } from "./attachment-file-type";
-import { useOpenedConversationAttachments } from "./OpenedConversationAttachments";
+import {
+  useOpenedConversationAttachments,
+  AttachmentDownloads,
+  useAttachmentDownloads,
+} from "./OpenedConversationAttachments";
 import Image from "next/image";
-import { useEffect, useState, useRef, type ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { Button } from "@/components/ui/button";
 import { DownloadIcon, ImageIcon, Loader2 } from "lucide-react";
 import type { ThreadMessage } from "@/components/email-list/types";
@@ -25,10 +29,26 @@ import {
 type Attachment = NonNullable<ThreadMessage["attachments"]>[number];
 
 export function EmailAttachments({ message }: { message: ThreadMessage }) {
+  const session = useOpenedConversationAttachments();
+  const { emailAccountId } = useAccount();
+  const rows = <AttachmentRows message={message} />;
+  if (session) return rows;
+  return (
+    <AttachmentDownloads
+      messages={[message]}
+      key={JSON.stringify([emailAccountId, message.id])}
+    >
+      {rows}
+    </AttachmentDownloads>
+  );
+}
+
+function AttachmentRows({ message }: { message: ThreadMessage }) {
+  const downloads = useAttachmentDownloads();
   const { t } = useLingui();
   const { emailAccountId } = useAccount();
   const openPreview = useAttachmentPreview();
-  const [downloading, setDownloading] = useState<string>();
+  const downloading = downloads.active.get(message.id);
   const attachments = message.attachments ?? [];
 
   const urlFor = (attachment: Attachment) =>
@@ -52,17 +72,9 @@ export function EmailAttachments({ message }: { message: ThreadMessage }) {
       )
     : [];
 
-  const controller = useRef(new AbortController());
-  useEffect(() => {
-    if (!emailAccountId || !message.id) return;
-    const current = new AbortController();
-    controller.current = current;
-    return () => current.abort();
-  }, [emailAccountId, message.id]);
-
   const download = async (targets: Attachment[], id: string) => {
-    const signal = controller.current.signal;
-    setDownloading(id);
+    const signal = downloads.start(message.id, id);
+    if (!signal) return;
 
     // Fetch everything first so the saves run back-to-back, and keep going
     // past a failed file so the rest still download.
@@ -76,23 +88,22 @@ export function EmailAttachments({ message }: { message: ThreadMessage }) {
         }),
       })),
     );
-    setDownloading(undefined);
-    if (signal.aborted) return;
-
-    let failed = 0;
-    for (const result of results) {
-      if (result.status === "fulfilled")
-        saveBlob(result.value.blob, result.value.attachment.filename);
-      else failed++;
-    }
-    if (failed === 1 && targets.length === 1)
-      toastError({ description: t`Failed to download attachment` });
-    else if (failed) {
-      const total = targets.length;
-      toastError({
-        description: t`${failed} of ${total} attachments failed to download`,
-      });
-    }
+    downloads.complete(message.id, signal, () => {
+      let failed = 0;
+      for (const result of results) {
+        if (result.status === "fulfilled")
+          saveBlob(result.value.blob, result.value.attachment.filename);
+        else failed++;
+      }
+      if (failed === 1 && targets.length === 1)
+        toastError({ description: t`Failed to download attachment` });
+      else if (failed) {
+        const total = targets.length;
+        toastError({
+          description: t`${failed} of ${total} attachments failed to download`,
+        });
+      }
+    });
   };
 
   if (!attachments.length) return null;

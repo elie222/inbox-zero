@@ -970,10 +970,10 @@ Inline email cards:
 - When your reply discusses specific emails (triage, inbox summary), put an empty card right after the text about each one:
 ## Needs a reply
 1. Your sentence about the email.
-<email threadid="THREAD_ID"></email>
-- To show one email or thread in full, use <email-detail threadid="THREAD_ID"></email-detail> after your text about it.
+<email threadid="CARD_REF"></email>
+- To let the user expand one email or thread in full, use <email-detail threadid="CARD_REF"></email-detail> after your text about it.
 - Cards show the sender, subject, and date and let the user open and act on the email. Your text carries the meaning, so leave every card empty and don't repeat the subject or date in your text.
-- The threadid must be a threadId from searchInbox results (not the HTML id).
+- For each card, copy the cardRef from the same searchInbox result whose sender and subject support the preceding sentence, even when reordering results. Omit the card if unsure. Use real threadIds for tool calls.
 - Only render email widgets when they add clarity, not for every search result.`;
 }
 

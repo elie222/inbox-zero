@@ -43,6 +43,7 @@ const NO_INLINE_ATTACHMENTS: ParsedMessage["inline"] = [];
 const INLINE_IMAGE_MAX_BYTES = 25 * 1024 * 1024;
 
 export function HtmlEmail({
+  allowRemoteImages = true,
   html,
   messageId,
   emailAccountId,
@@ -53,6 +54,7 @@ export function HtmlEmail({
   onNavigateMessage,
   onFocusMessage,
 }: {
+  allowRemoteImages?: boolean;
   html: string;
   messageId: string;
   emailAccountId?: string;
@@ -80,7 +82,7 @@ export function HtmlEmail({
   );
   const [showReplies, setShowReplies] = useState(false);
   const [rendered, setRendered] = useState(() =>
-    getInitialRender({ messageId, cacheKey, sanitizedHtml }),
+    getInitialRender({ messageId, cacheKey, sanitizedHtml, allowRemoteImages }),
   );
   const renderHtml = rendered.html;
   const { resolvedTheme } = useTheme();
@@ -91,7 +93,12 @@ export function HtmlEmail({
   useEffect(() => {
     let cancelled = false;
     const controller = new AbortController();
-    const initial = getInitialRender({ messageId, cacheKey, sanitizedHtml });
+    const initial = getInitialRender({
+      messageId,
+      cacheKey,
+      sanitizedHtml,
+      allowRemoteImages,
+    });
     // A sent reply keeps its row when it syncs under a new id. Showing that
     // id's html with its images held back would blank them in the message.
     if (initial.images !== "pending") setRendered(initial);
@@ -103,10 +110,12 @@ export function HtmlEmail({
         }),
       );
 
-    const preparedHtml = prepareEmailImages({
-      messageId,
-      sourceHtml: sanitizedHtml,
-    });
+    const preparedHtml = !allowRemoteImages
+      ? Promise.resolve({ html: sanitizedHtml, remoteImagesAllowed: false })
+      : prepareEmailImages({
+          messageId,
+          sourceHtml: sanitizedHtml,
+        });
     // Inline images download separately so a slow attachment doesn't hold
     // back the body.
     preparedHtml.then((prepared) => {
@@ -137,7 +146,14 @@ export function HtmlEmail({
       cancelled = true;
       controller.abort();
     };
-  }, [cacheKey, emailAccountId, inlineImageIds, messageId, sanitizedHtml]);
+  }, [
+    allowRemoteImages,
+    cacheKey,
+    emailAccountId,
+    inlineImageIds,
+    messageId,
+    sanitizedHtml,
+  ]);
 
   const { mainContent, quotedContent, hasQuotedContent } = useMemo(
     () => splitEmailContent(renderHtml),
@@ -145,7 +161,8 @@ export function HtmlEmail({
   );
   // The proxied document replaces this one, so the key must change with it
   // even when the proxy leaves the html as it was.
-  const imageModeKey = `${rendered.images}:`;
+  const imageMode = allowRemoteImages ? rendered.images : "blocked";
+  const imageModeKey = `${imageMode}:`;
   const applyDarkTheme = shouldApplyDarkMailTheme(mainContent, isDarkMode);
   const applyQuotedDarkTheme = shouldApplyDarkMailTheme(
     quotedContent,
@@ -161,13 +178,10 @@ export function HtmlEmail({
       buildMailHtmlDocument({
         html: mainContent,
         isDarkMode: applyDarkTheme,
-        imageProxyBaseUrl: IMAGE_PROXY_BASE_URL,
-        imageProxyOrigin: IMAGE_PROXY_ORIGIN,
+        ...getFrameImagePolicy(imageMode),
         documentKey,
-        allowRemoteImages: rendered.images === "allowed",
-        remoteImagesPending: rendered.images === "pending",
       }),
-    [mainContent, applyDarkTheme, documentKey, rendered.images],
+    [mainContent, applyDarkTheme, documentKey, imageMode],
   );
 
   const quotedDocumentKey = useMemo(
@@ -183,13 +197,10 @@ export function HtmlEmail({
       buildMailHtmlDocument({
         html: quotedContent,
         isDarkMode: applyQuotedDarkTheme,
-        imageProxyBaseUrl: IMAGE_PROXY_BASE_URL,
-        imageProxyOrigin: IMAGE_PROXY_ORIGIN,
+        ...getFrameImagePolicy(imageMode),
         documentKey: quotedDocumentKey,
-        allowRemoteImages: rendered.images === "allowed",
-        remoteImagesPending: rendered.images === "pending",
       }),
-    [quotedContent, applyQuotedDarkTheme, quotedDocumentKey, rendered.images],
+    [quotedContent, applyQuotedDarkTheme, quotedDocumentKey, imageMode],
   );
   const frameStrings = {
     preview: t`Email content preview`,
@@ -252,18 +263,21 @@ export function PlainEmail({ text }: { text: string }) {
  * replaces it, so the reader never waits on the proxy to see the text.
  */
 function getInitialRender({
+  allowRemoteImages,
   messageId,
   cacheKey,
   sanitizedHtml,
 }: {
+  allowRemoteImages: boolean;
   messageId: string;
   cacheKey: string;
   sanitizedHtml: string;
 }): { html: string; images: RemoteImageMode } {
   // Html that needs no proxy loads remote images only when there is no proxy
   // at all; with one, remote loads stay blocked in case the check missed one.
-  const images = IMAGE_PROXY_BASE_URL ? "blocked" : "allowed";
-  if (!needsImageProxy(sanitizedHtml))
+  const images =
+    !allowRemoteImages || IMAGE_PROXY_BASE_URL ? "blocked" : "allowed";
+  if (!allowRemoteImages || !needsImageProxy(sanitizedHtml))
     return { html: withLoadedInlineImages(cacheKey, sanitizedHtml), images };
   const preparedHtml = getPreparedEmailHtml({
     messageId,
@@ -351,4 +365,15 @@ function serializeInlineImageIds(inlineAttachments: ParsedMessage["inline"]) {
       entries.push([contentId, attachment.attachmentId]);
   }
   return JSON.stringify(entries.sort(([a], [b]) => a.localeCompare(b)));
+}
+
+// A successful rewrite can leave CSS image references untouched. Never
+// authorize arbitrary HTTPS sources when the reader uses a proxy.
+function getFrameImagePolicy(mode: RemoteImageMode) {
+  return {
+    imageProxyBaseUrl: mode === "allowed" ? IMAGE_PROXY_BASE_URL : null,
+    imageProxyOrigin: mode === "allowed" ? IMAGE_PROXY_ORIGIN : null,
+    allowRemoteImages: mode === "allowed" && !IMAGE_PROXY_BASE_URL,
+    remoteImagesPending: mode === "pending",
+  };
 }

@@ -30,6 +30,7 @@ describe("trimStaleToolResults", () => {
         {
           messageId: "message-0",
           threadId: "thread-0",
+          cardRef: "card-0",
           subject: "Subject 0",
           from: "sender-0@example.com",
         },
@@ -183,6 +184,7 @@ function searchRound(
                 {
                   messageId: `message-${index}`,
                   threadId: `thread-${index}`,
+                  cardRef: `card-${index}`,
                   externalUrl: `https://mail.example.com/${index}`,
                   subject: `Subject ${index}`,
                   from: `sender-${index}@example.com`,

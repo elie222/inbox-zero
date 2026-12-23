@@ -1,5 +1,6 @@
 "use client";
 
+import type { ThreadMessage } from "@/components/email-list/types";
 import { OpenedConversationAttachments } from "@/components/email-list/OpenedConversationAttachments";
 import {
   Children,
@@ -43,13 +44,14 @@ import { normalizeInlineEmailThreadIds } from "@/utils/ai/assistant/inline-email
 import { getEmailUrlForMessage } from "@/utils/url";
 import { formatShortDate } from "@/utils/date";
 import { extractEmailAddress, extractNameFromEmail } from "@/utils/email";
+import { MessageBodyRetry } from "@/components/email-list/MessageBodyRetry";
 import { toastError, toastSuccess } from "@/components/Toast";
 import { Button } from "@/components/ui/button";
 import { Tooltip } from "@/components/Tooltip";
 import { EmailAttachments } from "@/components/email-list/EmailAttachments";
 import { HtmlEmail, PlainEmail } from "@/components/email-list/EmailContents";
 import { EmailDetails } from "@/components/email-list/EmailDetails";
-import { useThread } from "@/hooks/useThread";
+import { useChatThread } from "@/components/assistant-chat/use-chat-thread";
 import { LoadingMiniSpinner } from "@/components/Loading";
 import { SenderIcon } from "@/components/SenderIcon";
 import { useAtom, useAtomValue } from "jotai";
@@ -355,9 +357,9 @@ export function InlineEmailCard({
   const { emailAccountId, provider, userEmail } = useAccount();
   const [actionState, setActionState] = useState<ActionState>("idle");
   const [markReadState, setMarkReadState] = useState<ActionState>("idle");
-  const [expanded, setExpanded] = useState(false);
   const [showDetails, setShowDetails] = useState(false);
   const threadId = resolveInlineEmailThreadId({ id, threadid, knownThreadIds });
+  const [expanded, toggleExpanded] = useExpandedThread(threadId);
   const mailScreenMounted = useAtomValue(mailScreenMountedAtom);
   const [preview, setPreview] = useAtom(mailPreviewAtom);
   // Beside the mail screen there's room to show the whole email there.
@@ -373,7 +375,7 @@ export function InlineEmailCard({
       setPreview(isPreviewed ? null : { emailAccountId, threadId });
       return;
     }
-    setExpanded(!expanded);
+    toggleExpanded();
   }
 
   const meta = threadId ? emailLookup.get(threadId) : undefined;
@@ -534,7 +536,7 @@ export function InlineEmailCard({
                   <DropdownMenuItem
                     onClick={() => {
                       setShowDetails((v) => !v);
-                      if (!expanded) setExpanded(true);
+                      if (!expanded) toggleExpanded();
                     }}
                   >
                     <InfoIcon className="mr-2 size-4" />
@@ -594,6 +596,7 @@ export function InlineEmailDetail({
   const { t, i18n } = useLingui();
   const { provider, userEmail } = useAccount();
   const threadId = resolveInlineEmailThreadId({ id, threadid, knownThreadIds });
+  const [expanded, toggleExpanded] = useExpandedThread(threadId);
   const meta = threadId ? emailLookup.get(threadId) : undefined;
   const externalUrl = getInlineEmailExternalUrl({
     threadId,
@@ -604,26 +607,44 @@ export function InlineEmailDetail({
   });
 
   return (
-    <div className="my-2 overflow-hidden rounded-lg border bg-card shadow-sm">
-      <div className="flex items-center justify-between gap-3 border-b px-3 py-2">
-        <div className="min-w-0">
-          <div className="truncate text-sm font-medium">
-            {meta?.subject || t`Email`}
-          </div>
-          {meta ? (
-            <div className="text-xs text-muted-foreground">
-              {meta.from}
-              {" · "}
-              {formatShortDate(new Date(meta.date), {
-                lowercase: true,
-                locale: i18n.locale,
-              })}
-            </div>
-          ) : null}
-          {children ? (
-            <div className="mt-1 text-xs text-muted-foreground">{children}</div>
-          ) : null}
-        </div>
+    <div
+      data-inline-email-detail=""
+      className="my-2 overflow-hidden rounded-lg border bg-card shadow-sm"
+    >
+      <div className="flex items-center justify-between gap-3 px-3">
+        <button
+          type="button"
+          className="flex min-w-0 flex-1 items-center gap-2 py-2 text-left"
+          aria-expanded={expanded}
+          disabled={!threadId}
+          onClick={toggleExpanded}
+        >
+          <span className="min-w-0 flex-1">
+            <span className="block truncate text-sm font-medium">
+              {meta?.subject || t`Email`}
+            </span>
+            {meta ? (
+              <span className="block text-xs text-muted-foreground">
+                {meta.from}
+                {" · "}
+                {formatShortDate(new Date(meta.date), {
+                  lowercase: true,
+                  locale: i18n.locale,
+                })}
+              </span>
+            ) : null}
+            {children ? (
+              <span className="block mt-1 text-xs text-muted-foreground">
+                {children}
+              </span>
+            ) : null}
+          </span>
+          {expanded ? (
+            <ChevronDownIcon className="size-4 shrink-0" />
+          ) : (
+            <ChevronRightIcon className="size-4 shrink-0" />
+          )}
+        </button>
         {externalUrl ? (
           <Tooltip content={t`Open in email`}>
             <a
@@ -637,15 +658,25 @@ export function InlineEmailDetail({
           </Tooltip>
         ) : null}
       </div>
-      {threadId ? (
-        <EmailPreview threadId={threadId} compact />
-      ) : (
+      {expanded && threadId && <EmailPreview threadId={threadId} compact />}
+      {!threadId && (
         <div className="px-3 py-2 text-xs text-muted-foreground">
           <Trans>No email content found.</Trans>
         </div>
       )}
     </div>
   );
+}
+
+// Streaming markup can replace the thread at the same position. Only load
+// the conversation the user actually opened.
+function useExpandedThread(threadId: string | undefined) {
+  const [openedId, setOpenedId] = useState<string>();
+  const expanded = Boolean(threadId && openedId === threadId);
+  return [
+    expanded,
+    () => setOpenedId(expanded ? undefined : threadId),
+  ] as const;
 }
 
 function InlineEmailCardBody({
@@ -731,7 +762,7 @@ function getRowStateClass({
 
 function collectThreadIds(
   children: ReactNode,
-  knownThreadIds: Set<string> | null,
+  knownThreadIds: Map<string, string> | null,
 ): string[] {
   const ids: string[] = [];
   Children.forEach(children, (child) => {
@@ -759,8 +790,35 @@ function EmailPreview({
 }) {
   const { t } = useLingui();
   const { emailAccountId } = useAccount();
-  const { data, isLoading, error } = useThread({ id: threadId });
+  const {
+    data,
+    isLoading,
+    error,
+    incomplete,
+    missingBodyIds,
+    retryBody,
+    failedBodyRetries,
+    canRetryHistory,
+    mutate,
+    reconnectUrl,
+  } = useChatThread({
+    id: threadId,
+  });
 
+  const [anchor, setAnchor] = useState<string>();
+  const messages = data?.thread.messages;
+  const pages = useMemo(() => previewPages(messages ?? []), [messages]);
+
+  const reconnect = reconnectUrl && (
+    <a className="underline" href={reconnectUrl}>
+      <Trans>Reconnect</Trans>
+    </a>
+  );
+  const retry = canRetryHistory && (
+    <Button size="xs-2" variant="ghost" onClick={() => mutate()}>
+      <Trans>Retry</Trans>
+    </Button>
+  );
   if (isLoading) {
     return (
       <div className="flex justify-center px-3 py-4 text-muted-foreground">
@@ -772,12 +830,20 @@ function EmailPreview({
   if (error) {
     return (
       <div className="px-3 py-2 text-xs text-muted-foreground">
-        <Trans>Could not load email content: {error.error}</Trans>
+        <Trans>Could not load email content: {error.message}</Trans> {reconnect}
+        {retry}
       </div>
     );
   }
 
+  const historyNotice = incomplete && (
+    <p className="text-xs text-muted-foreground">
+      <Trans>This email history is incomplete.</Trans> {reconnect}
+      {retry}
+    </p>
+  );
   if (!data?.thread?.messages?.length) {
+    if (historyNotice) return historyNotice;
     return (
       <div className="px-3 py-2 text-xs text-muted-foreground">
         <Trans>No email content found.</Trans>
@@ -785,55 +851,133 @@ function EmailPreview({
     );
   }
 
-  const lastMessage = data.thread.messages[data.thread.messages.length - 1];
-
-  const body = (
+  // Follow new replies by default, but keep a selected older reply in view during sync.
+  const selected = anchor
+    ? pages.findIndex((page) => page.some((message) => message.id === anchor))
+    : -1;
+  const index = selected < 0 ? pages.length - 1 : selected;
+  const controls = pages.length > 1 && (
+    <div className="flex flex-wrap items-center justify-between gap-1 border-b px-2 py-1 text-xs text-muted-foreground">
+      <Button
+        size="xs-2"
+        variant="ghost"
+        disabled={index === 0}
+        onClick={() => setAnchor(pages[index - 1]?.[0]?.id)}
+      >
+        <Trans>Previous messages</Trans>
+      </Button>
+      <span className="tabular-nums">
+        {index + 1} / {pages.length}
+      </span>
+      <Button
+        size="xs-2"
+        variant="ghost"
+        disabled={index === pages.length - 1}
+        onClick={() =>
+          setAnchor(
+            index + 1 === pages.length - 1
+              ? undefined
+              : pages[index + 1]?.[0]?.id,
+          )
+        }
+      >
+        <Trans>Next messages</Trans>
+      </Button>
+    </div>
+  );
+  const content = (
     <OpenedConversationAttachments
+      messages={data.thread.messages}
       emailAccountId={emailAccountId}
       threadId={threadId}
       allowUncached
     >
-      {lastMessage.textHtml ? (
-        <HtmlEmail
-          // A newer message is a different email, not an update of this one.
-          key={lastMessage.id}
-          emailAccountId={emailAccountId}
-          html={lastMessage.textHtml}
-          inlineAttachments={lastMessage.inline}
-          messageId={lastMessage.id}
-        />
-      ) : (
-        <PlainEmail
-          text={
-            lastMessage.textPlain ||
-            lastMessage.snippet ||
-            t`No content available.`
-          }
-        />
-      )}
+      {controls}
+      <div key={index} className="max-h-[32rem] overflow-auto px-4 py-3">
+        {historyNotice}
+        {pages[index].map((message) => (
+          <div
+            key={message.id}
+            className="border-b py-3 first:pt-0 last:border-0 last:pb-0"
+          >
+            {showDetails ? (
+              <EmailDetails message={message} />
+            ) : (
+              data.thread.messages.length > 1 && (
+                <div className="mb-2 text-xs font-medium">
+                  {message.headers?.from}
+                </div>
+              )
+            )}
+            {!missingBodyIds?.has(message.id) &&
+              failedBodyRetries?.has(message.id) && (
+                <MessageBodyRetry
+                  retry={() => failedBodyRetries.get(message.id)?.()}
+                />
+              )}
+            {missingBodyIds?.has(message.id) ? (
+              <div className="text-sm text-muted-foreground">
+                {message.snippet || t`No content available.`}
+                <MessageBodyRetry retry={() => retryBody?.(message.id)} />
+              </div>
+            ) : message.textHtml ? (
+              <HtmlEmail
+                allowRemoteImages={false}
+                emailAccountId={emailAccountId}
+                html={message.textHtml}
+                inlineAttachments={message.inline}
+                messageId={message.id}
+              />
+            ) : (
+              <PlainEmail
+                text={
+                  message.textPlain ||
+                  message.snippet ||
+                  t`No content available.`
+                }
+              />
+            )}
 
-      {lastMessage.attachments?.length ? (
-        <EmailAttachments message={lastMessage} />
-      ) : null}
+            {message.attachments?.length ? (
+              <EmailAttachments message={message} />
+            ) : null}
+          </div>
+        ))}
+      </div>
     </OpenedConversationAttachments>
   );
-
-  if (compact) {
-    return <div className="max-h-[32rem] overflow-auto px-4 py-3">{body}</div>;
-  }
+  if (compact) return content;
 
   return (
     <div className="border-t bg-muted/40 p-3">
-      <div className="max-h-[32rem] overflow-auto rounded-md border bg-background px-4 py-3 shadow-xs">
-        {showDetails ? (
-          <div className="mb-3">
-            <EmailDetails message={lastMessage} />
-          </div>
-        ) : null}
-        {body}
-      </div>
+      <div className="rounded-md border bg-background shadow-xs">{content}</div>
     </div>
   );
+}
+
+// Each HTML message mounts a separate frame. Bound both frame count and combined
+// text per page, leaving a single oversized message intact on its own page.
+function previewPages(messages: ThreadMessage[]) {
+  const pages: ThreadMessage[][] = [];
+  let page: ThreadMessage[] = [];
+  let length = 0;
+  for (const message of messages) {
+    const size = (
+      message.textHtml ||
+      message.textPlain ||
+      message.snippet ||
+      ""
+    ).length;
+    if (page.length && (page.length >= 5 || length + size > 256 * 1024)) {
+      pages.push(page);
+      page = [];
+      length = 0;
+    }
+    page.push(message);
+    length += size;
+  }
+  if (page.length) pages.push(page);
+  return pages;
 }
 
 // Models sometimes drop or change a character when copying a thread ID. Only
@@ -846,11 +990,11 @@ function resolveInlineEmailThreadId({
 }: {
   id?: string;
   threadid?: string;
-  knownThreadIds: Set<string> | null;
+  knownThreadIds: Map<string, string> | null;
 }) {
   const threadId = getRawInlineEmailThreadId({ id, threadid });
   if (!threadId || !knownThreadIds) return threadId;
-  return knownThreadIds.has(threadId) ? threadId : undefined;
+  return knownThreadIds.get(threadId);
 }
 
 function getRawInlineEmailThreadId({

@@ -29,3 +29,16 @@ export function closeDraftSession(
   if (saving) return "wait";
   return saved ? "release" : "flush";
 }
+
+export function draftDownloadInvalidated(
+  messageId: string,
+  copies: string[],
+  available: Set<string>,
+  suppressed: boolean,
+) {
+  if (suppressed) return true;
+  const newest = newestAvailableCopy(copies, available);
+  return (
+    newest !== undefined && copies.indexOf(newest) > copies.indexOf(messageId)
+  );
+}

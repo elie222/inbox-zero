@@ -2,7 +2,7 @@
 
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import type { ReactNode } from "react";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, describe, expect, it, vi } from "vitest";
 import { ThreadReader } from "@/app/(app)/[emailAccountId]/mail/ThreadReader";
 import type { ThreadMessage } from "@/components/email-list/types";
 import { hideSendingDraftMessages } from "@/hooks/useHiddenDraftMessageIds";
@@ -17,8 +17,13 @@ vi.mock("@/app/(app)/[emailAccountId]/mail/ReaderToolbar", () => ({
   ReaderToolbar: ({ subject }: { subject: string }) => <h1>{subject}</h1>,
 }));
 vi.mock("@/components/email-list/EmailThread", () => ({
-  EmailThread: ({ renderToolbar }: { renderToolbar: () => ReactNode }) =>
-    renderToolbar(),
+  EmailThread: ({
+    renderToolbar,
+    allowRemoteImages = true,
+  }: {
+    renderToolbar: () => ReactNode;
+    allowRemoteImages?: boolean;
+  }) => <div data-remote-images={allowRemoteImages}>{renderToolbar()}</div>,
 }));
 vi.mock("@/components/team-comments/PublisherDiscussion", () => ({
   PublisherDiscussion: () => null,
@@ -30,11 +35,50 @@ class MockResizeObserver {
   disconnect() {}
 }
 
-(globalThis as { ResizeObserver?: typeof MockResizeObserver }).ResizeObserver =
-  MockResizeObserver;
+vi.stubGlobal("ResizeObserver", MockResizeObserver);
+afterAll(() => vi.unstubAllGlobals());
 
 describe("ThreadReader", () => {
   afterEach(cleanup);
+
+  it("keeps remote images blocked for a conversation opened from chat", () => {
+    const { container } = renderReader({
+      messages: [createMessage("message-1", "Preview", ["INBOX"])],
+      refetch: vi.fn(),
+      localAvailability: {
+        allowRemoteImages: false,
+        missingBodyIds: new Set(),
+        outgoing: [],
+        sendOperationIds: new Map(),
+        hasMore: false,
+        loadingMore: false,
+        loadMore: vi.fn(),
+      },
+    });
+    expect(
+      container.querySelector('[data-remote-images="false"]'),
+    ).toBeTruthy();
+  });
+
+  it("warns when later messages exceed the desktop limit", () => {
+    renderReader({
+      messages: [createMessage("message-1", "Preview", ["INBOX"])],
+      refetch: vi.fn(),
+      localAvailability: {
+        missingBodyIds: new Set(),
+        outgoing: [],
+        sendOperationIds: new Map(),
+        hasMore: true,
+        canLoadMore: false,
+        loadingMore: false,
+        loadMore: vi.fn(),
+      },
+    });
+    expect(
+      screen.queryByRole("button", { name: "Load older messages" }),
+    ).toBeNull();
+    expect(screen.getByText("This email history is incomplete.")).toBeTruthy();
+  });
 
   it("explains a thread that failed to load and offers a retry", () => {
     const refetch = vi.fn();
@@ -90,7 +134,9 @@ function renderReader({
   error,
   refetch,
   messages = [],
+  localAvailability,
 }: {
+  localAvailability?: Parameters<typeof ThreadReader>[0]["localAvailability"];
   error?: Parameters<typeof ThreadReader>[0]["error"];
   refetch: () => void;
   messages?: ThreadMessage[];
@@ -104,6 +150,7 @@ function renderReader({
       layout="split"
       loading={false}
       messages={messages}
+      localAvailability={localAvailability}
       onSnooze={vi.fn()}
       onArchive={vi.fn()}
       isUnread={false}

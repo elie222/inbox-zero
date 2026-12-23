@@ -1,5 +1,6 @@
 import { z } from "zod";
 import {
+  MAX_CONVERSATION_PAGE_SIZE,
   conversationQuerySchema,
   mailboxCountsQuerySchema,
   mailboxViewSchema,
@@ -13,6 +14,7 @@ import {
   conversationKeySchema,
   draftKeySchema,
   messageKeySchema,
+  messageIdSchema,
   operationKeySchema,
   accountIdSchema,
 } from "../identities";
@@ -130,7 +132,9 @@ export const mailIpcRequestSchema = z.discriminatedUnion("method", [
     payload: z.object({
       key: conversationKeySchema,
       after: z.string().nullable(),
-      pageSize: z.number().int().min(1).max(100),
+      pageSize: z.number().int().min(1).max(MAX_CONVERSATION_PAGE_SIZE),
+      includeUnscopedDeletions: z.boolean().optional(),
+      checkMessageIds: z.array(messageIdSchema).max(1000).optional(),
     }),
   }),
   z.object({

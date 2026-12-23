@@ -10,7 +10,11 @@ import {
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { useStableCallback } from "@/app/(app)/[emailAccountId]/mail/use-stable-callback";
-import { ThreadContent } from "@/components/EmailViewer";
+import type { ThreadMessage } from "@/components/email-list/types";
+import { useChatThread } from "@/components/assistant-chat/use-chat-thread";
+import { EmailThread } from "@/components/email-list/EmailThread";
+import { LoadingContent } from "@/components/LoadingContent";
+import { ErrorBoundary } from "@/components/ErrorBoundary";
 import { useAccount } from "@/providers/EmailAccountProvider";
 import { isGoogleProvider } from "@/utils/email/provider-types";
 
@@ -23,10 +27,22 @@ export function MailPreviewOverlay({
   threadId: string;
   onClose: () => void;
   onNavigate: (threadId: string) => void;
-  onOpenInReader: () => void;
+  onOpenInReader: (messages: ThreadMessage[]) => void;
 }) {
   const { t } = useLingui();
   const { provider } = useAccount();
+  const {
+    data,
+    isLoading,
+    error,
+    mutate,
+    incomplete,
+    canOpenInReader,
+    missingBodyIds,
+    failedBodyRetries,
+    reconnectUrl,
+    canRetryHistory,
+  } = useChatThread({ id: threadId });
   // The chat's cards live in another part of the page, so their order is read
   // from the document. It's re-read on every step, so new cards are picked up.
   const [position, setPosition] = useState(() => getPosition(threadId));
@@ -129,7 +145,12 @@ export function MailPreviewOverlay({
           variant="ghost"
         />
         <div className="ml-auto flex items-center gap-1">
-          <Button size="xs-2" variant="ghost" onClick={onOpenInReader}>
+          <Button
+            size="xs-2"
+            variant="ghost"
+            disabled={!canOpenInReader}
+            onClick={() => onOpenInReader(data?.thread.messages ?? [])}
+          >
             <Trans>Open in reader</Trans>
           </Button>
           <Button
@@ -143,11 +164,40 @@ export function MailPreviewOverlay({
         </div>
       </div>
       <div className="min-h-0 flex-1 overflow-y-auto px-6 py-4">
-        <ThreadContent
+        <ErrorBoundary
           key={threadId}
-          threadId={threadId}
-          showReplyButton={isGoogleProvider(provider)}
-        />
+          extra={{ component: "MailPreviewOverlay", threadId }}
+        >
+          {reconnectUrl && (
+            <a className="underline" href={reconnectUrl}>
+              <Trans>Reconnect</Trans>
+            </a>
+          )}
+          {!reconnectUrl &&
+            (canRetryHistory || Boolean(missingBodyIds?.size)) && (
+              <Button size="xs-2" variant="ghost" onClick={() => mutate()}>
+                <Trans>Retry</Trans>
+              </Button>
+            )}
+          <LoadingContent loading={isLoading} error={error}>
+            {incomplete && (
+              <p className="text-xs text-muted-foreground">
+                <Trans>This email history is incomplete.</Trans>
+              </p>
+            )}
+            {data && (
+              <EmailThread
+                allowRemoteImages={false}
+                messages={data.thread.messages}
+                missingBodyIds={missingBodyIds}
+                failedBodyRetries={failedBodyRetries}
+                refetch={mutate}
+                showReplyButton={isGoogleProvider(provider)}
+                withHeader
+              />
+            )}
+          </LoadingContent>
+        </ErrorBoundary>
       </div>
     </section>
   );

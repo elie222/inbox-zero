@@ -17,6 +17,7 @@ export function createQueryRegistry() {
       load: () => Promise<{ revision: LocalRevision; data: T }>,
       accountIds?: readonly string[],
       conversationId?: string,
+      options?: { publishRevisionChanges?: boolean },
     ): QueryHandle<T> {
       let group = groups.get(key) as QueryGroup<T> | undefined;
       if (!group) {
@@ -27,6 +28,7 @@ export function createQueryRegistry() {
           },
           accountIds ? new Set(accountIds) : null,
           conversationId ?? null,
+          options?.publishRevisionChanges ?? false,
         );
         groups.set(key, group as QueryGroup<unknown>);
       }
@@ -136,6 +138,7 @@ function createGroup<T>(
   onEmpty: () => void,
   accountIds: ReadonlySet<string> | null,
   conversationId: string | null,
+  publishRevisionChanges: boolean,
 ): QueryGroup<T> {
   const handles = new Set<MutableHandle<T>>();
   let latestRead = 0;
@@ -152,7 +155,10 @@ function createGroup<T>(
       // The revision is database-wide, so most refreshes follow unrelated
       // writes; skip republishing identical data. Query data is plain schema
       // data (no Map, Set, or Date), so comparing its JSON form is faithful.
-      const data = JSON.stringify(loaded.data);
+      // Cross-query comparisons need proof the same data was checked again.
+      const data = JSON.stringify(
+        publishRevisionChanges ? loaded : loaded.data,
+      );
       const unchanged = data === publishedData;
       publishedData = data;
       const snapshot: QuerySnapshot<T> = {

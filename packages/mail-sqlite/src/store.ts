@@ -106,6 +106,7 @@ const HYDRATION_JOB_KEY_LIMIT = 20;
 
 export type SqliteMailStoreOptions = {
   maxPendingOperations?: number;
+  readerPageLimit?: number;
   runtime?: Pick<HostRuntime, "randomId" | "sha256" | "nowMs">;
   /** Defaults to the Compression Streams API; Node hosts pass zlib. */
   bodyCodec?: MessageBodyCodec;
@@ -121,8 +122,9 @@ export async function createSqliteMailStore(
   const runtime = resolveStoreRuntime(options.runtime);
   const digest = (value: unknown) => hashCanonical(value, runtime.sha256);
   const bodyCodec = options.bodyCodec ?? streamBodyCodec;
+  const deletionSession = runtime.randomId();
   await driver.write(async (tx) => {
-    await migrateMailbox(tx, runtime.randomId());
+    await migrateMailbox(tx, deletionSession);
   });
   await migrateCompressedMessageBodies(driver, bodyCodec);
   const capabilities = await probeSqliteCapabilities(driver);
@@ -244,6 +246,7 @@ export async function createSqliteMailStore(
           "sync_streams",
           "bootstrap_seen_messages",
           "bootstrap_existing_messages",
+          "unscoped_deletions",
           "bootstrap_scans",
           "coverage",
           "sync_jobs",
@@ -1230,6 +1233,8 @@ export async function createSqliteMailStore(
               messageId: String(after[0].message_id),
             }
           : null;
+        const readerOrder = `${replacedDrafts.length ? `AND NOT (in_draft = 1 AND message_id IN (${replacedDrafts.map(() => "?").join(",")}))` : ""}
+           ORDER BY received_at_ms ASC, message_id ASC`;
         const rows = await tx.query(
           `SELECT * FROM effective_messages
            WHERE account_id = ? AND conversation_id = ?
@@ -1238,8 +1243,7 @@ export async function createSqliteMailStore(
                OR received_at_ms > ?
                OR (received_at_ms = ? AND message_id > ?)
              )
-             ${replacedDrafts.length ? `AND NOT (in_draft = 1 AND message_id IN (${replacedDrafts.map(() => "?").join(",")}))` : ""}
-           ORDER BY received_at_ms ASC, message_id ASC
+             ${readerOrder}
            LIMIT ?`,
           [
             key.accountId,
@@ -1252,6 +1256,64 @@ export async function createSqliteMailStore(
             page.pageSize + 1,
           ],
         );
+        // Desktop grows the first page in place. Extra local rows (including drafts)
+        // can push a provider reply past its ceiling even if the reply is synced.
+        const { readerPageLimit } = options;
+        const readerRows =
+          readerPageLimit &&
+          page.includeUnscopedDeletions &&
+          rows.length > page.pageSize
+            ? await tx.query(
+                `SELECT message_id FROM effective_messages
+               WHERE account_id = ? AND conversation_id = ?
+               ${readerOrder} LIMIT ?`,
+                [
+                  key.accountId,
+                  key.conversationId,
+                  ...replacedDrafts,
+                  readerPageLimit + 1,
+                ],
+              )
+            : [];
+        const checkedIds = page.checkMessageIds;
+        const membershipFilter = checkedIds
+          ? "AND message_id IN (SELECT value FROM json_each(?))"
+          : "";
+        const membershipParams = [key.accountId, key.conversationId];
+        if (checkedIds) membershipParams.push(JSON.stringify(checkedIds));
+        const deleted = await tx.query(
+          `SELECT message_id FROM messages
+           WHERE account_id = ? AND conversation_id = ? AND deleted = 1 ${membershipFilter} LIMIT 1001`,
+          membershipParams,
+        );
+        const unscoped =
+          checkedIds || page.includeUnscopedDeletions
+            ? await tx.query(
+                `SELECT message_id FROM unscoped_deletions WHERE account_id = ? ${membershipFilter} LIMIT 1001`,
+                checkedIds
+                  ? [key.accountId, JSON.stringify(checkedIds)]
+                  : [key.accountId],
+              )
+            : [];
+        const deletedRows = checkedIds ? [...deleted, ...unscoped] : deleted;
+        const deletionOverflow =
+          deletedRows.length > 1000 || unscoped.length > 1000;
+        const matched = checkedIds
+          ? await tx.query(
+              `SELECT message_id FROM effective_messages
+               WHERE account_id = ? AND conversation_id = ? ${membershipFilter}`,
+              membershipParams,
+            )
+          : undefined;
+        const recentMessages =
+          rows.length > page.pageSize
+            ? await tx.query(
+                `SELECT message_id FROM effective_messages
+               WHERE account_id = ? AND conversation_id = ? AND in_draft = 0
+               ORDER BY received_at_ms DESC, message_id DESC LIMIT 1000`,
+                [key.accountId, key.conversationId],
+              )
+            : [];
         const slice = rows.slice(0, page.pageSize);
         const contents = await tx.query(
           `SELECT message_id, html, text, attachments_json, is_meeting_invitation FROM message_content WHERE account_id = ? AND message_id IN (${slice.map(() => "?").join(",") || "NULL"})`,
@@ -1279,6 +1341,35 @@ export async function createSqliteMailStore(
           revision,
           view: {
             key,
+            ...(matched && {
+              matchedMessageIds: matched.map((row) => String(row.message_id)),
+            }),
+            ...(page.includeUnscopedDeletions && { deletionSession }),
+            ...(page.includeUnscopedDeletions &&
+              unscoped.length > 0 &&
+              unscoped.length <= 1000 && {
+                unscopedDeletionIds: unscoped.map((row) =>
+                  String(row.message_id),
+                ),
+              }),
+            ...((deletedRows.length > 0 || deletionOverflow) && {
+              deletedMessageIds: deletionOverflow
+                ? ("overflow" as const)
+                : deletedRows.map((row) => String(row.message_id)),
+            }),
+            ...(readerPageLimit &&
+              rows.length > page.pageSize && { readerPageLimit }),
+            ...(readerPageLimit &&
+              readerRows.length > readerPageLimit && {
+                readerMessageIds: readerRows
+                  .slice(0, readerPageLimit)
+                  .map((row) => String(row.message_id)),
+              }),
+            ...(recentMessages.length > 0 && {
+              recentNonDraftMessageIds: recentMessages.map((row) =>
+                String(row.message_id),
+              ),
+            }),
             messages: slice.map((row) => {
               const content = contentById.get(String(row.message_id));
               return {
@@ -2451,6 +2542,7 @@ async function resetAccountForGeneration(
     "sync_streams",
     "bootstrap_seen_messages",
     "bootstrap_existing_messages",
+    "unscoped_deletions",
     "bootstrap_scans",
     "coverage",
     "sync_jobs",
@@ -2958,6 +3050,19 @@ async function applyChange(
     return confirmed;
   }
   if (change.kind === "message_deleted") {
+    // Provider deletes can precede the first local copy and carry no conversation ID.
+    if (change.evidence !== "discard_draft") {
+      await tx.execute(
+        `INSERT OR REPLACE INTO unscoped_deletions(account_id, message_id, deleted_at)
+       SELECT ?, ?, unixepoch() WHERE NOT EXISTS (SELECT 1 FROM messages WHERE account_id = ? AND message_id = ?)`,
+        [
+          change.key.accountId,
+          change.key.messageId,
+          change.key.accountId,
+          change.key.messageId,
+        ],
+      );
+    }
     await tx.execute(
       "UPDATE messages SET deleted = 1 WHERE account_id = ? AND message_id = ?",
       [change.key.accountId, change.key.messageId],

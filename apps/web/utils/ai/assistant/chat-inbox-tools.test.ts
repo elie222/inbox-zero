@@ -1331,6 +1331,35 @@ describe("chat inbox tools - bulk pagination guidance (INB-134)", () => {
     expect(countMessages).not.toHaveBeenCalled();
   });
 
+  it("distinguishes similar Outlook threads even when sender and subject are identical", async () => {
+    const messages = ["AAAAAAB+/", "AAAAAAC+/"].map((threadId, i) =>
+      getMockMessage({
+        id: `message-${i}`,
+        threadId,
+        subject: "Weekly invoice",
+        from: "billing@shop.example",
+      }),
+    );
+    vi.mocked(createEmailProvider).mockResolvedValue({
+      searchMessages: vi.fn().mockResolvedValue({ messages }),
+      getLabels: vi.fn().mockResolvedValue([]),
+    } as any);
+    const search = searchInboxTool({
+      email: TEST_EMAIL,
+      emailAccountId: "email-account-1",
+      provider: "microsoft",
+      logger,
+    });
+    const result = await (search.execute as any)({
+      query: "invoice",
+      limit: 20,
+    });
+    const [first, second] = result.messages;
+    expect(first.cardRef).toContain("shop-weekly-invoice");
+    expect(second.cardRef).toEqual(expect.any(String));
+    expect(first.cardRef).not.toBe(second.cardRef);
+  });
+
   it("searchInbox result signals when more pages remain (hasMore)", async () => {
     (createEmailProvider as any).mockResolvedValue({
       searchMessages: vi.fn().mockResolvedValue({

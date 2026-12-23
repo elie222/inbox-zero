@@ -16,6 +16,7 @@ export const swrFetcher = async (
   url: string,
   init?: RequestInit | undefined,
   emailAccountId?: string | null,
+  { redirectOnAuthError = true } = {},
 ) => {
   const headers = new Headers(init?.headers);
 
@@ -62,14 +63,12 @@ export const swrFetcher = async (
     }
 
     if (
-      errorData.errorCode === NO_REFRESH_TOKEN_ERROR_CODE ||
-      errorData.errorCode === MICROSOFT_AUTH_EXPIRED_ERROR_CODE
+      redirectOnAuthError &&
+      emailAccountId &&
+      needsEmailConsent(errorData.errorCode)
     ) {
-      if (emailAccountId) {
-        const redirectUrl = prefixPath(emailAccountId, "/permissions/consent");
-        redirectToSafeUrl(redirectUrl);
-        return;
-      }
+      redirectToSafeUrl(prefixPath(emailAccountId, "/permissions/consent"));
+      return;
     }
 
     const errorMessage = getSWRFetchErrorMessage(errorData);
@@ -99,3 +98,10 @@ export const swrFetcher = async (
 
   return res.json();
 };
+
+export function needsEmailConsent(code: unknown) {
+  return (
+    code === NO_REFRESH_TOKEN_ERROR_CODE ||
+    code === MICROSOFT_AUTH_EXPIRED_ERROR_CODE
+  );
+}
