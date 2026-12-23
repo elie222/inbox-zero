@@ -17,7 +17,7 @@ import type {
   MessageKey,
   OperationKey,
 } from "./identities";
-import type { OperationState } from "./operations";
+import { HELD_SEND_CANCEL_TIMEOUT_MS, type OperationState } from "./operations";
 import {
   MAX_CHANGES_BATCH_READS,
   type MailboxSource,
@@ -346,11 +346,23 @@ export function createMailEngine(input: {
       }
       const held = await store.readHeldSend(key);
       if (!held || !executor.cancel) return local;
-      const remote = await executor.cancel({
-        operation: held,
-        signal: new AbortController().signal,
-      });
-      if (remote.status !== "cancelled") return { status: remote.status };
+      const controller = new AbortController();
+      const timer = setTimeout(
+        () => controller.abort(),
+        HELD_SEND_CANCEL_TIMEOUT_MS,
+      );
+      try {
+        const remote = await executor.cancel({
+          operation: held,
+          signal: controller.signal,
+        });
+        if (remote.status !== "cancelled") return { status: remote.status };
+      } catch (error) {
+        if (controller.signal.aborted) return { status: "unavailable" };
+        throw error;
+      } finally {
+        clearTimeout(timer);
+      }
       const result = await store.cancelHeldSend(key);
       await queries.refreshAccount(key.accountId);
       return result;

@@ -9,7 +9,10 @@ import {
 } from "@/components/Toast";
 import { getShortcutHint } from "@/lib/shortcuts/registry";
 import type { MailClient } from "@inboxzero/mail-core/engine";
-import type { OperationStatus } from "@inboxzero/mail-core/operations";
+import {
+  HELD_SEND_CANCEL_TIMEOUT_MS,
+  type OperationStatus,
+} from "@inboxzero/mail-core/operations";
 
 export const UNDO_SEND_DELAY_MS = 10_000;
 const UNDO_SEND_TOAST_ID = "undo-send";
@@ -206,12 +209,24 @@ export async function undoPendingSend() {
 }
 
 async function cancelSend(current: PendingUndoSend) {
-  const result = await current.client
-    .cancelOperation({
+  // A stalled worker may never relay the engine's timeout. Allow time for
+  // the engine to persist a confirmed cancellation before giving up locally.
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const deadline = new Promise<{ status: "unavailable" }>((resolve) => {
+    timer = setTimeout(
+      () => resolve({ status: "unavailable" }),
+      HELD_SEND_CANCEL_TIMEOUT_MS + 5000,
+    );
+  });
+  const result = await Promise.race([
+    current.client.cancelOperation({
       accountId: current.emailAccountId,
       operationId: current.operationId,
-    })
-    .catch(() => ({ status: "unavailable" as const }));
+    }),
+    deadline,
+  ])
+    .catch(() => ({ status: "unavailable" as const }))
+    .finally(() => clearTimeout(timer));
   if (!("result" in current.state)) return current.state.status === "cancelled";
   if (result.status === "cancelled") {
     dismissOffer(current);
