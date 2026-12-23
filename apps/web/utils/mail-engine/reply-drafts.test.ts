@@ -235,13 +235,18 @@ describe("local reply drafts", () => {
       content: {
         subject: "New tab",
         conversationId: replyIdentity.threadId,
-        clientState: JSON.stringify({ ...content, updatedAt: Date.now() }),
+        clientState: JSON.stringify({
+          ...content,
+          values: { ...content.values, subject: "New tab" },
+          updatedAt: Date.now(),
+        }),
       },
     });
     await writer.clear();
     expect(getReplyDraftThreadKeys()).toBe("");
-    await hydrateReplyDrafts("account");
-    expect((await getReplyDraft(replyIdentity))?.content).toBeNull();
+    expect((await getReplyDraft(replyIdentity))?.content?.values.subject).toBe(
+      "New tab",
+    );
     expect((await client.readDraft(key)).content?.subject).toBe("New tab");
   });
 

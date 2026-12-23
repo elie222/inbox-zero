@@ -291,12 +291,11 @@ async function waitForSettlement({
     let timeout = setTimeout(() => {
       const cancellation = pendingCancellation?.();
       if (!cancellation) return pending();
-      // Keep the same observer until either source answers. A stalled worker
-      // must not keep the subscription alive indefinitely.
+      // An unavailable cancellation can still have committed. Give the
+      // mailbox poll a bounded chance to confirm the outcome.
       timeout = setTimeout(pending, READER_EMAIL_SETTLEMENT_TIMEOUT_MS);
       cancellation.then((undone) => {
         if (undone) finish({ status: "cancelled" });
-        else pending();
       }, pending);
     }, settlementTimeoutMs);
     inspect();

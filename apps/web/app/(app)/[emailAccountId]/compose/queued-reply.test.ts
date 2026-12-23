@@ -449,6 +449,27 @@ describe("queueReaderEmail", () => {
     }
   });
 
+  it("keeps polling through an unavailable cancellation response", async () => {
+    vi.useFakeTimers();
+    try {
+      const handle = createHandle({ status: "queued" });
+      const result = waitForReaderEmailSettlement({
+        client: createClient({ handle }),
+        accountId: "account",
+        mutationId: "mutation",
+        threadId: "thread",
+        settlementTimeoutMs: 100,
+        pendingCancellation: () => Promise.resolve(false),
+      });
+      await vi.advanceTimersByTimeAsync(101);
+      handle.set({ status: "cancelled" });
+      expect(await result).toEqual({ status: "cancelled" });
+      expect(handle.close).toHaveBeenCalledOnce();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("releases the observer without deciding delivery if neither source answers", async () => {
     vi.useFakeTimers();
     try {

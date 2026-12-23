@@ -929,14 +929,19 @@ async function clearEngineReplyDraft(
     const stored = await client.readDraft(key);
     if (!stillActive() || stored.status !== "found") return false;
     const snapshot = comparableReplyDraft(stored.content);
+    if (!snapshot) return false;
     if (
-      !snapshot ||
       !isEqual(
         snapshot,
         comparableReplyDraft(engineDraftContent(identity, previous, undefined)),
       )
-    )
+    ) {
+      // A different reply survived. Let the next read load it without
+      // publishing a second composer as a side effect of clearing this one.
+      drafts.delete(draftKey(identity));
+      engineRevisions.delete(draftKey(identity));
       return false;
+    }
     cleared = await clear(stored.draftRevision);
     if (!stillActive()) return false;
   }

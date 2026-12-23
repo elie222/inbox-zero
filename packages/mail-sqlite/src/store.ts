@@ -844,6 +844,12 @@ export async function createSqliteMailStore(
             ],
           );
         } else if (input.result.status === "rejected") {
+          // A held-send poll can confirm cancellation even if the DELETE
+          // response never reached this device.
+          const cancelled =
+            input.operation.intent.kind === "send" &&
+            input.operation.intent.sendAtMs !== undefined &&
+            input.result.code === "cancelled";
           const targets = resolveTargetOutcomes(
             input.operation,
             input.result.targets,
@@ -855,8 +861,10 @@ export async function createSqliteMailStore(
             `UPDATE operations SET status = ?, error_code = ?, error_retryable = 0, claimed_by = NULL, attempt_id = NULL
              WHERE account_id = ? AND command_id = ?`,
             [
-              operationStatusFromTargets(targets, "failed"),
-              input.result.code,
+              cancelled
+                ? "cancelled"
+                : operationStatusFromTargets(targets, "failed"),
+              cancelled ? null : input.result.code,
               input.operation.key.accountId,
               input.operation.key.operationId,
             ],

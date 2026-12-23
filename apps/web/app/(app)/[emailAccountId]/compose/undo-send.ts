@@ -43,7 +43,7 @@ type PendingUndoSend = {
         result: Promise<boolean>;
         warning?: string | number;
       }
-    | { status: "timedOut"; warning?: string | number };
+    | { status: "unconfirmed"; warning?: string | number };
   holdUntil: number;
   release: () => void;
   toastId: string;
@@ -126,6 +126,7 @@ export function beginUndoSend({
   inspect();
   return {
     pendingCancellation() {
+      if (current.state.status === "unconfirmed") return Promise.resolve(false);
       if (!("result" in current.state)) return;
       toastInfo({
         id: toastId,
@@ -148,9 +149,11 @@ type SendOutcome =
 
 function settleUndo(
   current: PendingUndoSend,
-  status: OperationStatus | SendOutcome["status"],
+  observed: OperationStatus | SendOutcome["status"],
 ) {
-  if (current.state.status === "timedOut") {
+  // Auth blocks delivery, but the server can still cancel a held send.
+  const status = observed === "blocked_auth" ? "pending" : observed;
+  if (current.state.status === "unconfirmed") {
     if (status === "pending" || status === "uncertain" || status === "failed")
       return "complete" as const;
     if (status === "cancelled") restoreCancelledSend(current);
@@ -191,7 +194,7 @@ function finishUndoSend(
           })
         : undefined;
       if (
-        current?.state.status === "timedOut" ||
+        current?.state.status === "unconfirmed" ||
         current?.state.status === "uncertain"
       ) {
         if (current.state.warning !== undefined)
@@ -218,11 +221,21 @@ function finishUndoSend(
 
 export async function undoPendingSend() {
   const current = pending;
-  if (current?.state.status !== "offered") return false;
+  if (
+    !current ||
+    (current.state.status !== "offered" &&
+      current.state.status !== "unconfirmed")
+  )
+    return false;
   if (Date.now() >= current.holdUntil) {
     clearUndoSendOffer(current);
     return false;
   }
+  if (
+    current.state.status === "unconfirmed" &&
+    current.state.warning !== undefined
+  )
+    toast.dismiss(current.state.warning);
   const result = cancelSend(current);
   current.state = { status: "cancelling", result };
   return result;
@@ -248,21 +261,6 @@ async function cancelSend(current: PendingUndoSend) {
     clearTimeout(timer),
   );
   if (!("result" in current.state)) return current.state.status === "cancelled";
-  if (result.status === "timedOut") {
-    dismissOffer(current);
-    const warning =
-      current.state.status !== "cancelling"
-        ? current.state.warning
-        : reportUnconfirmedUndo(current.i18n);
-    current.state = { status: "timedOut", warning };
-    // The worker can still be committing a cancellation the server accepted.
-    request.then((late) => {
-      if (current.state.status !== "timedOut") return;
-      if (late.status === "cancelled") restoreCancelledSend(current);
-      else current.state = { status: "closed" };
-    });
-    return false;
-  }
   if (result.status === "cancelled") {
     dismissOffer(current);
     restoreCancelledSend(current);
@@ -273,27 +271,41 @@ async function cancelSend(current: PendingUndoSend) {
     pending === current &&
     Date.now() < current.holdUntil
   ) {
-    current.state = { status: "offered" };
-    toastError({
+    const warning = toastError({
       description: t(
         current.i18n,
       )`Couldn't reach the server to undo. Try again.`,
     });
+    current.state = { status: "unconfirmed", warning };
     return false;
   }
   dismissOffer(current);
   const deliveryReported = current.state.status !== "cancelling";
+  if (result.status === "unavailable" || result.status === "timedOut") {
+    const warning =
+      current.state.status === "cancelling"
+        ? reportUnconfirmedUndo(current.i18n)
+        : current.state.warning;
+    current.state = { status: "unconfirmed", warning };
+    if (result.status === "timedOut") {
+      // The worker can still be committing a cancellation the server accepted.
+      request.then((late) => {
+        if (current.state.status !== "unconfirmed") return;
+        if (late.status === "cancelled") restoreCancelledSend(current);
+        else if (late.status !== "unavailable")
+          current.state = { status: "closed" };
+      });
+    }
+    return false;
+  }
   current.state = { status: "closed" };
   if (deliveryReported) return false;
-  if (result.status === "unavailable") reportUnconfirmedUndo(current.i18n);
-  else {
-    toastError({
-      description:
-        result.status === "too_late"
-          ? t(current.i18n)`Too late to undo. This email was already sent.`
-          : t(current.i18n)`Couldn't undo send`,
-    });
-  }
+  toastError({
+    description:
+      result.status === "too_late"
+        ? t(current.i18n)`Too late to undo. This email was already sent.`
+        : t(current.i18n)`Couldn't undo send`,
+  });
   return false;
 }
 
@@ -302,7 +314,7 @@ function restoreCancelledSend(current: PendingUndoSend) {
     toast.dismiss(current.state.warning);
   // A newer draft can prevent reopening the composer. The cancellation
   // still supersedes the earlier warning, even if recovery cannot proceed.
-  if (current.state.status === "timedOut")
+  if (current.state.status === "unconfirmed")
     toastSuccess({ description: t(current.i18n)`Send cancelled` });
   current.state = { status: "cancelled" };
   current.restoreComposer();
@@ -328,7 +340,10 @@ function releaseOffer(offer: PendingUndoSend) {
 
 function clearUndoSendOffer(offer: PendingUndoSend) {
   if (!releaseOffer(offer)) return;
-  if (offer.state.status === "cancelling") {
+  if (
+    offer.state.status === "cancelling" ||
+    offer.state.status === "unconfirmed"
+  ) {
     toast.dismiss(offer.toastId);
     return;
   }

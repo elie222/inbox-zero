@@ -195,6 +195,53 @@ describe("undo send", () => {
     expect(handle.close).toHaveBeenCalledOnce();
   });
 
+  it("honors an accepted undo when delivery becomes auth-blocked", async () => {
+    const { client, handle } = createClient();
+    const restoreComposer = vi.fn();
+    const { finish } = beginUndoSend({
+      i18n,
+      client,
+      operationId: "mutation",
+      emailAccountId: "account",
+      holdUntil: Date.now() + UNDO_SEND_DELAY_MS,
+      restoreComposer,
+    });
+    const attempt = undoPendingSend();
+    handle.set("blocked_auth");
+    const result = finish({ status: "pending" });
+    expect(await attempt).toBe(true);
+    expect(await result).toBe("undone");
+    expect(restoreComposer).toHaveBeenCalledOnce();
+  });
+
+  it.each([
+    100, 25_000,
+  ])("recovers a polled cancellation after an unavailable response at %i ms", async (delay) => {
+    vi.useFakeTimers();
+    try {
+      const { client } = createClient();
+      const request = Promise.withResolvers<{ status: "unavailable" }>();
+      client.cancelOperation.mockReturnValueOnce(request.promise);
+      const restoreComposer = vi.fn();
+      const { finish } = beginUndoSend({
+        i18n,
+        client,
+        operationId: "mutation",
+        emailAccountId: "account",
+        holdUntil: Date.now() + UNDO_SEND_DELAY_MS,
+        restoreComposer,
+      });
+      const attempt = undoPendingSend();
+      await vi.advanceTimersByTimeAsync(delay);
+      request.resolve({ status: "unavailable" });
+      expect(await attempt).toBe(false);
+      expect(finish({ status: "cancelled" })).toBe("undone");
+      expect(restoreComposer).toHaveBeenCalledOnce();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("offers to view the email once it has been sent", () => {
     const onView = vi.fn();
     const { finish } = beginExpiredSend();
