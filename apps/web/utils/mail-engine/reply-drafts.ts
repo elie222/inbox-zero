@@ -394,12 +394,7 @@ export async function forgetReplyDraftProvider(
     if (currentEpoch(identity.emailAccountId) !== epoch) return;
     const current = drafts.get(draftKey(identity));
     if (current?.content?.providerDraftId !== providerDraftId) return;
-    const {
-      providerDraftId: _draftId,
-      providerDraftCreationUnconfirmed: _unconfirmed,
-      providerDraftMessageIds: _messageIds,
-      ...content
-    } = current.content;
+    const content = withoutProviderMetadata(current.content);
     replaceProviderMetadata(current, content);
     await persistEngineReplyDraft(identity, content, epoch).catch(() => {});
   });
@@ -921,16 +916,16 @@ async function clearEngineReplyDraft(
   let cleared = await clear(expectedRevision);
   if (!stillActive()) return false;
   if (cleared.status === "conflict" && previous) {
-    // Another tab may have flushed the identical snapshot with a later timestamp.
-    // Retry only against the revision we compared, never over a different edit.
+    // Autosave can replace mailbox IDs without changing the reply. Retry
+    // only against the exact revision whose compose content we compared.
     const stored = await client.readDraft(key);
     if (!stillActive() || stored.status !== "found") return false;
-    const state = parseReplyDraftState(stored.content);
+    const snapshot = comparableReplyDraft(stored.content);
     if (
-      !state ||
+      !snapshot ||
       !isEqual(
-        stored.content,
-        engineDraftContent(identity, previous, state.updatedAt),
+        snapshot,
+        comparableReplyDraft(engineDraftContent(identity, previous, undefined)),
       )
     )
       return false;
@@ -939,6 +934,42 @@ async function clearEngineReplyDraft(
   }
   rememberEngineRevision(identity, cleared);
   return cleared.status === "saved";
+}
+
+function comparableReplyDraft(stored: DraftContent) {
+  const state = parseReplyDraftState(stored);
+  if (!state) return;
+  const {
+    clientState: _clientState,
+    providerDraftId,
+    providerDraftMessageIds,
+    ...fields
+  } = stored;
+  // Legacy drafts without a compose request ID still need their mailbox
+  // identifiers to distinguish independent drafts with the same text.
+  if (!state.content.requestId)
+    return {
+      ...fields,
+      providerDraftId,
+      providerDraftMessageIds,
+      sessionMessageId: state.sessionMessageId,
+      content: state.content,
+    };
+  return {
+    ...fields,
+    sessionMessageId: state.sessionMessageId,
+    content: withoutProviderMetadata(state.content),
+  };
+}
+
+function withoutProviderMetadata(draft: ReplyDraftContent) {
+  const {
+    providerDraftId: _draftId,
+    providerDraftCreationUnconfirmed: _unconfirmed,
+    providerDraftMessageIds: _messageIds,
+    ...content
+  } = draft;
+  return content;
 }
 
 async function persistEngineReplyDraft(

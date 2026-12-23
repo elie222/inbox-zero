@@ -100,28 +100,57 @@ describe("local reply drafts", () => {
   });
 
   it.each([
-    "same",
-    "edited",
-  ])("after reload only restores a second tab's reply if edited (%s)", async (change) => {
+    ["timestamp", false],
+    ["provider", false],
+    ["message", false],
+    ["recipient", true],
+    ["session", true],
+    ["attachment", true],
+    ["body", true],
+    ["legacy mailbox ID", true],
+  ] as const)("preserves distinct edits across a conflicting clear and reload (%s)", async (change, shouldRestore) => {
     const client = createRevisionCheckingClient();
     setActiveMailClient(client as never);
     const writer = createReplyDraftWriter(replyIdentity);
-    await writer.save(content);
+    const initial = {
+      ...content,
+      requestId: change === "legacy mailbox ID" ? undefined : "session",
+      providerDraftId: "draft",
+    };
+    await writer.save(initial);
     const original = client.saveDraft.mock.calls[0][0].content;
     const state = JSON.parse(String(original.clientState));
     state.updatedAt += 1;
-    if (change === "edited") state.values.cc = "new@example.com";
+    if (change !== "timestamp") state.providerDraftMessageIds = ["replacement"];
+    if (change === "provider") {
+      state.providerDraftId = "replacement-draft";
+      state.providerDraftCreationUnconfirmed = false;
+    }
+    if (change === "body") state.draft.editableHtml = "<p>Updated reply</p>";
+    if (change === "recipient") state.values.bcc = "new@example.com";
+    if (change === "session") state.requestId = "other";
+    if (change === "attachment") state.attachments = [{ id: "file" }];
     await client.saveDraft({
       key: { accountId: "account", draftId: replyIdentity.messageId },
       expectedRevision: 1,
-      content: { ...original, clientState: JSON.stringify(state) },
+      content: {
+        ...original,
+        providerDraftId: state.providerDraftId,
+        clientState: JSON.stringify(state),
+      },
     });
     await writer.clear();
     clearLocalReplyDrafts();
     await hydrateReplyDrafts("account");
     const restored = await getReplyDraft(replyIdentity);
-    if (change === "same") expect(restored).toBeUndefined();
-    else expect(restored?.content?.values.cc).toBe("new@example.com");
+    if (shouldRestore) {
+      const {
+        updatedAt: _time,
+        sessionMessageId: _session,
+        ...expected
+      } = state;
+      expect(restored?.content).toEqual(expected);
+    } else expect(restored).toBeUndefined();
   });
 
   it("does not clear a newer reply saved by another tab while send is settling", async () => {
