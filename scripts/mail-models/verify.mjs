@@ -37,6 +37,7 @@ const models = {
   outbox: 6,
   delivery: 1484,
   recovery: 40,
+  readback: 6,
   backup: 8,
   compose: 4,
   copies: 13,
@@ -87,6 +88,11 @@ try {
       "return [openedId, ...recent.slice(-49)]",
       "return recent",
       "preserveOpenedCopy",
+    ],
+    readback: [
+      "sameSnapshot && storedRevision === (expectedRevision ?? 0) + 1",
+      "sameSnapshot",
+      "onlyDiscardOwnWrite",
     ],
     recovery: [
       'claimed ? "yield" : "restore"',

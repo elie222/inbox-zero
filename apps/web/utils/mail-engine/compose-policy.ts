@@ -76,10 +76,12 @@ export function draftMessageIdsForDelivery(ids: string[], openedId?: string) {
 
 export function reconcileUndoSave(
   sameSnapshot: boolean,
-  revisionChanged: boolean,
+  expectedRevision: number | null,
+  storedRevision: number,
 ): "saved" | "conflict" | undefined {
-  if (sameSnapshot) return "saved";
-  return revisionChanged ? "conflict" : undefined;
+  if (sameSnapshot && storedRevision === (expectedRevision ?? 0) + 1)
+    return "saved";
+  return storedRevision !== expectedRevision ? "conflict" : undefined;
 }
 
 // A reply slot can be reused while the previous send waits for autosave.
