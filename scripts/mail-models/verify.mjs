@@ -40,6 +40,8 @@ const models = {
   readback: 8,
   editRetry: 9,
   visibility: 6,
+  saveConflict: 15,
+  clearAck: 7,
   backup: 8,
   compose: 4,
   copies: 13,
@@ -91,6 +93,8 @@ try {
       "return recent",
       "preserveOpenedCopy",
     ],
+    clearAck: ["empty && stored === expected + 1", "empty", "onlyConfirmNextClear"],
+    saveConflict: ['missing ? "create" : "compare"', '"compare"', "boundedRetry"],
     visibility: ["sameEntry && empty", "empty", "onlyReleaseOriginalSlot"],
     editRetry: [
       "editTime === storedTime && sameWriter",

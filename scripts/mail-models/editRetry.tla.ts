@@ -1,9 +1,9 @@
-import { canRetryReplyEdit } from "../../apps/web/utils/mail-engine/compose-policy.ts";
+import { replyEditRetry } from "../../apps/web/utils/mail-engine/compose-policy.ts";
 
 let storedTime = 0;
 let sameWriter = false;
 let retried = false;
-let wrote = false;
+let decision = "waiting";
 
 export function olderEdit() {
   if (storedTime === 0) storedTime = 1;
@@ -22,10 +22,13 @@ export function newerEdit() {
 }
 export function retry() {
   if (storedTime > 0 && !retried) {
-    wrote = canRetryReplyEdit(storedTime, 2, sameWriter);
+    decision = replyEditRetry(storedTime, 2, sameWriter);
     retried = true;
   }
 }
 export function preserveConcurrentEdit() {
-  return !retried || wrote === (storedTime === 1 || sameWriter);
+  if (!retried) return true;
+  if (sameWriter) return decision === "incoming";
+  if (storedTime === 1) return decision === "merge";
+  return decision === "refuse";
 }

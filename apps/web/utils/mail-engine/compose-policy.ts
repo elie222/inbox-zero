@@ -105,14 +105,29 @@ export function lateDraftCopiesToHide(
   );
 }
 
-export function canRetryReplyEdit(
+export function replyEditRetry(
   storedTime: number,
   editTime: number,
   sameWriter: boolean,
 ) {
-  return editTime > storedTime || (editTime === storedTime && sameWriter);
+  if (editTime > storedTime || (editTime === storedTime && sameWriter))
+    return sameWriter ? "incoming" : "merge";
+  return "refuse";
+}
+
+export function confirmedClear(
+  empty: boolean,
+  expected: number,
+  stored: number,
+) {
+  return empty && stored === expected + 1;
 }
 
 export function invalidateDiscardedSlot(sameEntry: boolean, empty: boolean) {
   return sameEntry && empty;
+}
+
+export function replySaveConflict(attempt: number, missing: boolean) {
+  if (attempt >= 2) return "refuse";
+  return missing ? "create" : "compare";
 }

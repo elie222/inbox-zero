@@ -7,7 +7,7 @@ The web app imports only the decision functions. No checker runs in the app.
 
 Each TypeScript model exports actions and an invariant. TLA-ts explores
 reachable states until its queue is empty. The runner checks minimum state
-counts and also requires specific counterexamples from thirteen temporary mutations
+counts and also requires specific counterexamples from fifteen temporary mutations
 of the production policy. Removing the lock during discard must violate
 `exclusive`. Picking the oldest available draft must violate `oneEditor`.
 Additional counterexamples are described below.
@@ -20,7 +20,9 @@ including when sync has removed that copy. It runs outside the app.
 | Model | Bounded inputs and guarantee | Implementation exercised |
 | --- | --- | --- |
 | visibility | One refused clear after another tab saves, with a possible local replacement. The next read must see the stored reply if the original empty slot remains. Removing the identity guard invalidates a subsequent discard. Assumes immutable local entries. | invalidateDiscardedSlot |
-| editRetry | One queued edit at time 2 reads a conflicting revision with time 1, 2 or 3. Only the same writer can break a tie. Ignoring ownership overwrites another tab’s simultaneous save and violates `preserveConcurrentEdit`. Assumes comparable clocks and an atomic revision check on retry. | canRetryReplyEdit |
+| clearAck | A lost clear reply followed by one read at the next revision or a later revision. A later discard cannot authorize this writer to reuse its revision. Removing the exact revision check violates `onlyConfirmNextClear`. | confirmedClear |
+| saveConflict | One active client, at most three save attempts. Each conflict can report an absent or competing row. An absent row requires a conditional create, a present row requires comparison, and exhaustion must refuse the save. Treating a missing row as present violates `boundedRetry`. | replySaveConflict |
+| editRetry | One queued edit at time 2 reads a conflicting revision with time 1, 2 or 3. Only the same writer can break a tie and keep its queued mailbox changes. Ignoring ownership overwrites another tab’s simultaneous save and violates `preserveConcurrentEdit`. Assumes comparable clocks and an atomic revision check on retry. | replyEditRetry |
 | readback | Undo loses its response. Another writer can take revision 2 before Undo commits or resave at revision 3. Matching text may be shown, but a queued discard requires the recovery write ID and exact revision. Assumes SQLite increments each draft revision by one and checks it atomically at clear. | reconcileUndoSave |
 | recovery | One late Undo save, one queued edit or discard, offline failure, lost response with successful readback, competing tab, client change and sign-out. Publishing over a queued writer violates `preserveOwnership`. | afterUndoSave and reconcileUndoSave |
 | backup | Three edit times relative to a recovered snapshot. Replacing a different edit on a tie violates `preserveNewest`. | keepDraftBackup |
