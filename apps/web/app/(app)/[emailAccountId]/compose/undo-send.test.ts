@@ -298,6 +298,8 @@ describe("undo send", () => {
 
   it.each([
     "expiry",
+    "delayed timer",
+    "watcher timeout",
     "sync",
     "settlement",
   ])("does not revive undo after %s during cancellation", async (event) => {
@@ -314,10 +316,24 @@ describe("undo send", () => {
       });
       const attempt = undoPendingSend();
       if (event === "expiry") vi.advanceTimersByTime(UNDO_SEND_DELAY_MS);
+      if (event === "delayed timer")
+        vi.setSystemTime(Date.now() + UNDO_SEND_DELAY_MS);
+      if (event === "watcher timeout") {
+        vi.advanceTimersByTime(UNDO_SEND_DELAY_MS);
+        finishUndoSendToast("mutation", { sent: false }, i18n);
+      }
       if (event === "sync") handle.set("succeeded");
       if (event === "settlement")
         finishUndoSendToast("mutation", { sent: true, onView: null }, i18n);
       expect(await attempt).toBe(false);
+      if (event !== "sync" && event !== "settlement") {
+        expect(notifications.toastError).toHaveBeenCalledWith({
+          title: "Couldn't undo send",
+          description: "Check Sent",
+        });
+      } else {
+        expect(notifications.toastError).not.toHaveBeenCalled();
+      }
       expect(handle.close).toHaveBeenCalledOnce();
       expect(await undoPendingSend()).toBe(false);
       expect(client.cancelOperation).toHaveBeenCalledOnce();

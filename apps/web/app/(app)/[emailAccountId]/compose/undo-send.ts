@@ -78,7 +78,12 @@ export function beginUndoSend({
       handle.close();
     },
   };
-  const timeout = setTimeout(() => clearUndoSendOffer(current), duration);
+  const timeout = setTimeout(() => {
+    // An attempt started in time still needs an outcome. Keep observing it
+    // while the server responds, without offering another undo.
+    if (current.status === "cancelling") toast.dismiss(current.toastId);
+    else clearUndoSendOffer(current);
+  }, duration);
   pending = current;
   const inspect = () => {
     if (pending !== current) return;
@@ -106,7 +111,10 @@ export function finishUndoSendToast(
   outcome: { sent: false } | { sent: true; onView: (() => void) | null },
   i18n: I18n,
 ) {
-  if (pending?.operationId === operationId) {
+  if (
+    pending?.operationId === operationId &&
+    (outcome.sent || pending.status !== "cancelling")
+  ) {
     pending.release();
     pending = null;
   }
@@ -143,6 +151,10 @@ export async function undoPendingSend() {
     if (pending !== current) return false;
     if (Date.now() >= current.holdUntil) {
       clearUndoSendOffer(current);
+      toastError({
+        title: t(current.i18n)`Couldn't undo send`,
+        description: t(current.i18n)`Check Sent`,
+      });
       return false;
     }
     // The send is still held, so the user can try again within the window.
