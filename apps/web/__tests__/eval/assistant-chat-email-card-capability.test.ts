@@ -66,6 +66,23 @@ describe.runIf(shouldRunEval)("Eval: email card capability", () => {
           (index) => result.messages[index].cardRef,
         );
         expect(refs, trace.finalText).toEqual(expected);
+        const judgement = await judgeEvalOutput({
+          input: JSON.stringify(
+            messages.map((message, index) => ({
+              subject: message.subject,
+              cardRef: result.messages[index].cardRef,
+            })),
+          ),
+          output: trace.finalText,
+          expected:
+            "Each card immediately follows a summary of the email identified by its cardRef. Paraphrases are fine.",
+          criterion: {
+            name: "Summary and card correspondence",
+            description:
+              "Check the meaning of the text beside each card against the referenced subject. Reject swapped summaries or cards grouped separately from the summaries.",
+          },
+        });
+        expect(judgement.pass, judgement.reasoning).toBe(true);
       },
       TIMEOUT,
     );

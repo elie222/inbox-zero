@@ -759,7 +759,9 @@ function EmailPreview({
 }) {
   const { t } = useLingui();
   const { emailAccountId } = useAccount();
-  const { data, isLoading, error } = useChatThread({ id: threadId });
+  const { data, isLoading, error, incomplete } = useChatThread({
+    id: threadId,
+  });
 
   if (isLoading) {
     return (
@@ -791,6 +793,11 @@ function EmailPreview({
       threadId={threadId}
       allowUncached
     >
+      {incomplete && (
+        <p className="text-xs text-muted-foreground">
+          <Trans>This email history is incomplete.</Trans>
+        </p>
+      )}
       {data.thread.messages.map((message) => (
         <div
           key={message.id}

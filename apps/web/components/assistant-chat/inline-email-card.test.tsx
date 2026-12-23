@@ -6,6 +6,7 @@ import {
   cleanup,
   fireEvent,
   render,
+  renderHook,
   screen,
   waitFor,
 } from "@testing-library/react";
@@ -14,6 +15,7 @@ import {
   InlineEmailCard,
   InlineEmailList,
 } from "@/components/assistant-chat/inline-email-card";
+import { useChatThread } from "@/components/assistant-chat/use-chat-thread";
 import { getEmailUrlForMessage } from "@/utils/url";
 import { createStore, Provider as JotaiProvider } from "jotai";
 import { mailPreviewAtom, mailScreenMountedAtom } from "@/store/mail-preview";
@@ -26,6 +28,10 @@ const mockUseKnownThreadIds = vi.fn();
 const mockArchiveThreadAction = vi.fn();
 const mockMarkReadThreadAction = vi.fn();
 const mockUseSWR = vi.fn();
+const mockLocalThread = vi.fn();
+vi.mock("@/hooks/useThread", () => ({
+  useThread: () => mockLocalThread(),
+}));
 const mockQueueAction = vi.fn();
 
 vi.mock("@/providers/EmailAccountProvider", () => ({
@@ -120,6 +126,7 @@ afterEach(() => {
 describe("InlineEmailCard", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    mockLocalThread.mockReturnValue({});
     mockUseKnownThreadIds.mockReturnValue(null);
 
     mockUseAccount.mockReturnValue({
@@ -268,6 +275,79 @@ describe("InlineEmailCard", () => {
     expect(
       screen.queryByRole("menuitem", { name: "Open in email" }),
     ).toBeNull();
+  });
+
+  it("only hands off to the reader once it can show the latest message", () => {
+    const data = {
+      thread: { id: "thread-1", messages: [{ id: "a" }, { id: "b" }] },
+    };
+    mockUseSWR.mockReturnValue({ data });
+    const { result, rerender } = renderHook(() =>
+      useChatThread({ id: "thread-1" }),
+    );
+    expect(result.current.canOpenInReader).toBe(false);
+    mockLocalThread.mockReturnValue({
+      data,
+      localAvailability: { missingBodyIds: new Set(["b"]) },
+    });
+    rerender();
+    expect(result.current.canOpenInReader).toBe(false);
+    mockLocalThread.mockReturnValue({
+      data,
+      localAvailability: { missingBodyIds: new Set() },
+    });
+    rerender();
+    expect(result.current.canOpenInReader).toBe(true);
+  });
+
+  it("shows saved messages with an incomplete history notice if the provider fails", () => {
+    mockUseSWR.mockReturnValue({ error: new Error("Unavailable") });
+    mockLocalThread.mockReturnValue({
+      data: {
+        thread: {
+          id: "thread-1",
+          messages: [{ id: "a", textPlain: "Saved locally" }],
+        },
+      },
+    });
+    render(<InlineEmailCard threadid="thread-1">Summary</InlineEmailCard>);
+    fireEvent.click(screen.getByRole("button", { name: /Summary/ }));
+    expect(screen.getByText("Saved locally")).toBeTruthy();
+    expect(screen.getByText("This email history is incomplete.")).toBeTruthy();
+  });
+
+  it("refreshes an open card when a reply arrives, but not for a body update", () => {
+    const mutate = vi.fn().mockResolvedValue(undefined);
+    const messages = [{ id: "a", textPlain: "Original" }];
+    mockUseSWR.mockReturnValue({ data: { thread: { messages } }, mutate });
+    mockLocalThread.mockReturnValue({
+      data: { thread: { id: "thread-1", messages } },
+    });
+    const card = () => (
+      <InlineEmailCard threadid="thread-1">Summary</InlineEmailCard>
+    );
+    const { rerender } = render(card());
+    fireEvent.click(screen.getByRole("button", { name: /Summary/ }));
+    mockLocalThread.mockReturnValue({
+      data: {
+        thread: {
+          id: "thread-1",
+          messages: [{ id: "a", textPlain: "Updated" }],
+        },
+      },
+    });
+    rerender(card());
+    expect(mutate).not.toHaveBeenCalled();
+    mockLocalThread.mockReturnValue({
+      data: {
+        thread: {
+          id: "thread-1",
+          messages: [...messages, { id: "b", textPlain: "Reply" }],
+        },
+      },
+    });
+    rerender(card());
+    expect(mutate).toHaveBeenCalledTimes(1);
   });
 
   it("opens the entire conversation when clicking a card", () => {
@@ -474,6 +554,7 @@ describe("InlineEmailCard", () => {
 describe("InlineEmailList", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    mockLocalThread.mockReturnValue({});
     mockUseKnownThreadIds.mockReturnValue(null);
 
     mockUseAccount.mockReturnValue({

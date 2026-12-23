@@ -30,7 +30,8 @@ export function MailPreviewOverlay({
 }) {
   const { t } = useLingui();
   const { provider } = useAccount();
-  const { data, isLoading, error, mutate } = useChatThread({ id: threadId });
+  const { data, isLoading, error, mutate, incomplete, canOpenInReader } =
+    useChatThread({ id: threadId });
   // The chat's cards live in another part of the page, so their order is read
   // from the document. It's re-read on every step, so new cards are picked up.
   const [position, setPosition] = useState(() => getPosition(threadId));
@@ -133,7 +134,12 @@ export function MailPreviewOverlay({
           variant="ghost"
         />
         <div className="ml-auto flex items-center gap-1">
-          <Button size="xs-2" variant="ghost" onClick={onOpenInReader}>
+          <Button
+            size="xs-2"
+            variant="ghost"
+            disabled={!canOpenInReader}
+            onClick={onOpenInReader}
+          >
             <Trans>Open in reader</Trans>
           </Button>
           <Button
@@ -152,6 +158,11 @@ export function MailPreviewOverlay({
           extra={{ component: "MailPreviewOverlay", threadId }}
         >
           <LoadingContent loading={isLoading} error={error}>
+            {incomplete && (
+              <p className="text-xs text-muted-foreground">
+                <Trans>This email history is incomplete.</Trans>
+              </p>
+            )}
             {data && (
               <EmailThread
                 messages={data.thread.messages}
