@@ -48,10 +48,21 @@ queued work, even before sync catches up.
    provider. Account for work already applied and duplicate intents across
    stores. Verify uncertain sends against sent mail and provider records.
    Never automatically replay a send whose outcome is unknown.
-3. Resume the upgraded owner on the preserved store only once drafts are
-   accounted for and every queued operation is safe to run. If reconciliation
-   is unavailable or an outcome remains uncertain, keep both stores offline
-   and retain their backups for recovery.
+3. For each verified unapplied operation, record its account, source operation
+   ID and disposition in a recovery log. If the preserved queue already has
+   the same intent, record the matching ID and let that copy run once. For
+   work found only in the isolated store, record either a user-approved
+   cancellation or a named operator responsible for reissuing it. Preserve
+   the required drafts, attachments, order and scheduling constraints.
+4. Resume only the upgraded owner once every intent is accounted for and
+   every queued operation is safe to run. Keep the isolated store offline.
+   If reconciliation is unavailable or any outcome remains uncertain, keep
+   both stores offline and retain their backups for recovery.
+5. Before each manual reissue, recheck the provider, active queue and recovery
+   log for an equivalent operation. If still unapplied and unqueued, mark the
+   attempt in progress, reissue once through the normal client and record the
+   resulting operation ID or provider confirmation. If interrupted, verify
+   the outcome before retrying. Never replay the isolated queue.
 
 ## Deletion history on upgrade
 
