@@ -1,3 +1,4 @@
+import type { BodyRetry } from "./MessageBodyRetry";
 import { OpenedConversationAttachments } from "./OpenedConversationAttachments";
 import {
   useEffect,
@@ -43,6 +44,7 @@ export function EmailThread({
   allowRemoteImages,
   messages,
   missingBodyIds,
+  failedBodyRetries,
   outgoing = NO_OUTGOING,
   sendOperationIds,
   refetch,
@@ -62,6 +64,7 @@ export function EmailThread({
   messages: ThreadMessage[];
   allowRemoteImages?: boolean;
   missingBodyIds?: Set<string>;
+  failedBodyRetries?: Map<string, BodyRetry>;
   /** Sends queued on this device, shown after the thread until they sync. */
   outgoing?: OutgoingThreadMessage[];
   /** The send each confirmed message came from, so it replaces its outgoing copy in place. */
@@ -468,6 +471,7 @@ export function EmailThread({
                 allowRemoteImages={allowRemoteImages}
                 bodyAvailable={!missingBodyIds?.has(message.id)}
                 missingBodyIds={missingBodyIds}
+                retryBody={failedBodyRetries?.get(message.id)}
                 onNavigateMessage={
                   enableMessageNavigation
                     ? (direction) =>

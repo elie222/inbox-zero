@@ -282,6 +282,7 @@ export function useChatThread({ id }: { id: string }) {
     data: preview,
     reconnectUrl,
     retryBody: local.localAvailability?.retryBody,
+    failedBodyRetries: local.localAvailability?.failedBodyRetries,
     missingBodyIds,
     error: preview ? undefined : (error ?? localError),
     isLoading: !preview && ((!providerSession && local.isLoading) || isLoading),

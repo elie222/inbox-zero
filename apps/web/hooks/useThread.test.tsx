@@ -166,7 +166,7 @@ describe("useThread", () => {
     expect(result.current.localAvailability?.missingBodyIds.size).toBe(0);
   });
 
-  it("uses preview bodies only for missing local messages in the selected mailbox and thread", () => {
+  it("uses preview bodies only for missing local messages in the selected mailbox and thread", async () => {
     mail.client.observeConversation.mockReturnValue(
       handle(
         readySnapshot(
@@ -194,6 +194,12 @@ describe("useThread", () => {
     ]);
     expect(result.current.localAvailability?.missingBodyIds.size).toBe(0);
     expect(mail.client.ensureMessageContent).toHaveBeenCalled();
+    mail.client.ensureMessageContent.mockClear();
+    await result.current.localAvailability?.failedBodyRetries.get("m-1")?.();
+    expect(mail.client.ensureMessageContent).toHaveBeenCalledExactlyOnceWith({
+      accountId: "account",
+      messageId: "m-1",
+    });
     for (const other of [
       { ...preview, emailAccountId: "other" },
       { ...preview, threadId: "other" },

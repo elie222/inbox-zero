@@ -169,6 +169,14 @@ export function useThread(
         .map((message) => message.key.messageId),
       requestSync: () => client?.requestSync([view.key.accountId]),
       missingBodyIds: projection.missingBodyIds,
+      failedBodyRetries: new Map(
+        view.messages
+          .filter((message) => message.content.status === "unavailable")
+          .map(
+            ({ key }) =>
+              [key.messageId, () => client?.ensureMessageContent(key)] as const,
+          ),
+      ),
       retryBody: (id: string) => {
         const message = view.messages.find(({ key }) => key.messageId === id);
         if (message && client) return client.ensureMessageContent(message.key);

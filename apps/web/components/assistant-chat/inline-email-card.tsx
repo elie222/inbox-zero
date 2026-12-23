@@ -43,6 +43,7 @@ import { normalizeInlineEmailThreadIds } from "@/utils/ai/assistant/inline-email
 import { getEmailUrlForMessage } from "@/utils/url";
 import { formatShortDate } from "@/utils/date";
 import { extractEmailAddress, extractNameFromEmail } from "@/utils/email";
+import { MessageBodyRetry } from "@/components/email-list/MessageBodyRetry";
 import { toastError, toastSuccess } from "@/components/Toast";
 import { Button } from "@/components/ui/button";
 import { Tooltip } from "@/components/Tooltip";
@@ -795,6 +796,7 @@ function EmailPreview({
     incomplete,
     missingBodyIds,
     retryBody,
+    failedBodyRetries,
     canRetryHistory,
     mutate,
     reconnectUrl,
@@ -865,24 +867,16 @@ function EmailPreview({
               </div>
             )
           )}
+          {!missingBodyIds?.has(message.id) &&
+            failedBodyRetries?.has(message.id) && (
+              <MessageBodyRetry
+                retry={() => failedBodyRetries.get(message.id)?.()}
+              />
+            )}
           {missingBodyIds?.has(message.id) ? (
             <div className="text-sm text-muted-foreground">
               {message.snippet || t`No content available.`}
-              <Button
-                variant="ghost"
-                size="xs-2"
-                onClick={async () => {
-                  try {
-                    const result = await retryBody?.(message.id);
-                    if (result?.status === "rejected")
-                      toastError({ description: t`No content available.` });
-                  } catch {
-                    toastError({ description: t`No content available.` });
-                  }
-                }}
-              >
-                <Trans>Retry</Trans>
-              </Button>
+              <MessageBodyRetry retry={() => retryBody?.(message.id)} />
             </div>
           ) : message.textHtml ? (
             <HtmlEmail

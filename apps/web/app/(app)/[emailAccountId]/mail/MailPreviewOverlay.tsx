@@ -39,6 +39,7 @@ export function MailPreviewOverlay({
     incomplete,
     canOpenInReader,
     missingBodyIds,
+    failedBodyRetries,
     reconnectUrl,
     canRetryHistory,
   } = useChatThread({ id: threadId });
@@ -189,6 +190,7 @@ export function MailPreviewOverlay({
                 allowRemoteImages={false}
                 messages={data.thread.messages}
                 missingBodyIds={missingBodyIds}
+                failedBodyRetries={failedBodyRetries}
                 refetch={mutate}
                 showReplyButton={isGoogleProvider(provider)}
                 withHeader

@@ -643,6 +643,32 @@ describe("InlineEmailCard", () => {
     expect(result.current.data).toBe(data);
   });
 
+  it("keeps provider text readable while retrying just the failed local download", () => {
+    const retry = vi.fn();
+    const mutate = vi.fn();
+    const data = {
+      thread: {
+        id: "thread-1",
+        messages: [{ id: "a", textPlain: "Readable reply" }],
+      },
+    };
+    mockLocalThread.mockReturnValue({
+      data,
+      localAvailability: {
+        missingBodyIds: new Set(["a"]),
+        failedBodyRetries: new Map([["a", retry]]),
+      },
+    });
+    mockUseSWR.mockReturnValue({ data, mutate });
+    render(<InlineEmailCard threadid="thread-1">Summary</InlineEmailCard>);
+    fireEvent.click(screen.getByRole("button", { name: /Summary/ }));
+    expect(screen.getByText("Readable reply")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+    expect(retry).toHaveBeenCalledOnce();
+    expect(mutate).not.toHaveBeenCalled();
+    expect(screen.getByText("Readable reply")).toBeTruthy();
+  });
+
   it("shows the saved snippet and retries an unavailable body without reopening the card", () => {
     const retry = vi.fn();
     const readHistory = vi.fn();

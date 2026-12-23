@@ -62,6 +62,7 @@ export type ThreadReaderProps = {
   messages: ThreadMessage[];
   localAvailability?: {
     missingBodyIds: Set<string>;
+    failedBodyRetries?: ComponentProps<typeof EmailThread>["failedBodyRetries"];
     outgoing: OutgoingThreadMessage[];
     sendOperationIds: Map<string, string>;
     hasMore: boolean;
@@ -269,6 +270,7 @@ export function ThreadReader({
           key={threadId}
           messages={messages}
           missingBodyIds={localAvailability?.missingBodyIds}
+          failedBodyRetries={localAvailability?.failedBodyRetries}
           outgoing={localAvailability?.outgoing}
           sendOperationIds={localAvailability?.sendOperationIds}
           onMarkDone={onArchive}
