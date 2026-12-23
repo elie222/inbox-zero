@@ -807,6 +807,11 @@ function EmailPreview({
       <Trans>Reconnect</Trans>
     </a>
   );
+  const retry = canRetryHistory && !missingBodyIds?.size && (
+    <Button size="xs-2" variant="ghost" onClick={() => mutate()}>
+      <Trans>Retry</Trans>
+    </Button>
+  );
   if (isLoading) {
     return (
       <div className="flex justify-center px-3 py-4 text-muted-foreground">
@@ -819,6 +824,7 @@ function EmailPreview({
     return (
       <div className="px-3 py-2 text-xs text-muted-foreground">
         <Trans>Could not load email content: {error.message}</Trans> {reconnect}
+        {retry}
       </div>
     );
   }
@@ -826,11 +832,7 @@ function EmailPreview({
   const historyNotice = incomplete && (
     <p className="text-xs text-muted-foreground">
       <Trans>This email history is incomplete.</Trans> {reconnect}
-      {canRetryHistory && !missingBodyIds?.size && (
-        <Button size="xs-2" variant="ghost" onClick={() => mutate()}>
-          <Trans>Retry</Trans>
-        </Button>
-      )}
+      {retry}
     </p>
   );
   if (!data?.thread?.messages?.length) {

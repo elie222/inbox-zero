@@ -78,22 +78,14 @@ export function useChatThread({ id }: { id: string }) {
     return ids;
   }, [synced, providerIds, data]);
 
+  const deletedIds = local.localAvailability?.deletedMessageIds;
   const preview = useMemo(() => {
     if (!local.data) return data;
+    if (deletedIds === "overflow") return local.data;
     if (!data || (!data.thread.messages.length && !data.absentIds?.length))
       return local.data.thread.messages.length ? local.data : data;
-    return mergeLocalMessages(
-      data,
-      local.data,
-      unconfirmed,
-      local.localAvailability?.deletedMessageIds,
-    );
-  }, [
-    data,
-    local.data,
-    unconfirmed,
-    local.localAvailability?.deletedMessageIds,
-  ]);
+    return mergeLocalMessages(data, local.data, unconfirmed, deletedIds);
+  }, [data, local.data, unconfirmed, deletedIds]);
 
   useEffect(() => {
     const before = previous.current;
@@ -108,12 +100,15 @@ export function useChatThread({ id }: { id: string }) {
       !switched &&
       baseline &&
       current &&
-      ([...unconfirmed].some((key) => !baseline.has(key)) ||
+      ([...current].some(
+        (key) => !baseline.has(key) && !providerIds.has(key),
+      ) ||
         [...baseline].some((key) => !current.has(key) && providerIds.has(key)));
     // Retain observed removals across subsequent reads while local sync catches up.
     const observed = new Set(providerIds);
     for (const key of data?.absentIds ?? []) {
-      if (synced.has(key)) observed.add(key);
+      if (synced.has(key) && (switched || !baseline || baseline.has(key)))
+        observed.add(key);
     }
     previous.current = {
       emailAccountId,
@@ -131,7 +126,6 @@ export function useChatThread({ id }: { id: string }) {
     local.data,
     synced,
     providerIds,
-    unconfirmed,
   ]);
 
   const missingBodyIds = useMemo(() => {
@@ -169,9 +163,9 @@ export function useChatThread({ id }: { id: string }) {
       if (missingBodyIds?.size)
         return Promise.allSettled([mutate(), local.mutate()]);
       if (
-        local.localAvailability?.deletedMessageIds?.some((key) =>
-          providerIds.has(key),
-        )
+        local.localAvailability &&
+        (deletedIds === "overflow" ||
+          deletedIds?.some((key) => providerIds.has(key)))
       )
         return Promise.allSettled([
           mutate(),
@@ -180,7 +174,13 @@ export function useChatThread({ id }: { id: string }) {
       return mutate();
     },
     incomplete,
-    canRetryHistory: incomplete && !isLoading && !reconnectUrl,
+    canRetryHistory: Boolean(
+      (error || incomplete) && !isLoading && !reconnectUrl,
+    ),
+    syncReader:
+      !readerHasPreview && preview?.thread.messages.length && !reconnectUrl
+        ? local.localAvailability?.requestSync
+        : undefined,
     canOpenInReader: readerHasPreview && !local.error,
   };
 }

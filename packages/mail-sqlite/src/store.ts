@@ -1246,8 +1246,7 @@ export async function createSqliteMailStore(
         );
         const deleted = await tx.query(
           `SELECT message_id FROM messages
-           WHERE account_id = ? AND conversation_id = ? AND deleted = 1
-           ORDER BY received_at_ms DESC, message_id DESC LIMIT 1000`,
+           WHERE account_id = ? AND conversation_id = ? AND deleted = 1 LIMIT 1001`,
           [key.accountId, key.conversationId],
         );
         const recentMessages =
@@ -1287,7 +1286,10 @@ export async function createSqliteMailStore(
           view: {
             key,
             ...(deleted.length > 0 && {
-              deletedMessageIds: deleted.map((row) => String(row.message_id)),
+              deletedMessageIds:
+                deleted.length > 1000
+                  ? ("overflow" as const)
+                  : deleted.map((row) => String(row.message_id)),
             }),
             ...(recentMessages.length > 0 && {
               recentNonDraftMessageIds: recentMessages.map((row) =>

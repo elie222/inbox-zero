@@ -310,18 +310,23 @@ describe("InlineEmailCard", () => {
       useChatThread({ id: "thread-1" }),
     );
     expect(result.current.canOpenInReader).toBe(false);
+    const requestSync = vi.fn();
     mockLocalThread.mockReturnValue({
+      localAvailability: { requestSync },
       data: { thread: { messages: [{ id: "b" }] } },
     });
     rerender();
     expect(result.current.canOpenInReader).toBe(false);
+    result.current.syncReader?.();
+    expect(requestSync).toHaveBeenCalledOnce();
     mockLocalThread.mockReturnValue({
       data,
-      localAvailability: { missingBodyIds: new Set(["b"]) },
+      localAvailability: { requestSync, missingBodyIds: new Set(["b"]) },
     });
     rerender();
     // The reader requests missing bodies itself.
     expect(result.current.canOpenInReader).toBe(true);
+    expect(result.current.syncReader).toBeUndefined();
     mockLocalThread.mockReturnValue({
       data,
       localAvailability: { missingBodyIds: new Set() },
@@ -776,6 +781,52 @@ describe("InlineEmailCard", () => {
     expect(result.current.canOpenInReader).toBe(true);
   });
 
+  it("retries a first read failure without a cached or synced thread", () => {
+    const mutate = vi.fn();
+    mockUseSWR.mockReturnValue({ error: new Error("Offline"), mutate });
+    render(<InlineEmailCard threadid="thread-1">Summary</InlineEmailCard>);
+    fireEvent.click(screen.getByRole("button", { name: /Summary/ }));
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+    expect(mutate).toHaveBeenCalledTimes(1);
+  });
+
+  it("refreshes a restored synced ID even when the last provider snapshot omitted it", () => {
+    const a = { id: "a" };
+    const b = { id: "b" };
+    const mutate = vi.fn();
+    const local = { thread: { messages: [a, b] } };
+    const data = { thread: { messages: [a] }, absentIds: ["b"] };
+    mockUseSWR.mockReturnValue({ data, mutate });
+    mockLocalThread.mockReturnValue({ data: local });
+    const { result, rerender } = renderHook(() =>
+      useChatThread({ id: "thread-1" }),
+    );
+    mockLocalThread.mockReturnValue({ data: { thread: { messages: [a] } } });
+    rerender();
+    expect(mutate).not.toHaveBeenCalled();
+    mockLocalThread.mockReturnValue({ data: local });
+    rerender();
+    rerender();
+    expect(mutate).toHaveBeenCalledTimes(1);
+    mockUseSWR.mockReturnValue({ data: local, mutate });
+    rerender();
+    expect(result.current.data?.thread.messages).toEqual([a, b]);
+  });
+
+  it("uses only local history when the deletion lookup overflows", () => {
+    const a = { id: "a" };
+    mockUseSWR.mockReturnValue({
+      data: { thread: { messages: [a, { id: "old-deletion" }] } },
+    });
+    mockLocalThread.mockReturnValue({
+      data: { thread: { messages: [a] } },
+      localAvailability: { deletedMessageIds: "overflow" },
+    });
+    const { result } = renderHook(() => useChatThread({ id: "thread-1" }));
+    expect(result.current.data?.thread.messages).toEqual([a]);
+    expect(result.current.incomplete).toBe(true);
+  });
+
   it("offers explicit reconnect when the background read needs consent", () => {
     mockUseSWR.mockReturnValue({
       error: {
@@ -788,6 +839,7 @@ describe("InlineEmailCard", () => {
     expect(
       screen.getByRole("link", { name: "Reconnect" }).getAttribute("href"),
     ).toBe("/account-1/permissions/consent");
+    expect(screen.queryByRole("button", { name: "Retry" })).toBeNull();
   });
 
   it("allows synced mail to open during the provider read and retries local hydration on failure", async () => {

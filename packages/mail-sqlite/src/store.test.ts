@@ -34,6 +34,37 @@ const inboxQuery = {
 };
 
 describe("sqlite mail store", () => {
+  it("reports overflow instead of a partial deletion list", async () => {
+    const store = await replyThreadStore("google");
+    const changes: ProviderChange[] = [];
+    for (let i = 0; i < 1001; i++) {
+      const patch = messagePatch(`removed-${i}`, "c1", 2000 + i, ["inbox"]);
+      changes.push(patch, {
+        kind: "message_deleted",
+        key: patch.key,
+        evidence: "provider",
+      });
+    }
+    await store.applySyncPage({
+      ownerId: "owner",
+      page: {
+        session: { accountId: "acc-1", generation: "g1" },
+        requestId: "many-deletions",
+        from: { streamId: "inbox", generation: "g1", checkpoint: "1" },
+        to: { streamId: "inbox", generation: "g1", checkpoint: "2" },
+        changes,
+        requiredHydration: [],
+        roundComplete: true,
+      },
+    });
+    const { view } = await store.readConversation(
+      { accountId: "acc-1", conversationId: "c1" },
+      { pageSize: 1, after: null },
+    );
+    expect(view.deletedMessageIds).toBe("overflow");
+    await store.close();
+  });
+
   it("reports confirmed deletions only for the requested conversation", async () => {
     const store = await replyThreadStore("google");
     await store.applySyncPage({
