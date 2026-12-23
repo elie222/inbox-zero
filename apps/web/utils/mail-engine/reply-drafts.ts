@@ -825,7 +825,12 @@ function recoveryForClearedDraft(
             draftId: engineDraftId(cleared),
           },
           expectedRevision,
-          content: engineDraftContent(cleared, content, updatedAt),
+          content: engineDraftContent(
+            cleared,
+            content,
+            updatedAt,
+            backup.editId,
+          ),
         };
         const saved = await client.saveDraft(draft).catch(async () => {
           // A lost response can hide a committed revision from the next discard.
@@ -835,15 +840,20 @@ function recoveryForClearedDraft(
             .readDraft(draft.key)
             .catch(() => undefined);
           if (stored?.status !== "found") return;
+          const storedId = parseReplyDraftState(stored.content)?.recoveryId;
           const status = reconcileUndoSave(
-            isEqual(stored.content, draft.content),
+            isEqual(
+              stored.content,
+              engineDraftContent(cleared, content, updatedAt, storedId),
+            ),
+            storedId === backup.editId,
             expectedRevision,
             stored.draftRevision,
           );
           if (status)
             return { status, draftRevision: stored.draftRevision } as const;
         });
-        if (saved?.status === "saved" || saved?.status === "conflict") {
+        if (saved && saved.status !== "rejected") {
           if (unsavedWrites.get(key) === backup) unsavedWrites.delete(key);
           forgetKeptReplyDraft(cleared, backup.editId);
         }
@@ -854,7 +864,7 @@ function recoveryForClearedDraft(
           claimedClears.has(cleared),
         );
         if (decision === "ignore") return false;
-        if (saved?.status === "saved")
+        if (saved?.status === "saved" || saved?.status === "matching")
           engineRevisions.set(key, saved.draftRevision);
         if (decision === "yield") return false;
       }
@@ -973,10 +983,12 @@ async function clearEngineReplyDraft(
         identity,
         discarded.content,
         discarded.updatedAt,
+        discarded.editId,
       );
       if (
         reconcileUndoSave(
           isEqual(stored.content, snapshot),
+          parseReplyDraftState(stored.content)?.recoveryId === discarded.editId,
           discarded.recoveryRevision,
           stored.draftRevision,
         ) !== "saved"
@@ -1105,12 +1117,17 @@ function restoreReplyDraft(
 function parseReplyDraftState(stored: DraftContent) {
   if (!stored.clientState) return null;
   try {
-    const { updatedAt, sessionMessageId, ...content } = JSON.parse(
+    const { updatedAt, sessionMessageId, recoveryId, ...content } = JSON.parse(
       stored.clientState,
-    ) as ReplyDraftContent & { updatedAt?: number; sessionMessageId?: string };
+    ) as ReplyDraftContent & {
+      updatedAt?: number;
+      sessionMessageId?: string;
+      recoveryId?: string;
+    };
     if (!content?.draft || !content.values) return null;
     return {
       content,
+      ...(recoveryId ? { recoveryId } : {}),
       sessionMessageId:
         typeof sessionMessageId === "string" ? sessionMessageId : undefined,
       // Older persisted drafts have no edit time; reading them isn't an edit.
@@ -1157,6 +1174,7 @@ function engineDraftContent(
   identity: ReplyDraftIdentity,
   content: ReplyDraftContent,
   updatedAt: number | undefined,
+  recoveryId?: string,
 ): DraftContent {
   return {
     to: splitRecipientList(content.values.to).slice(0, 100),
@@ -1168,6 +1186,7 @@ function engineDraftContent(
     // Lets startup mark the thread as a draft before it's opened.
     conversationId: identity.threadId,
     clientState: JSON.stringify({
+      ...(recoveryId ? { recoveryId } : {}),
       ...content,
       updatedAt,
       // The engine's draft id is cut to 128 characters, so startup reads

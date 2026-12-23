@@ -19,7 +19,7 @@ including when sync has removed that copy. It runs outside the app.
 
 | Model | Bounded inputs and guarantee | Implementation exercised |
 | --- | --- | --- |
-| readback | Undo commits at revision 2, then loses its response and first read. A queued discard reads again after zero or one competing write. Matching content alone would erase an identical later save. Assumes SQLite increments each draft revision by one and checks it atomically at clear. | reconcileUndoSave |
+| readback | Undo loses its response. Another writer can take revision 2 before Undo commits or resave at revision 3. Matching text may be shown, but a queued discard requires the recovery write ID and exact revision. Assumes SQLite increments each draft revision by one and checks it atomically at clear. | reconcileUndoSave |
 | recovery | One late Undo save, one queued edit or discard, offline failure, lost response with successful readback, competing tab, client change and sign-out. Publishing over a queued writer violates `preserveOwnership`. | afterUndoSave and reconcileUndoSave |
 | backup | Three edit times relative to a recovered snapshot. Replacing a different edit on a tie violates `preserveNewest`. | keepDraftBackup |
 | outbox | One matching attempt ID. Accept, lose response, retry, confirm or cancel. Accepting another result after releasing the worker claim violates `settleOnce`. | canSettleAttempt |

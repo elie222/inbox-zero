@@ -37,7 +37,7 @@ const models = {
   outbox: 6,
   delivery: 1484,
   recovery: 40,
-  readback: 6,
+  readback: 8,
   backup: 8,
   compose: 4,
   copies: 13,
@@ -90,8 +90,8 @@ try {
       "preserveOpenedCopy",
     ],
     readback: [
-      "sameSnapshot && storedRevision === (expectedRevision ?? 0) + 1",
-      "sameSnapshot",
+      "sameWrite && storedRevision === (expectedRevision ?? 0) + 1",
+      "storedRevision === (expectedRevision ?? 0) + 1",
       "onlyDiscardOwnWrite",
     ],
     recovery: [
