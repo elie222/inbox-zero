@@ -5,6 +5,7 @@ let displaced = false;
 let otherOpen = false;
 let restorations = 0;
 let interrupted = false;
+let cancelled = false;
 
 export function sync() {
   displaced = true;
@@ -18,22 +19,30 @@ export function closeOther() {
   otherOpen = false;
   reconcile();
 }
+export function revealList() {
+  cancelled = true;
+  otherOpen = false;
+  reconcile();
+}
 function reconcile() {
+  let restoration: "pending" | "restored" | "cancelled" = "pending";
+  if (restorations > 0) restoration = "restored";
+  if (cancelled) restoration = "cancelled";
   if (
     shouldRestorePreview({
-      restored: restorations > 0,
+      restoration,
       previewOpen: otherOpen,
       displaced,
     })
   ) {
     restorations += 1;
-    if (otherOpen) interrupted = true;
+    if (otherOpen || cancelled) interrupted = true;
   }
 }
 export function restoreOnceWhenFree() {
   return (
     !interrupted &&
     restorations <= 1 &&
-    (!displaced || otherOpen || restorations === 1)
+    (cancelled || !displaced || otherOpen || restorations === 1)
   );
 }

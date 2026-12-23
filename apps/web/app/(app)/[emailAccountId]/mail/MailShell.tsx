@@ -761,20 +761,20 @@ export function MailShell() {
     { includeDrafts: true, localMail: true, preview: readerPreview },
   );
   // Sync may move a reply past Desktop's page limit between the two observations.
-  const restoredPreview = useRef(false);
+  const restoration = useRef<"pending" | "restored" | "cancelled">("cancelled");
   useEffect(() => {
     if (
       !readerPreview ||
       !readerSelectionSettled ||
       getThreadSelectionKey(readerPreview) !== openReaderThreadKey ||
       !shouldRestorePreview({
-        restored: restoredPreview.current,
+        restoration: restoration.current,
         previewOpen: Boolean(preview),
         displaced: Boolean(openThreadLocalAvailability?.previewOutOfReach),
       })
     )
       return;
-    restoredPreview.current = true;
+    restoration.current = "restored";
     setPreview({
       emailAccountId: readerPreview.emailAccountId,
       threadId: readerPreview.threadId,
@@ -2127,6 +2127,7 @@ export function MailShell() {
       // A search or selection lands in the list, which an open email or
       // preview would otherwise keep covering.
       const revealList = () => {
+        restoration.current = "cancelled";
         setPreview(null);
         if (layout === "list") setOpenThread(null);
       };
@@ -2169,7 +2170,10 @@ export function MailShell() {
     const besideChat = window.matchMedia("(min-width: 1024px)");
     const updatePreviewTarget = () => {
       setMailScreenMounted(besideChat.matches);
-      if (!besideChat.matches) setPreview(null);
+      if (!besideChat.matches) {
+        restoration.current = "cancelled";
+        setPreview(null);
+      }
     };
     updatePreviewTarget();
     besideChat.addEventListener("change", updatePreviewTarget);
@@ -2188,7 +2192,7 @@ export function MailShell() {
     (messages: ThreadMessage[]) => {
       if (!previewThreadId) return;
       const selection = { emailAccountId, threadId: previewThreadId };
-      restoredPreview.current = false;
+      restoration.current = "pending";
       setReaderPreview({
         ...selection,
         messages: messages.map(

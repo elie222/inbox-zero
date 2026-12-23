@@ -1,7 +1,9 @@
 export function shouldRestorePreview(input: {
-  restored: boolean;
+  restoration: "pending" | "restored" | "cancelled";
   previewOpen: boolean;
   displaced: boolean;
 }) {
-  return input.displaced && !input.restored && !input.previewOpen;
+  return (
+    input.displaced && input.restoration === "pending" && !input.previewOpen
+  );
 }

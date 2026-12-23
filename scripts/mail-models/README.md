@@ -19,7 +19,7 @@ of the production policy. Removing the lock during discard must violate
 | undo | A cancellation can lose its offer or reach the deadline before failure. Retry requires a live offer. | canRetryUndo |
 | sync | One queued send and one late save. Undo or failure keeps the restored copy visible. | Design model only |
 | projection | One message ID shared by two accounts, one archive then one restore, sync and retirement. Only matching active changes apply, in order. | deriveEffectiveMessage |
-| preview | One settled reader handoff, one competing preview, repeated sync. Restore a displaced reply once the overlay is free. Counterexample: open B, displace A, close B. Consuming restoration while B is open strands A. | shouldRestorePreview |
+| preview | One settled reader handoff, one competing preview, repeated sync. Restore a displaced reply once the overlay is free unless navigation cancels it. Clearing B to reveal search results must not reopen A. Counterexample: open B, displace A, close B. Consuming restoration while B is open strands A. | shouldRestorePreview |
 
 ## Changing a workflow
 
