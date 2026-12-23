@@ -8,6 +8,7 @@ import { project } from "./projection.ts";
 const root = resolve(import.meta.dirname, "../..");
 const cli = join(root, "apps/web/node_modules/tla/dist/cli.js");
 const composePolicy = "../../apps/web/utils/mail-engine/compose-policy.ts";
+const previewPolicy = "../../apps/web/utils/mail-engine/preview-policy.ts";
 const cases = [];
 for (const inbox of [false, true]) {
   for (const archived of [false, true]) {
@@ -43,6 +44,9 @@ const models = {
   handoff: 28,
   sync: 5,
   projection: 16,
+  preview: 11,
+  read: 4,
+  downloads: 32,
 };
 const files = (await readdir(import.meta.dirname)).filter((file) =>
   file.endsWith(".tla.ts"),
@@ -56,6 +60,13 @@ try {
   // Exercise the same checker with a broken production decision. A parse error,
   // timeout or missing import must never count as detecting the regression.
   const mutations = {
+    read: ["displaced === false", "true", "refusedStaysUnread", previewPolicy],
+    preview: ["!input.previewOpen", "true", "restoreOnceWhenFree", previewPolicy],
+    downloads: [
+      "newestAvailableCopy(copies, available)",
+      "copies.at(-1)",
+      "noSupersededSave",
+    ],
     outbox: [
       "claimedBy != null",
       "true",

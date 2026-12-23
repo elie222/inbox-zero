@@ -157,6 +157,7 @@ export type MailReaderSurfaceProps = {
   sidePanel?: ReactNode;
   localAvailability?: {
     hasMore: boolean;
+    canLoadMore?: boolean;
     loadingMore: boolean;
     loadMore: () => unknown;
   };
@@ -189,7 +190,7 @@ export function MailReaderSurface({
         data-testid="thread-reader"
       >
         <div className={readerMeasure({ layout })}>
-          {localAvailability?.hasMore
+          {localAvailability?.hasMore && localAvailability.canLoadMore !== false
             ? renderLoadMoreButton({
                 disabled: localAvailability.loadingMore,
                 loading: localAvailability.loadingMore,

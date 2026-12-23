@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { tryGetSendAsEmails, matchesUserAddress } from "@/utils/email/send-as";
 import { type InferUITool, tool } from "ai";
 import { z } from "zod";
@@ -1734,6 +1735,7 @@ function mapMessageForSearchResult(
     messageId: message.id,
     threadId: message.threadId,
     externalUrl: message.externalUrl,
+    cardRef: getCardRef(message),
     subject: message.subject,
     from: message.headers.from,
     to: message.headers.to,
@@ -2309,4 +2311,23 @@ async function readThreadContext({
     logger.warn("Could not load conversation for email", { error });
     return { unavailable: true };
   }
+}
+
+// Give the model a recognizable reference even when provider IDs share long prefixes.
+function getCardRef(message: ParsedMessage) {
+  const hint = [
+    extractEmailAddress(message.headers.from).split("@")[1]?.split(".")[0],
+    message.subject,
+  ]
+    .filter(Boolean)
+    .join("-")
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .slice(0, 32)
+    .replace(/^-|-$/g, "");
+  const suffix = createHash("sha256")
+    .update(message.threadId)
+    .digest("hex")
+    .slice(0, 8);
+  return `card-${hint || "email"}-${suffix}`;
 }

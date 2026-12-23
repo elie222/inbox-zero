@@ -22,6 +22,7 @@ import {
   setReferencePending,
 } from "@inboxzero/mail-core/test-support/reference-model";
 import { archiveThenNewMailScenario } from "@inboxzero/mail-core/test-support/scenarios";
+import { migrateMailbox } from "./migrations";
 import { createNodeSqliteDriver } from "./node-sqlite";
 import { clampMaxPendingOperations, createSqliteMailStore } from "./store";
 
@@ -34,6 +35,296 @@ const inboxQuery = {
 };
 
 describe("sqlite mail store", () => {
+  it("reports overflow instead of a partial deletion list", async () => {
+    const store = await replyThreadStore("google");
+    const changes: ProviderChange[] = [];
+    for (let i = 0; i < 1001; i++) {
+      const patch = messagePatch(`removed-${i}`, "c1", 2000 + i, ["inbox"]);
+      changes.push(patch, {
+        kind: "message_deleted",
+        key: patch.key,
+        evidence: "provider",
+      });
+    }
+    await store.applySyncPage({
+      ownerId: "owner",
+      page: {
+        session: { accountId: "acc-1", generation: "g1" },
+        requestId: "many-deletions",
+        from: { streamId: "inbox", generation: "g1", checkpoint: "1" },
+        to: { streamId: "inbox", generation: "g1", checkpoint: "2" },
+        changes,
+        requiredHydration: [],
+        roundComplete: true,
+      },
+    });
+    const { view } = await store.readConversation(
+      { accountId: "acc-1", conversationId: "c1" },
+      { pageSize: 1, after: null },
+    );
+    expect(view.deletedMessageIds).toBe("overflow");
+    const checked = await store.readConversation(
+      { accountId: "acc-1", conversationId: "c1" },
+      {
+        pageSize: 1,
+        after: null,
+        checkMessageIds: ["removed-0", "removed-1000", "m1", "unknown"],
+      },
+    );
+    expect(checked.view.deletedMessageIds).toEqual(
+      expect.arrayContaining(["removed-0", "removed-1000"]),
+    );
+    expect(checked.view.deletedMessageIds).toHaveLength(2);
+    expect(checked.view.matchedMessageIds).toEqual(["m1"]);
+    await store.close();
+  });
+
+  it("preserves legacy deletion evidence on upgrade and expires only old records on reopen", async () => {
+    const driver = createNodeSqliteDriver();
+    await driver.write(async (tx) => {
+      await tx.exec(`CREATE TABLE accounts (
+        account_id TEXT PRIMARY KEY, provider TEXT, generation TEXT, assistant_cursor TEXT
+      );
+      INSERT INTO accounts VALUES ('acc-1','google','g1',NULL);`);
+      await tx.exec(`CREATE TABLE unscoped_deletions (
+        account_id TEXT NOT NULL, message_id TEXT NOT NULL,
+        PRIMARY KEY(account_id, message_id)
+      )`);
+      await tx.execute(
+        "INSERT INTO unscoped_deletions VALUES ('acc-1','legacy')",
+      );
+      await migrateMailbox(tx, "epoch");
+      await tx.execute(`INSERT INTO unscoped_deletions VALUES
+        ('acc-1','expired',unixepoch('now','-31 days')),
+        ('acc-1','recent',unixepoch('now','-29 days')),
+        ('orphan','removed',unixepoch())`);
+      await migrateMailbox(tx, "epoch");
+      expect(
+        await tx.query(
+          "SELECT message_id FROM unscoped_deletions ORDER BY message_id",
+        ),
+      ).toEqual([{ message_id: "legacy" }, { message_id: "recent" }]);
+      await tx.execute("DELETE FROM accounts WHERE account_id = 'acc-1'");
+      expect(await tx.query("SELECT * FROM unscoped_deletions")).toEqual([]);
+    });
+    await driver.close();
+  });
+
+  it("changes the preview cache key on store recovery even for the same database", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "preview-recovery-"));
+    const path = join(dir, "mail.sqlite");
+    const readSession = async () => {
+      const store = await createSqliteMailStore(createNodeSqliteDriver(path));
+      try {
+        const { view } = await store.readConversation(
+          { accountId: "acc-1", conversationId: "c1" },
+          { pageSize: 1, after: null, includeUnscopedDeletions: true },
+        );
+        return view.deletionSession;
+      } finally {
+        await store.close();
+      }
+    };
+    try {
+      const initial = await readSession();
+      expect(initial).toBeTruthy();
+      expect(await readSession()).not.toBe(initial);
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("remembers deletion of a provider-only message until sync restores it", async () => {
+    const store = await replyThreadStore("google");
+    const patch = messagePatch("remote", "c1", 2000, ["inbox"]);
+    const apply = (n: number, changes: ProviderChange[]) =>
+      store.applySyncPage({
+        ownerId: "owner",
+        page: {
+          session: { accountId: "acc-1", generation: "g1" },
+          requestId: `remote-${n}`,
+          from: { streamId: "inbox", generation: "g1", checkpoint: String(n) },
+          to: {
+            streamId: "inbox",
+            generation: "g1",
+            checkpoint: String(n + 1),
+          },
+          changes,
+          requiredHydration: [],
+          roundComplete: true,
+        },
+      });
+    const read = (checkMessageIds?: string[]) =>
+      store.readConversation(
+        { accountId: "acc-1", conversationId: "c1" },
+        {
+          after: null,
+          pageSize: 1,
+          checkMessageIds,
+          includeUnscopedDeletions: true,
+        },
+      );
+    await apply(1, [
+      { kind: "message_deleted", key: patch.key, evidence: "provider" },
+    ]);
+    expect((await read(["remote"])).view.deletedMessageIds).toEqual(["remote"]);
+    expect((await read(["other"])).view.deletedMessageIds).toBeUndefined();
+    expect((await read()).view.unscopedDeletionIds).toEqual(["remote"]);
+    await store.ensureAccount({
+      accountId: "acc-2",
+      provider: "google",
+      generation: "g1",
+    });
+    const other = await store.readConversation(
+      { accountId: "acc-2", conversationId: "c1" },
+      { after: null, pageSize: 1, checkMessageIds: ["remote"] },
+    );
+    expect(other.view.deletedMessageIds).toBeUndefined();
+    await store.applySyncPage({
+      ownerId: "owner",
+      page: {
+        session: { accountId: "acc-2", generation: "g1" },
+        requestId: "other-restore",
+        from: { streamId: "inbox", generation: "g1", checkpoint: null },
+        to: { streamId: "inbox", generation: "g1", checkpoint: "1" },
+        changes: [{ ...patch, key: { ...patch.key, accountId: "acc-2" } }],
+        requiredHydration: [],
+        roundComplete: true,
+      },
+    });
+    expect((await read()).view.unscopedDeletionIds).toEqual(["remote"]);
+    await store.ensureAccount({
+      accountId: "acc-2",
+      provider: "google",
+      generation: "g2",
+    });
+    expect((await read()).view.unscopedDeletionIds).toEqual(["remote"]);
+    await apply(2, [patch]);
+    expect((await read(["remote"])).view.deletedMessageIds).toBeUndefined();
+    expect((await read()).view.unscopedDeletionIds).toBeUndefined();
+    await apply(3, [
+      {
+        kind: "message_deleted",
+        key: { accountId: "acc-1", messageId: "draft" },
+        evidence: "discard_draft",
+      },
+    ]);
+    expect((await read()).view.unscopedDeletionIds).toBeUndefined();
+    await apply(
+      4,
+      Array.from({ length: 1001 }, (_, i) => ({
+        kind: "message_deleted" as const,
+        key: { accountId: "acc-1", messageId: `gone-${i}` },
+        evidence: "provider",
+      })),
+    );
+    const targeted = await read(["gone-0", "gone-1000", "unrelated"]);
+    expect(targeted.view.deletedMessageIds?.length).toBe(2);
+    expect(targeted.view.deletedMessageIds).toEqual(
+      expect.arrayContaining(["gone-0", "gone-1000"]),
+    );
+    const preview = (await read()).view;
+    expect(preview.deletedMessageIds).toBe("overflow");
+    expect(preview.unscopedDeletionIds).toBeUndefined();
+    const ordinary = await store.readConversation(
+      { accountId: "acc-1", conversationId: "c1" },
+      { after: null, pageSize: 1 },
+    );
+    expect(ordinary.view.unscopedDeletionIds).toBeUndefined();
+    await store.close();
+  });
+
+  it("reports confirmed deletions only for the requested conversation", async () => {
+    const store = await replyThreadStore("google");
+    await store.applySyncPage({
+      ownerId: "owner",
+      page: {
+        session: { accountId: "acc-1", generation: "g1" },
+        requestId: "remove-original",
+        from: { streamId: "inbox", generation: "g1", checkpoint: "1" },
+        to: { streamId: "inbox", generation: "g1", checkpoint: "2" },
+        changes: [
+          {
+            kind: "message_deleted",
+            key: { accountId: "acc-1", messageId: "m1" },
+            evidence: "provider",
+          },
+        ],
+        requiredHydration: [],
+        roundComplete: true,
+      },
+    });
+    const read = (conversationId: string) =>
+      store.readConversation(
+        { accountId: "acc-1", conversationId },
+        { pageSize: 1, after: null },
+      );
+    expect((await read("c1")).view.deletedMessageIds).toEqual(["m1"]);
+    expect((await read("other")).view.deletedMessageIds).toBeUndefined();
+    await store.close();
+  });
+
+  it("limits preview handoff to rows reachable in reader order", async () => {
+    const store = await replyThreadStore("google", 3);
+    await store.applySyncPage({
+      ownerId: "owner",
+      page: {
+        session: { accountId: "acc-1", generation: "g1" },
+        requestId: "more-replies",
+        from: { streamId: "inbox", generation: "g1", checkpoint: "1" },
+        to: { streamId: "inbox", generation: "g1", checkpoint: "2" },
+        changes: Array.from({ length: 2 }, (_, index) =>
+          messagePatch(`reply-${index}`, "c1", 2000 + index, ["inbox"]),
+        ),
+        requiredHydration: [],
+        roundComplete: true,
+      },
+    });
+    const { view } = await store.readConversation(
+      { accountId: "acc-1", conversationId: "c1" },
+      { pageSize: 1, after: null, includeUnscopedDeletions: true },
+    );
+    expect(view.recentNonDraftMessageIds).toContain("reply-1");
+    expect(view.readerPageLimit).toBe(3);
+    expect(view.readerMessageIds).toHaveLength(3);
+    expect(view.readerMessageIds).toContain("draft-1");
+    expect(view.readerMessageIds?.at(-1)).toBe("reply-0");
+    await store.close();
+  });
+
+  it("reports the newest non-draft beyond the first conversation page", async () => {
+    const store = await replyThreadStore("google");
+    await store.applySyncPage({
+      ownerId: "owner",
+      page: {
+        session: { accountId: "acc-1", generation: "g1" },
+        requestId: "more-replies",
+        from: { streamId: "inbox", generation: "g1", checkpoint: "1" },
+        to: { streamId: "inbox", generation: "g1", checkpoint: "2" },
+        changes: [
+          messagePatch("reply", "c1", 2000, ["inbox"]),
+          messagePatch("draft-2", "c1", 3000, ["draft"]),
+        ],
+        requiredHydration: [],
+        roundComplete: true,
+      },
+    });
+    const { view } = await store.readConversation(
+      { accountId: "acc-1", conversationId: "c1" },
+      { pageSize: 1, after: null },
+    );
+    expect(view.messages.map((message) => message.key.messageId)).toEqual([
+      "m1",
+    ]);
+    expect(view.recentNonDraftMessageIds).toEqual(["reply", "m1"]);
+    const checked = await store.readConversation(
+      { accountId: "acc-1", conversationId: "c1" },
+      { pageSize: 1, after: null, checkMessageIds: ["draft-2"] },
+    );
+    expect(checked.view.matchedMessageIds).toEqual(["draft-2"]);
+    await store.close();
+  });
+
   it("replays pending changes in the order they were submitted", async () => {
     const store = await createSqliteMailStore(createNodeSqliteDriver());
     await store.ensureAccount({
@@ -5149,8 +5440,13 @@ describe("outgoing sends in the conversation view", () => {
   });
 });
 
-async function replyThreadStore(provider: "google" | "microsoft") {
-  const store = await createSqliteMailStore(createNodeSqliteDriver());
+async function replyThreadStore(
+  provider: "google" | "microsoft",
+  readerPageLimit?: number,
+) {
+  const store = await createSqliteMailStore(createNodeSqliteDriver(), {
+    readerPageLimit,
+  });
   await store.ensureAccount({ accountId: "acc-1", provider, generation: "g1" });
   await store.applySyncPage({
     ownerId: "owner",

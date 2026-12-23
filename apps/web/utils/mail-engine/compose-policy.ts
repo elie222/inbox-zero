@@ -30,6 +30,19 @@ export function closeDraftSession(
   return saved ? "release" : "flush";
 }
 
+export function draftDownloadInvalidated(
+  messageId: string,
+  copies: string[],
+  available: Set<string>,
+  suppressed: boolean,
+) {
+  if (suppressed) return true;
+  const newest = newestAvailableCopy(copies, available);
+  return (
+    newest !== undefined && copies.indexOf(newest) > copies.indexOf(messageId)
+  );
+}
+
 // A save may commit while a new editor is already queued on the cleared
 // revision. Keep the engine acknowledgement without moving that editor forward.
 export function afterUndoSave(

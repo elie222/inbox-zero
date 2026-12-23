@@ -1,5 +1,10 @@
 "use client";
 
+import {
+  canAutoReadPreview,
+  type PreviewRestoration,
+  shouldRestorePreview,
+} from "@/utils/mail-engine/preview-policy";
 import type { ListThread } from "./types";
 
 import { MailPanelErrorBoundary } from "@/app/(app)/[emailAccountId]/mail/MailPanelErrorBoundary";
@@ -135,7 +140,7 @@ import { useLabels } from "@/hooks/useLabels";
 import { useFolders } from "@/hooks/useFolders";
 import { useMailSettings } from "@/hooks/useMailSettings";
 import { useAccounts } from "@/hooks/useAccounts";
-import { useThread } from "@/hooks/useThread";
+import { useThread, type ReaderPreview } from "@/hooks/useThread";
 import { cn } from "@/utils";
 import { useShortcuts } from "@/lib/shortcuts/useShortcuts";
 import type { ShortcutHandlers } from "@/lib/shortcuts/registry";
@@ -731,6 +736,14 @@ export function MailShell() {
   useLayoutEffect(() => {
     if (openReaderThreadKey) setIsMenuOpen(false);
   }, [openReaderThreadKey]);
+  const [readerPreview, setReaderPreview] = useState<ReaderPreview>();
+  useEffect(() => {
+    if (
+      readerPreview &&
+      getThreadSelectionKey(readerPreview) !== openReaderThreadKey
+    )
+      setReaderPreview(undefined);
+  }, [readerPreview, openReaderThreadKey]);
   const readerSelectionSettled = readerThreadKey === openReaderThreadKey;
   const [visibleReaderThreadKey, setVisibleReaderThreadKey] =
     useState<string>();
@@ -749,8 +762,35 @@ export function MailShell() {
       id: deferredReaderSelection?.threadId ?? null,
       emailAccountId: deferredReaderSelection?.emailAccountId,
     },
-    { includeDrafts: true, localMail: true },
+    { includeDrafts: true, localMail: true, preview: readerPreview },
   );
+  // Sync may move a reply past Desktop's page limit between the two observations.
+  const restoration = useRef<PreviewRestoration>("cancelled");
+  useEffect(() => {
+    if (
+      !readerPreview ||
+      !readerSelectionSettled ||
+      getThreadSelectionKey(readerPreview) !== openReaderThreadKey ||
+      !shouldRestorePreview({
+        restoration: restoration.current,
+        previewOpen: Boolean(preview),
+        displaced: Boolean(openThreadLocalAvailability?.previewOutOfReach),
+      })
+    )
+      return;
+    restoration.current = "restored";
+    setPreview({
+      emailAccountId: readerPreview.emailAccountId,
+      threadId: readerPreview.threadId,
+    });
+  }, [
+    readerPreview,
+    readerSelectionSettled,
+    openReaderThreadKey,
+    openThreadLocalAvailability?.previewOutOfReach,
+    preview,
+    setPreview,
+  ]);
   // Withheld until the deferred id catches up, so a fast J/K can't pair the new
   // thread's header with the previous thread's body.
   const openMessages = readerSelectionSettled
@@ -1272,6 +1312,12 @@ export function MailShell() {
       !openThreadKey ||
       !readerSelectionSettled ||
       !openMessages.length ||
+      (readerPreview &&
+        getThreadSelectionKey(readerPreview) === openReaderThreadKey &&
+        !canAutoReadPreview(
+          restoration.current,
+          openThreadLocalAvailability?.previewOutOfReach,
+        )) ||
       readAttemptedForOpenThread.current === openThreadKey
     ) {
       return;
@@ -1288,6 +1334,8 @@ export function MailShell() {
   }, [
     isOpenThreadUnread,
     markRead,
+    readerPreview,
+    openThreadLocalAvailability?.previewOutOfReach,
     openMessages.length,
     openReaderThreadKey,
     openThreadKey,
@@ -2091,6 +2139,7 @@ export function MailShell() {
       // A search or selection lands in the list, which an open email or
       // preview would otherwise keep covering.
       const revealList = () => {
+        restoration.current = "cancelled";
         setPreview(null);
         if (layout === "list") setOpenThread(null);
       };
@@ -2129,8 +2178,19 @@ export function MailShell() {
     },
   );
   useEffect(() => {
-    setMailScreenMounted(true);
+    // SidebarRight covers the mail screen until its lg breakpoint.
+    const besideChat = window.matchMedia("(min-width: 1024px)");
+    const updatePreviewTarget = () => {
+      setMailScreenMounted(besideChat.matches);
+      if (!besideChat.matches) {
+        restoration.current = "cancelled";
+        setPreview(null);
+      }
+    };
+    updatePreviewTarget();
+    besideChat.addEventListener("change", updatePreviewTarget);
     return () => {
+      besideChat.removeEventListener("change", updatePreviewTarget);
       setMailScreenMounted(false);
       setPreview(null);
     };
@@ -2140,11 +2200,28 @@ export function MailShell() {
     (threadId: string) => setPreview({ emailAccountId, threadId }),
     [emailAccountId, setPreview],
   );
-  const openPreviewInReader = useCallback(() => {
-    if (!previewThreadId) return;
-    setOpenThread({ emailAccountId, threadId: previewThreadId });
-    setPreview(null);
-  }, [emailAccountId, previewThreadId, setOpenThread, setPreview]);
+  const openPreviewInReader = useCallback(
+    (messages: ThreadMessage[]) => {
+      if (!previewThreadId) return;
+      const selection = { emailAccountId, threadId: previewThreadId };
+      restoration.current = "pending";
+      setReaderPreview({
+        ...selection,
+        messages: messages.map(
+          ({ id, textHtml, textPlain, attachments, inline }) => ({
+            id,
+            attachments,
+            inline,
+            textHtml,
+            textPlain,
+          }),
+        ),
+      });
+      setOpenThread(selection);
+      setPreview(null);
+    },
+    [emailAccountId, previewThreadId, setOpenThread, setPreview],
+  );
   useEffect(() => {
     setMailScreenActionHandler(applyMailScreenAction);
     return () => setMailScreenActionHandler(null);

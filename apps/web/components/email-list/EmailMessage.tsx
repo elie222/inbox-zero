@@ -1,3 +1,4 @@
+import { MessageBodyRetry, type BodyRetry } from "./MessageBodyRetry";
 import { Trans, useLingui } from "@lingui/react/macro";
 import { CalendarInvitation } from "@/components/email-list/CalendarInvitation";
 import { isCalendarInvitationMessage } from "@/utils/calendar/invitations/detection";
@@ -64,9 +65,11 @@ import {
 type ComposeSession = { id: number; mode: ReplyDraftMode };
 
 export function EmailMessage({
+  allowRemoteImages,
   message,
   bodyAvailable = true,
   missingBodyIds,
+  retryBody,
   menu,
   refetch,
   showReplyButton,
@@ -96,7 +99,9 @@ export function EmailMessage({
 }: {
   message: ThreadMessage;
   bodyAvailable?: boolean;
+  allowRemoteImages?: boolean;
   missingBodyIds?: Set<string>;
+  retryBody?: BodyRetry;
   menu?: React.ReactNode;
   draftMessages?: ThreadMessage[];
   refetch: () => void;
@@ -388,9 +393,11 @@ export function EmailMessage({
             <CalendarInvitation key={message.id} messageId={message.id} />
           )}
 
-          {!bodyAvailable && !isDraftRow && composeMode !== "forward" && (
-            <MessageBodyLoading />
-          )}
+          {retryBody && !isDraftRow && <MessageBodyRetry retry={retryBody} />}
+          {!retryBody &&
+            !bodyAvailable &&
+            !isDraftRow &&
+            composeMode !== "forward" && <MessageBodyLoading />}
           {!isDraftRow && threadTranslation?.loading && (
             <p className="mb-3 flex items-center gap-1.5 text-muted-foreground text-xs">
               <LoadingMiniSpinner />
@@ -413,6 +420,7 @@ export function EmailMessage({
             !showTranslation &&
             (message.textHtml ? (
               <HtmlEmail
+                allowRemoteImages={allowRemoteImages}
                 onForwardMessage={showReplyButton ? onForward : undefined}
                 onReplyMessage={showReplyButton ? onReply : undefined}
                 onNavigateMessage={onNavigateMessage}

@@ -61,10 +61,14 @@ export type ThreadReaderProps = {
    */
   messages: ThreadMessage[];
   localAvailability?: {
+    allowRemoteImages?: boolean;
     missingBodyIds: Set<string>;
+    failedBodyRetries?: ComponentProps<typeof EmailThread>["failedBodyRetries"];
     outgoing: OutgoingThreadMessage[];
     sendOperationIds: Map<string, string>;
+    partialRevision?: ComponentProps<typeof EmailThread>["partialRevision"];
     hasMore: boolean;
+    canLoadMore?: boolean;
     loadingMore: boolean;
     loadMore: () => unknown;
   };
@@ -259,6 +263,12 @@ export function ThreadReader({
         ) : null
       }
     >
+      {localAvailability?.hasMore &&
+        localAvailability.canLoadMore === false && (
+          <p className="mb-4 text-muted-foreground text-sm" role="status">
+            <Trans>This email history is incomplete.</Trans>
+          </p>
+        )}
       {messages.length > 0 ? (
         <EmailThread
           renderToolbar={renderToolbar}
@@ -268,7 +278,10 @@ export function ThreadReader({
           autoOpenForwardForMessageId={autoOpenForwardForMessageId}
           key={threadId}
           messages={messages}
+          partialRevision={localAvailability?.partialRevision}
+          allowRemoteImages={localAvailability?.allowRemoteImages}
           missingBodyIds={localAvailability?.missingBodyIds}
+          failedBodyRetries={localAvailability?.failedBodyRetries}
           outgoing={localAvailability?.outgoing}
           sendOperationIds={localAvailability?.sendOperationIds}
           onMarkDone={onArchive}

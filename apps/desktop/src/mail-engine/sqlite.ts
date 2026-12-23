@@ -1,3 +1,4 @@
+import { MAX_CONVERSATION_PAGE_SIZE } from "@inboxzero/mail-core/queries";
 import {
   nodeBodyCodec,
   openOrQuarantineNodeMailbox,
@@ -20,7 +21,11 @@ export async function createDesktopMailStore(
   const { driver } = await openOrQuarantineNodeMailbox(path);
   return createSqliteMailStore(
     onTransaction ? timeTransactions(driver, onTransaction) : driver,
-    { runtime: createHostRuntime(nodeMailCrypto()), bodyCodec: nodeBodyCodec },
+    {
+      runtime: createHostRuntime(nodeMailCrypto()),
+      bodyCodec: nodeBodyCodec,
+      readerPageLimit: MAX_CONVERSATION_PAGE_SIZE,
+    },
   );
 }
 

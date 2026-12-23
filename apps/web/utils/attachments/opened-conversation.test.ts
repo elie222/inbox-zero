@@ -20,6 +20,12 @@ vi.mock("./download-queue", () => ({
 const MiB = 1024 * 1024;
 const image = {
   filename: "image.png",
+  headers: {
+    "content-description": "image.png",
+    "content-id": "file",
+    "content-transfer-encoding": "base64",
+    "content-type": "image/png",
+  },
   mimeType: "image/png",
   size: MiB,
   attachmentId: "file",
@@ -30,6 +36,30 @@ beforeEach(() => {
   vi.stubGlobal("navigator", { onLine: true });
   vi.stubGlobal("document", { visibilityState: "visible" });
   vi.mocked(fetchAttachment).mockResolvedValue(rasterBlob());
+});
+
+it("reuses a completed thumbnail across pages until the conversation closes", async () => {
+  const session = createOpenedConversationAttachments(
+    "account",
+    "thread",
+    true,
+  );
+  const png = rasterBlob();
+  vi.mocked(fetchAttachment).mockResolvedValue(
+    new Blob([png, new Uint8Array(MiB - png.size)]),
+  );
+  const load = (id = "a") => session.load(id, "file", undefined, image);
+  const thumbnail = await load();
+  expect(thumbnail).toBeInstanceOf(Blob);
+  await load("b");
+  await load("c");
+  session.pause();
+  expect(await load()).toBe(thumbnail);
+  expect(fetchAttachment).toHaveBeenCalledTimes(3);
+  session.close();
+  session.open();
+  await load();
+  expect(fetchAttachment).toHaveBeenCalledTimes(4);
 });
 
 it("shares a three MiB allowance across messages", async () => {
@@ -105,9 +135,11 @@ it("does not expose MIME-spoofed documents as image previews", async () => {
 
 function rasterBlob() {
   return new Blob([
-    Buffer.from(
-      "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aX1sAAAAASUVORK5CYII=",
-      "base64",
+    new Uint8Array(
+      Buffer.from(
+        "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aX1sAAAAASUVORK5CYII=",
+        "base64",
+      ),
     ),
   ]);
 }

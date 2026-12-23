@@ -210,6 +210,36 @@ describe("HtmlEmail", () => {
     expect(doc.body.hasAttribute("style")).toBe(false);
   });
 
+  it("keeps the preview frame local even with a proxy configured", async () => {
+    const html = `<div style='background-image: image-set("https://images.example.com/banner.png" 1x)'>Banner</div><img src="https://app.example.com/api/image-proxy?u=photo">`;
+    const { getByTitle } = render(
+      <HtmlEmail
+        allowRemoteImages={false}
+        html={html}
+        messageId="local-preview"
+      />,
+    );
+    await act(async () => {});
+    expect(fetch).not.toHaveBeenCalled();
+    const doc = getByTitle("Email content preview").getAttribute("srcdoc");
+    expect(doc).toContain("Banner");
+    expect(doc).toContain("img-src data:;");
+  });
+
+  it("never grants unrestricted HTTPS when a proxy response leaves CSS images unchanged", async () => {
+    const html = `<div style='background-image: image-set("https://images.example.com/banner.png" 1x)'>Banner</div>`;
+    render(<HtmlEmail html={html} messageId="unchanged-css" />);
+    await waitFor(() => expect(fetch).toHaveBeenCalled());
+    await waitFor(() =>
+      expect(
+        document.querySelector(
+          'iframe[title="Preparing email content preview"]',
+        ),
+      ).not.toBeNull(),
+    );
+    await showLoadedEmailDocument("img-src data:;");
+  });
+
   it("shows the body before the proxy answers without loading remote images", async () => {
     const preparation = Promise.withResolvers<Response>();
     vi.mocked(fetch).mockReturnValue(preparation.promise);

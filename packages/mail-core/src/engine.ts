@@ -25,6 +25,7 @@ import {
 } from "./ports/mailbox-source";
 import type {
   AccountSyncState,
+  ConversationPage,
   MailStore,
   SyncStreamPosition,
 } from "./ports/mail-store";
@@ -149,7 +150,7 @@ export type MailClient = {
   ): MailboxWindowHandle;
   observeConversation(
     key: ConversationKey,
-    page: { after: string | null; pageSize: number },
+    page: ConversationPage,
   ): QueryHandle<ConversationView>;
   observeOperation(key: OperationKey): QueryHandle<OperationState>;
   submitMetadata(input: SubmitMetadataCommand): Promise<Admission>;
@@ -290,7 +291,7 @@ export function createMailEngine(input: {
     },
     observeConversation(key, page) {
       return queries.observe(
-        `conversation:${key.accountId}:${key.conversationId}:${page.after ?? ""}:${page.pageSize}`,
+        `conversation:${key.accountId}:${key.conversationId}:${page.after ?? ""}:${page.pageSize}:${JSON.stringify(page.checkMessageIds ?? [])}:${Boolean(page.includeUnscopedDeletions)}`,
         () =>
           store.readConversation(key, page).then((result) => ({
             revision: result.revision,
@@ -298,6 +299,7 @@ export function createMailEngine(input: {
           })),
         [key.accountId],
         key.conversationId,
+        { publishRevisionChanges: Boolean(page.checkMessageIds?.length) },
       );
     },
     observeOperation(key) {

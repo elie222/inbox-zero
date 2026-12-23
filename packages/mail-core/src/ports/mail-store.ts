@@ -43,7 +43,16 @@ import type {
 } from "../sync";
 import type { MessageAttachmentDescriptor, MessageMetadata } from "../messages";
 
+export type ConversationPage = {
+  after: string | null;
+  pageSize: number;
+  /** Check membership outside the loaded page for up to 1000 message IDs. */
+  checkMessageIds?: string[];
+  includeUnscopedDeletions?: boolean;
+};
+
 export type ConversationView = {
+  matchedMessageIds?: string[];
   key: ConversationKey;
   messages: Array<{
     key: MessageKey;
@@ -72,6 +81,17 @@ export type ConversationView = {
     metadata: MessageMetadata;
     html: string;
   }>;
+  /** Up to 1000 synced non-draft IDs, newest first, when later pages exist. */
+  recentNonDraftMessageIds?: string[];
+  readerPageLimit?: number;
+  /** Reachable prefix when a preview exceeds the desktop reader's page limit. */
+  readerMessageIds?: string[];
+  /** A partial deletion list cannot safely filter cached provider messages. */
+  deletedMessageIds?: string[] | "overflow";
+  /** Recent provider deletes without a known conversation, only for remote previews. */
+  unscopedDeletionIds?: string[];
+  /** Identifies the open store that checked provider-only deletions. */
+  deletionSession?: string;
   nextPage: string | null;
   coverage: Coverage[];
 };
@@ -368,7 +388,7 @@ export interface MailStore {
   ): Promise<ContactSuggestion[]>;
   readConversation(
     key: ConversationKey,
-    page: { after: string | null; pageSize: number },
+    page: ConversationPage,
   ): Promise<{ revision: LocalRevision; view: ConversationView }>;
   readDraft(key: DraftKey): Promise<DraftReadResult>;
   /**

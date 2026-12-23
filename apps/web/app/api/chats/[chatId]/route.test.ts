@@ -69,10 +69,26 @@ describe("GET /api/chats/[chatId]", () => {
     await expect(response.json()).resolves.toBeNull();
   });
 
+  it("returns the new conversation when the first send creates the chat between reads", async () => {
+    prisma.chat.findFirst
+      .mockResolvedValueOnce(null)
+      .mockResolvedValueOnce({ emailAccountId: "email-account-1" } as never)
+      .mockResolvedValueOnce({
+        id: "new-chat",
+        messages: [{ id: "first" }],
+      } as never);
+    const response = await getChat("new-chat");
+    expect(response.status).toBe(200);
+    await expect(response.json()).resolves.toEqual({
+      id: "new-chat",
+      messages: [{ id: "first" }],
+    });
+  });
+
   it("tells the client when the chat belongs to another of the user's accounts", async () => {
     prisma.chat.findFirst
       .mockResolvedValueOnce(null)
-      .mockResolvedValueOnce({ id: "other-account-chat" } as never);
+      .mockResolvedValueOnce({ emailAccountId: "email-account-2" } as never);
 
     const response = await getChat("other-account-chat");
 

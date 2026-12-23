@@ -1,9 +1,11 @@
 // Import first: its vi.mock calls must register before the chat code loads.
 import {
+  mockSearchMessages,
   setupInboxWorkflowEval,
   shouldRunEval,
   TIMEOUT,
 } from "@/__tests__/eval/assistant-chat-inbox-workflows-test-utils";
+import { getMockMessage } from "@/__tests__/helpers";
 import { afterAll, describe, expect, test } from "vitest";
 import { captureAssistantChatTrace } from "@/__tests__/eval/assistant-chat-eval-utils";
 import { describeEvalMatrix } from "@/__tests__/eval/models";
@@ -23,6 +25,68 @@ describe.runIf(shouldRunEval)("Eval: email card capability", () => {
   setupInboxWorkflowEval();
 
   describeEvalMatrix("email card capability", (model, emailAccount) => {
+    test(
+      "keeps cards attached to their summaries when reordering similar IDs",
+      async () => {
+        const messages = [
+          "Travel receipt",
+          "Invoice due",
+          "Project invitation",
+        ].map((subject, index) =>
+          getMockMessage({
+            id: `message-${index}`,
+            threadId: `AAQkADAwATM0MDAAMS1iNjlhLTQxZjAtYjAyMi1m${index}==`,
+            from: "notifications@service.example",
+            subject,
+            snippet: subject,
+          }),
+        );
+        mockSearchMessages.mockResolvedValue({ messages });
+        const trace = await captureAssistantChatTrace({
+          emailAccount,
+          logger,
+          supportsInlineEmailCards: true,
+          messages: [
+            {
+              role: "user",
+              content:
+                "Search my inbox and summarize these emails in this order, with a card after each: project invitation, travel receipt, invoice due.",
+            },
+          ],
+        });
+        const result = trace.toolCalls.find(
+          (call) => call.toolName === "searchInbox",
+        )?.output as { messages: { cardRef: string }[] };
+        const refs = [
+          ...normalizeAssistantTagMarkup(trace.finalText).matchAll(
+            /<email(?:-detail)?\b[^>]*threadid=["']([^"']+)["']/gi,
+          ),
+        ].map((match) => match[1]);
+        const expected = [2, 0, 1].map(
+          (index) => result.messages[index].cardRef,
+        );
+        expect(refs, trace.finalText).toEqual(expected);
+        const judgement = await judgeEvalOutput({
+          input: JSON.stringify(
+            messages.map((message, index) => ({
+              subject: message.subject,
+              cardRef: result.messages[index].cardRef,
+            })),
+          ),
+          output: trace.finalText,
+          expected:
+            "Each card immediately follows a summary of the email identified by its cardRef. Paraphrases are fine.",
+          criterion: {
+            name: "Summary and card correspondence",
+            description:
+              "Check the meaning of the text beside each card against the referenced subject. Reject swapped summaries or cards grouped separately from the summaries.",
+          },
+        });
+        expect(judgement.pass, judgement.reasoning).toBe(true);
+      },
+      TIMEOUT,
+    );
+
     test.each([
       { supportsInlineEmailCards: false, hasCardHistory: false },
       { supportsInlineEmailCards: false, hasCardHistory: true },
