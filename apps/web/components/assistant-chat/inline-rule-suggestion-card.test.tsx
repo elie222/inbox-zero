@@ -27,19 +27,21 @@ describe("InlineRuleSuggestionCard", () => {
     cleanup();
   });
 
-  it("keeps badge labels truncated in the UI but sends full label and notification destination on Approve", async () => {
+  it("displays and submits the exact same full label and notification destination on Approve", async () => {
     render(
       <InlineRuleSuggestionCard
         name="Neighborhood Updates"
         when="Emails from the neighborhood association"
-        label="Neighborhood Updates"
+        label={"Neighborhood\n  Updates"}
         notify="#neighborhood-association-alerts"
         archive="true"
       />,
     );
 
-    expect(screen.getByText("Label as 'Neighborhood Up...'")).toBeTruthy();
-    expect(screen.getByText("Notify on #neighborhood-asso...")).toBeTruthy();
+    expect(screen.getByText("Label as 'Neighborhood Updates'")).toBeTruthy();
+    expect(
+      screen.getByText("Notify on #neighborhood-association-alerts"),
+    ).toBeTruthy();
 
     fireEvent.click(screen.getByRole("button", { name: "Approve" }));
 
