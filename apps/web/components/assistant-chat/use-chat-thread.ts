@@ -10,7 +10,6 @@ import { getMessageTimestamp } from "@/utils/email/message-timestamp";
 
 type ChatSnapshot = ThreadResponse & {
   absentIds?: string[];
-  restoredIds?: string[];
 };
 
 // Search can return conversations outside the locally synced mailbox.
@@ -56,10 +55,6 @@ export function useChatThread({ id }: { id: string }) {
         absentIds: sameThread
           ? [...before.providerIds].filter((key) => !present.has(key))
           : [],
-        // A local deletion arriving during this read is newer than the request.
-        restoredIds: local.localAvailability?.deletedMessageIds?.filter((key) =>
-          present.has(key),
-        ),
       };
     },
     keepPreviousData: false,
@@ -173,6 +168,15 @@ export function useChatThread({ id }: { id: string }) {
     mutate: () => {
       if (missingBodyIds?.size)
         return Promise.allSettled([mutate(), local.mutate()]);
+      if (
+        local.localAvailability?.deletedMessageIds?.some((key) =>
+          providerIds.has(key),
+        )
+      )
+        return Promise.allSettled([
+          mutate(),
+          local.localAvailability.requestSync(),
+        ]);
       return mutate();
     },
     incomplete,
@@ -188,9 +192,9 @@ function mergeLocalMessages(
   deletedMessageIds?: string[],
 ) {
   if (cached.thread.id !== local.thread.id) return cached;
-  // A missing local row can be outside the sync window. Only suppress explicit deletions.
+  // Thread reads can lag a confirmed deletion. Only sync can clear it.
   const deleted = new Set(deletedMessageIds);
-  for (const key of cached.restoredIds ?? []) deleted.delete(key);
+
   const history = deleted.size
     ? cached.thread.messages.filter((message) => !deleted.has(message.id))
     : cached.thread.messages;

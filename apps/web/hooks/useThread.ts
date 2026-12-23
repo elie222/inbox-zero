@@ -104,6 +104,7 @@ export function useThread(
     if (!data || !view) return;
     return {
       hasMessages: view.messages.length > 0,
+      requestSync: () => client?.requestSync([view.key.accountId]),
       missingBodyIds: missingConversationBodyIds(view),
       retryBody: (id: string) => {
         const message = view.messages.find(({ key }) => key.messageId === id);

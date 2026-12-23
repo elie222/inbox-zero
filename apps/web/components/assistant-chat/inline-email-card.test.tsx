@@ -379,7 +379,7 @@ describe("InlineEmailCard", () => {
     }
   });
 
-  it("lets a fresh provider read supersede a deletion only if it was known before the request", async () => {
+  it("keeps a confirmed deletion hidden across provider reads until sync restores it", async () => {
     const data = {
       thread: {
         id: "thread-1",
@@ -407,11 +407,16 @@ describe("InlineEmailCard", () => {
       const fresh = await mockUseSWR.mock.lastCall?.[1].fetcher();
       mockUseSWR.mockReturnValue({ data: fresh, mutate });
       rerender();
+      expect(result.current.data?.thread.messages).toEqual([]);
+      expect(result.current.incomplete).toBe(true);
+      expect(result.current.canOpenInReader).toBe(false);
+      mockLocalThread.mockReturnValue({ data });
+      rerender();
       expect(result.current.data?.thread.messages).toEqual(
         data.thread.messages,
       );
       expect(result.current.incomplete).toBe(false);
-      expect(result.current.canOpenInReader).toBe(false);
+      expect(result.current.canOpenInReader).toBe(true);
     } finally {
       vi.unstubAllGlobals();
     }
@@ -419,6 +424,7 @@ describe("InlineEmailCard", () => {
 
   it("offers retry when a local deletion hides the whole cached thread", () => {
     const mutate = vi.fn();
+    const requestSync = vi.fn();
     mockUseSWR.mockReturnValue({
       data: {
         thread: {
@@ -430,7 +436,7 @@ describe("InlineEmailCard", () => {
     });
     mockLocalThread.mockReturnValue({
       data: { thread: { id: "thread-1", messages: [] } },
-      localAvailability: { deletedMessageIds: ["a"] },
+      localAvailability: { deletedMessageIds: ["a"], requestSync },
     });
     render(<InlineEmailCard threadid="thread-1">Summary</InlineEmailCard>);
     fireEvent.click(screen.getByRole("button", { name: /Summary/ }));
@@ -438,6 +444,7 @@ describe("InlineEmailCard", () => {
     expect(screen.getByText("This email history is incomplete.")).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Retry" }));
     expect(mutate).toHaveBeenCalledTimes(1);
+    expect(requestSync).toHaveBeenCalledTimes(1);
   });
 
   it("hides a confirmed deletion during failed refresh without dropping unsynced history", () => {
