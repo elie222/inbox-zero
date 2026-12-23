@@ -430,7 +430,10 @@ describe("undo send", () => {
     ).toBe(cancelled);
   });
 
-  it("allows cleanup when the worker never answers an uncertain undo", async () => {
+  it.each([
+    "uncertain",
+    "pending",
+  ] as const)("cleans up %s delivery but restores a later confirmed undo", async (status) => {
     vi.useFakeTimers();
     try {
       const { client } = createClient();
@@ -445,18 +448,25 @@ describe("undo send", () => {
         holdUntil: Date.now() + UNDO_SEND_DELAY_MS,
         restoreComposer,
       });
+      notifications.toastError.mockReturnValueOnce("warning");
       const attempt = undoPendingSend();
       const cleanup = vi.fn();
-      const result = finish({ status: "uncertain", ownsNotification: true });
+      if (status === "pending") await vi.advanceTimersByTimeAsync(31_000);
+      const result = finish(
+        status === "uncertain"
+          ? { status, ownsNotification: true }
+          : { status },
+      );
       Promise.resolve(result).then(cleanup);
       await vi.advanceTimersByTimeAsync(UNDO_SEND_DELAY_MS);
-      expect(cleanup).not.toHaveBeenCalled();
+      if (status === "uncertain") expect(cleanup).not.toHaveBeenCalled();
       await vi.advanceTimersByTimeAsync(30_000);
       expect(cleanup).toHaveBeenCalledWith("complete");
       expect(await attempt).toBe(false);
       request.resolve({ status: "cancelled" });
       await vi.advanceTimersByTimeAsync(0);
-      expect(restoreComposer).not.toHaveBeenCalled();
+      expect(restoreComposer).toHaveBeenCalledOnce();
+      expect(notifications.dismiss).toHaveBeenCalledWith("warning");
       expect(notifications.toastError).toHaveBeenCalledOnce();
     } finally {
       vi.useRealTimers();

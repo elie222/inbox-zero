@@ -37,7 +37,13 @@ type PendingUndoSend = {
   restoreComposer: () => void;
   state:
     | { status: "offered" | "closed" | "cancelled" }
-    | { status: "cancelling" | "uncertain"; result: Promise<boolean> };
+    | { status: "cancelling"; result: Promise<boolean> }
+    | {
+        status: "uncertain";
+        result: Promise<boolean>;
+        warning?: string | number;
+      }
+    | { status: "timedOut"; warning?: string | number };
   holdUntil: number;
   release: () => void;
   toastId: string;
@@ -144,6 +150,11 @@ function settleUndo(
   current: PendingUndoSend,
   status: OperationStatus | SendOutcome["status"],
 ) {
+  if (current.state.status === "timedOut") {
+    if (status === "pending" || status === "uncertain")
+      return "complete" as const;
+    if (status === "cancelled") restoreCancelledSend(current);
+  }
   if ("result" in current.state) {
     // The server can still confirm a held cancellation after uncertain delivery.
     if (status === "uncertain") {
@@ -178,10 +189,17 @@ function finishUndoSend(
           )`This reply may have been sent. Check Sent before retrying.`,
         })
       : undefined;
+    if (
+      current?.state.status === "timedOut" ||
+      current?.state.status === "uncertain"
+    ) {
+      if (current.state.warning !== undefined)
+        toast.dismiss(current.state.warning);
+      current.state.warning = warning;
+    }
     if (current?.state.status !== "uncertain") return result;
     return current.state.result.then((cancelled) => {
       if (!cancelled) return "complete" as const;
-      if (warning !== undefined) toast.dismiss(warning);
       return "undone" as const;
     });
   }
@@ -212,22 +230,37 @@ async function cancelSend(current: PendingUndoSend) {
   // A stalled worker may never relay the engine's timeout. Allow time for
   // the engine to persist a confirmed cancellation before giving up locally.
   let timer: ReturnType<typeof setTimeout> | undefined;
-  const deadline = new Promise<{ status: "unavailable" }>((resolve) => {
+  const deadline = new Promise<{ status: "timedOut" }>((resolve) => {
     timer = setTimeout(
-      () => resolve({ status: "unavailable" }),
+      () => resolve({ status: "timedOut" }),
       HELD_SEND_CANCEL_TIMEOUT_MS + 5000,
     );
   });
-  const result = await Promise.race([
-    current.client.cancelOperation({
+  const request = current.client
+    .cancelOperation({
       accountId: current.emailAccountId,
       operationId: current.operationId,
-    }),
-    deadline,
-  ])
-    .catch(() => ({ status: "unavailable" as const }))
-    .finally(() => clearTimeout(timer));
+    })
+    .catch(() => ({ status: "unavailable" as const }));
+  const result = await Promise.race([request, deadline]).finally(() =>
+    clearTimeout(timer),
+  );
   if (!("result" in current.state)) return current.state.status === "cancelled";
+  if (result.status === "timedOut") {
+    dismissOffer(current);
+    const warning =
+      current.state.status === "uncertain"
+        ? current.state.warning
+        : reportUnconfirmedUndo(current.i18n);
+    current.state = { status: "timedOut", warning };
+    // The worker can still be committing a cancellation the server accepted.
+    request.then((late) => {
+      if (current.state.status !== "timedOut") return;
+      if (late.status === "cancelled") restoreCancelledSend(current);
+      else current.state = { status: "closed" };
+    });
+    return false;
+  }
   if (result.status === "cancelled") {
     dismissOffer(current);
     restoreCancelledSend(current);
@@ -263,12 +296,14 @@ async function cancelSend(current: PendingUndoSend) {
 }
 
 function restoreCancelledSend(current: PendingUndoSend) {
+  if ("warning" in current.state && current.state.warning !== undefined)
+    toast.dismiss(current.state.warning);
   current.state = { status: "cancelled" };
   current.restoreComposer();
 }
 
 function reportUnconfirmedUndo(i18n: I18n) {
-  toastError({
+  return toastError({
     title: t(i18n)`Couldn't undo send`,
     description: t(i18n)`Check Sent`,
   });

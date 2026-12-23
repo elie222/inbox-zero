@@ -495,7 +495,7 @@ export function useComposeSend({
         const discardLocalDraft = async () => {
           forgetAttachedComposeFiles();
           try {
-            await clearLocalDraft();
+            return await clearLocalDraft();
           } catch {
             toastError({
               description: isInlineReply
@@ -505,13 +505,18 @@ export function useComposeSend({
           }
         };
         if (outcome.status === "held") {
+          let cleanup: ReturnType<typeof discardLocalDraft> | undefined;
           const undo = beginUndoSend({
             i18n,
             client,
             operationId: outcome.mutationId,
             emailAccountId: selectedEmailAccountId,
             holdUntil: outcome.holdUntil,
-            restoreComposer: () => {
+            restoreComposer: async () => {
+              if (cleanup) {
+                const recover = await cleanup;
+                if (recover && !(await recover().catch(() => false))) return;
+              }
               showDraftAgain();
               onRestore?.(selectedEmailAccountId);
             },
@@ -541,11 +546,12 @@ export function useComposeSend({
                     }
                   : delivery,
               );
-              if (result !== "complete") return;
+              if (result !== "complete" || draftShownAgain) return;
               if (settled.status === "cancelled" || settled.status === "failed")
                 showDraftAgain();
               if (settled.status === "cancelled") return;
-              await discardLocalDraft();
+              cleanup = discardLocalDraft();
+              await cleanup;
               if (settled.status === "sent") {
                 if (markDoneAfterSend) onMarkDone?.();
                 onSuccess?.(settled.messageId, settled.threadId);

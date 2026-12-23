@@ -65,6 +65,56 @@ describe("local reply drafts", () => {
     expect(getReplyDraftThreadKeys()).toBe("");
   });
 
+  it.each([
+    "unchanged",
+    "edited",
+    "signed out",
+  ])("recovers a cleared reply after late Undo only when %s", async (action) => {
+    const writer = createReplyDraftWriter(replyIdentity);
+    await writer.save(content);
+    const recover = await writer.clear();
+    expect(getReplyDraftThreadKeys()).toBe("");
+    const newer = {
+      ...content,
+      values: { ...content.values, subject: "New reply" },
+    };
+    if (action === "edited")
+      await createReplyDraftWriter(replyIdentity, 2).save(newer);
+    if (action === "signed out") clearLocalReplyDrafts("account");
+    expect(await recover?.()).toBe(action === "unchanged");
+    const draft = await getReplyDraft(replyIdentity);
+    if (action === "signed out") expect(draft).toBeUndefined();
+    else expect(draft?.content).toEqual(action === "edited" ? newer : content);
+  });
+
+  it("persists the original reply again after confirmed late Undo", async () => {
+    const client = createRevisionCheckingClient();
+    setActiveMailClient(client as never);
+    const writer = createReplyDraftWriter(replyIdentity);
+    await writer.save(content);
+    const recover = await writer.clear();
+    expect(await recover?.()).toBe(true);
+    expect(await recover?.()).toBe(false);
+    clearLocalReplyDrafts();
+    expect((await getReplyDraft(replyIdentity))?.content).toEqual(content);
+  });
+
+  it("does not retry late Undo over a newer engine draft", async () => {
+    const client = createRevisionCheckingClient();
+    setActiveMailClient(client as never);
+    const writer = createReplyDraftWriter(replyIdentity);
+    await writer.save(content);
+    const recover = await writer.clear();
+    const key = { accountId: "account", draftId: replyIdentity.messageId };
+    await client.saveDraft({
+      key,
+      expectedRevision: 2,
+      content: { subject: "New tab" },
+    });
+    expect(await recover?.()).toBe(false);
+    expect((await client.readDraft(key)).content?.subject).toBe("New tab");
+  });
+
   it("tells subscribers about a new draft before its local save finishes", async () => {
     const client = createRevisionCheckingClient();
     let finishSave: () => void = () => {};

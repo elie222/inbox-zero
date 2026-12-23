@@ -530,6 +530,7 @@ export function createReplyDraftWriter(
         drafts.set(key, next);
         if (content) draftWriters.set(next, writerId);
       }
+      const cleared = !content ? drafts.get(key) : undefined;
       // The list marks the thread as a draft from this change, so it
       // mustn't wait on the local save.
       if (Boolean(previous?.content) !== Boolean(content)) {
@@ -541,6 +542,9 @@ export function createReplyDraftWriter(
         epoch,
       ).catch(() => false);
       if (persisted && unsaved) forgetUnsavedReplyDraft(unsaved);
+      if (cleared && previous?.content && drafts.get(key) === cleared) {
+        return recoveryForClearedDraft(cleared, previous.content);
+      }
     });
     // A write refused for a conflict or a cleared account isn't the user's
     // latest copy to bring back.
@@ -566,12 +570,13 @@ export function createReplyDraftWriter(
         pending: state.pending,
       };
       return write(null).then(
-        () => {
+        (recover) => {
           state = {
             status: "closed",
             revision: state.revision,
             pending: state.pending,
           };
+          return recover;
         },
         (error) => {
           state = {
@@ -759,6 +764,49 @@ export async function restoreUnsentReplyDraft(input: {
       ? { providerDraftMessageIds: stored.content.providerDraftMessageIds }
       : {}),
   });
+}
+
+// Keep an in-memory recovery option without leaving a resendable local draft.
+// Unlike an edit, a late undo must never retry over another tab's revision.
+function recoveryForClearedDraft(
+  cleared: StoredReplyDraft,
+  content: ReplyDraftContent,
+) {
+  const key = draftKey(cleared);
+  const expectedRevision = engineRevisions.get(key) ?? null;
+  return () =>
+    enqueueDraftWrite(cleared, async () => {
+      if (drafts.get(key) !== cleared) return false;
+      const client = getActiveMailClient();
+      const updatedAt = Date.now();
+      if (client) {
+        const saved = await client
+          .saveDraft({
+            key: {
+              accountId: cleared.emailAccountId,
+              draftId: engineDraftId(cleared),
+            },
+            expectedRevision,
+            content: engineDraftContent(cleared, content, updatedAt),
+          })
+          .catch(() => undefined);
+        if (
+          drafts.get(key) !== cleared ||
+          client !== getActiveMailClient() ||
+          saved?.status === "conflict"
+        )
+          return false;
+        if (saved) rememberEngineRevision(cleared, saved);
+      }
+      drafts.set(key, {
+        ...cleared,
+        revision: cleared.revision + 1,
+        content,
+        updatedAt,
+      });
+      notifyReplyDraftChange(cleared);
+      return true;
+    });
 }
 
 function currentEpoch(emailAccountId: string) {
