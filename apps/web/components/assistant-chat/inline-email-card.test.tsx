@@ -314,6 +314,30 @@ describe("InlineEmailCard", () => {
     expect(result.current.canOpenInReader).toBe(true);
   });
 
+  it("allows the reader to paginate a synced thread while blocking a stale short copy", () => {
+    const firstPage = [{ id: "a" }, { id: "b" }];
+    mockUseSWR.mockReturnValue({
+      data: {
+        thread: { id: "thread-1", messages: [...firstPage, { id: "c" }] },
+      },
+    });
+    const data = { thread: { id: "thread-1", messages: firstPage } };
+    mockLocalThread.mockReturnValue({
+      data,
+      localAvailability: { hasMore: false, missingBodyIds: new Set() },
+    });
+    const { result, rerender } = renderHook(() =>
+      useChatThread({ id: "thread-1" }),
+    );
+    expect(result.current.canOpenInReader).toBe(false);
+    mockLocalThread.mockReturnValue({
+      data,
+      localAvailability: { hasMore: true, missingBodyIds: new Set() },
+    });
+    rerender();
+    expect(result.current.canOpenInReader).toBe(true);
+  });
+
   it("shows saved messages with an incomplete history notice if the provider fails", () => {
     mockUseSWR.mockReturnValue({ error: new Error("Unavailable") });
     mockLocalThread.mockReturnValue({

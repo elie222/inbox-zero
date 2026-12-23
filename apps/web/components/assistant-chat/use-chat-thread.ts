@@ -39,7 +39,10 @@ export function useChatThread({ id }: { id: string }) {
 
   const useLocal = Boolean(error && latestId && !hasLatest);
   const preview = useLocal ? local.data : data;
-  const latestPreviewId = preview?.thread.messages.at(-1)?.id;
+  // Local pages are oldest first. The reader can load the remaining pages.
+  const readerHasPreview =
+    latestId === preview?.thread.messages.at(-1)?.id ||
+    (local.localAvailability?.hasMore && hasLatest);
   return {
     data: preview,
     error: preview ? undefined : error,
@@ -47,10 +50,10 @@ export function useChatThread({ id }: { id: string }) {
     mutate,
     incomplete: Boolean(error && preview),
     canOpenInReader: Boolean(
-      latestPreviewId &&
-        latestId === latestPreviewId &&
+      latestId &&
+        readerHasPreview &&
         !local.error &&
-        !local.localAvailability?.missingBodyIds.has(latestPreviewId),
+        !local.localAvailability?.missingBodyIds.has(latestId),
     ),
   };
 }
