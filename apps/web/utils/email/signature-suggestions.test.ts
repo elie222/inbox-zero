@@ -35,7 +35,7 @@ describe("getSignatureSuggestions", () => {
     vi.clearAllMocks();
   });
 
-  it("scans sent mail once and suggests a signature used more than once", async () => {
+  it("refreshes a legacy scan and suggests a signature used more than once", async () => {
     vi.mocked(createEmailProvider).mockResolvedValue(
       createMockEmailProvider({
         getSendAsAddresses: vi
@@ -53,7 +53,15 @@ describe("getSignatureSuggestions", () => {
           ]),
       }),
     );
-    prisma.emailAccount.findUnique.mockResolvedValue(account());
+    prisma.emailAccount.findUnique.mockResolvedValue(
+      account({
+        sentSignatureScan: {
+          signatures: [{ html: "Previous correspondent", count: 3 }],
+          providerSignature: true,
+        },
+        sentSignatureScannedAt: new Date(),
+      }),
+    );
 
     const result = await getSignatureSuggestions({
       emailAccountId: "account",
@@ -68,6 +76,7 @@ describe("getSignatureSuggestions", () => {
       expect.objectContaining({
         data: expect.objectContaining({
           sentSignatureScan: {
+            version: 2,
             signatures: [
               { html: german, count: 2 },
               { html: "<div>Thanks!</div>", count: 1 },
@@ -83,6 +92,7 @@ describe("getSignatureSuggestions", () => {
     prisma.emailAccount.findUnique.mockResolvedValue(
       account({
         sentSignatureScan: {
+          version: 2,
           signatures: [{ html: german, count: 3 }],
           providerSignature: true,
         },
@@ -103,6 +113,7 @@ describe("getSignatureSuggestions", () => {
         signature: null,
         account: { provider: "microsoft" },
         sentSignatureScan: {
+          version: 2,
           signatures: [{ html: english, count: 4 }],
           providerSignature: false,
         },

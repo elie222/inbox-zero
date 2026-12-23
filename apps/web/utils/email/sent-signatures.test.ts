@@ -45,6 +45,23 @@ describe("findSentSignatures", () => {
     expect(found).toEqual([{ html: english, count: 1 }]);
   });
 
+  it("does not count a correspondent's signature repeated in Outlook replies", async () => {
+    const history = `<div><div id="divRplyFwdMsg">From: Grace</div></div>
+      <div>Original message<div class="gmail_signature">Grace Hopper</div></div>`;
+    const emailProvider = providerWithSent([
+      ...["Yes", "Thanks", "OK"].map((reply) =>
+        getMockMessage({ textHtml: `<div>${reply}</div>${history}` }),
+      ),
+      getMockMessage({
+        textHtml: `<div>Hi</div><div id="Signature">${english}</div>${history}`,
+      }),
+    ]);
+
+    expect(
+      await findSentSignatures({ emailProvider, knownSignatures: [] }),
+    ).toEqual([{ html: english, count: 1 }]);
+  });
+
   it("keeps the Inbox Zero footer and blank spacer out of a signature", async () => {
     const emailProvider = providerWithSent([
       getMockMessage({

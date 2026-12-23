@@ -13,6 +13,7 @@ const SCAN_MAX_AGE_MS = 30 * 24 * 60 * 60 * 1000;
 const MIN_USES = 2;
 
 const sentSignatureScanSchema = z.object({
+  version: z.literal(2),
   signatures: z.array(z.object({ html: z.string(), count: z.number() })),
   providerSignature: z.boolean(),
 });
@@ -94,7 +95,11 @@ async function scanSentSignatures({
   savedSignatures: string[];
   logger: Logger;
 }) {
-  let scan: SentSignatureScan = { signatures: [], providerSignature: false };
+  let scan: SentSignatureScan = {
+    version: 2,
+    signatures: [],
+    providerSignature: false,
+  };
   try {
     const emailProvider = await createEmailProvider({
       emailAccountId,
@@ -112,6 +117,7 @@ async function scanSentSignatures({
         return null;
       });
     scan = {
+      version: 2,
       signatures: await findSentSignatures({
         emailProvider,
         knownSignatures: [providerSignature ?? "", ...savedSignatures],

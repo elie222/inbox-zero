@@ -1,4 +1,8 @@
 import { load, type CheerioAPI } from "cheerio";
+import {
+  QUOTE_CONTAINER_SELECTOR,
+  QUOTE_HEADER_SELECTOR,
+} from "./quote-selectors";
 import type { ParsedMessage } from "@/utils/types";
 
 const SIGNATURE_SELECTORS = [
@@ -10,7 +14,6 @@ const SIGNATURE_SELECTORS = [
 ];
 
 const PLAIN_TEXT_SIGNATURE_DELIMITER = /\r?\n-- ?\r?\n/;
-const QUOTE_SELECTORS = "blockquote, .gmail_quote";
 
 export function stripProviderSignatureHtml(html: string): string {
   if (!html) return html;
@@ -50,12 +53,14 @@ export function getOwnSignatureHtml(html: string): string {
   const selector = SIGNATURE_SELECTORS.filter(
     (item) => item !== ".gmail_signature_prefix",
   ).join(", ");
-  const signature = $(selector)
-    .filter(
-      (_index, element) =>
-        $(element).parents(`${selector}, ${QUOTE_SELECTORS}`).length === 0,
-    )
-    .first();
+  $(`blockquote, .gmail_quote, ${QUOTE_CONTAINER_SELECTOR}`).remove();
+  const signature = $(`${selector}, ${QUOTE_HEADER_SELECTOR}`).first();
+  if (
+    signature.is(QUOTE_HEADER_SELECTOR) ||
+    signature.find(QUOTE_HEADER_SELECTOR).length
+  ) {
+    return "";
+  }
 
   return signature.html()?.trim() ?? "";
 }
