@@ -1,4 +1,5 @@
 import { type InferUITool, tool } from "ai";
+import { convert as convertHtmlToText } from "html-to-text";
 import { z } from "zod";
 import type { Logger } from "@/utils/logger";
 
@@ -264,17 +265,17 @@ async function fetchAllowedDocsPage(
 }
 
 function stripHtmlToText(html: string): string {
-  return html
-    .replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi, " ")
-    .replace(/<style\b[^>]*>[\s\S]*?<\/style>/gi, " ")
-    .replace(/<noscript\b[^>]*>[\s\S]*?<\/noscript>/gi, " ")
-    .replace(/<[^>]+>/g, " ")
-    .replace(/&nbsp;/gi, " ")
-    .replace(/&amp;/gi, "&")
-    .replace(/&lt;/gi, "<")
-    .replace(/&gt;/gi, ">")
-    .replace(/&quot;/gi, '"')
-    .replace(/&#39;/gi, "'")
+  return convertHtmlToText(html, {
+    wordwrap: false,
+    selectors: [
+      { selector: "script", format: "skip" },
+      { selector: "style", format: "skip" },
+      { selector: "noscript", format: "skip" },
+      { selector: "h1", options: { uppercase: false } },
+      { selector: "h2", options: { uppercase: false } },
+      { selector: "h3", options: { uppercase: false } },
+    ],
+  })
     .replace(/\s+/g, " ")
     .trim();
 }
