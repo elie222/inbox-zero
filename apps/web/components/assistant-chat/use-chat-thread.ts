@@ -18,8 +18,9 @@ export function useChatThread({ id }: { id: string }) {
     shouldRetryOnError: false,
   });
 
-  const localThread = local.data?.thread;
-  const latestId = localThread?.messages.at(-1)?.id;
+  const pageEndId = local.data?.thread.messages.at(-1)?.id;
+  const latestId =
+    local.localAvailability?.latestNonDraftMessageId ?? pageEndId;
   const hasLatest = data?.thread.messages.some(
     (message) => message.id === latestId,
   );
@@ -37,12 +38,10 @@ export function useChatThread({ id }: { id: string }) {
     if (data || before.latestId) mutate();
   }, [emailAccountId, id, latestId, data, error, hasLatest, mutate]);
 
-  const useLocal = Boolean(error && latestId && !hasLatest);
+  const useLocal = Boolean(error && pageEndId && !hasLatest);
   const preview = useLocal ? local.data : data;
-  // Local pages are oldest first. The reader can load the remaining pages.
   const readerHasPreview =
-    latestId === preview?.thread.messages.at(-1)?.id ||
-    (local.localAvailability?.hasMore && hasLatest);
+    useLocal || latestId === preview?.thread.messages.at(-1)?.id;
   return {
     data: preview,
     error: preview ? undefined : error,
@@ -50,10 +49,10 @@ export function useChatThread({ id }: { id: string }) {
     mutate,
     incomplete: Boolean(error && preview),
     canOpenInReader: Boolean(
-      latestId &&
+      pageEndId &&
         readerHasPreview &&
         !local.error &&
-        !local.localAvailability?.missingBodyIds.has(latestId),
+        !local.localAvailability?.missingBodyIds.has(pageEndId),
     ),
   };
 }

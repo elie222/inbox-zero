@@ -34,6 +34,34 @@ const inboxQuery = {
 };
 
 describe("sqlite mail store", () => {
+  it("reports the newest non-draft beyond the first conversation page", async () => {
+    const store = await replyThreadStore("google");
+    await store.applySyncPage({
+      ownerId: "owner",
+      page: {
+        session: { accountId: "acc-1", generation: "g1" },
+        requestId: "more-replies",
+        from: { streamId: "inbox", generation: "g1", checkpoint: "1" },
+        to: { streamId: "inbox", generation: "g1", checkpoint: "2" },
+        changes: [
+          messagePatch("reply", "c1", 2000, ["inbox"]),
+          messagePatch("draft-2", "c1", 3000, ["draft"]),
+        ],
+        requiredHydration: [],
+        roundComplete: true,
+      },
+    });
+    const { view } = await store.readConversation(
+      { accountId: "acc-1", conversationId: "c1" },
+      { pageSize: 1, after: null },
+    );
+    expect(view.messages.map((message) => message.key.messageId)).toEqual([
+      "m1",
+    ]);
+    expect(view.latestNonDraftMessageId).toBe("reply");
+    await store.close();
+  });
+
   it("replays pending changes in the order they were submitted", async () => {
     const store = await createSqliteMailStore(createNodeSqliteDriver());
     await store.ensureAccount({

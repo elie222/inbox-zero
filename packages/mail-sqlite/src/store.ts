@@ -1244,6 +1244,15 @@ export async function createSqliteMailStore(
             page.pageSize + 1,
           ],
         );
+        const [latest] =
+          rows.length > page.pageSize
+            ? await tx.query(
+                `SELECT message_id FROM effective_messages
+               WHERE account_id = ? AND conversation_id = ? AND in_draft = 0
+               ORDER BY received_at_ms DESC, message_id DESC LIMIT 1`,
+                [key.accountId, key.conversationId],
+              )
+            : [];
         const slice = rows.slice(0, page.pageSize);
         const contents = await tx.query(
           `SELECT message_id, html, text, attachments_json, is_meeting_invitation FROM message_content WHERE account_id = ? AND message_id IN (${slice.map(() => "?").join(",") || "NULL"})`,
@@ -1271,6 +1280,9 @@ export async function createSqliteMailStore(
           revision,
           view: {
             key,
+            ...(latest && {
+              latestNonDraftMessageId: String(latest.message_id),
+            }),
             messages: slice.map((row) => {
               const content = contentById.get(String(row.message_id));
               return {

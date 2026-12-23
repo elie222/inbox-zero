@@ -117,6 +117,14 @@ describe("useThread", () => {
       publish(view({ messages: [message({ pendingOperationIds: ["op"] })] })),
     );
     expect(result.current.data).not.toBe(loaded);
+
+    // A reply on a later page changes neither the visible messages nor the cursor.
+    const page = view({ nextPage: "m-1", latestNonDraftMessageId: "m-2" });
+    act(() => publish(page));
+    act(() => publish({ ...page, latestNonDraftMessageId: "m-3" }));
+    expect(result.current.localAvailability?.latestNonDraftMessageId).toBe(
+      "m-3",
+    );
   });
 
   it("shows a queued send that arrives with the same synced messages", async () => {

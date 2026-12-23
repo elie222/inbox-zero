@@ -314,11 +314,14 @@ describe("InlineEmailCard", () => {
     expect(result.current.canOpenInReader).toBe(true);
   });
 
-  it("allows the reader to paginate a synced thread while blocking a stale short copy", () => {
+  it("allows a paginated handoff only after the newest previewed reply syncs", () => {
     const firstPage = [{ id: "a" }, { id: "b" }];
     mockUseSWR.mockReturnValue({
       data: {
-        thread: { id: "thread-1", messages: [...firstPage, { id: "c" }] },
+        thread: {
+          id: "thread-1",
+          messages: [...firstPage, { id: "c" }, { id: "d" }],
+        },
       },
     });
     const data = { thread: { id: "thread-1", messages: firstPage } };
@@ -332,7 +335,21 @@ describe("InlineEmailCard", () => {
     expect(result.current.canOpenInReader).toBe(false);
     mockLocalThread.mockReturnValue({
       data,
-      localAvailability: { hasMore: true, missingBodyIds: new Set() },
+      localAvailability: {
+        hasMore: true,
+        latestNonDraftMessageId: "c",
+        missingBodyIds: new Set(),
+      },
+    });
+    rerender();
+    expect(result.current.canOpenInReader).toBe(false);
+    mockLocalThread.mockReturnValue({
+      data,
+      localAvailability: {
+        hasMore: true,
+        latestNonDraftMessageId: "d",
+        missingBodyIds: new Set(),
+      },
     });
     rerender();
     expect(result.current.canOpenInReader).toBe(true);
