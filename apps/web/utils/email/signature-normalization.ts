@@ -61,25 +61,29 @@ export function getOwnSignatureHtml(html: string): string {
     (item) => item !== ".gmail_signature_prefix",
   ).join(", ");
   $(`.gmail_quote, ${QUOTE_CONTAINER_SELECTOR}`).remove();
-  const signature = $(`${selector}, ${SIGNATURE_QUOTE_HEADER_SELECTOR}`)
-    .filter((_index, element) => !$(element).closest("blockquote").length)
-    .first();
+  const boundary = `blockquote, ${SIGNATURE_QUOTE_HEADER_SELECTOR}`;
+  const signature = $(`${selector}, ${boundary}`).first();
   if (
-    signature.is(SIGNATURE_QUOTE_HEADER_SELECTOR) ||
+    !signature.length ||
+    signature.is(boundary) ||
     signature.find(SIGNATURE_QUOTE_HEADER_SELECTOR).length
   ) {
     return "";
   }
 
-  // Plain blockquotes can style a signature. A separate signature marker
-  // inside the quote identifies quoted mail instead.
-  signature
-    .find("blockquote")
-    .filter(
-      (_index, element) =>
-        $(element).is(selector) || $(element).find(selector).length > 0,
-    )
-    .remove();
+  // A plain blockquote can style the signature. Walk up from nested markers
+  // once per ancestor to remove only quotes containing a separate signature.
+  const root = signature.get(0);
+  const visited = new Set<object>();
+  signature.find(selector).each((_index, marker) => {
+    let node: typeof marker | null = marker;
+    while (node && node !== root && !visited.has(node)) {
+      visited.add(node);
+      const parent: typeof marker.parent = node.parent;
+      if (node.name === "blockquote") $(node).remove();
+      node = parent?.type === "tag" ? parent : null;
+    }
+  });
 
   return signature.html()?.trim() ?? "";
 }

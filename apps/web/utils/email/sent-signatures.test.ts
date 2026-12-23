@@ -96,6 +96,23 @@ describe("findSentSignatures", () => {
     ).toEqual([{ html: signature, count: 1 }]);
   });
 
+  it("does not resume searching for signatures after a quoted reply", async () => {
+    const emailProvider = providerWithSent([
+      getMockMessage({
+        textHtml:
+          '<p>Thanks</p><blockquote>Previous message</blockquote><div id="Signature">Grace Hopper</div>',
+      }),
+      getMockMessage({
+        textHtml:
+          '<blockquote id="Signature">Grace Hopper</blockquote><div class="gmail_signature">Earlier sender</div>',
+      }),
+    ]);
+
+    expect(
+      await findSentSignatures({ emailProvider, knownSignatures: [] }),
+    ).toEqual([]);
+  });
+
   it("excludes blockquotes carrying their own signature markers", async () => {
     const emailProvider = providerWithSent([
       getMockMessage({
