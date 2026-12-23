@@ -93,7 +93,7 @@ describe("GET /attachment-content", () => {
       ),
       { params: Promise.resolve({ accountId: "acc-1" }) } as never,
     );
-    expect(response.status).toBe(503);
+    expect(response.status).toBe(429);
     await expect(response.json()).resolves.toMatchObject({
       error: { code: "throttled", retryable: true },
     });

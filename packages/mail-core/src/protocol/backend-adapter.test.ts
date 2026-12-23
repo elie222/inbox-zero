@@ -423,6 +423,77 @@ describe("backend operation executor", () => {
       status: "unavailable",
     });
   });
+
+  it("handles unstructured error responses on execute and inspect without Zod errors", async () => {
+    const operation = {
+      key: { accountId: "acc-1", operationId: "op-1" },
+      session: { accountId: "acc-1", generation: "g1" },
+      authority: "backend" as const,
+      payloadHash: "hash",
+      intent: {
+        kind: "metadata" as const,
+        targets: [{ accountId: "acc-1", messageId: "m1" }],
+        change: { kind: "archive" as const },
+      },
+    };
+    const signal = new AbortController().signal;
+
+    const proxyErrorExecutor = createBackendOperationExecutor({
+      accountId: "acc-1",
+      request: async () => ({ status: 502, json: null }),
+    });
+    await expect(
+      proxyErrorExecutor.execute({ operation, attemptId: "att-1", signal }),
+    ).resolves.toEqual({ status: "uncertain", receiptId: null });
+    await expect(
+      proxyErrorExecutor.inspect({ operation, receiptId: null, signal }),
+    ).resolves.toEqual({
+      status: "not_dispatched",
+      reason: "unavailable",
+      retryAfterMs: 30_000,
+    });
+
+    const authErrorExecutor = createBackendOperationExecutor({
+      accountId: "acc-1",
+      request: async () => ({
+        status: 401,
+        json: { error: "Authorization required." },
+      }),
+    });
+    await expect(
+      authErrorExecutor.execute({ operation, attemptId: "att-1", signal }),
+    ).resolves.toEqual({
+      status: "not_dispatched",
+      reason: "blocked_auth",
+      retryAfterMs: 30_000,
+    });
+    await expect(
+      authErrorExecutor.inspect({ operation, receiptId: null, signal }),
+    ).resolves.toEqual({
+      status: "not_dispatched",
+      reason: "blocked_auth",
+      retryAfterMs: 30_000,
+    });
+
+    const structuredAuthExecutor = createBackendOperationExecutor({
+      accountId: "acc-1",
+      request: async () => ({
+        status: 401,
+        json: {
+          protocolVersion: MAIL_PROTOCOL_VERSION,
+          requestId: "att-1",
+          error: { code: "blocked_auth", retryable: true },
+        },
+      }),
+    });
+    await expect(
+      structuredAuthExecutor.execute({ operation, attemptId: "att-1", signal }),
+    ).resolves.toEqual({
+      status: "not_dispatched",
+      reason: "blocked_auth",
+      retryAfterMs: 30_000,
+    });
+  });
 });
 
 function batchInput() {
