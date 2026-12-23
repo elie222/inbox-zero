@@ -74,8 +74,14 @@ export function getOwnSignatureHtml(html: string): string {
         const labels = paragraph.find("b");
         if (!labels.length || !paragraph.find("br").length) return false;
         if (labels.length >= 2) return true;
-        // Outlook may put the separator or value outside the bold run.
-        return !isSignature && /[:：]/.test(paragraph.text());
+        if (isSignature) return false;
+
+        // The separator can fall outside the bold run, but a colon on a
+        // later line can belong to a contact detail rather than a header.
+        const copy = paragraph.clone();
+        copy.find("br").first().replaceWith("\u2028");
+        const firstLine = copy.text().split("\u2028", 1)[0];
+        return /[:：]/.test(firstLine);
       });
     });
   const headers = $.root().find(QUOTE_HEADER_SELECTOR).add(desktopHeaders);

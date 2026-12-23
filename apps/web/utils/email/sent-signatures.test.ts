@@ -205,9 +205,11 @@ describe("findSentSignatures", () => {
     ).toEqual([{ html, count: 1 }]);
   });
 
-  it("keeps a bordered block inside an Outlook signature", async () => {
-    const html =
-      '<div style="border-top:1px solid #ccc"><p class="MsoNormal"><b>Ada</b><br>Engineer</p></div>';
+  it.each([
+    "Engineer",
+    "Phone: 555",
+  ])("keeps a bordered block inside an Outlook signature (%s)", async (detail) => {
+    const html = `<div style="border-top:1px solid #ccc"><p class="MsoNormal"><b>Ada</b><br>${detail}</p></div>`;
     const emailProvider = providerWithSent([
       getMockMessage({
         textHtml: `<div class="WordSection1"><div id="Signature">${html}</div></div>`,
@@ -233,11 +235,14 @@ describe("findSentSignatures", () => {
     ).toEqual([{ html, count: 1 }]);
   });
 
-  it("keeps the signature after a bordered Outlook summary", async () => {
+  it.each([
+    "Point one",
+    "Cost: 5 dollars",
+  ])("keeps the signature after a bordered Outlook summary (%s)", async (detail) => {
     const emailProvider = providerWithSent([
       getMockMessage({
         textHtml: `<div class="WordSection1"><div style="border-top:1px solid #000">
-          <p class="MsoNormal"><b>Summary</b><br>Point one</p>
+          <p class="MsoNormal"><b>Summary</b><br>${detail}</p>
           </div><div id="Signature">Ada</div></div>`,
       }),
     ]);
