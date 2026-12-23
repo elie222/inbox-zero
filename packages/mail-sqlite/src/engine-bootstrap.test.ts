@@ -857,6 +857,165 @@ describe("engine bootstrap coverage", () => {
     await engine.close();
   });
 
+  it("syncs system folders before custom folders in a mailbox with many folders", async () => {
+    let now = 1000;
+    const receivedScopes: string[] = [];
+    const store = await createSqliteMailStore(createNodeSqliteDriver());
+    await store.ensureAccount({
+      accountId: "acc-1",
+      provider: "microsoft",
+      generation: "g1",
+    });
+    const engine = createMailEngine({
+      store,
+      source: slowBootstrapSource({
+        onBootstrap: () => {},
+        // Each folder uses up a whole bootstrap slice.
+        onEnumerate: () => {
+          now += 3000;
+        },
+        scopes: [
+          ...Array.from({ length: 10 }, (_, index) => ({
+            id: `custom:${index}`,
+            kind: "folder" as const,
+            folderId: `custom:${index}`,
+            priority: "low" as const,
+          })),
+          {
+            id: "inbox",
+            kind: "folder",
+            folderId: "inbox",
+            priority: "high",
+          },
+        ],
+        onBeginScope: (scope) => {
+          receivedScopes.push(scope.id);
+        },
+      }),
+      executor: uncertainExecutor(),
+      runtime: createHostRuntime({ nowMs: () => now }),
+    });
+    try {
+      for (let run = 0; run < 40 && receivedScopes.length < 11; run += 1)
+        await engine.runUntil(now + 1000);
+      expect(receivedScopes[0]).toBe("inbox");
+      expect(new Set(receivedScopes).size).toBe(11);
+    } finally {
+      await engine.close();
+    }
+  });
+
+  it("keeps syncing custom folders while a huge inbox is still loading", async () => {
+    let now = 1000;
+    const receivedScopes: string[] = [];
+    const custom = Array.from({ length: 4 }, (_, index) => `custom:${index}`);
+    const base = slowBootstrapSource({
+      onBootstrap: () => {},
+      onEnumerate: () => {},
+      scopes: [
+        { id: "inbox", kind: "folder", folderId: "inbox", priority: "high" },
+        ...custom.map((id) => ({
+          id,
+          kind: "folder" as const,
+          folderId: id,
+          priority: "low" as const,
+        })),
+      ],
+    });
+    const store = await createSqliteMailStore(createNodeSqliteDriver());
+    await store.ensureAccount({
+      accountId: "acc-1",
+      provider: "microsoft",
+      generation: "g1",
+    });
+    const engine = createMailEngine({
+      store,
+      source: {
+        ...base,
+        async beginBootstrap({ scope }) {
+          return {
+            status: "ok",
+            value: {
+              bootstrapId: "boot",
+              enumerationToken: `${scope.id}/0`,
+              catchUpFrom: null,
+            },
+          };
+        },
+        async enumerate({ page }) {
+          now += 3000;
+          const [scopeId = "", offset] = page.split("/");
+          receivedScopes.push(scopeId);
+          const facts = {
+            bootstrapId: "boot",
+            scopeId,
+            changes: [],
+            requiredHydration: [],
+            bodies: [],
+          };
+          if (scopeId === "inbox") {
+            return {
+              status: "ok",
+              value: {
+                ...facts,
+                nextPage: `inbox/${Number(offset) + 1}`,
+                catchUpFrom: null,
+              },
+            };
+          }
+          return {
+            status: "ok",
+            value: {
+              ...facts,
+              nextPage: null,
+              catchUpFrom: {
+                streamId: scopeId,
+                generation: "g1",
+                checkpoint: "enumerated",
+              },
+            },
+          };
+        },
+      },
+      executor: uncertainExecutor(),
+      runtime: createHostRuntime({ nowMs: () => now }),
+    });
+    try {
+      for (let run = 0; run < 40 && receivedScopes.length < 8; run += 1)
+        await engine.runUntil(now + 1000);
+      expect(receivedScopes.slice(0, 8)).toEqual(
+        custom.flatMap((id) => ["inbox", id]),
+      );
+    } finally {
+      await engine.close();
+    }
+  });
+
+  it("stops waiting on unsynced folders the mailbox no longer has", async () => {
+    const store = await createSqliteMailStore(createNodeSqliteDriver());
+    const session = { accountId: "acc-1", generation: "g1" };
+    await store.ensureAccount({ ...session, provider: "microsoft" });
+    await store.registerSyncScopes({ session, scopeIds: ["old-inbox"] });
+    const engine = createMailEngine({
+      store,
+      source: slowBootstrapSource({
+        onBootstrap: () => {},
+        onEnumerate: () => {},
+        scopes: [{ id: "new-inbox", kind: "folder", folderId: "new-inbox" }],
+      }),
+      executor: uncertainExecutor(),
+      runtime: createHostRuntime({ nowMs: () => 1000 }),
+    });
+    try {
+      await engine.runUntil(5000);
+      expect((await engine.getDiagnostics("acc-1")).coverage).toEqual([
+        expect.objectContaining({ scopeId: "new-inbox", metadata: "complete" }),
+      ]);
+    } finally {
+      await engine.close();
+    }
+  });
+
   it("pauses a bootstrap scan when enumeration returns the same cursor", async () => {
     let enumerated = 0;
     const store = await createSqliteMailStore(createNodeSqliteDriver());

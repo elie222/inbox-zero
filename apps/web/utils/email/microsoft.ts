@@ -134,6 +134,7 @@ import {
   splitRecipientList,
 } from "@/utils/email";
 import {
+  findOutlookFolderIdByPath,
   getOrCreateOutlookFolderIdByName,
   getOutlookFolderTree,
   getOutlookChildFolders,
@@ -157,6 +158,7 @@ import {
 import { isMicrosoftEmulationEnabled } from "@/utils/outlook/oauth";
 import { shouldSkipAutoDraft } from "@/utils/auto-draft";
 import { getOutlookMailboxSyncPage } from "@/utils/outlook/mailbox-sync";
+import { MailThreadNotFoundError } from "@/utils/email/not-found-errors";
 import { requireSentMessageId } from "@/utils/email/sent-message-id";
 import { searchContacts } from "@/utils/outlook/contact";
 import { mapWithConcurrency } from "@/utils/async";
@@ -2591,7 +2593,7 @@ export class OutlookProvider implements EmailProvider {
     ownerEmail: string,
     folderId: string,
   ): Promise<void> {
-    await archiveThread({
+    const result = await archiveThread({
       client: this.client,
       threadId,
       ownerEmail,
@@ -2599,6 +2601,7 @@ export class OutlookProvider implements EmailProvider {
       folderId,
       logger: this.logger,
     });
+    if (result?.status === 404) throw new MailThreadNotFoundError();
   }
 
   async archiveMessage(messageId: string): Promise<void> {
@@ -2760,6 +2763,10 @@ export class OutlookProvider implements EmailProvider {
       emailAccountId,
       logger: this.logger,
     });
+  }
+
+  async findFolderIdByPath(folderPath: string): Promise<string | null> {
+    return findOutlookFolderIdByPath(this.client, folderPath, this.logger);
   }
 
   async getOrCreateFolderIdByName(folderName: string): Promise<string> {

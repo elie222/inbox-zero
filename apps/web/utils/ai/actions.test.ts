@@ -18,8 +18,17 @@ import { handlePreviousDraftDeletion } from "@/utils/ai/choose-rule/draft-manage
 import { sendColdEmailNotification } from "@/utils/cold-email/send-notification";
 import type { ParsedMessage } from "@/utils/types";
 import prisma from "@/utils/prisma";
+import { FOLDER_SEPARATOR } from "@/utils/outlook/folders";
 import { callMcpTool } from "@/utils/mcp/call-tool";
 import { createTestLogger } from "@/__tests__/helpers";
+import {
+  MailFolderNotFoundError,
+  MailThreadNotFoundError,
+} from "@/utils/email/not-found-errors";
+import {
+  getActionResultError,
+  isActionResultSkipped,
+} from "@/utils/ai/executed-action-outcome";
 
 const { mockEnv, mockIsIntegrationActionEnabledForUserId } = vi.hoisted(() => ({
   mockEnv: {
@@ -42,6 +51,11 @@ vi.mock("@/env", () => ({
       return mockEnv.emailSendEnabled;
     },
   },
+}));
+
+vi.mock("next/server", async (importActual) => ({
+  ...(await importActual<typeof import("next/server")>()),
+  after: (callback: () => unknown) => callback(),
 }));
 
 vi.mock("@/utils/mcp/call-tool", () => ({
@@ -80,6 +94,9 @@ vi.mock("@/utils/cold-email/send-notification", () => ({
 
 vi.mock("@/utils/prisma", () => ({
   default: {
+    action: {
+      updateMany: vi.fn().mockResolvedValue({ count: 1 }),
+    },
     executedAction: {
       update: vi.fn().mockResolvedValue({}),
     },
@@ -460,6 +477,140 @@ describe("runActionFunction", () => {
     });
 
     expect(client.starMessage).toHaveBeenCalledWith("message-1");
+  });
+
+  describe("move folder", () => {
+    const receiptsPath = ["Departments", "Accounting", "Receipts"].join(
+      FOLDER_SEPARATOR,
+    );
+
+    const runMove = (client: ReturnType<typeof createMockEmailProvider>) =>
+      runActionFunction({
+        client,
+        email,
+        action: {
+          id: "action-1",
+          type: ActionType.MOVE_FOLDER,
+          folderId: "old-id",
+          folderName: receiptsPath,
+        },
+        emailAccount,
+        executedRule: {
+          id: "executed-rule-1",
+          threadId: "thread-1",
+          emailAccountId: "account-1",
+          ruleId: "rule-1",
+        } as any,
+        logger,
+      });
+
+    it("moves to the folder with the saved path when its saved ID is stale", async () => {
+      const moveThreadToFolder = vi
+        .fn()
+        .mockRejectedValueOnce(new MailFolderNotFoundError("old-id"))
+        .mockResolvedValue(undefined);
+      const client = createMockEmailProvider({
+        moveThreadToFolder,
+        findFolderIdByPath: vi.fn().mockResolvedValue("new-id"),
+      });
+
+      const result = await runMove(client);
+
+      expect(client.findFolderIdByPath).toHaveBeenCalledWith(receiptsPath);
+      expect(moveThreadToFolder).toHaveBeenLastCalledWith(
+        "thread-1",
+        "user@example.com",
+        "new-id",
+      );
+      expect(getActionResultError(ActionType.MOVE_FOLDER, result)).toBeNull();
+      // Removal learning compares this record with the message's folder, so it
+      // must name the real destination before the move notifies us.
+      expect(prisma.executedAction.update).toHaveBeenCalledWith({
+        where: { id: "action-1" },
+        data: { folderId: "new-id" },
+      });
+      expect(
+        vi.mocked(prisma.executedAction.update).mock.invocationCallOrder[0],
+      ).toBeLessThan(moveThreadToFolder.mock.invocationCallOrder[1]);
+      expect(prisma.action.updateMany).toHaveBeenCalledWith({
+        where: {
+          folderName: receiptsPath,
+          folderId: "old-id",
+          rule: { emailAccountId: "account-1" },
+        },
+        data: { folderId: "new-id" },
+      });
+    });
+
+    it("records a skip, not a success, when no message was left to move", async () => {
+      const client = createMockEmailProvider({
+        moveThreadToFolder: vi
+          .fn()
+          .mockRejectedValue(new MailThreadNotFoundError()),
+      });
+
+      expect(isActionResultSkipped(await runMove(client))).toBe(true);
+      expect(client.findFolderIdByPath).not.toHaveBeenCalled();
+    });
+
+    it("still repairs the saved folder ID when the retry finds no message left to move", async () => {
+      const client = createMockEmailProvider({
+        moveThreadToFolder: vi
+          .fn()
+          .mockRejectedValueOnce(new MailFolderNotFoundError("old-id"))
+          .mockRejectedValueOnce(new MailThreadNotFoundError()),
+        findFolderIdByPath: vi.fn().mockResolvedValue("new-id"),
+      });
+
+      expect(isActionResultSkipped(await runMove(client))).toBe(true);
+      expect(prisma.action.updateMany).toHaveBeenCalledWith({
+        where: {
+          folderName: receiptsPath,
+          folderId: "old-id",
+          rule: { emailAccountId: "account-1" },
+        },
+        data: { folderId: "new-id" },
+      });
+    });
+
+    it("reports a failure when the replacement folder disappears too", async () => {
+      const client = createMockEmailProvider({
+        moveThreadToFolder: vi
+          .fn()
+          .mockRejectedValueOnce(new MailFolderNotFoundError("old-id"))
+          .mockRejectedValueOnce(new MailFolderNotFoundError("new-id")),
+        findFolderIdByPath: vi.fn().mockResolvedValue("new-id"),
+      });
+
+      const result = await runMove(client);
+
+      expect(client.moveThreadToFolder).toHaveBeenLastCalledWith(
+        "thread-1",
+        "user@example.com",
+        "new-id",
+      );
+      expect(
+        getActionResultError(ActionType.MOVE_FOLDER, result),
+      ).toMatchObject({ code: "FOLDER_NOT_FOUND" });
+      expect(prisma.action.updateMany).not.toHaveBeenCalled();
+    });
+
+    it("reports a failure, without creating a folder, when the path is gone", async () => {
+      const client = createMockEmailProvider({
+        moveThreadToFolder: vi
+          .fn()
+          .mockRejectedValue(new MailFolderNotFoundError("old-id")),
+        findFolderIdByPath: vi.fn().mockResolvedValue(null),
+      });
+
+      const result = await runMove(client);
+
+      expect(
+        getActionResultError(ActionType.MOVE_FOLDER, result),
+      ).toMatchObject({ code: "FOLDER_NOT_FOUND" });
+      expect(client.getOrCreateFolderIdByName).not.toHaveBeenCalled();
+      expect(prisma.action.updateMany).not.toHaveBeenCalled();
+    });
   });
 
   it("marks notify messaging actions failed when missing a channel id", async () => {

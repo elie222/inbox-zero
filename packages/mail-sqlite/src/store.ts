@@ -1427,17 +1427,34 @@ export async function createSqliteMailStore(
     async registerSyncScopes(input) {
       return driver.write(async (tx) => {
         if (!(await accountGenerationMatches(tx, input.session))) return false;
-        let inserted = 0;
+        let changed = 0;
         for (const scopeId of input.scopeIds) {
           const result = await tx.execute(
             `INSERT OR IGNORE INTO coverage(account_id, scope_id, metadata, content, indexed_content, last_completed_sync_at_ms)
              VALUES (?, ?, 'partial', 'not_requested', 'not_requested', NULL)`,
             [input.session.accountId, scopeId],
           );
-          inserted += result.changedRows;
+          changed += result.changedRows;
         }
-        if (inserted > 0) await bumpRevision(tx);
-        return inserted > 0;
+        // A folder that is gone can never finish, which would leave the
+        // account syncing forever. If discovery only missed it, the next
+        // discovery or its finished bootstrap adds it back.
+        const listed = new Set(input.scopeIds);
+        const unfinished = await tx.query(
+          "SELECT scope_id FROM coverage WHERE account_id = ? AND metadata = 'partial'",
+          [input.session.accountId],
+        );
+        for (const row of unfinished) {
+          const scopeId = String(row.scope_id);
+          if (listed.has(scopeId)) continue;
+          const result = await tx.execute(
+            "DELETE FROM coverage WHERE account_id = ? AND scope_id = ?",
+            [input.session.accountId, scopeId],
+          );
+          changed += result.changedRows;
+        }
+        if (changed > 0) await bumpRevision(tx);
+        return changed > 0;
       });
     },
     async deferSyncStream({ accountId, position, retryAtMs }) {

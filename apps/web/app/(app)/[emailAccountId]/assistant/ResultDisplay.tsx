@@ -429,6 +429,12 @@ const ACTION_FAILURE_MESSAGES: Partial<
       SEND_FAILED: msg`The sender notification could not be sent.`,
     },
   },
+  [ActionType.MOVE_FOLDER]: {
+    fallback: msg`The email could not be moved to the folder.`,
+    codes: {
+      FOLDER_NOT_FOUND: msg`The email could not be moved because the folder no longer exists. Edit the rule to choose another folder.`,
+    },
+  },
   // Only the action type and error code survive in the stored reason, so this
   // copy stays integration-neutral. The executor records a message naming the
   // integration alongside it.

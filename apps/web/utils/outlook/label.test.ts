@@ -1,9 +1,11 @@
+import { publishArchive } from "@inboxzero/tinybird";
 import type { OutlookCategory } from "@microsoft/microsoft-graph-types";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { resolveLabelNameAndId } from "@/utils/label/resolve-label";
 import type { EmailProvider } from "@/utils/email/types";
 import type { OutlookClient } from "@/utils/outlook/client";
 import { createTestLogger } from "@/__tests__/helpers";
+import { MailFolderNotFoundError } from "@/utils/email/not-found-errors";
 import {
   archiveThread,
   createLabel,
@@ -200,6 +202,137 @@ describe("archiveThread", () => {
         threadId: "thread-1",
         ownerEmail: "user@example.com",
         actionSource: "user",
+        logger: createTestLogger(),
+      }),
+    ).rejects.toThrow("Access denied");
+
+    expect(post).not.toHaveBeenCalled();
+  });
+
+  it("reports a destination folder that belongs to another mailbox", async () => {
+    const { client, post } = createPagingClient([
+      {
+        error: Object.assign(
+          new Error("Item 'old-id' doesn't belong to the targeted mailbox"),
+          { statusCode: 404, code: "ErrorInvalidMailboxItemId" },
+        ),
+      },
+    ]);
+
+    await expect(
+      archiveThread({
+        client,
+        threadId: "thread-1",
+        ownerEmail: "user@example.com",
+        actionSource: "automation",
+        folderId: "old-id",
+        logger: createTestLogger(),
+      }),
+    ).rejects.toBeInstanceOf(MailFolderNotFoundError);
+
+    expect(post).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    { statusCode: 403, code: "ErrorAccessDenied", moved: "fails" },
+    { statusCode: 404, code: "ErrorItemNotFound", moved: "is skipped" },
+  ])("$moved when no message could be moved: $code", async (graphError) => {
+    const { client, post } = createPagingClient([{ value: [{ id: "m1" }] }]);
+    post.mockRejectedValue(Object.assign(new Error("Graph"), graphError));
+
+    vi.mocked(publishArchive).mockClear();
+    const move = archiveThread({
+      client,
+      threadId: "thread-1",
+      ownerEmail: "user@example.com",
+      actionSource: "automation",
+      logger: createTestLogger(),
+    });
+
+    if (graphError.statusCode === 403) {
+      await expect(move).rejects.toThrow("Graph");
+    } else {
+      await expect(move).resolves.toMatchObject({ status: 404 });
+    }
+    expect(publishArchive).not.toHaveBeenCalled();
+  });
+
+  it("propagates a non-404 error when a thread move fails with mixed 404 and 403 errors", async () => {
+    const { client, post } = createPagingClient([
+      { value: [{ id: "m1" }, { id: "m2" }] },
+    ]);
+    post
+      .mockRejectedValueOnce(
+        Object.assign(new Error("Not found"), {
+          statusCode: 404,
+          code: "ErrorItemNotFound",
+        }),
+      )
+      .mockRejectedValueOnce(
+        Object.assign(new Error("Access denied"), {
+          statusCode: 403,
+          code: "ErrorAccessDenied",
+        }),
+      );
+
+    await expect(
+      archiveThread({
+        client,
+        threadId: "thread-1",
+        ownerEmail: "user@example.com",
+        actionSource: "automation",
+        logger: createTestLogger(),
+      }),
+    ).rejects.toThrow("Access denied");
+  });
+
+  it("returns 404 when the thread has no messages to move", async () => {
+    const { client, post } = createPagingClient([{ value: [] }]);
+
+    await expect(
+      archiveThread({
+        client,
+        threadId: "thread-1",
+        ownerEmail: "user@example.com",
+        actionSource: "automation",
+        logger: createTestLogger(),
+      }),
+    ).resolves.toMatchObject({ status: 404 });
+
+    expect(post).not.toHaveBeenCalled();
+  });
+
+  it("rethrows the filter error when the fallback finds no matching messages", async () => {
+    const { client, post } = createPagingClient([
+      { error: Object.assign(new Error("Filter failed"), { statusCode: 400 }) },
+      { value: [{ id: "other", conversationId: "other-thread" }] },
+    ]);
+
+    await expect(
+      archiveThread({
+        client,
+        threadId: "thread-1",
+        ownerEmail: "user@example.com",
+        actionSource: "automation",
+        logger: createTestLogger(),
+      }),
+    ).rejects.toThrow("Filter failed");
+
+    expect(post).not.toHaveBeenCalled();
+  });
+
+  it("does not mistake a failed folder check for a missing folder", async () => {
+    const { client, post } = createPagingClient([
+      { error: Object.assign(new Error("Access denied"), { statusCode: 403 }) },
+    ]);
+
+    await expect(
+      archiveThread({
+        client,
+        threadId: "thread-1",
+        ownerEmail: "user@example.com",
+        actionSource: "automation",
+        folderId: "custom-id",
         logger: createTestLogger(),
       }),
     ).rejects.toThrow("Access denied");
@@ -450,7 +583,10 @@ function createCategoryClient(
 }
 
 function createPagingClient(
-  pages: ({ value: { id: string }[]; next?: string } | { error: Error })[],
+  pages: (
+    | { value: { id: string; conversationId?: string }[]; next?: string }
+    | { error: Error }
+  )[],
 ) {
   const post = vi.fn().mockResolvedValue(undefined);
   const patch = vi.fn().mockResolvedValue(undefined);

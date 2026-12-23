@@ -12979,6 +12979,14 @@ msgstr "草稿将以你的语气风格出现在收件箱中。<0/>我们的 AI �
 msgid "The email account has been deleted successfully."
 msgstr "邮箱账号已成功删除。"
 
+#: app/(app)/[emailAccountId]/assistant/ResultDisplay.tsx
+msgid "The email could not be moved because the folder no longer exists. Edit the rule to choose another folder."
+msgstr "该文件夹已不存在，因此无法移动邮件。请编辑规则并选择其他文件夹。"
+
+#: app/(app)/[emailAccountId]/assistant/ResultDisplay.tsx
+msgid "The email could not be moved to the folder."
+msgstr "无法将邮件移至该文件夹。"
+
 #: app/(app)/[emailAccountId]/compose/ComposeEmailForm.tsx
 msgid "The image could not be read."
 msgstr "无法读取该图片。"

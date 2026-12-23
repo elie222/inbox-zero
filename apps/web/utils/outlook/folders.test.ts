@@ -1,6 +1,8 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { Client } from "@microsoft/microsoft-graph-client";
 import {
+  findOutlookFolderIdByPath,
+  FOLDER_SEPARATOR,
   getOrCreateOutlookFolderIdByName,
   getOutlookFolderTree,
   getOutlookRootFolders,
@@ -45,6 +47,79 @@ describe("Outlook folder mutations", () => {
 
     expect(api).toHaveBeenCalledWith("/me/mailFolders/folder%2Fid");
     expect(deleteFolder).toHaveBeenCalledOnce();
+  });
+});
+
+describe("findOutlookFolderIdByPath", () => {
+  const childrenByPath: Record<string, Record<string, string>> = {
+    "/v1.0/me/mailFolders": {
+      Departments: "departments",
+      Receipts: "root-receipts",
+    },
+    "/v1.0/me/mailFolders/departments/childFolders": {
+      "R&D / Partner's": "rnd",
+    },
+    "/v1.0/me/mailFolders/rnd/childFolders": { Receipts: "nested-receipts" },
+  };
+  const createTreeClient = () =>
+    createGraphClient((request) => {
+      const url = new URL(request.url);
+      const name = url.searchParams
+        .get("$filter")
+        ?.match(/^displayName eq '(.*)'$/)?.[1]
+        .replaceAll("''", "'");
+      const id = childrenByPath[url.pathname]?.[name ?? ""];
+      return Response.json({ value: id ? [{ id, displayName: name }] : [] });
+    });
+
+  it("follows the path instead of matching a same-named folder elsewhere", async () => {
+    const { client } = createTreeClient();
+    const path = ["Departments", "R&D / Partner's", "Receipts"].join(
+      FOLDER_SEPARATOR,
+    );
+
+    await expect(findOutlookFolderIdByPath(client, path, logger)).resolves.toBe(
+      "nested-receipts",
+    );
+  });
+
+  it("returns null without creating anything when part of the path is gone", async () => {
+    const { client, requests } = createTreeClient();
+    const path = ["Missing", "Receipts"].join(FOLDER_SEPARATOR);
+
+    await expect(
+      findOutlookFolderIdByPath(client, path, logger),
+    ).resolves.toBeNull();
+    expect(requests.every((request) => request.method === "GET")).toBe(true);
+  });
+
+  it("returns null when a parent folder is deleted during the lookup", async () => {
+    const { client } = createGraphClient((request) =>
+      new URL(request.url).pathname.endsWith("/childFolders")
+        ? Response.json(
+            { error: { code: "ErrorItemNotFound", message: "Not found" } },
+            { status: 404 },
+          )
+        : Response.json({ value: [{ id: "departments" }] }),
+    );
+    const path = ["Departments", "Receipts"].join(FOLDER_SEPARATOR);
+
+    await expect(
+      findOutlookFolderIdByPath(client, path, logger),
+    ).resolves.toBeNull();
+  });
+
+  it("does not report a failed lookup as a missing folder", async () => {
+    const { client } = createGraphClient(() =>
+      Response.json(
+        { error: { code: "ErrorAccessDenied", message: "Access denied" } },
+        { status: 403 },
+      ),
+    );
+
+    await expect(
+      findOutlookFolderIdByPath(client, "Receipts", logger),
+    ).rejects.toThrow("Access denied");
   });
 });
 

@@ -1382,11 +1382,11 @@ export function createMailEngine(input: {
       for (const scope of discoveredScopes) {
         idleGate.streamPriorities.set(scope.id, scope.priority ?? "high");
       }
-      const addedScopes = await store.registerSyncScopes({
+      const coverageChanged = await store.registerSyncScopes({
         session,
         scopeIds: discoveredScopes.map((scope) => scope.id),
       });
-      if (addedScopes) await queries.refreshAccount(session.accountId);
+      if (coverageChanged) await queries.refreshAccount(session.accountId);
     }
     const streamsById = new Map(
       account.streams.map((stream) => [stream.streamId, stream]),
@@ -1425,13 +1425,25 @@ export function createMailEngine(input: {
       await catchUpAssistantIfDue(idleGate, account, signal);
       return;
     }
-    const streams = [...streamsById.values()];
-    const nextStreamIndex = streams.findIndex(
-      (stream) => stream.streamId === idleGate.nextBootstrapStreamId,
+    // Bootstraps alternate between system and custom folders. A mailbox can
+    // have over a thousand custom folders, so the inbox must not wait behind
+    // them all, and a huge inbox must not hold every custom folder back.
+    const { bootstrapTurn } = idleGate;
+    const isSystemStream = (stream: SyncStreamPosition) =>
+      idleGate.streamPriorities.get(stream.streamId) === "high";
+    const allStreams = [...streamsById.values()];
+    const systemStreams = startingAt(
+      allStreams.filter(isSystemStream),
+      bootstrapTurn.nextSystemStreamId,
     );
-    if (nextStreamIndex > 0) {
-      streams.push(...streams.splice(0, nextStreamIndex));
-    }
+    const customStreams = startingAt(
+      allStreams.filter((stream) => !isSystemStream(stream)),
+      bootstrapTurn.nextCustomStreamId,
+    );
+    const streams =
+      bootstrapTurn.first === "system"
+        ? [...systemStreams, ...customStreams]
+        : [...customStreams, ...systemStreams];
     const dueStreams: typeof streams = [];
     const behindStreams: SyncStreamPosition[] = [];
     // Bootstrap scans share one slice per pass, so a mailbox with many
@@ -1439,7 +1451,15 @@ export function createMailEngine(input: {
     // turn. Folders left over go first on the next pass.
     const bootstrapDeadlineMs = runtime.nowMs() + SYNC_LANE_BOOTSTRAP_SLICE_MS;
     let bootstrapStarted = false;
-    idleGate.nextBootstrapStreamId = null;
+    bootstrapTurn.nextSystemStreamId = null;
+    bootstrapTurn.nextCustomStreamId = null;
+    const resumeNextPass = (stream: SyncStreamPosition) => {
+      if (isSystemStream(stream)) {
+        bootstrapTurn.nextSystemStreamId ??= stream.streamId;
+      } else {
+        bootstrapTurn.nextCustomStreamId ??= stream.streamId;
+      }
+    };
     const bootstrapSliceSpent = () =>
       bootstrapStarted && runtime.nowMs() >= bootstrapDeadlineMs;
     for (const stream of streams) {
@@ -1473,7 +1493,7 @@ export function createMailEngine(input: {
         continue;
       }
       if (!stream.checkpoint && bootstrapSliceSpent()) {
-        idleGate.nextBootstrapStreamId ??= stream.streamId;
+        resumeNextPass(stream);
         continue;
       }
       if (visitedStreams > 0) await yieldToHost();
@@ -1496,10 +1516,13 @@ export function createMailEngine(input: {
         (await resumesBootstrap(idleGate, session, stream.streamId, catchUpDue))
       ) {
         if (bootstrapSliceSpent()) {
-          idleGate.nextBootstrapStreamId ??= stream.streamId;
+          resumeNextPass(stream);
           continue;
         }
-        bootstrapStarted = true;
+        if (!bootstrapStarted) {
+          bootstrapStarted = true;
+          bootstrapTurn.first = isSystemStream(stream) ? "custom" : "system";
+        }
         await ingestBootstrap({
           session,
           from: stream,
@@ -1516,6 +1539,10 @@ export function createMailEngine(input: {
       idleGate.streamCheckedAt.set(stream.streamId, checkStamp(idleGate));
       dueStreams.push(stream);
     }
+    // Turns only apply to bootstraps: new mail in system folders is read first.
+    dueStreams.sort(
+      (a, b) => Number(isSystemStream(b)) - Number(isSystemStream(a)),
+    );
     const readBatch = source.readChangesBatch;
     if (readBatch && dueStreams.length > 1) {
       // One request per chunk shares the provider connection and lookups
@@ -1866,7 +1893,11 @@ export function createMailEngine(input: {
       generation,
       streamPriorities: new Map(),
       nextAssistantCatchUpAtMs: 0,
-      nextBootstrapStreamId: null,
+      bootstrapTurn: {
+        first: "system",
+        nextSystemStreamId: null,
+        nextCustomStreamId: null,
+      },
       nextScopeDiscoveryAtMs: 0,
       nextStreamCatchUpAtMs: new Map(),
       pendingStreamDeferrals: new Map(),
@@ -2107,7 +2138,11 @@ type IdleCatchUpGate = {
   generation: string;
   streamPriorities: Map<string, "low" | "high">;
   nextAssistantCatchUpAtMs: number;
-  nextBootstrapStreamId: string | null;
+  bootstrapTurn: {
+    first: "system" | "custom";
+    nextSystemStreamId: string | null;
+    nextCustomStreamId: string | null;
+  };
   nextScopeDiscoveryAtMs: number;
   nextStreamCatchUpAtMs: Map<string, number>;
   pendingStreamDeferrals: Map<string, StreamDeferral>;
@@ -2140,6 +2175,16 @@ function recordMissingFolderPriority(
     return known;
   gate?.streamPriorities.set(streamId, changes.missingScopePriority);
   return changes.missingScopePriority;
+}
+
+function startingAt(
+  streams: AccountSyncState["streams"],
+  streamId: string | null,
+) {
+  const start = streams.findIndex((stream) => stream.streamId === streamId);
+  return start > 0
+    ? [...streams.slice(start), ...streams.slice(0, start)]
+    : streams;
 }
 
 function streamWakeTime(schedule: StreamSchedule) {

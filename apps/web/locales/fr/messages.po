@@ -12979,6 +12979,14 @@ msgstr "Les brouillons apparaîtront dans ta boîte de réception, rédigés ave
 msgid "The email account has been deleted successfully."
 msgstr "Le compte e-mail a bien été supprimé."
 
+#: app/(app)/[emailAccountId]/assistant/ResultDisplay.tsx
+msgid "The email could not be moved because the folder no longer exists. Edit the rule to choose another folder."
+msgstr "L'e-mail n'a pas pu être déplacé, car le dossier n'existe plus. Modifie la règle pour choisir un autre dossier."
+
+#: app/(app)/[emailAccountId]/assistant/ResultDisplay.tsx
+msgid "The email could not be moved to the folder."
+msgstr "L'e-mail n'a pas pu être déplacé vers le dossier."
+
 #: app/(app)/[emailAccountId]/compose/ComposeEmailForm.tsx
 msgid "The image could not be read."
 msgstr "L'image n'a pas pu être lue."

@@ -187,6 +187,55 @@ describe("runThreadMessageMutation", () => {
 
     expect(messageHandler).toHaveBeenCalledTimes(2);
   });
+
+  it("prefers a non-not-found error when every mutation fails with mixed errors", async () => {
+    const notFound = Object.assign(new Error("Not found"), {
+      statusCode: 404,
+      code: "ErrorItemNotFound",
+    });
+    const accessDenied = Object.assign(new Error("Access denied"), {
+      statusCode: 403,
+      code: "ErrorAccessDenied",
+    });
+    const messageHandler = vi
+      .fn()
+      .mockRejectedValueOnce(notFound)
+      .mockRejectedValueOnce(accessDenied);
+
+    await expect(
+      runThreadMessageMutation({
+        messageIds: ["msg1", "msg2"],
+        threadId: "conv1",
+        logger: createTestLogger(),
+        failureMessage: "Failed to mutate message",
+        continueOnError: true,
+        throwIfAllFail: true,
+        messageHandler,
+      }),
+    ).rejects.toBe(accessDenied);
+  });
+
+  it("preserves status and code when wrapping a plain-object rejection", async () => {
+    const messageHandler = vi.fn().mockRejectedValue({
+      statusCode: 404,
+      code: "ErrorItemNotFound",
+    });
+
+    await expect(
+      runThreadMessageMutation({
+        messageIds: ["msg1"],
+        threadId: "conv1",
+        logger: createTestLogger(),
+        failureMessage: "Failed to mutate message",
+        continueOnError: true,
+        throwIfAllFail: true,
+        messageHandler,
+      }),
+    ).rejects.toMatchObject({
+      statusCode: 404,
+      code: "ErrorItemNotFound",
+    });
+  });
 });
 
 describe("processThreadMessagesFallback", () => {
@@ -215,7 +264,7 @@ describe("processThreadMessagesFallback", () => {
     const client = mockClient([{ id: "msg1", conversationId: "other" }]);
     const handler = vi.fn();
 
-    await processThreadMessagesFallback({
+    const matched = await processThreadMessagesFallback({
       client: client as any,
       threadId: "conv1",
       logger: createTestLogger(),
@@ -223,6 +272,7 @@ describe("processThreadMessagesFallback", () => {
       noMessagesMessage: "No messages found",
     });
 
+    expect(matched).toBe(0);
     expect(handler).not.toHaveBeenCalled();
   });
 

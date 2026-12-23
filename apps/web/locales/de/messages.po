@@ -12979,6 +12979,14 @@ msgstr "Die Entwürfe erscheinen in deinem Posteingang, in deinem Tonfall geschr
 msgid "The email account has been deleted successfully."
 msgstr "Das E-Mail-Konto wurde erfolgreich gelöscht."
 
+#: app/(app)/[emailAccountId]/assistant/ResultDisplay.tsx
+msgid "The email could not be moved because the folder no longer exists. Edit the rule to choose another folder."
+msgstr "Die E-Mail konnte nicht verschoben werden, weil der Ordner nicht mehr existiert. Bearbeite die Regel, um einen anderen Ordner auszuwählen."
+
+#: app/(app)/[emailAccountId]/assistant/ResultDisplay.tsx
+msgid "The email could not be moved to the folder."
+msgstr "Die E-Mail konnte nicht in den Ordner verschoben werden."
+
 #: app/(app)/[emailAccountId]/compose/ComposeEmailForm.tsx
 msgid "The image could not be read."
 msgstr "Das Bild konnte nicht gelesen werden."

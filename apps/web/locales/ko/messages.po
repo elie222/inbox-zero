@@ -12979,6 +12979,14 @@ msgstr "초안은 내 말투로 작성되어 받은편지함에 표시돼요.<0/
 msgid "The email account has been deleted successfully."
 msgstr "이메일 계정을 삭제했어요."
 
+#: app/(app)/[emailAccountId]/assistant/ResultDisplay.tsx
+msgid "The email could not be moved because the folder no longer exists. Edit the rule to choose another folder."
+msgstr "폴더가 더 이상 존재하지 않아 이메일을 이동하지 못했어요. 규칙을 편집해 다른 폴더를 선택하세요."
+
+#: app/(app)/[emailAccountId]/assistant/ResultDisplay.tsx
+msgid "The email could not be moved to the folder."
+msgstr "이메일을 폴더로 이동하지 못했어요."
+
 #: app/(app)/[emailAccountId]/compose/ComposeEmailForm.tsx
 msgid "The image could not be read."
 msgstr "이미지를 읽을 수 없어요."

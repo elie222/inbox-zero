@@ -6,6 +6,8 @@ import {
   escapeODataString,
 } from "@/utils/outlook/odata-escape";
 import { GraphPagination } from "@/utils/outlook/page-token";
+import { isOutlookItemNotFoundError } from "@/utils/error";
+import { isNotFoundError } from "@/utils/outlook/errors";
 import { withMicrosoftGraphRetry } from "@/utils/outlook/retry";
 
 const OUTLOOK_THREAD_WRITE_CONCURRENCY = 3;
@@ -140,14 +142,24 @@ export async function runThreadMessageMutation({
 
   const firstFailure = failures[0];
   if (!firstFailure) return;
-  const reason = firstFailure.result.reason;
-  const error = reason instanceof Error ? reason : new Error(String(reason));
+  const toError = (reason: unknown) => {
+    if (reason instanceof Error) return reason;
+    if (reason && typeof reason === "object") {
+      return Object.assign(new Error(String(reason)), reason);
+    }
+    return new Error(String(reason));
+  };
 
   if (!continueOnError) {
-    throw error;
+    throw toError(firstFailure.result.reason);
   }
   if (throwIfAllFail && failures.length === messageIds.length) {
-    throw error;
+    const nonNotFoundFailure = failures.find(
+      (failure) =>
+        !isNotFoundError(failure.result.reason) &&
+        !isOutlookItemNotFoundError(failure.result.reason),
+    );
+    throw toError((nonNotFoundFailure ?? firstFailure).result.reason);
   }
 }
 
@@ -194,6 +206,8 @@ export async function processThreadMessagesFallback({
   } else {
     logger.warn(noMessagesMessage, { threadId });
   }
+
+  return threadMessages.length;
 }
 
 async function getNextThreadMessagePage<TPage>({

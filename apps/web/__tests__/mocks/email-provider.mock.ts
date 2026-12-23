@@ -179,6 +179,7 @@ export function createMockEmailProvider(
       .mockResolvedValue(false),
     isReplyInThread: vi.fn().mockReturnValue(false),
     isSentMessage: vi.fn().mockReturnValue(false),
+    findFolderIdByPath: vi.fn().mockResolvedValue(null),
     getOrCreateFolderIdByName: vi.fn().mockResolvedValue("folder-123"),
     getSendAsAddresses: vi.fn().mockResolvedValue([]),
     getSignatures: vi.fn().mockResolvedValue([]),

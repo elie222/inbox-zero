@@ -8,6 +8,9 @@ import {
   withMicrosoftGraphRetry,
   withMicrosoftGraphWriteRetry,
 } from "@/utils/outlook/retry";
+import { isOutlookItemNotFoundError } from "@/utils/error";
+import { isNotFoundError } from "@/utils/outlook/errors";
+import { MailFolderNotFoundError } from "@/utils/email/not-found-errors";
 import { sleep } from "@/utils/sleep";
 import {
   listThreadMessages,
@@ -396,17 +399,18 @@ export async function archiveThread({
   const wellKnownFolders = Object.keys(WELL_KNOWN_FOLDERS);
   if (!wellKnownFolders.includes(folderId.toLowerCase())) {
     try {
-      await client.getClient().api(`/me/mailFolders/${folderId}`).get();
-    } catch (error) {
-      logger.warn(
-        "Custom destination folder not found, skipping archive operation",
-        {
-          folderId,
-          threadId,
-          error,
-        },
+      await withMicrosoftGraphRetry(
+        () => client.getClient().api(`/me/mailFolders/${folderId}`).get(),
+        logger,
       );
-      return;
+    } catch (error) {
+      if (!isNotFoundError(error)) throw error;
+      logger.warn("Custom destination folder not found", {
+        folderId,
+        threadId,
+        error,
+      });
+      throw new MailFolderNotFoundError(folderId, { cause: error });
     }
   }
 
@@ -433,47 +437,30 @@ export async function archiveThread({
     });
   }
 
-  const archivePromise = runThreadMessageMutation({
-    messageIds: messages.map((message) => message.id),
-    threadId,
-    logger,
-    messageHandler: (messageId) =>
-      withMicrosoftGraphWriteRetry(
-        () =>
-          client.getClient().api(`/me/messages/${messageId}/move`).post({
-            destinationId: folderId,
-          }),
-        logger,
-      ),
-    failureMessage: "Failed to move message to folder",
-    continueOnError: true,
-  });
-
-  const publishPromise = publishArchive({
-    ownerEmail,
-    threadId,
-    actionSource,
-    timestamp: Date.now(),
-  });
-
-  const [archiveResult, publishResult] = await Promise.allSettled([
-    archivePromise,
-    publishPromise,
-  ]);
-
-  // Handle publish errors as non-fatal (just log)
-  if (publishResult.status === "rejected") {
-    logger.error("Failed to publish action to move thread to folder", {
-      folderId,
-      threadId,
-      error: publishResult.reason,
-    });
+  if (messages.length === 0) {
+    logger.warn("Thread not found", { threadId, userEmail: ownerEmail });
+    return { status: 404, message: "Thread not found" };
   }
 
-  // Handle archive errors
-  if (archiveResult.status === "rejected") {
-    const error = archiveResult.reason;
-    if (error.message?.includes("Requested entity was not found")) {
+  try {
+    await runThreadMessageMutation({
+      messageIds: messages.map((message) => message.id),
+      threadId,
+      logger,
+      messageHandler: (messageId) =>
+        withMicrosoftGraphWriteRetry(
+          () =>
+            client.getClient().api(`/me/messages/${messageId}/move`).post({
+              destinationId: folderId,
+            }),
+          logger,
+        ),
+      failureMessage: "Failed to move message to folder",
+      continueOnError: true,
+      throwIfAllFail: true,
+    });
+  } catch (error) {
+    if (isNotFoundError(error) || isOutlookItemNotFoundError(error)) {
       logger.warn("Thread not found", { threadId, userEmail: ownerEmail });
       return { status: 404, message: "Thread not found" };
     }
@@ -483,6 +470,21 @@ export async function archiveThread({
       error,
     });
     throw error;
+  }
+
+  try {
+    await publishArchive({
+      ownerEmail,
+      threadId,
+      actionSource,
+      timestamp: Date.now(),
+    });
+  } catch (publishError) {
+    logger.error("Failed to publish action to move thread to folder", {
+      folderId,
+      threadId,
+      error: publishError,
+    });
   }
 
   return { status: 200 };
@@ -781,7 +783,7 @@ async function archiveThreadWithFallback({
   });
 
   try {
-    await processThreadMessagesFallback({
+    const matchedCount = await processThreadMessagesFallback({
       client,
       threadId,
       logger,
@@ -796,7 +798,12 @@ async function archiveThreadWithFallback({
         ),
       noMessagesMessage:
         "No messages found for conversationId, skipping folder move",
+      throwIfAllFail: true,
     });
+
+    if (matchedCount === 0) {
+      throw filterError;
+    }
 
     try {
       await publishArchive({
@@ -816,6 +823,13 @@ async function archiveThreadWithFallback({
 
     return { status: 200 };
   } catch (directError) {
+    if (
+      isNotFoundError(directError) ||
+      isOutlookItemNotFoundError(directError)
+    ) {
+      logger.warn("Thread not found", { threadId, userEmail: ownerEmail });
+      return { status: 404, message: "Thread not found" };
+    }
     logger.error("Failed to move thread to folder", {
       folderId,
       threadId,
