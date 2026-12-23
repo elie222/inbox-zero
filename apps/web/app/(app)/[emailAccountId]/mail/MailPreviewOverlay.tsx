@@ -8,7 +8,6 @@ import {
   MessageCircleIcon,
   XIcon,
 } from "lucide-react";
-import { toastError } from "@/components/Toast";
 import { Button } from "@/components/ui/button";
 import { useStableCallback } from "@/app/(app)/[emailAccountId]/mail/use-stable-callback";
 import { useChatThread } from "@/components/assistant-chat/use-chat-thread";
@@ -38,12 +37,10 @@ export function MailPreviewOverlay({
     mutate,
     incomplete,
     canOpenInReader,
-    syncReader,
     missingBodyIds,
     reconnectUrl,
     canRetryHistory,
   } = useChatThread({ id: threadId });
-  const [syncing, setSyncing] = useState(false);
   // The chat's cards live in another part of the page, so their order is read
   // from the document. It's re-read on every step, so new cards are picked up.
   const [position, setPosition] = useState(() => getPosition(threadId));
@@ -146,29 +143,6 @@ export function MailPreviewOverlay({
           variant="ghost"
         />
         <div className="ml-auto flex items-center gap-1">
-          {syncReader && (
-            <Button
-              size="xs-2"
-              variant="ghost"
-              loading={syncing}
-              onClick={async () => {
-                setSyncing(true);
-                try {
-                  const result = await syncReader();
-                  if (result && result.status !== "rejected") return;
-                } catch {
-                  // Report transport failures and rejected sync requests alike.
-                } finally {
-                  setSyncing(false);
-                }
-                toastError({
-                  description: t`Something went wrong. Try again.`,
-                });
-              }}
-            >
-              <Trans>Sync</Trans>
-            </Button>
-          )}
           <Button
             size="xs-2"
             variant="ghost"

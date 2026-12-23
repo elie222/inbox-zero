@@ -297,6 +297,7 @@ export function createMailEngine(input: {
           })),
         [key.accountId],
         key.conversationId,
+        { publishRevisionChanges: Boolean(page.checkMessageIds?.length) },
       );
     },
     observeOperation(key) {

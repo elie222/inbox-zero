@@ -807,7 +807,7 @@ function EmailPreview({
       <Trans>Reconnect</Trans>
     </a>
   );
-  const retry = canRetryHistory && !missingBodyIds?.size && (
+  const retry = canRetryHistory && (
     <Button size="xs-2" variant="ghost" onClick={() => mutate()}>
       <Trans>Retry</Trans>
     </Button>

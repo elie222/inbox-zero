@@ -319,8 +319,7 @@ describe("InlineEmailCard", () => {
     });
     rerender();
     expect(result.current.canOpenInReader).toBe(false);
-    result.current.syncReader?.();
-    expect(requestSync).toHaveBeenCalledOnce();
+    expect(result.current).not.toHaveProperty("syncReader");
     mockLocalThread.mockReturnValue({
       data,
       localAvailability: { requestSync, missingBodyIds: new Set(["b"]) },
@@ -328,7 +327,7 @@ describe("InlineEmailCard", () => {
     rerender();
     // The reader requests missing bodies itself.
     expect(result.current.canOpenInReader).toBe(true);
-    expect(result.current.syncReader).toBeUndefined();
+
     mockLocalThread.mockReturnValue({
       data,
       localAvailability: { missingBodyIds: new Set() },
@@ -594,15 +593,26 @@ describe("InlineEmailCard", () => {
 
   it("shows the saved snippet and retries an unavailable body without reopening the card", () => {
     const retry = vi.fn();
+    const readHistory = vi.fn();
+    const hydrate = vi.fn();
     mockLocalThread.mockReturnValue({
       data: { thread: { messages: [{ id: "a", snippet: "Saved snippet" }] } },
+      mutate: hydrate,
       localAvailability: { missingBodyIds: new Set(["a"]), retryBody: retry },
     });
-    mockUseSWR.mockReturnValue({ error: new Error("Offline") });
+    mockUseSWR.mockReturnValue({
+      error: new Error("Offline"),
+      mutate: readHistory,
+    });
     render(<InlineEmailCard threadid="thread-1">Summary</InlineEmailCard>);
     fireEvent.click(screen.getByRole("button", { name: /Summary/ }));
     expect(screen.getByText("Saved snippet")).toBeTruthy();
-    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+    const retries = screen.getAllByRole("button", { name: "Retry" });
+    expect(retries).toHaveLength(2);
+    fireEvent.click(retries[0]);
+    expect(readHistory).toHaveBeenCalledOnce();
+    expect(hydrate).toHaveBeenCalledOnce();
+    fireEvent.click(retries[1]);
     expect(retry).toHaveBeenCalledWith("a");
   });
 

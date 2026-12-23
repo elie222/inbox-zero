@@ -205,10 +205,6 @@ export function useChatThread({ id }: { id: string }) {
     canRetryHistory: Boolean(
       (error || incomplete) && !isLoading && !reconnectUrl,
     ),
-    syncReader:
-      !readerHasPreview && preview?.thread.messages.length && !reconnectUrl
-        ? local.localAvailability?.requestSync
-        : undefined,
     canOpenInReader: readerHasPreview && !local.error,
   };
 }

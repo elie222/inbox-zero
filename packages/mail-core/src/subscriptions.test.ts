@@ -55,6 +55,26 @@ describe("query subscriptions", () => {
     registry.closeAll();
   });
 
+  it("publishes fresh evidence for revision-sensitive queries with unchanged data", async () => {
+    const registry = createQueryRegistry();
+    let sequence = 1;
+    const handle = registry.observe(
+      "membership",
+      async () => ({
+        revision: { databaseEpoch: "db", sequence },
+        data: { matchedMessageIds: ["middle"] },
+      }),
+      ["account"],
+      "thread",
+      { publishRevisionChanges: true },
+    );
+    await waitFor(() => handle.getSnapshot().status === "ready");
+    sequence++;
+    await registry.refreshAccount("account");
+    expect(handle.getSnapshot().revision?.sequence).toBe(2);
+    handle.close();
+  });
+
   it("does not notify listeners when a later revision returns the same data", async () => {
     const registry = createQueryRegistry();
     let sequence = 0;
