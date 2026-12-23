@@ -34,7 +34,10 @@ export function EmailAttachments({ message }: { message: ThreadMessage }) {
   const rows = <AttachmentRows message={message} />;
   if (session) return rows;
   return (
-    <AttachmentDownloads key={JSON.stringify([emailAccountId, message.id])}>
+    <AttachmentDownloads
+      messages={[message]}
+      key={JSON.stringify([emailAccountId, message.id])}
+    >
       {rows}
     </AttachmentDownloads>
   );
@@ -70,9 +73,8 @@ function AttachmentRows({ message }: { message: ThreadMessage }) {
     : [];
 
   const download = async (targets: Attachment[], id: string) => {
-    const signal = downloads.controller.current?.signal;
-    if (!signal || signal.aborted || downloading) return;
-    downloads.setActive((current) => new Map(current).set(message.id, id));
+    const signal = downloads.start(message.id, id);
+    if (!signal) return;
 
     // Fetch everything first so the saves run back-to-back, and keep going
     // past a failed file so the rest still download.
@@ -87,11 +89,7 @@ function AttachmentRows({ message }: { message: ThreadMessage }) {
       })),
     );
     if (signal.aborted) return;
-    downloads.setActive((current) => {
-      const next = new Map(current);
-      next.delete(message.id);
-      return next;
-    });
+    downloads.finish(message.id);
 
     let failed = 0;
     for (const result of results) {

@@ -887,6 +887,7 @@ function EmailPreview({
   );
   const content = (
     <OpenedConversationAttachments
+      messages={data.thread.messages}
       emailAccountId={emailAccountId}
       threadId={threadId}
       allowUncached

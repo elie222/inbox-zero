@@ -37,11 +37,21 @@ reconstruct that event from the checkpoint.
 Before rollback, stop the owner and preserve a consistent SQLite backup,
 including pending operations. Use an isolated store for the older owner.
 
-Keep the upgraded owner stopped while reconciling pending operations in the
-preserved store against the current mailbox. Its work loop starts immediately
-and can execute queued operations before sync catches up. If any operation
-cannot be verified as safe to replay, leave that store offline. Start the
-upgraded owner on the preserved store only after reconciliation.
+Before switching back, stop the older owner and back up its isolated store.
+Keep **both owners stopped** during reconciliation. Startup immediately runs
+queued work, even before sync catches up.
+
+1. Compare local drafts in both stores with the current mailbox. Carry edits
+   and attachments from the isolated store into the preserved store. Keep
+   both versions of conflicting drafts until the user resolves them.
+2. Check pending and in-flight operations from **both** stores against the
+   provider. Account for work already applied and duplicate intents across
+   stores. Verify uncertain sends against sent mail and provider records.
+   Never automatically replay a send whose outcome is unknown.
+3. Resume the upgraded owner on the preserved store only once drafts are
+   accounted for and every queued operation is safe to run. If reconciliation
+   is unavailable or an outcome remains uncertain, keep both stores offline
+   and retain their backups for recovery.
 
 ## Deletion history on upgrade
 

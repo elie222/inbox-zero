@@ -2,6 +2,7 @@
 import {
   createContext,
   useContext,
+  useCallback,
   useLayoutEffect,
   useMemo,
   useRef,
@@ -20,11 +21,13 @@ const Downloads = createContext<ReturnType<typeof useDownloadOwner> | null>(
 export function OpenedConversationAttachments({
   emailAccountId,
   threadId,
+  messages,
   children,
   allowUncached = false,
 }: {
   emailAccountId: string;
   threadId: string;
+  messages: { id: string }[];
   children: ReactNode;
   allowUncached?: boolean;
 }) {
@@ -65,7 +68,9 @@ export function OpenedConversationAttachments({
   return (
     <Context.Provider value={session}>
       <AttachmentPreviewProvider key={`${emailAccountId}:${threadId}`}>
-        <AttachmentDownloads>{children}</AttachmentDownloads>
+        <AttachmentDownloads messages={messages}>
+          {children}
+        </AttachmentDownloads>
       </AttachmentPreviewProvider>
     </Context.Provider>
   );
@@ -74,8 +79,14 @@ export function useOpenedConversationAttachments() {
   return useContext(Context);
 }
 
-export function AttachmentDownloads({ children }: { children: ReactNode }) {
-  const downloads = useDownloadOwner();
+export function AttachmentDownloads({
+  children,
+  messages,
+}: {
+  children: ReactNode;
+  messages: { id: string }[];
+}) {
+  const downloads = useDownloadOwner(messages);
   return <Downloads.Provider value={downloads}>{children}</Downloads.Provider>;
 }
 
@@ -85,13 +96,40 @@ export function useAttachmentDownloads() {
   return downloads;
 }
 
-function useDownloadOwner() {
+function useDownloadOwner(messages: { id: string }[]) {
+  const controllers = useRef(new Map<string, AbortController>());
   const [active, setActive] = useState(new Map<string, string>());
-  const controller = useRef<AbortController | null>(null);
   useLayoutEffect(() => {
-    const current = new AbortController();
-    controller.current = current;
-    return () => current.abort();
+    const pending = controllers.current;
+    return () => {
+      for (const controller of pending.values()) controller.abort();
+      pending.clear();
+    };
   }, []);
-  return { active, controller, setActive };
+  const finish = useCallback((id: string) => {
+    controllers.current.delete(id);
+    setActive((current) => {
+      const next = new Map(current);
+      next.delete(id);
+      return next;
+    });
+  }, []);
+  useLayoutEffect(() => {
+    for (const [id, controller] of controllers.current) {
+      if (messages.some((message) => message.id === id)) continue;
+      controller.abort();
+      finish(id);
+    }
+  }, [messages, finish]);
+  return {
+    active,
+    finish,
+    start(messageId: string, attachmentId: string) {
+      if (controllers.current.has(messageId)) return;
+      const controller = new AbortController();
+      controllers.current.set(messageId, controller);
+      setActive((current) => new Map(current).set(messageId, attachmentId));
+      return controller.signal;
+    },
+  };
 }

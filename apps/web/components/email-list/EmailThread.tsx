@@ -392,6 +392,7 @@ export function EmailThread({
 
   return (
     <OpenedConversationAttachments
+      messages={messages}
       allowUncached
       emailAccountId={emailAccountId}
       threadId={threadId}

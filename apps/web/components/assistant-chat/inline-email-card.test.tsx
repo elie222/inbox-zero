@@ -1584,6 +1584,43 @@ describe("InlineEmailCard", () => {
     );
   });
 
+  it("cancels only downloads whose messages leave the conversation", async () => {
+    const messages = ["first", "second"].map((id) => ({
+      id,
+      textPlain: id,
+      attachments: [
+        {
+          filename: `${id}.zip`,
+          attachmentId: "file",
+          mimeType: "application/zip",
+          size: 40,
+        },
+      ],
+    }));
+    const pending = Promise.withResolvers<Blob>();
+    vi.mocked(fetchAttachment).mockReturnValue(pending.promise);
+    mockUseSWR.mockReturnValue({ data: { thread: { messages } } });
+    const card = () => (
+      <InlineEmailCard threadid="thread-1">Summary</InlineEmailCard>
+    );
+    const { rerender } = render(card());
+    fireEvent.click(screen.getByRole("button", { name: /Summary/ }));
+    for (const { id } of messages)
+      fireEvent.click(
+        screen.getByRole("button", { name: `Download ${id}.zip` }),
+      );
+    mockUseSWR.mockReturnValue({
+      data: { thread: { messages: messages.slice(1) } },
+    });
+    rerender(card());
+    const blob = new Blob(["data"]);
+    await act(async () => pending.resolve(blob));
+    expect(saveBlob).toHaveBeenCalledExactlyOnceWith(blob, "second.zip");
+    expect(vi.mocked(fetchAttachment).mock.calls[0][0].signal?.aborted).toBe(
+      true,
+    );
+  });
+
   it("shares the speculative attachment budget across conversation pages", () => {
     const messages = Array.from({ length: 10 }, (_, index) => ({
       id: String(index),
