@@ -39,6 +39,7 @@ const models = {
   sync: 5,
   projection: 16,
   preview: 11,
+  read: 4,
   downloads: 32,
 };
 const files = (await readdir(import.meta.dirname)).filter((file) =>
@@ -55,6 +56,7 @@ try {
   const mutations = {
     compose: ["compose", "current === null", 'current !== "send"', "exclusive"],
     copies: ["compose", "copies.findLast", "copies.find", "oneEditor"],
+    read: ["preview", "displaced === false", "true", "refusedStaysUnread"],
     preview: ["preview", "!input.previewOpen", "true", "restoreOnceWhenFree"],
     downloads: ["compose", "newestAvailableCopy(copies, available)", "copies.at(-1)", "noSupersededSave"],
   };

@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { shouldRestorePreview } from "./preview-policy";
+import { canAutoReadPreview, shouldRestorePreview } from "./preview-policy";
 
 it("defers restoration until the competing preview closes and restores only once", () => {
   const handoff = { displaced: true, restoration: "pending" as const };
@@ -21,4 +21,10 @@ it("does not cover search results when navigation clears the overlay", () => {
     restoration: "cancelled" as const,
   };
   expect(shouldRestorePreview(handoff)).toBe(false);
+});
+
+it("keeps a refused handoff unread even if sync later brings the reply back into range", () => {
+  expect(canAutoReadPreview("pending", true)).toBe(false);
+  expect(canAutoReadPreview("restored", false)).toBe(false);
+  expect(canAutoReadPreview("pending", false)).toBe(true);
 });

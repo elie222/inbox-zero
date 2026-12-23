@@ -1,6 +1,10 @@
 "use client";
 
-import { shouldRestorePreview } from "@/utils/mail-engine/preview-policy";
+import {
+  canAutoReadPreview,
+  type PreviewRestoration,
+  shouldRestorePreview,
+} from "@/utils/mail-engine/preview-policy";
 import type { ListThread } from "./types";
 
 import { MailPanelErrorBoundary } from "@/app/(app)/[emailAccountId]/mail/MailPanelErrorBoundary";
@@ -761,7 +765,7 @@ export function MailShell() {
     { includeDrafts: true, localMail: true, preview: readerPreview },
   );
   // Sync may move a reply past Desktop's page limit between the two observations.
-  const restoration = useRef<"pending" | "restored" | "cancelled">("cancelled");
+  const restoration = useRef<PreviewRestoration>("cancelled");
   useEffect(() => {
     if (
       !readerPreview ||
@@ -1308,6 +1312,12 @@ export function MailShell() {
       !openThreadKey ||
       !readerSelectionSettled ||
       !openMessages.length ||
+      (readerPreview &&
+        getThreadSelectionKey(readerPreview) === openReaderThreadKey &&
+        !canAutoReadPreview(
+          restoration.current,
+          openThreadLocalAvailability?.previewOutOfReach,
+        )) ||
       readAttemptedForOpenThread.current === openThreadKey
     ) {
       return;
@@ -1324,6 +1334,8 @@ export function MailShell() {
   }, [
     isOpenThreadUnread,
     markRead,
+    readerPreview,
+    openThreadLocalAvailability?.previewOutOfReach,
     openMessages.length,
     openReaderThreadKey,
     openThreadKey,
