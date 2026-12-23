@@ -178,6 +178,48 @@ describe("findSentSignatures", () => {
     ).toEqual([{ html, count: 1 }]);
   });
 
+  it("keeps a bordered block inside an Outlook signature", async () => {
+    const html =
+      '<div style="border-top:1px solid #ccc"><p class="MsoNormal"><b>Ada</b><br>Engineer</p></div>';
+    const emailProvider = providerWithSent([
+      getMockMessage({
+        textHtml: `<div class="WordSection1"><div id="Signature">${html}</div></div>`,
+      }),
+    ]);
+
+    expect(
+      await findSentSignatures({ emailProvider, knownSignatures: [] }),
+    ).toEqual([{ html, count: 1 }]);
+  });
+
+  it("does not mistake later signature paragraphs for a reply header", async () => {
+    const html =
+      '<p class="MsoNormal">Ada</p><p class="MsoNormal"><b>Office:</b> London<br><b>Team:</b> Research</p>';
+    const emailProvider = providerWithSent([
+      getMockMessage({
+        textHtml: `<div class="WordSection1"><div id="Signature" style="border-top:1px solid black;padding:4px">${html}</div></div>`,
+      }),
+    ]);
+
+    expect(
+      await findSentSignatures({ emailProvider, knownSignatures: [] }),
+    ).toEqual([{ html, count: 1 }]);
+  });
+
+  it("keeps the signature after a bordered Outlook summary", async () => {
+    const emailProvider = providerWithSent([
+      getMockMessage({
+        textHtml: `<div class="WordSection1"><div style="border-top:1px solid #000">
+          <p class="MsoNormal"><b>Summary</b><br>Point one</p>
+          </div><div id="Signature">Ada</div></div>`,
+      }),
+    ]);
+
+    expect(
+      await findSentSignatures({ emailProvider, knownSignatures: [] }),
+    ).toEqual([{ html: "Ada", count: 1 }]);
+  });
+
   it("keeps the signature before reply headers inside the same wrapper", async () => {
     const history =
       '<div class="moz-cite-prefix">Earlier reply</div>Earlier text<div id="Signature">Grace</div>';

@@ -63,17 +63,18 @@ export function getOwnSignatureHtml(html: string): string {
   const desktopHeaders = $.root()
     .find(OUTLOOK_DIVIDER_SELECTOR)
     .filter((_index, divider) => {
-      // A bordered signature can have a bold name and a line break. Require
-      // multiple fields only when the divider itself is marked as a signature.
-      const minFields = $(divider).is(selector) ? 2 : 1;
-      return $(divider)
-        .find("p.MsoNormal")
-        .toArray()
-        .some(
-          (paragraph) =>
-            $(paragraph).find("b").length >= minFields &&
-            $(paragraph).find("br").length > 0,
-        );
+      const block = $(divider);
+      const paragraph = block.find("p.MsoNormal").first();
+      const labels = paragraph.find("b");
+      if (!labels.length || !paragraph.find("br").length) return false;
+
+      // A signature often starts with a bold name and a line break.
+      // Require multiple fields there, even on a bordered inner wrapper.
+      if (block.closest(selector).length) return labels.length >= 2;
+
+      // Outside the signature, a single field can introduce a reply.
+      // Check label punctuation without relying on translated field names.
+      return labels.length >= 2 || /[:：]$/.test(labels.first().text().trim());
     });
   const headers = $.root().find(QUOTE_HEADER_SELECTOR).add(desktopHeaders);
   const signature = $.root()
