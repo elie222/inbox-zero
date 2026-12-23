@@ -320,6 +320,7 @@ function useStableConversationView(view: ConversationView | null) {
       view.outgoing,
       view.nextPage,
       view.recentNonDraftMessageIds,
+      view.readerMessageIds,
       view.deletedMessageIds,
       view.unscopedDeletionIds,
       view.deletionSession,

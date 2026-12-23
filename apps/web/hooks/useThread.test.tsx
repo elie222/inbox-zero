@@ -376,6 +376,17 @@ describe("useThread", () => {
       recentNonDraftMessageIds: ["m-2", "m-1"],
     });
     act(() => publish(page));
+    // Backfilled rows can move a reply across the reader limit without changing this page.
+    for (const readerMessageIds of [
+      ["m-1", "older"],
+      ["m-1", "m-2"],
+      undefined,
+    ]) {
+      act(() => publish({ ...page, readerMessageIds }));
+      expect(result.current.localAvailability?.readerMessageIds).toEqual(
+        readerMessageIds,
+      );
+    }
     act(() => publish({ ...page, deletedMessageIds: ["m-old"] }));
     expect(result.current.localAvailability?.deletedMessageIds).toEqual([
       "m-old",
