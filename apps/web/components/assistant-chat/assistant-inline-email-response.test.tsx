@@ -62,6 +62,10 @@ vi.mock("@/providers/ChatProvider", () => ({
   }),
 }));
 
+vi.mock("@/hooks/useThread", () => ({
+  useConversationMembership: () => ({ status: "unavailable", data: undefined }),
+}));
+
 vi.mock("@/components/assistant-chat/use-chat-thread", () => ({
   useChatThread: (...args: unknown[]) => mockUseThread(...args),
 }));
