@@ -396,8 +396,13 @@ describe("undo send", () => {
   it.each([
     "cancelled",
     "too_late",
-  ] as const)("preserves the draft during uncertain delivery until undo returns %s", async (cancelStatus) => {
-    const { client, handle } = createClient({ cancelStatus });
+    "unavailable",
+    "not_found",
+  ] as const)("warns during uncertain delivery and resolves draft cleanup when undo returns %s", async (cancelStatus) => {
+    const { client, handle } = createClient();
+    const request = Promise.withResolvers<{ status: typeof cancelStatus }>();
+    client.cancelOperation.mockReturnValueOnce(request.promise);
+    notifications.toastError.mockReturnValueOnce("warning");
     const restoreComposer = vi.fn();
     const { finish } = beginUndoSend({
       i18n,
@@ -409,16 +414,42 @@ describe("undo send", () => {
     });
     const attempt = undoPendingSend();
     handle.set("uncertain");
-    expect(finish({ status: "uncertain" })).toBe("unresolved");
-    expect(await attempt).toBe(cancelStatus === "cancelled");
-    expect(restoreComposer).toHaveBeenCalledTimes(
-      cancelStatus === "cancelled" ? 1 : 0,
+    const result = finish({ status: "uncertain", ownsNotification: true });
+    expect(notifications.toastError).toHaveBeenCalledWith({
+      description: "This reply may have been sent. Check Sent before retrying.",
+    });
+    expect(restoreComposer).not.toHaveBeenCalled();
+    request.resolve({ status: cancelStatus });
+    const cancelled = cancelStatus === "cancelled";
+    expect(await attempt).toBe(cancelled);
+    expect(await result).toBe(cancelled ? "undone" : "complete");
+    expect(restoreComposer).toHaveBeenCalledTimes(cancelled ? 1 : 0);
+    expect(notifications.toastError).toHaveBeenCalledOnce();
+    expect(
+      notifications.dismiss.mock.calls.some(([id]) => id === "warning"),
+    ).toBe(cancelled);
+  });
+
+  it("reports uncertainty once when undo fails before the delivery callback", async () => {
+    const { client, handle } = createClient({ cancelStatus: "too_late" });
+    const { finish } = beginUndoSend({
+      i18n,
+      client,
+      operationId: "mutation",
+      emailAccountId: "account",
+      holdUntil: Date.now() + UNDO_SEND_DELAY_MS,
+      restoreComposer: vi.fn(),
+    });
+    const attempt = undoPendingSend();
+    handle.set("uncertain");
+    expect(await attempt).toBe(false);
+    expect(await finish({ status: "uncertain", ownsNotification: true })).toBe(
+      "complete",
     );
-    expect(notifications.toastError.mock.calls).toEqual(
-      cancelStatus === "cancelled"
-        ? []
-        : [[{ title: "Couldn't undo send", description: "Check Sent" }]],
-    );
+    expect(notifications.toastError).toHaveBeenCalledOnce();
+    expect(notifications.toastError).toHaveBeenCalledWith({
+      description: "This reply may have been sent. Check Sent before retrying.",
+    });
   });
 
   it("preserves a confirmed undo when the watcher times out afterward", async () => {

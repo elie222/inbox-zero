@@ -67,8 +67,7 @@ export function beginUndoSend({
     return {
       pendingCancellation: () => undefined,
       finish(outcome: SendOutcome) {
-        finishUndoSendToast(toastId, outcome, i18n);
-        return "complete" as const;
+        return finishUndoSend(toastId, outcome, i18n);
       },
     };
   if (pending) dismissOffer(pending);
@@ -128,15 +127,15 @@ export function beginUndoSend({
     },
     finish(outcome: SendOutcome) {
       releaseOffer(current);
-      finishUndoSendToast(toastId, outcome, i18n);
-      return settleUndo(current, outcome.status);
+      return finishUndoSend(toastId, outcome, i18n, current);
     },
   };
 }
 
 type SendOutcome =
   | { status: "sent"; onView: (() => void) | null }
-  | { status: "failed" | "uncertain" | "pending" | "cancelled" | "held" };
+  | { status: "uncertain"; ownsNotification: boolean }
+  | { status: "failed" | "pending" | "cancelled" | "held" };
 
 function settleUndo(
   current: PendingUndoSend,
@@ -156,14 +155,32 @@ function settleUndo(
   return "complete" as const;
 }
 
-function finishUndoSendToast(
+function finishUndoSend(
   toastId: string,
   outcome: SendOutcome,
   i18n: I18n,
+  current?: PendingUndoSend,
 ) {
-  if (outcome.status !== "sent") {
+  const result = current ? settleUndo(current, outcome.status) : "complete";
+  if (outcome.status !== "sent" || result === "undone") {
     toast.dismiss(toastId);
-    return;
+    if (outcome.status !== "uncertain" || result === "undone") return result;
+
+    // Warn even if cancellation never answers. Only a confirmed undo keeps
+    // the draft once the cancellation request settles.
+    const warning = outcome.ownsNotification
+      ? toastError({
+          description: t(
+            i18n,
+          )`This reply may have been sent. Check Sent before retrying.`,
+        })
+      : undefined;
+    if (current?.state.status !== "uncertain") return result;
+    return current.state.result.then((cancelled) => {
+      if (!cancelled) return "complete" as const;
+      if (warning !== undefined) toast.dismiss(warning);
+      return "undone" as const;
+    });
   }
   toastSuccess({
     id: toastId,
@@ -173,6 +190,7 @@ function finishUndoSendToast(
       ? { label: t(i18n)`View`, onClick: outcome.onView }
       : undefined,
   });
+  return result;
 }
 
 export async function undoPendingSend() {
@@ -216,8 +234,8 @@ async function cancelSend(current: PendingUndoSend) {
   dismissOffer(current);
   const uncertain = current.state.status === "uncertain";
   current.state = { status: "closed" };
-  if (uncertain || result.status === "unavailable")
-    reportUnconfirmedUndo(current.i18n);
+  if (uncertain) return false;
+  if (result.status === "unavailable") reportUnconfirmedUndo(current.i18n);
   else {
     toastError({
       description:
@@ -258,7 +276,7 @@ function clearUndoSendOffer(offer: PendingUndoSend) {
     toast.dismiss(offer.toastId);
     return;
   }
-  // Stays up without undo until finishUndoSendToast reports the outcome, so
+  // Stays up without undo until finishUndoSend reports the outcome, so
   // the toast doesn't vanish and reappear when the send goes out.
   toastSuccess({
     id: offer.toastId,

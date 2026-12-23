@@ -526,21 +526,20 @@ export function useComposeSend({
             threadId: outcome.threadId,
           })
             .then(async (settled) => {
-              const result = undo.finish(
-                settled.status === "sent"
+              const delivery =
+                settled.status === "queued"
+                  ? { status: "pending" as const }
+                  : settled;
+              const result = await undo.finish(
+                delivery.status === "sent"
                   ? {
                       status: "sent",
                       onView: getViewSentEmail(
-                        settled.messageId,
-                        settled.threadId,
+                        delivery.messageId,
+                        delivery.threadId,
                       ),
                     }
-                  : {
-                      status:
-                        settled.status === "queued"
-                          ? "pending"
-                          : settled.status,
-                    },
+                  : delivery,
               );
               if (result !== "complete") return;
               if (settled.status === "cancelled" || settled.status === "failed")
@@ -556,13 +555,6 @@ export function useComposeSend({
               if (settled.status === "failed" && settled.ownsNotification) {
                 toastError({
                   description: getComposeErrorMessage(settled.error, i18n),
-                });
-              } else if (
-                settled.status === "uncertain" &&
-                settled.ownsNotification
-              ) {
-                toastError({
-                  description: t`This reply may have been sent. Check Sent before retrying.`,
                 });
               }
             })
