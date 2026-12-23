@@ -155,7 +155,7 @@ describe("useThread", () => {
           preview: {
             emailAccountId: "account",
             threadId: "c-1",
-            messages: [{ id: "m-1", textPlain: "Old preview" }],
+            messages: [{ id: "m-1", textPlain: "Old preview", inline: [] }],
           },
         },
       ),
@@ -167,12 +167,15 @@ describe("useThread", () => {
     expect(result.current.localAvailability?.missingBodyIds.size).toBe(0);
   });
 
-  it("uses preview bodies only for missing local messages in the selected mailbox and thread", async () => {
+  it.each([
+    "unavailable",
+    "not_requested",
+  ] as const)("keeps preview bodies readable and retryable for %s local content", async (status) => {
     mail.client.observeConversation.mockReturnValue(
       handle(
         readySnapshot(
           view({
-            messages: [message({ content: { status: "unavailable" } })],
+            messages: [message({ content: { status } })],
           }),
         ),
       ),
@@ -181,8 +184,8 @@ describe("useThread", () => {
       emailAccountId: "account",
       threadId: "c-1",
       messages: [
-        { id: "m-1", textHtml: "<p>Readable</p>" },
-        { id: "gone", textPlain: "Deleted" },
+        { id: "m-1", textHtml: "<p>Readable</p>", inline: [] },
+        { id: "gone", textPlain: "Deleted", inline: [] },
       ],
     };
     const { result, rerender } = renderHook(
@@ -213,6 +216,65 @@ describe("useThread", () => {
       );
       expect(result.current.data?.thread.messages[0]?.textHtml).toBeUndefined();
     }
+  });
+
+  it("keeps file and inline attachment controls on matching preview messages", () => {
+    const pdf = {
+      attachmentId: "pdf",
+      filename: "invoice.pdf",
+      mimeType: "application/pdf",
+      size: 100,
+      headers: {
+        "content-description": "",
+        "content-id": "",
+        "content-transfer-encoding": "base64",
+        "content-type": "application/pdf",
+      },
+    };
+    const logo = {
+      ...pdf,
+      attachmentId: "logo",
+      filename: "logo.png",
+      mimeType: "image/png",
+      headers: {
+        ...pdf.headers,
+        "content-id": "logo",
+        "content-type": "image/png",
+      },
+    };
+    mail.client.observeConversation.mockReturnValue(
+      handle(
+        readySnapshot(
+          view({
+            messages: [
+              message({ content: { status: "not_requested" } }),
+              message({
+                key: { accountId: "account", messageId: "m-2" },
+                content: { status: "unavailable" },
+              }),
+            ],
+          }),
+        ),
+      ),
+    );
+    const preview = {
+      emailAccountId: "account",
+      threadId: "c-1",
+      messages: [
+        {
+          id: "m-1",
+          textHtml: '<img src="cid:logo">',
+          attachments: [pdf],
+          inline: [logo],
+        },
+        { id: "m-2", attachments: [pdf], inline: [] },
+      ],
+    };
+    const { result } = renderHook(() => useThread({ id: "c-1" }, { preview }));
+    expect(result.current.data?.thread.messages).toMatchObject(
+      preview.messages,
+    );
+    expect(result.current.localAvailability?.missingBodyIds.size).toBe(0);
   });
 
   it("requests missing bodies and reports them as unavailable", async () => {

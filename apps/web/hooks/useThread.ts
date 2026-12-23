@@ -34,7 +34,7 @@ export type ReaderPreview = {
   threadId: string;
   messages: Pick<
     ThreadResponse["thread"]["messages"][number],
-    "id" | "textPlain" | "textHtml"
+    "id" | "textPlain" | "textHtml" | "attachments" | "inline"
   >[];
 };
 
@@ -99,7 +99,7 @@ export function useThread(
     if (!id || !view) return;
     const data = conversationViewToThreadResponse(view, { includeDrafts });
     const missingBodyIds = missingConversationBodyIds(view);
-    // Keep hydration running against the original view. Only local rows can borrow preview text.
+    // Keep hydration running against the original view. Only local rows can borrow preview content.
     if (preview && missingBodyIds.size) {
       const bodies = new Map(
         preview.messages.map((message) => [message.id, message]),
@@ -107,7 +107,18 @@ export function useThread(
       for (const message of data.thread.messages) {
         if (!missingBodyIds.has(message.id)) continue;
         const body = bodies.get(message.id);
-        if (!body?.textHtml && !body?.textPlain) continue;
+        if (
+          !body ||
+          !(
+            body.textHtml ||
+            body.textPlain ||
+            body.attachments?.length ||
+            body.inline?.length
+          )
+        )
+          continue;
+        message.attachments = body.attachments;
+        message.inline = body.inline;
         message.textHtml = body.textHtml;
         message.textPlain = body.textPlain;
         missingBodyIds.delete(message.id);
@@ -172,7 +183,12 @@ export function useThread(
       missingBodyIds: projection.missingBodyIds,
       failedBodyRetries: new Map(
         view.messages
-          .filter((message) => message.content.status === "unavailable")
+          // SQLite also reports an unresolved download as not_requested.
+          .filter(
+            ({ content }) =>
+              content.status === "unavailable" ||
+              content.status === "not_requested",
+          )
           .map(
             ({ key }) =>
               [key.messageId, () => client?.ensureMessageContent(key)] as const,

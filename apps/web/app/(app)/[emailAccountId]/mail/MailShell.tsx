@@ -2162,11 +2162,15 @@ export function MailShell() {
       const selection = { emailAccountId, threadId: previewThreadId };
       setReaderPreview({
         ...selection,
-        messages: messages.map(({ id, textHtml, textPlain }) => ({
-          id,
-          textHtml,
-          textPlain,
-        })),
+        messages: messages.map(
+          ({ id, textHtml, textPlain, attachments, inline }) => ({
+            id,
+            attachments,
+            inline,
+            textHtml,
+            textPlain,
+          }),
+        ),
       });
       setOpenThread(selection);
       setPreview(null);
