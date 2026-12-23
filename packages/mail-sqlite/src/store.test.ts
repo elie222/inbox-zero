@@ -103,6 +103,30 @@ describe("sqlite mail store", () => {
     await driver.close();
   });
 
+  it("changes the preview cache key on store recovery even for the same database", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "preview-recovery-"));
+    const path = join(dir, "mail.sqlite");
+    const readSession = async () => {
+      const store = await createSqliteMailStore(createNodeSqliteDriver(path));
+      try {
+        const { view } = await store.readConversation(
+          { accountId: "acc-1", conversationId: "c1" },
+          { pageSize: 1, after: null, includeUnscopedDeletions: true },
+        );
+        return view.deletionSession;
+      } finally {
+        await store.close();
+      }
+    };
+    try {
+      const initial = await readSession();
+      expect(initial).toBeTruthy();
+      expect(await readSession()).not.toBe(initial);
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
   it("remembers deletion of a provider-only message until sync restores it", async () => {
     const store = await replyThreadStore("google");
     const patch = messagePatch("remote", "c1", 2000, ["inbox"]);
@@ -138,6 +162,35 @@ describe("sqlite mail store", () => {
     ]);
     expect((await read(["remote"])).view.deletedMessageIds).toEqual(["remote"]);
     expect((await read(["other"])).view.deletedMessageIds).toBeUndefined();
+    expect((await read()).view.unscopedDeletionIds).toEqual(["remote"]);
+    await store.ensureAccount({
+      accountId: "acc-2",
+      provider: "google",
+      generation: "g1",
+    });
+    const other = await store.readConversation(
+      { accountId: "acc-2", conversationId: "c1" },
+      { after: null, pageSize: 1, checkMessageIds: ["remote"] },
+    );
+    expect(other.view.deletedMessageIds).toBeUndefined();
+    await store.applySyncPage({
+      ownerId: "owner",
+      page: {
+        session: { accountId: "acc-2", generation: "g1" },
+        requestId: "other-restore",
+        from: { streamId: "inbox", generation: "g1", checkpoint: null },
+        to: { streamId: "inbox", generation: "g1", checkpoint: "1" },
+        changes: [{ ...patch, key: { ...patch.key, accountId: "acc-2" } }],
+        requiredHydration: [],
+        roundComplete: true,
+      },
+    });
+    expect((await read()).view.unscopedDeletionIds).toEqual(["remote"]);
+    await store.ensureAccount({
+      accountId: "acc-2",
+      provider: "google",
+      generation: "g2",
+    });
     expect((await read()).view.unscopedDeletionIds).toEqual(["remote"]);
     await apply(2, [patch]);
     expect((await read(["remote"])).view.deletedMessageIds).toBeUndefined();

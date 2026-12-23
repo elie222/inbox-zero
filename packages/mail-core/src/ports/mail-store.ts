@@ -87,6 +87,8 @@ export type ConversationView = {
   deletedMessageIds?: string[] | "overflow";
   /** Recent provider deletes without a known conversation, only for remote previews. */
   unscopedDeletionIds?: string[];
+  /** Identifies the open store that checked provider-only deletions. */
+  deletionSession?: string;
   nextPage: string | null;
   coverage: Coverage[];
 };

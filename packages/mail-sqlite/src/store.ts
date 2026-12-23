@@ -121,8 +121,9 @@ export async function createSqliteMailStore(
   const runtime = resolveStoreRuntime(options.runtime);
   const digest = (value: unknown) => hashCanonical(value, runtime.sha256);
   const bodyCodec = options.bodyCodec ?? streamBodyCodec;
+  const deletionSession = runtime.randomId();
   await driver.write(async (tx) => {
-    await migrateMailbox(tx, runtime.randomId());
+    await migrateMailbox(tx, deletionSession);
   });
   await migrateCompressedMessageBodies(driver, bodyCodec);
   const capabilities = await probeSqliteCapabilities(driver);
@@ -1314,6 +1315,7 @@ export async function createSqliteMailStore(
             ...(matched && {
               matchedMessageIds: matched.map((row) => String(row.message_id)),
             }),
+            ...(page.includeUnscopedDeletions && { deletionSession }),
             ...(page.includeUnscopedDeletions &&
               unscoped.length > 0 &&
               unscoped.length <= 1000 && {

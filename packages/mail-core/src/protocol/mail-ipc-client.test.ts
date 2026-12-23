@@ -1,7 +1,25 @@
 import { describe, expect, it, vi } from "vitest";
+import { mailIpcRequestSchema } from "./mail-ipc";
 import { createMailIpcClient } from "./mail-ipc-client";
 
 describe("createMailIpcClient", () => {
+  it("allows desktop readers to page through a complete preview", () => {
+    const accepts = (pageSize: number) =>
+      mailIpcRequestSchema.safeParse({
+        protocolVersion: 1,
+        requestId: "read",
+        method: "observeConversation",
+        payload: {
+          key: { accountId: "account", conversationId: "thread" },
+          after: null,
+          pageSize,
+        },
+      }).success;
+    expect(accepts(150)).toBe(true);
+    expect(accepts(1000)).toBe(true);
+    expect(accepts(1001)).toBe(false);
+  });
+
   it("wraps an ok IPC result and rejects a failed method", async () => {
     const invoke = vi.fn(async (payload: unknown) => {
       const request = payload as { method: string; requestId: string };

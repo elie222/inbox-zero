@@ -131,7 +131,7 @@ export const mailIpcRequestSchema = z.discriminatedUnion("method", [
     payload: z.object({
       key: conversationKeySchema,
       after: z.string().nullable(),
-      pageSize: z.number().int().min(1).max(100),
+      pageSize: z.number().int().min(1).max(1000),
       includeUnscopedDeletions: z.boolean().optional(),
       checkMessageIds: z.array(messageIdSchema).max(1000).optional(),
     }),

@@ -24,17 +24,24 @@ export function useChatThread({ id }: { id: string }) {
       ids.add(message.id);
     return ids;
   }, [local.data, local.localAvailability?.recentNonDraftMessageIds]);
-  const threadKey = JSON.stringify([emailAccountId, id]);
+  // A recovered mailbox can have expired deletion records. Never carry over its old provider cache.
+  const { deletionSession } = local;
+  const threadKey = JSON.stringify([emailAccountId, id, deletionSession]);
   const observedByThread = useRef(new Map<string, Set<string>>());
   const previous = useRef({
     emailAccountId,
     id,
     synced: local.data ? synced : null,
   });
-  const { data, error, isLoading, mutate } = useSWR<
+  const {
+    data: providerData,
+    error,
+    isLoading,
+    mutate,
+  } = useSWR<
     ChatSnapshot,
     Error & { info?: { error?: string; errorCode?: string }; status?: number }
-  >([url, emailAccountId], {
+  >(deletionSession ? [url, emailAccountId, deletionSession] : null, {
     fetcher: async () => {
       // Only a previously returned provider ID can disappear. Local sync may be ahead.
       const observed = observedByThread.current.get(threadKey);
@@ -63,6 +70,8 @@ export function useChatThread({ id }: { id: string }) {
     shouldRetryOnError: false,
   });
 
+  const data = deletionSession ? providerData : undefined;
+
   // A complete read can fetch up to 1,000 messages. Coalesce bursts of replies.
   const refresh = useMemo(() => throttle(() => mutate(), 30_000), [mutate]);
   useEffect(() => () => refresh.cancel(), [refresh]);
@@ -90,6 +99,7 @@ export function useChatThread({ id }: { id: string }) {
     local.revision,
   );
   const preview = useMemo(() => {
+    if (!deletionSession) return local.data;
     if (!local.data) return data;
     if (!data || (!data.thread.messages.length && !data.absentIds?.length))
       return local.data.thread.messages.length ? local.data : data;
@@ -109,6 +119,7 @@ export function useChatThread({ id }: { id: string }) {
     synced,
     membership,
     unscopedIds,
+    deletionSession,
   ]);
 
   useEffect(() => {
@@ -191,9 +202,15 @@ export function useChatThread({ id }: { id: string }) {
     reconnectUrl,
     retryBody: local.localAvailability?.retryBody,
     missingBodyIds,
-    error: preview ? undefined : error,
-    isLoading: !preview && isLoading,
+    error: preview
+      ? undefined
+      : (error ?? (local.error && new Error(local.error.error))),
+    isLoading: !preview && (local.isLoading || isLoading),
     mutate: () => {
+      if (!deletionSession)
+        return local.localAvailability
+          ? local.localAvailability.requestSync()
+          : local.mutate();
       const availability = local.localAvailability;
       const needsSync =
         missingBodyIds?.size ||
@@ -209,7 +226,10 @@ export function useChatThread({ id }: { id: string }) {
     },
     incomplete,
     canRetryHistory: Boolean(
-      (error || incomplete) && !isLoading && !reconnectUrl,
+      (error || incomplete || local.error) &&
+        !isLoading &&
+        !reconnectUrl &&
+        (deletionSession || local.error),
     ),
     canOpenInReader:
       readerHasPreview && !local.error && (!needsLookup || Boolean(membership)),

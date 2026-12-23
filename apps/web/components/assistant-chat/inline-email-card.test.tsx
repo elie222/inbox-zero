@@ -32,7 +32,7 @@ const mockUseSWR = vi.fn();
 const mockLocalThread = vi.fn();
 const mockMembership = vi.fn();
 vi.mock("@/hooks/useThread", () => ({
-  useThread: () => mockLocalThread(),
+  useThread: () => ({ deletionSession: "session-1", ...mockLocalThread() }),
   useConversationMembership: () => mockMembership(),
 }));
 const mockQueueAction = vi.fn();
@@ -905,6 +905,60 @@ describe("InlineEmailCard", () => {
     expect(result.current.data?.thread.messages).toEqual([a, b]);
   });
 
+  it("waits for deletion evidence before revealing cached provider bodies", () => {
+    const messages = [{ id: "deleted" }, { id: "outside" }];
+    const data = { thread: { id: "thread-1", messages } };
+    mockLocalThread.mockReturnValue({
+      isLoading: true,
+      deletionSession: undefined,
+    });
+    mockUseSWR.mockReturnValue({ data });
+    const { result, rerender } = renderHook(() =>
+      useChatThread({ id: "thread-1" }),
+    );
+    expect(result.current.data).toBeUndefined();
+    expect(result.current.isLoading).toBe(true);
+    const local = { thread: { id: "thread-1", messages: [] } };
+    mockLocalThread.mockReturnValue({
+      data: local,
+      localAvailability: { unscopedDeletionIds: ["deleted"] },
+    });
+    rerender();
+    expect(result.current.data?.thread.messages).toEqual([messages[1]]);
+    mockLocalThread.mockReturnValue({
+      data: local,
+      deletionSession: undefined,
+    });
+    rerender();
+    expect(result.current.data?.thread.messages).toEqual([]);
+  });
+
+  it("does not reuse an old owner's cached provider history on recovery", () => {
+    const local = { thread: { id: "thread-1", messages: [] } };
+    const cached = {
+      thread: { id: "thread-1", messages: [{ id: "removed" }] },
+    };
+    mockLocalThread.mockReturnValue({
+      data: local,
+      localAvailability: { unscopedDeletionIds: ["removed"] },
+    });
+    mockUseSWR.mockReturnValue({ data: cached });
+    const { result, rerender } = renderHook(() =>
+      useChatThread({ id: "thread-1" }),
+    );
+    const firstKey = JSON.stringify(mockUseSWR.mock.lastCall?.[0]);
+    mockUseSWR.mockImplementationOnce((key) =>
+      JSON.stringify(key) === firstKey ? { data: cached } : { isLoading: true },
+    );
+    mockLocalThread.mockReturnValue({
+      data: local,
+      deletionSession: "session-2",
+    });
+    rerender();
+    expect(result.current.isLoading).toBe(true);
+    expect(result.current.data).toBeUndefined();
+  });
+
   it("shows provider-only mail immediately unless its own ID was deleted", () => {
     const messages = ["synced", "removed", "outside"].map((id) => ({ id }));
     const data = { thread: { id: "thread-1", messages } };
@@ -1305,7 +1359,7 @@ describe("InlineEmailCard", () => {
     render(<InlineEmailCard threadid="card-shop-123">Summary</InlineEmailCard>);
     fireEvent.click(screen.getByRole("button", { name: /Summary/ }));
     expect(mockUseSWR).toHaveBeenCalledWith(
-      ["/api/threads/AAABBB%2B%2F%3D?complete=true", "account-1"],
+      ["/api/threads/AAABBB%2B%2F%3D?complete=true", "account-1", "session-1"],
       expect.objectContaining({
         keepPreviousData: false,
         revalidateOnFocus: false,

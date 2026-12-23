@@ -136,6 +136,8 @@ export function useThread(
     isLoading,
     isValidating: snapshot.refreshing,
     revision: snapshot.revision,
+    deletionSession:
+      snapshot.status === "ready" ? view?.deletionSession : undefined,
     mutate,
     localAvailability,
   };
@@ -197,6 +199,7 @@ function useStableConversationView(view: ConversationView | null) {
       view.recentNonDraftMessageIds,
       view.deletedMessageIds,
       view.unscopedDeletionIds,
+      view.deletionSession,
     ]);
     if (previous.current?.key === key) return previous.current.view;
     previous.current = { key, view };
