@@ -1,3 +1,4 @@
+import { env } from "@/env";
 import type { ProviderMailboxSearch } from "@/utils/email/types";
 import { getBatchWithRetry } from "@/utils/gmail/batch-with-retry";
 import { getCompleteGmailThread } from "@/utils/gmail/thread";
@@ -78,7 +79,11 @@ import {
   getAccessTokenFromClient,
   getContactsClient,
 } from "@/utils/gmail/client";
-import { listContactPhotos, searchContacts } from "@/utils/gmail/contact";
+import {
+  isSavedContact,
+  listContactPhotos,
+  searchContacts,
+} from "@/utils/gmail/contact";
 import {
   getGmailAttachment,
   getGmailAttachmentStream,
@@ -1857,6 +1862,13 @@ export class GmailProvider implements EmailProvider {
 
   getAccessToken(): string {
     return getAccessTokenFromClient(this.client);
+  }
+
+  async isSavedContact(email: string) {
+    if (!env.NEXT_PUBLIC_CONTACTS_ENABLED || isGoogleOauthEmulationEnabled())
+      return false;
+    const client = getContactsClient({ accessToken: this.getAccessToken() });
+    return isSavedContact(client, email);
   }
 
   async searchContacts(query: string) {

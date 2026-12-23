@@ -23,6 +23,54 @@ const MAX_PHOTO_PAGES = 5;
 const MAX_CONTACT_PHOTOS = 2000;
 // The People API rejects longer queries, and no name or address prefix is that long.
 const MAX_PEOPLE_QUERY_LENGTH = 100;
+const MAX_PEOPLE_SEARCH_RESULTS = 30;
+const MAX_SAVED_CONTACT_FALLBACK_PAGES = 2;
+
+export async function isSavedContact(client: people_v1.People, email: string) {
+  const address = email.trim().toLowerCase();
+  if (!address) return false;
+
+  try {
+    const signal = AbortSignal.timeout(3000);
+    const matches = (person?: people_v1.Schema$Person) =>
+      person?.emailAddresses?.some(
+        ({ value }) => value?.trim().toLowerCase() === address,
+      );
+    const results = await searchSavedPeople(
+      client,
+      address.slice(0, MAX_PEOPLE_QUERY_LENGTH),
+      {
+        signal,
+        readMask: "emailAddresses",
+        pageSize: MAX_PEOPLE_SEARCH_RESULTS,
+      },
+    );
+    if (results.some(({ person }) => matches(person))) return true;
+    if (results.length < MAX_PEOPLE_SEARCH_RESULTS) return false;
+
+    // Search also matches prefixes and names, and has no next page.
+    let pageToken: string | undefined;
+    for (let page = 0; page < MAX_SAVED_CONTACT_FALLBACK_PAGES; page++) {
+      const { data } = await client.people.connections.list(
+        {
+          resourceName: "people/me",
+          personFields: "emailAddresses",
+          sources: ["READ_SOURCE_TYPE_CONTACT"],
+          pageSize: 1000,
+          pageToken,
+        },
+        { signal, retry: false },
+      );
+      if (data.connections?.some(matches)) return true;
+      pageToken = data.nextPageToken ?? undefined;
+      if (!pageToken || signal.aborted) break;
+    }
+    return false;
+  } catch (error) {
+    if (isContactSourceDenied(error)) return false;
+    throw error;
+  }
+}
 
 export async function searchContacts(
   client: people_v1.People,
@@ -183,24 +231,38 @@ function isContactSourceDenied(error: unknown) {
 }
 
 async function searchSavedContacts(client: people_v1.People, query: string) {
-  // Google requires an empty-query warmup before searching its contact cache.
-  if (query) {
-    await client.people.searchContacts({
-      query: "",
-      readMask: CONTACT_READ_MASK,
-      pageSize: MAX_CONTACT_RESULTS,
-    });
-  }
+  return mapSearchResults(await searchSavedPeople(client, query));
+}
 
-  const res = await withContactCacheRetry(() =>
-    client.people.searchContacts({
+async function searchSavedPeople(
+  client: people_v1.People,
+  query: string,
+  {
+    signal,
+    readMask = CONTACT_READ_MASK,
+    pageSize = MAX_CONTACT_RESULTS,
+  }: { signal?: AbortSignal; readMask?: string; pageSize?: number } = {},
+) {
+  const search = (query: string) => {
+    const params = {
       query,
-      readMask: CONTACT_READ_MASK,
-      pageSize: MAX_CONTACT_RESULTS,
-    }),
-  );
+      readMask,
+      pageSize,
+    };
+    return signal
+      ? client.people.searchContacts(params, { signal, retry: false })
+      : client.people.searchContacts(params);
+  };
 
-  return mapSearchResults(res.data.results);
+  // Google requires an empty-query warmup before searching its contact cache.
+  if (query) await search("");
+
+  // The optional blocker lookup cannot wait for the five-second cache retry.
+  const res = signal
+    ? await search(query)
+    : await withContactCacheRetry(() => search(query));
+
+  return res.data.results ?? [];
 }
 
 async function searchOtherContacts(client: people_v1.People, query: string) {

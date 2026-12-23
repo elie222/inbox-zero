@@ -22,6 +22,7 @@ export const COLD_EMAIL_FOLDER_NAME = "Cold Emails";
 
 type ColdEmailBlockerReason =
   | "hasPreviousEmail"
+  | "savedContact"
   | "applicationSender"
   | "ai"
   | "ai-already-labeled"
@@ -76,6 +77,7 @@ export async function checkColdEmailGuards({
   }
 
   // Check if we marked it as a cold email already
+  const sender = extractEmailAddress(email.from);
   const groupId = coldEmailRule?.groupId;
   let patternMatch:
     | (Pick<GroupItem, "id" | "type" | "value" | "exclude"> & {
@@ -84,13 +86,12 @@ export async function checkColdEmailGuards({
     | null = null;
 
   if (groupId) {
-    const normalizedFrom = extractEmailAddress(email.from) || email.from;
     patternMatch = await prisma.groupItem.findFirst({
       where: {
         groupId,
         type: GroupItemType.FROM,
         // Learned patterns are stored lowercased, but older rows may not be.
-        value: { equals: normalizedFrom, mode: "insensitive" },
+        value: { equals: sender || email.from, mode: "insensitive" },
       },
       // If casing left both a block and an exclusion, the user's
       // "not a cold email" wins.
@@ -113,7 +114,6 @@ export async function checkColdEmailGuards({
   }
 
   if (patternMatch) {
-    const sender = extractEmailAddress(email.from);
     if (!sender) return { isColdEmail: false, reason: "hasPreviousEmail" };
 
     // An old cold-sender pattern must not override correspondence the user initiated.
@@ -134,7 +134,34 @@ export async function checkColdEmailGuards({
       });
       return { isColdEmail: false, reason: "hasPreviousEmail" };
     }
+  } else {
+    const hasPreviousEmail = await hasPriorContactOrAssumeYes({
+      provider,
+      from: sender || email.from,
+      date: email.date,
+      messageId: email.id,
+      logger,
+    });
 
+    if (hasPreviousEmail) {
+      logger.info("Has previous email");
+      return { isColdEmail: false, reason: "hasPreviousEmail" };
+    }
+  }
+
+  if (sender && provider.isSavedContact) {
+    try {
+      if (await provider.isSavedContact(sender)) {
+        return { isColdEmail: false, reason: "savedContact" };
+      }
+    } catch {
+      logger.warn(
+        "Could not check saved contacts, continuing cold email classification",
+      );
+    }
+  }
+
+  if (patternMatch) {
     logger.info("Known cold email sender", { from: email.from });
     const { group, ...groupItem } = patternMatch;
     return {
@@ -142,19 +169,6 @@ export async function checkColdEmailGuards({
       reason: "ai-already-labeled",
       ...(group ? { patternMatch: { group, groupItem } } : {}),
     };
-  }
-
-  const hasPreviousEmail = await hasPriorContactOrAssumeYes({
-    provider,
-    from: extractEmailAddress(email.from) || email.from,
-    date: email.date,
-    messageId: email.id,
-    logger,
-  });
-
-  if (hasPreviousEmail) {
-    logger.info("Has previous email");
-    return { isColdEmail: false, reason: "hasPreviousEmail" };
   }
 
   return null;

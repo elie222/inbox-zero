@@ -11,7 +11,89 @@ vi.mock("@/env", () => ({
 }));
 
 import { ContactsAccessDeniedError } from "@/utils/email/contact";
-import { listContactPhotos, searchContacts } from "./contact";
+import { isSavedContact, listContactPhotos, searchContacts } from "./contact";
+
+describe("isSavedContact", () => {
+  it("checks later saved contact pages when prefix matches fill the search results", async () => {
+    const list = vi
+      .fn()
+      .mockResolvedValueOnce({ data: { nextPageToken: "next" } })
+      .mockResolvedValueOnce({
+        data: {
+          connections: [{ emailAddresses: [{ value: "ada@example.co" }] }],
+        },
+      });
+    expect(
+      await isSavedContact(createFullSearchClient(list), "ada@example.co"),
+    ).toBe(true);
+  });
+
+  it("excludes profile-only addresses from the saved contact fallback", async () => {
+    const list = vi.fn().mockImplementation(({ sources }) => ({
+      data: {
+        connections: [
+          {
+            emailAddresses:
+              sources?.length === 1 && sources[0] === "READ_SOURCE_TYPE_CONTACT"
+                ? [{ value: "saved@example.com" }]
+                : [
+                    { value: "saved@example.com" },
+                    { value: "profile@example.co" },
+                  ],
+          },
+        ],
+      },
+    }));
+    expect(
+      await isSavedContact(createFullSearchClient(list), "profile@example.co"),
+    ).toBe(false);
+  });
+
+  it("bounds fallback requests even when more contact pages are available", async () => {
+    const list = vi
+      .fn()
+      .mockResolvedValueOnce({ data: { nextPageToken: "second" } })
+      .mockResolvedValueOnce({ data: { nextPageToken: "third" } })
+      .mockResolvedValueOnce({ data: { connections: [] } });
+    expect(
+      await isSavedContact(createFullSearchClient(list), "ada@example.co"),
+    ).toBe(false);
+    expect(list).toHaveBeenCalledTimes(2);
+  });
+
+  it("treats missing contact permission as no match", async () => {
+    const { client } = createPeopleClient({
+      searchContactsMock: vi.fn().mockRejectedValue(
+        Object.assign(new Error("Access denied"), {
+          errors: [{ reason: "insufficientPermissions" }],
+        }),
+      ),
+    });
+    expect(await isSavedContact(client, "ada@example.com")).toBe(false);
+  });
+
+  it("matches exact secondary addresses without consulting Other Contacts", async () => {
+    const { client, searchContactsMock, searchOtherContactsMock } =
+      createPeopleClient();
+    searchContactsMock.mockResolvedValue({
+      data: {
+        results: [
+          {
+            person: {
+              emailAddresses: [
+                { value: "primary@example.com" },
+                { value: "Ada@example.com" },
+              ],
+            },
+          },
+        ],
+      },
+    });
+    expect(await isSavedContact(client, "ada@example.com")).toBe(true);
+    expect(await isSavedContact(client, "ada@example.co")).toBe(false);
+    expect(searchOtherContactsMock).not.toHaveBeenCalled();
+  });
+});
 
 describe("searchContacts", () => {
   afterEach(() => {
@@ -653,4 +735,19 @@ function createPeopleClient({
     searchContactsMock,
     searchOtherContactsMock,
   };
+}
+
+function createFullSearchClient(list: ReturnType<typeof vi.fn>) {
+  return {
+    people: {
+      connections: { list },
+      searchContacts: vi.fn().mockImplementation(({ pageSize }) => ({
+        data: {
+          results: new Array(pageSize).fill({
+            person: { emailAddresses: [{ value: "ada@example.com" }] },
+          }),
+        },
+      })),
+    },
+  } as never;
 }
