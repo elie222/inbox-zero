@@ -39,7 +39,7 @@ const models = {
   sync: 5,
   projection: 16,
   preview: 11,
-  downloads: 16,
+  downloads: 32,
 };
 const files = (await readdir(import.meta.dirname)).filter((file) =>
   file.endsWith(".tla.ts"),

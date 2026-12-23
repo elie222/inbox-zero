@@ -20,7 +20,7 @@ of the production policy. Removing the lock during discard must violate
 | sync | One queued send and one late save. Undo or failure keeps the restored copy visible. | Design model only |
 | projection | One message ID shared by two accounts, one archive then one restore, sync and retirement. Only matching active changes apply, in order. | deriveEffectiveMessage |
 | preview | One settled reader handoff, one competing preview, repeated sync. Restore a displaced reply once the overlay is free unless navigation cancels it. Clearing B to reveal search results must not reopen A. Counterexample: open B, displace A, close B. Consuming restoration while B is open strands A. | shouldRestorePreview |
-| downloads | One conversation-owned draft download, one page change or collapse, one replacement and one completion. Paging out then completing must save. A replacement must be both recorded and available before completion to cancel the old download. Sync and recording may arrive in either order. Assumes a shared copy history or a recorded session link. Independent drafts cannot be matched by thread alone. | draftDownloadReplaced |
+| downloads | One conversation-owned draft download, one page change or collapse, one replacement and one completion. Paging out alone must preserve the transfer. A send or local editor suppressing the draft cancels it. A replacement must be both recorded and available before completion to cancel the old download. Sync and recording may arrive in either order. Assumes a shared copy history or a recorded session link. Independent drafts cannot be matched by thread alone. | draftDownloadInvalidated |
 
 ## Changing a workflow
 

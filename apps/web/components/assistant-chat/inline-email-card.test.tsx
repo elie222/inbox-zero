@@ -1674,6 +1674,8 @@ describe("InlineEmailCard", () => {
     "replaced",
     "recorded before sync",
     "saved reply",
+    "hidden during send",
+    "linked after sync",
   ])("checks a draft download when the row is %s", async (scenario) => {
     const draft = {
       id: `old-copy-${scenario}`,
@@ -1695,11 +1697,15 @@ describe("InlineEmailCard", () => {
       <OpenedConversationAttachments
         emailAccountId="account-1"
         threadId="thread-1"
-        draftCopies={
-          scenario === "saved reply" ? [[draft.id, "new-copy"]] : undefined
+        suppressedDraftIds={
+          hidden &&
+          (scenario === "saved reply" || scenario === "hidden during send")
+            ? new Set([draft.id])
+            : undefined
         }
         messages={
-          hidden && (scenario === "replaced" || scenario === "saved reply")
+          hidden &&
+          (scenario === "replaced" || scenario === "linked after sync")
             ? [draft, { id: "new-copy" }]
             : [draft]
         }
@@ -1712,8 +1718,11 @@ describe("InlineEmailCard", () => {
     if (scenario === "replaced")
       rememberReplacedDraftMessage("account-1", draft.id, "new-copy");
     if (scenario !== "recorded before sync") view.rerender(reader(true));
+    if (scenario === "linked after sync")
+      rememberReplacedDraftMessage("account-1", draft.id, "new-copy");
     await act(async () => pending.resolve(new Blob(["data"])));
-    const replaced = scenario === "replaced" || scenario === "saved reply";
+    const replaced =
+      scenario !== "collapsed" && scenario !== "recorded before sync";
     expect(saveBlob).toHaveBeenCalledTimes(replaced ? 0 : 1);
     expect(vi.mocked(fetchAttachment).mock.calls[0][0].signal?.aborted).toBe(
       replaced,

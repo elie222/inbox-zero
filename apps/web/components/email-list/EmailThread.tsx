@@ -147,6 +147,29 @@ export function EmailThread({
         : hiddenDraftMessageIds,
     [hiddenDraftMessageIds, heldDrafts],
   );
+  const suppressedDraftIds = useMemo(() => {
+    const ids = new Set(shownHiddenDraftMessageIds);
+    for (const draft of localDrafts) {
+      if (
+        draft.emailAccountId !== emailAccountId ||
+        draft.threadId !== threadId
+      )
+        continue;
+      for (const id of draft.content?.providerDraftMessageIds ?? [])
+        ids.add(id);
+    }
+    // A sent message can retain its draft ID.
+    for (const message of threadMessages) {
+      if (!isDraftMessage(message)) ids.delete(message.id);
+    }
+    return ids;
+  }, [
+    shownHiddenDraftMessageIds,
+    localDrafts,
+    emailAccountId,
+    threadId,
+    threadMessages,
+  ]);
   const organizedMessages = useMemo(
     (): Array<{
       message: ThreadMessage;
@@ -154,18 +177,11 @@ export function EmailThread({
       outgoing?: OutgoingThreadMessage;
     }> => [
       ...organizeThreadMessages(
-        withoutDraftMessages(
-          withoutReplacedDrafts(threadMessages, emailAccountId),
-          [
-            ...localDrafts.flatMap(
-              (draft) => draft.content?.providerDraftMessageIds ?? [],
-            ),
-            ...shownHiddenDraftMessageIds,
-            // Opening a mailbox copy before the local lookup creates a second session.
-            ...(draftsLoading
-              ? threadMessages.map((message) => message.id)
-              : []),
-          ],
+        withoutReplacedDrafts(threadMessages, emailAccountId).filter(
+          // Opening a mailbox copy before the local lookup creates a second session.
+          (message) =>
+            !isDraftMessage(message) ||
+            (!draftsLoading && !suppressedDraftIds.has(message.id)),
         ),
       ),
       ...outgoing.map((item) => ({
@@ -180,9 +196,8 @@ export function EmailThread({
     [
       threadMessages,
       emailAccountId,
-      localDrafts,
+      suppressedDraftIds,
       draftsLoading,
-      shownHiddenDraftMessageIds,
       outgoing,
       userEmail,
     ],
@@ -397,13 +412,7 @@ export function EmailThread({
   return (
     <OpenedConversationAttachments
       messages={threadMessages}
-      draftCopies={localDrafts
-        .filter(
-          (draft) =>
-            draft.emailAccountId === emailAccountId &&
-            draft.threadId === threadId,
-        )
-        .map((draft) => draft.content?.providerDraftMessageIds ?? [])}
+      suppressedDraftIds={suppressedDraftIds}
       partialRevision={partialRevision}
       allowUncached
       emailAccountId={emailAccountId}
@@ -703,18 +712,6 @@ function withoutReplacedDrafts(
     }
     return visible.get(session) === message.id;
   });
-}
-
-// A reply with files is saved to the mailbox while its composer is open, and
-// stays there until a scheduled send goes out from it. The composer or the
-// delivery status already shows it, so the saved copy would be a second editor.
-function withoutDraftMessages(messages: ThreadMessage[], draftIds: string[]) {
-  if (!draftIds.length) return messages;
-  return messages.filter(
-    (message) =>
-      !message.labelIds?.includes(GmailLabel.DRAFT) ||
-      !draftIds.includes(message.id),
-  );
 }
 
 function sortDraftsOldestFirst(drafts: ThreadMessage[]) {

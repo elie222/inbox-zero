@@ -30,11 +30,13 @@ export function closeDraftSession(
   return saved ? "release" : "flush";
 }
 
-export function draftDownloadReplaced(
+export function draftDownloadInvalidated(
   messageId: string,
   copies: string[],
   available: Set<string>,
+  suppressed: boolean,
 ) {
+  if (suppressed) return true;
   const newest = newestAvailableCopy(copies, available);
   return (
     newest !== undefined && copies.indexOf(newest) > copies.indexOf(messageId)

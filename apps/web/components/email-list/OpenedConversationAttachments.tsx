@@ -9,8 +9,9 @@ import {
   useState,
   type ReactNode,
 } from "react";
+import { useStableCallback } from "@/app/(app)/[emailAccountId]/mail/use-stable-callback";
 import { useLingui } from "@lingui/react/macro";
-import { draftDownloadReplaced } from "@/utils/mail-engine/compose-policy";
+import { draftDownloadInvalidated } from "@/utils/mail-engine/compose-policy";
 import { getDraftSessionMessageIds } from "@/utils/mail-engine/reply-drafts";
 import { toastError } from "@/components/Toast";
 import type { LocalRevision } from "@inboxzero/mail-core/identities";
@@ -28,7 +29,7 @@ export function OpenedConversationAttachments({
   emailAccountId,
   threadId,
   partialRevision,
-  draftCopies,
+  suppressedDraftIds,
   messages,
   children,
   allowUncached = false,
@@ -36,7 +37,7 @@ export function OpenedConversationAttachments({
   emailAccountId: string;
   threadId: string;
   partialRevision?: LocalRevision | null;
-  draftCopies?: string[][];
+  suppressedDraftIds?: ReadonlySet<string>;
   messages: { id: string }[];
   children: ReactNode;
   allowUncached?: boolean;
@@ -80,7 +81,7 @@ export function OpenedConversationAttachments({
       <AttachmentPreviewProvider key={`${emailAccountId}:${threadId}`}>
         <AttachmentDownloads
           emailAccountId={emailAccountId}
-          draftCopies={draftCopies}
+          suppressedDraftIds={suppressedDraftIds}
           messages={messages}
           partial={
             partialRevision === undefined
@@ -108,20 +109,20 @@ export function AttachmentDownloads({
   emailAccountId,
   partial,
   children,
-  draftCopies,
+  suppressedDraftIds,
   messages,
 }: {
   children: ReactNode;
   emailAccountId?: string;
   partial?: PartialConversation;
-  draftCopies?: string[][];
+  suppressedDraftIds?: ReadonlySet<string>;
   messages: { id: string }[];
 }) {
   const downloads = useDownloadOwner(
     messages,
     emailAccountId,
     partial,
-    draftCopies,
+    suppressedDraftIds,
   );
   return <Downloads.Provider value={downloads}>{children}</Downloads.Provider>;
 }
@@ -145,7 +146,7 @@ function useDownloadOwner(
   messages: { id: string }[],
   emailAccountId?: string,
   partial?: PartialConversation,
-  draftCopies?: string[][],
+  suppressedDraftIds?: ReadonlySet<string>,
 ) {
   const { t } = useLingui();
   const transfers = useRef(new Map<string, Download>());
@@ -170,23 +171,22 @@ function useDownloadOwner(
       return next;
     });
   }, []);
-  const replaced = useMemo(() => {
-    const ids = new Set<string>();
-    if (!emailAccountId || !active.size) return ids;
-    const available = new Set(messages.map((message) => message.id));
-    for (const id of active.keys()) {
-      const session = getDraftSessionMessageIds(emailAccountId, id);
-      if (
-        draftDownloadReplaced(id, session, available) ||
-        draftCopies?.some(
-          (copies) =>
-            copies.includes(id) && draftDownloadReplaced(id, copies, available),
-        )
-      )
-        ids.add(id);
-    }
-    return ids;
-  }, [active, emailAccountId, messages, draftCopies]);
+  const invalidated = useCallback(
+    (id: string) => {
+      if (!emailAccountId) return false;
+      const copies = getDraftSessionMessageIds(emailAccountId, id);
+      const suppressed = suppressedDraftIds?.has(id) ?? false;
+      if (!suppressed && copies.length === 1) return false;
+      return draftDownloadInvalidated(
+        id,
+        copies,
+        new Set(messages.map((message) => message.id)),
+        suppressed,
+      );
+    },
+    [emailAccountId, messages, suppressedDraftIds],
+  );
+  const invalidatedAtCompletion = useStableCallback(invalidated);
   const missing = useMemo(() => {
     const ids = new Set(active.keys());
     if (ids.size) for (const message of messages) ids.delete(message.id);
@@ -202,7 +202,7 @@ function useDownloadOwner(
     // A sync can push an active message past the reader's loaded page.
     for (const [id, transfer] of transfers.current) {
       const { controller } = transfer;
-      if (replaced.has(id)) {
+      if (invalidated(id)) {
         controller.abort();
         finish(id);
         continue;
@@ -244,7 +244,7 @@ function useDownloadOwner(
     membership.status,
     membership.data,
     finish,
-    replaced,
+    invalidated,
     t,
   ]);
   return {
@@ -253,6 +253,11 @@ function useDownloadOwner(
       const transfer = transfers.current.get(id);
       if (!transfer || signal.aborted || transfer.controller.signal !== signal)
         return;
+      if (invalidatedAtCompletion(id)) {
+        transfer.controller.abort();
+        finish(id);
+        return;
+      }
       if (transfer.status === "checking") {
         transfer.save = save;
         return;
