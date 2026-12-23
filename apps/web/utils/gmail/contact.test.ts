@@ -23,19 +23,21 @@ describe("isSavedContact", () => {
           connections: [{ emailAddresses: [{ value: "ada@example.co" }] }],
         },
       });
-    const client = {
-      people: {
-        connections: { list },
-        searchContacts: vi.fn().mockImplementation(({ pageSize }) => ({
-          data: {
-            results: new Array(pageSize).fill({
-              person: { emailAddresses: [{ value: "ada@example.com" }] },
-            }),
-          },
-        })),
-      },
-    };
-    expect(await isSavedContact(client as never, "ada@example.co")).toBe(true);
+    expect(
+      await isSavedContact(createFullSearchClient(list), "ada@example.co"),
+    ).toBe(true);
+  });
+
+  it("bounds fallback requests even when more contact pages are available", async () => {
+    const list = vi
+      .fn()
+      .mockResolvedValueOnce({ data: { nextPageToken: "second" } })
+      .mockResolvedValueOnce({ data: { nextPageToken: "third" } })
+      .mockResolvedValueOnce({ data: { connections: [] } });
+    expect(
+      await isSavedContact(createFullSearchClient(list), "ada@example.co"),
+    ).toBe(false);
+    expect(list).toHaveBeenCalledTimes(2);
   });
 
   it("treats missing contact permission as no match", async () => {
@@ -712,4 +714,19 @@ function createPeopleClient({
     searchContactsMock,
     searchOtherContactsMock,
   };
+}
+
+function createFullSearchClient(list: ReturnType<typeof vi.fn>) {
+  return {
+    people: {
+      connections: { list },
+      searchContacts: vi.fn().mockImplementation(({ pageSize }) => ({
+        data: {
+          results: new Array(pageSize).fill({
+            person: { emailAddresses: [{ value: "ada@example.com" }] },
+          }),
+        },
+      })),
+    },
+  } as never;
 }

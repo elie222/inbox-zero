@@ -24,6 +24,7 @@ const MAX_CONTACT_PHOTOS = 2000;
 // The People API rejects longer queries, and no name or address prefix is that long.
 const MAX_PEOPLE_QUERY_LENGTH = 100;
 const MAX_PEOPLE_SEARCH_RESULTS = 30;
+const MAX_SAVED_CONTACT_FALLBACK_PAGES = 2;
 
 export async function isSavedContact(client: people_v1.People, email: string) {
   const address = email.trim().toLowerCase();
@@ -49,7 +50,7 @@ export async function isSavedContact(client: people_v1.People, email: string) {
 
     // Search also matches prefixes and names, and has no next page.
     let pageToken: string | undefined;
-    do {
+    for (let page = 0; page < MAX_SAVED_CONTACT_FALLBACK_PAGES; page++) {
       const { data } = await client.people.connections.list(
         {
           resourceName: "people/me",
@@ -61,7 +62,8 @@ export async function isSavedContact(client: people_v1.People, email: string) {
       );
       if (data.connections?.some(matches)) return true;
       pageToken = data.nextPageToken ?? undefined;
-    } while (pageToken && !signal.aborted);
+      if (!pageToken || signal.aborted) break;
+    }
     return false;
   } catch (error) {
     if (isContactSourceDenied(error)) return false;
