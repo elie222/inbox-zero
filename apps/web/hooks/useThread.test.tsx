@@ -144,6 +144,10 @@ describe("useThread", () => {
       recentNonDraftMessageIds: ["m-2", "m-1"],
     });
     act(() => publish(page));
+    act(() => publish({ ...page, deletedMessageIds: ["m-old"] }));
+    expect(result.current.localAvailability?.deletedMessageIds).toEqual([
+      "m-old",
+    ]);
     act(() =>
       publish({ ...page, recentNonDraftMessageIds: ["m-3", "m-2", "m-1"] }),
     );

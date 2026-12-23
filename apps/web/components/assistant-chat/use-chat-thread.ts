@@ -79,11 +79,21 @@ export function useChatThread({ id }: { id: string }) {
   }, [synced, providerIds, data]);
 
   const preview = useMemo(() => {
-    if (!local.data?.thread.messages.length) return data;
+    if (!local.data) return data;
     if (!data || (!data.thread.messages.length && !data.absentIds?.length))
-      return local.data;
-    return mergeLocalMessages(data, local.data, unconfirmed);
-  }, [data, local.data, unconfirmed]);
+      return local.data.thread.messages.length ? local.data : data;
+    return mergeLocalMessages(
+      data,
+      local.data,
+      unconfirmed,
+      local.localAvailability?.deletedMessageIds,
+    );
+  }, [
+    data,
+    local.data,
+    unconfirmed,
+    local.localAvailability?.deletedMessageIds,
+  ]);
 
   useEffect(() => {
     const before = previous.current;
@@ -168,13 +178,21 @@ function mergeLocalMessages(
   cached: ChatSnapshot,
   local: ThreadResponse,
   unconfirmed: Set<string>,
+  deletedMessageIds?: string[],
 ) {
   if (cached.thread.id !== local.thread.id) return cached;
-  const history = cached.thread.messages;
+  // A missing local row can be outside the sync window. Only suppress explicit deletions.
+  const deleted = new Set(deletedMessageIds);
+  const history = deleted.size
+    ? cached.thread.messages.filter((message) => !deleted.has(message.id))
+    : cached.thread.messages;
   const additions = local.thread.messages.filter((message) =>
     unconfirmed.has(message.id),
   );
-  if (!additions.length) return cached;
+  if (!additions.length) {
+    if (history.length === cached.thread.messages.length) return cached;
+    return { ...cached, thread: { ...cached.thread, messages: history } };
+  }
 
   // Match SQLite's received_at_ms and binary message_id ordering on ties.
   const messages = [...history, ...additions].sort((a, b) => {

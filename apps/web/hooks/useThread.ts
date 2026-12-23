@@ -112,6 +112,7 @@ export function useThread(
       outgoing: conversationOutgoingMessages(view),
       sendOperationIds: conversationSendOperationIds(view),
       recentNonDraftMessageIds: view.recentNonDraftMessageIds,
+      deletedMessageIds: view.deletedMessageIds,
       hasMore: Boolean(view.nextPage),
       loadingMore,
       loadMore: () =>
@@ -157,6 +158,7 @@ function useStableConversationView(view: ConversationView | null) {
       view.outgoing,
       view.nextPage,
       view.recentNonDraftMessageIds,
+      view.deletedMessageIds,
     ]);
     if (previous.current?.key === key) return previous.current.view;
     previous.current = { key, view };

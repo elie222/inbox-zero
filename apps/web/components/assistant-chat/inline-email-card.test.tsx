@@ -379,6 +379,61 @@ describe("InlineEmailCard", () => {
     }
   });
 
+  it("hides a confirmed deletion during failed refresh without dropping unsynced history", () => {
+    const messages = ["provider-only", "deleted", "last"].map((id) => ({ id }));
+    const mutate = vi.fn();
+    const data = { thread: { id: "thread-1", messages } };
+    mockUseSWR.mockReturnValue({ data, mutate });
+    mockLocalThread.mockReturnValue({
+      data: { thread: { id: "thread-1", messages: messages.slice(1) } },
+    });
+    const { result, rerender } = renderHook(() =>
+      useChatThread({ id: "thread-1" }),
+    );
+    mockLocalThread.mockReturnValue({
+      data: { thread: { id: "thread-1", messages: messages.slice(2) } },
+      localAvailability: { deletedMessageIds: ["deleted"] },
+    });
+    rerender();
+    expect(mutate).toHaveBeenCalledTimes(1);
+    mockUseSWR.mockReturnValue({ data, mutate, error: new Error("Offline") });
+    rerender();
+    expect(result.current.data?.thread.messages.map((m) => m.id)).toEqual([
+      "provider-only",
+      "last",
+    ]);
+    expect(result.current.incomplete).toBe(true);
+  });
+
+  it("refreshes a tied reply synced during a failed read without treating it as provider-confirmed", () => {
+    const date = "2026-01-01";
+    const a = { id: "a", date };
+    const b = { id: "b", date };
+    const c = { id: "ab", date };
+    const data = { thread: { messages: [a, b] } };
+    const mutate = vi.fn();
+    mockUseSWR.mockReturnValue({ data, mutate, error: new Error("Offline") });
+    mockLocalThread.mockReturnValue({ data });
+    const { result, rerender } = renderHook(() =>
+      useChatThread({ id: "thread-1" }),
+    );
+    mockLocalThread.mockReturnValue({
+      data: { thread: { messages: [a, c, b] } },
+    });
+    rerender();
+    mockUseSWR.mockReturnValue({ data, mutate });
+    rerender();
+    expect(mutate).toHaveBeenCalledTimes(1);
+    expect(result.current.data?.thread.messages).toEqual([a, c, b]);
+    expect(result.current.incomplete).toBe(true);
+    mockUseSWR.mockReturnValue({
+      data: { thread: { messages: [a, c, b] } },
+      mutate,
+    });
+    rerender();
+    expect(result.current.incomplete).toBe(false);
+  });
+
   it("revalidates once when sync removes the newest reply", () => {
     const mutate = vi.fn();
     const data = { thread: { messages: [{ id: "a" }, { id: "b" }] } };

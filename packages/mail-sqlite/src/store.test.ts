@@ -34,6 +34,36 @@ const inboxQuery = {
 };
 
 describe("sqlite mail store", () => {
+  it("reports confirmed deletions only for the requested conversation", async () => {
+    const store = await replyThreadStore("google");
+    await store.applySyncPage({
+      ownerId: "owner",
+      page: {
+        session: { accountId: "acc-1", generation: "g1" },
+        requestId: "remove-original",
+        from: { streamId: "inbox", generation: "g1", checkpoint: "1" },
+        to: { streamId: "inbox", generation: "g1", checkpoint: "2" },
+        changes: [
+          {
+            kind: "message_deleted",
+            key: { accountId: "acc-1", messageId: "m1" },
+            evidence: "provider",
+          },
+        ],
+        requiredHydration: [],
+        roundComplete: true,
+      },
+    });
+    const read = (conversationId: string) =>
+      store.readConversation(
+        { accountId: "acc-1", conversationId },
+        { pageSize: 1, after: null },
+      );
+    expect((await read("c1")).view.deletedMessageIds).toEqual(["m1"]);
+    expect((await read("other")).view.deletedMessageIds).toBeUndefined();
+    await store.close();
+  });
+
   it("reports the newest non-draft beyond the first conversation page", async () => {
     const store = await replyThreadStore("google");
     await store.applySyncPage({

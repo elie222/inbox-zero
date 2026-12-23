@@ -74,6 +74,8 @@ export type ConversationView = {
   }>;
   /** Up to 1000 synced non-draft IDs, newest first, when later pages exist. */
   recentNonDraftMessageIds?: string[];
+  /** Up to 1000 confirmed deletions, ordered by message date. */
+  deletedMessageIds?: string[];
   nextPage: string | null;
   coverage: Coverage[];
 };
