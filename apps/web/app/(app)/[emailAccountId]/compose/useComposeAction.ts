@@ -7,7 +7,7 @@ export function useComposeAction() {
   // Claim the form before async validation, even for two shortcuts in one render.
   const busy = useRef(false);
   const run = useCallback(
-    async (next: ComposeAction, perform: () => Promise<void>) => {
+    async (next: ComposeAction, perform: () => Promise<unknown>) => {
       if (busy.current) return;
       busy.current = true;
       setAction(next);

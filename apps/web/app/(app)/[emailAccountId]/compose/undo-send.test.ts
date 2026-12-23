@@ -328,9 +328,7 @@ describe("undo send", () => {
 
   it("allows retry after a rejected cancellation request", async () => {
     const { client } = createClient();
-    vi.mocked(
-      (client as { cancelOperation: ReturnType<typeof vi.fn> }).cancelOperation,
-    ).mockRejectedValueOnce(new Error("offline"));
+    client.cancelOperation.mockRejectedValueOnce(new Error("offline"));
     const restoreComposer = vi.fn();
     beginUndoSend({
       i18n,
@@ -361,9 +359,7 @@ describe("undo send", () => {
     expect(notifications.dismiss).not.toHaveBeenCalled();
     expect(restoreComposer).not.toHaveBeenCalled();
 
-    vi.mocked(
-      (client as { cancelOperation: ReturnType<typeof vi.fn> }).cancelOperation,
-    ).mockResolvedValue({ status: "cancelled" });
+    client.cancelOperation.mockResolvedValue({ status: "cancelled" });
     await expect(undoPendingSend()).resolves.toBe(true);
     expect(restoreComposer).toHaveBeenCalledOnce();
   });
@@ -388,7 +384,7 @@ function createClient(options?: {
       .mockResolvedValue({ status: options?.cancelStatus ?? "cancelled" }),
     observeOperation: vi.fn(() => handle),
   };
-  return { client: client as never, handle };
+  return { client, handle };
 }
 
 function createHandle() {
@@ -396,8 +392,6 @@ function createHandle() {
   let data: OperationState | null = operationState("queued");
   const handle: QueryHandle<OperationState> & {
     set: (status: OperationState["status"]) => void;
-    subscribe: ReturnType<typeof vi.fn>;
-    close: ReturnType<typeof vi.fn>;
   } = {
     getSnapshot: () => ({
       status: data ? "ready" : "loading",
