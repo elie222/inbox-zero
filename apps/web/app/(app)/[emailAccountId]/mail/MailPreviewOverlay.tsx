@@ -10,6 +10,7 @@ import {
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { useStableCallback } from "@/app/(app)/[emailAccountId]/mail/use-stable-callback";
+import type { ThreadMessage } from "@/components/email-list/types";
 import { useChatThread } from "@/components/assistant-chat/use-chat-thread";
 import { EmailThread } from "@/components/email-list/EmailThread";
 import { LoadingContent } from "@/components/LoadingContent";
@@ -26,7 +27,7 @@ export function MailPreviewOverlay({
   threadId: string;
   onClose: () => void;
   onNavigate: (threadId: string) => void;
-  onOpenInReader: () => void;
+  onOpenInReader: (messages: ThreadMessage[]) => void;
 }) {
   const { t } = useLingui();
   const { provider } = useAccount();
@@ -40,7 +41,6 @@ export function MailPreviewOverlay({
     missingBodyIds,
     reconnectUrl,
     canRetryHistory,
-    canRetryReader,
   } = useChatThread({ id: threadId });
   // The chat's cards live in another part of the page, so their order is read
   // from the document. It's re-read on every step, so new cards are picked up.
@@ -148,7 +148,7 @@ export function MailPreviewOverlay({
             size="xs-2"
             variant="ghost"
             disabled={!canOpenInReader}
-            onClick={onOpenInReader}
+            onClick={() => onOpenInReader(data?.thread.messages ?? [])}
           >
             <Trans>Open in reader</Trans>
           </Button>
@@ -173,9 +173,7 @@ export function MailPreviewOverlay({
             </a>
           )}
           {!reconnectUrl &&
-            (canRetryHistory ||
-              canRetryReader ||
-              Boolean(missingBodyIds?.size)) && (
+            (canRetryHistory || Boolean(missingBodyIds?.size)) && (
               <Button size="xs-2" variant="ghost" onClick={() => mutate()}>
                 <Trans>Retry</Trans>
               </Button>

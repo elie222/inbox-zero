@@ -135,7 +135,7 @@ import { useLabels } from "@/hooks/useLabels";
 import { useFolders } from "@/hooks/useFolders";
 import { useMailSettings } from "@/hooks/useMailSettings";
 import { useAccounts } from "@/hooks/useAccounts";
-import { useThread } from "@/hooks/useThread";
+import { useThread, type ReaderPreview } from "@/hooks/useThread";
 import { cn } from "@/utils";
 import { useShortcuts } from "@/lib/shortcuts/useShortcuts";
 import type { ShortcutHandlers } from "@/lib/shortcuts/registry";
@@ -731,6 +731,14 @@ export function MailShell() {
   useLayoutEffect(() => {
     if (openReaderThreadKey) setIsMenuOpen(false);
   }, [openReaderThreadKey]);
+  const [readerPreview, setReaderPreview] = useState<ReaderPreview>();
+  useEffect(() => {
+    if (
+      readerPreview &&
+      getThreadSelectionKey(readerPreview) !== openReaderThreadKey
+    )
+      setReaderPreview(undefined);
+  }, [readerPreview, openReaderThreadKey]);
   const readerSelectionSettled = readerThreadKey === openReaderThreadKey;
   const [visibleReaderThreadKey, setVisibleReaderThreadKey] =
     useState<string>();
@@ -749,7 +757,7 @@ export function MailShell() {
       id: deferredReaderSelection?.threadId ?? null,
       emailAccountId: deferredReaderSelection?.emailAccountId,
     },
-    { includeDrafts: true, localMail: true },
+    { includeDrafts: true, localMail: true, preview: readerPreview },
   );
   // Withheld until the deferred id catches up, so a fast J/K can't pair the new
   // thread's header with the previous thread's body.
@@ -2148,11 +2156,23 @@ export function MailShell() {
     (threadId: string) => setPreview({ emailAccountId, threadId }),
     [emailAccountId, setPreview],
   );
-  const openPreviewInReader = useCallback(() => {
-    if (!previewThreadId) return;
-    setOpenThread({ emailAccountId, threadId: previewThreadId });
-    setPreview(null);
-  }, [emailAccountId, previewThreadId, setOpenThread, setPreview]);
+  const openPreviewInReader = useCallback(
+    (messages: ThreadMessage[]) => {
+      if (!previewThreadId) return;
+      const selection = { emailAccountId, threadId: previewThreadId };
+      setReaderPreview({
+        ...selection,
+        messages: messages.map(({ id, textHtml, textPlain }) => ({
+          id,
+          textHtml,
+          textPlain,
+        })),
+      });
+      setOpenThread(selection);
+      setPreview(null);
+    },
+    [emailAccountId, previewThreadId, setOpenThread, setPreview],
+  );
   useEffect(() => {
     setMailScreenActionHandler(applyMailScreenAction);
     return () => setMailScreenActionHandler(null);

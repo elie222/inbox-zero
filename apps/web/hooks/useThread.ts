@@ -29,6 +29,15 @@ const EMPTY_HANDLE = {
   close: () => undefined,
 };
 
+export type ReaderPreview = {
+  emailAccountId: string;
+  threadId: string;
+  messages: Pick<
+    ThreadResponse["thread"]["messages"][number],
+    "id" | "textPlain" | "textHtml"
+  >[];
+};
+
 export function useThread(
   {
     id,
@@ -39,6 +48,7 @@ export function useThread(
     includeUnscopedDeletions?: boolean;
     localMail?: boolean;
     parseReplies?: boolean;
+    preview?: ReaderPreview;
   },
 ) {
   const engineStatus = useMailEngineDemand(Boolean(id));
@@ -71,18 +81,43 @@ export function useThread(
 
   useEffect(() => {
     if (!client || !view) return;
+    // The extended legacy preview page checks reader membership only.
+    if (includeUnscopedDeletions && pageSize > CONVERSATION_PAGE_SIZE) return;
     // The view can republish several times before bodies arrive; one request
     // per message for each observation is enough.
     if (requestedContent.current.createHandle !== createHandle) {
       requestedContent.current = { createHandle, ids: new Set() };
     }
     requestMissingMessageContent(client, view, requestedContent.current.ids);
-  }, [client, createHandle, view]);
+  }, [client, createHandle, view, includeUnscopedDeletions, pageSize]);
 
-  const data = useMemo<ThreadResponse | undefined>(() => {
+  const preview = options?.preview;
+  const projection = useMemo(() => {
     if (!id || !view) return;
-    return conversationViewToThreadResponse(view, { includeDrafts });
-  }, [id, includeDrafts, view]);
+    const data = conversationViewToThreadResponse(view, { includeDrafts });
+    const missingBodyIds = missingConversationBodyIds(view);
+    // Keep hydration running against the original view. Only local rows can borrow preview text.
+    if (
+      preview &&
+      preview.emailAccountId === emailAccountId &&
+      preview.threadId === id &&
+      missingBodyIds.size
+    ) {
+      const bodies = new Map(
+        preview.messages.map((message) => [message.id, message]),
+      );
+      for (const message of data.thread.messages) {
+        if (!missingBodyIds.has(message.id)) continue;
+        const body = bodies.get(message.id);
+        if (!body?.textHtml && !body?.textPlain) continue;
+        message.textHtml = body.textHtml;
+        message.textPlain = body.textPlain;
+        missingBodyIds.delete(message.id);
+      }
+    }
+    return { data, missingBodyIds };
+  }, [id, includeDrafts, view, preview, emailAccountId]);
+  const data = projection?.data;
 
   const mutate = useCallback(async () => {
     if (!client || !emailAccountId) return data;
@@ -105,14 +140,14 @@ export function useThread(
   const error = useMemo(() => conversationQueryError(errorCode), [errorCode]);
   const loadingMore = snapshot.refreshing && pageSize > CONVERSATION_PAGE_SIZE;
   const localAvailability = useMemo(() => {
-    if (!data || !view) return;
+    if (!projection || !view) return;
     return {
       hasMessages: view.messages.length > 0,
       draftIds: view.messages
         .filter((message) => message.metadata.roles.includes("draft"))
         .map((message) => message.key.messageId),
       requestSync: () => client?.requestSync([view.key.accountId]),
-      missingBodyIds: missingConversationBodyIds(view),
+      missingBodyIds: projection.missingBodyIds,
       retryBody: (id: string) => {
         const message = view.messages.find(({ key }) => key.messageId === id);
         if (message && client) return client.ensureMessageContent(message.key);
@@ -131,7 +166,7 @@ export function useThread(
           pageSize: pageSize + CONVERSATION_PAGE_SIZE,
         }),
     };
-  }, [client, data, emailAccountId, id, loadingMore, pageSize, view]);
+  }, [client, projection, emailAccountId, id, loadingMore, pageSize, view]);
 
   // Older desktop engines lack the recent-ID projection and cap conversation reads at 100.
   useEffect(() => {

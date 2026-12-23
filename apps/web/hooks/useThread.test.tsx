@@ -94,7 +94,14 @@ describe("useThread", () => {
 
   it("checks up to the legacy reader limit when the engine lacks session metadata", () => {
     mail.client.observeConversation.mockReturnValue(
-      handle(readySnapshot(view({ nextPage: "more" }))),
+      handle(
+        readySnapshot(
+          view({
+            nextPage: "more",
+            messages: [message({ content: { status: "not_requested" } })],
+          }),
+        ),
+      ),
     );
     renderHook(() =>
       useThread({ id: "c-1" }, { includeUnscopedDeletions: true }),
@@ -103,18 +110,70 @@ describe("useThread", () => {
       expect.anything(),
       expect.objectContaining({ pageSize: 100 }),
     );
+    expect(mail.client.ensureMessageContent).toHaveBeenCalledOnce();
   });
 
   it("projects an engine conversation onto the reader thread", async () => {
     const snapshot = readySnapshot(view());
     mail.client.observeConversation.mockReturnValue(handle(snapshot));
     const { result } = renderHook(() =>
-      useThread({ id: "c-1" }, { includeDrafts: true, localMail: true }),
+      useThread(
+        { id: "c-1" },
+        {
+          includeDrafts: true,
+          localMail: true,
+          preview: {
+            emailAccountId: "account",
+            threadId: "c-1",
+            messages: [{ id: "m-1", textPlain: "Old preview" }],
+          },
+        },
+      ),
     );
     await waitFor(() => expect(result.current.data?.thread.id).toBe("c-1"));
     expect(result.current.data?.thread.messages[0]?.textPlain).toBe("Hi there");
     expect(result.current.isLoading).toBe(false);
     expect(result.current.localAvailability?.missingBodyIds.size).toBe(0);
+  });
+
+  it("uses preview bodies only for missing local messages in the selected mailbox and thread", () => {
+    mail.client.observeConversation.mockReturnValue(
+      handle(
+        readySnapshot(
+          view({
+            messages: [message({ content: { status: "unavailable" } })],
+          }),
+        ),
+      ),
+    );
+    const preview = {
+      emailAccountId: "account",
+      threadId: "c-1",
+      messages: [
+        { id: "m-1", textHtml: "<p>Readable</p>" },
+        { id: "gone", textPlain: "Deleted" },
+      ],
+    };
+    const { result, rerender } = renderHook(
+      (fallback: typeof preview) =>
+        useThread({ id: "c-1" }, { preview: fallback }),
+      { initialProps: preview },
+    );
+    expect(result.current.data?.thread.messages).toMatchObject([
+      { id: "m-1", textHtml: "<p>Readable</p>" },
+    ]);
+    expect(result.current.localAvailability?.missingBodyIds.size).toBe(0);
+    expect(mail.client.ensureMessageContent).toHaveBeenCalled();
+    for (const other of [
+      { ...preview, emailAccountId: "other" },
+      { ...preview, threadId: "other" },
+    ]) {
+      rerender(other);
+      expect(result.current.localAvailability?.missingBodyIds.has("m-1")).toBe(
+        true,
+      );
+      expect(result.current.data?.thread.messages[0]?.textHtml).toBeUndefined();
+    }
   });
 
   it("requests missing bodies and reports them as unavailable", async () => {

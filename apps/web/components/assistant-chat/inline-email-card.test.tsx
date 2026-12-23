@@ -305,7 +305,7 @@ describe("InlineEmailCard", () => {
     expect(mockUseSWR).not.toHaveBeenCalled();
   });
 
-  it("requires older messages as well as the latest reply before opening the reader", async () => {
+  it("requires older messages as well as the latest reply before opening the reader", () => {
     const data = {
       thread: { id: "thread-1", messages: [{ id: "a" }, { id: "b" }] },
     };
@@ -344,10 +344,7 @@ describe("InlineEmailCard", () => {
       },
     });
     rerender();
-    expect(result.current.canOpenInReader).toBe(false);
-    expect(result.current.canRetryReader).toBe(true);
-    await result.current.mutate();
-    expect(retryBody).toHaveBeenCalledWith("b");
+    expect(result.current.canOpenInReader).toBe(true);
 
     mockLocalThread.mockReturnValue({
       data,
@@ -1230,7 +1227,7 @@ describe("InlineEmailCard", () => {
       data: { thread: { id: "thread-1", messages: [a, reply] } },
     });
     rerender();
-    expect(result.current.canOpenInReader).toBe(false);
+    expect(result.current.canOpenInReader).toBe(true);
   });
 
   it("offers explicit reconnect when the background read needs consent", () => {

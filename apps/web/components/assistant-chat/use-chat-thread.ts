@@ -268,14 +268,6 @@ export function useChatThread({ id }: { id: string }) {
     local.localAvailability?.hasMessages,
     membership,
   ]);
-  const readerMissingBodies = preview?.thread.messages.filter(
-    (message) =>
-      (message.textHtml || message.textPlain) &&
-      local.localAvailability?.missingBodyIds?.has(message.id),
-  );
-  const canRetryReader = Boolean(
-    readerHasPreview && readerMissingBodies?.length,
-  );
   const incomplete = Boolean(
     preview && (error || unconfirmed.size || preview !== data),
   );
@@ -300,17 +292,8 @@ export function useChatThread({ id }: { id: string }) {
           : local.mutate();
       const availability = local.localAvailability;
       if (!availability) return mutate();
-      const retryIds = new Set(missingBodyIds);
-      if (canRetryReader) {
-        for (const message of readerMissingBodies ?? [])
-          retryIds.add(message.id);
-        if (!incomplete)
-          return Promise.allSettled(
-            Array.from(retryIds, (id) => availability.retryBody(id)),
-          );
-      }
       const needsSync =
-        retryIds.size ||
+        missingBodyIds?.size ||
         unscopedIds?.some((key) => providerIds.has(key)) ||
         deletedIds === "overflow" ||
         deletedIds?.some((key) => providerIds.has(key));
@@ -318,7 +301,7 @@ export function useChatThread({ id }: { id: string }) {
       return Promise.allSettled([
         mutate(),
         availability.requestSync(),
-        ...Array.from(retryIds, (id) => availability.retryBody(id)),
+        ...Array.from(missingBodyIds ?? [], (id) => availability.retryBody(id)),
       ]);
     },
     incomplete,
@@ -328,12 +311,8 @@ export function useChatThread({ id }: { id: string }) {
         !reconnectUrl &&
         (providerSession || local.error),
     ),
-    canRetryReader,
     canOpenInReader:
-      readerHasPreview &&
-      !canRetryReader &&
-      !local.error &&
-      (!needsLookup || Boolean(membership)),
+      readerHasPreview && !local.error && (!needsLookup || Boolean(membership)),
   };
 }
 
