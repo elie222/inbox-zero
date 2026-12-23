@@ -81,6 +81,7 @@ type KeptReplyDraft = UnsavedReplyDraft & {
 };
 
 class DraftSaveError extends Error {}
+class UnconfirmedClearError extends Error {}
 
 const EMPTY_DRAFT: DraftContent = {
   to: [],
@@ -596,14 +597,16 @@ export function createReplyDraftWriter(
           epoch,
           discarded,
         );
-      } catch {
+      } catch (error) {
+        const sameEntry = drafts.get(key) === cleared;
+        const active = currentEpoch(identity.emailAccountId) === epoch;
+        const uncertain = error instanceof UnconfirmedClearError;
+        // Keep the slot empty until storage can confirm what survived.
+        if (uncertain && sameEntry && active) engineRevisions.delete(key);
         if (
           previous &&
           cleared &&
-          rollbackFailedClear(
-            drafts.get(key) === cleared,
-            currentEpoch(identity.emailAccountId) === epoch,
-          )
+          rollbackFailedClear(sameEntry, active, uncertain)
         ) {
           const restored = { ...previous, revision: cleared.revision + 1 };
           drafts.set(key, restored);
@@ -1015,17 +1018,21 @@ async function clearEngineReplyDraft(
         content: EMPTY_DRAFT,
       });
     } catch (error) {
-      if (!stillActive()) throw error;
-      const stored = await client.readDraft(key);
+      if (!stillActive()) throw new UnconfirmedClearError();
+      const stored = await client.readDraft(key).catch(() => undefined);
+      if (!stillActive() || stored?.status !== "found")
+        throw new UnconfirmedClearError();
+      if (stored.draftRevision === revision) throw error;
       if (
-        stored.status !== "found" ||
         !confirmedClear(
           isEqual(stored.content, EMPTY_DRAFT),
           revision,
           stored.draftRevision,
         )
-      )
-        throw error;
+      ) {
+        exposeSurvivingReply();
+        throw new UnconfirmedClearError();
+      }
       return { status: "saved" as const, draftRevision: stored.draftRevision };
     }
   };

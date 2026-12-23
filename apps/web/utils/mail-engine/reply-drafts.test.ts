@@ -393,6 +393,28 @@ describe("local reply drafts", () => {
     }
   });
 
+  it("keeps a committed clear hidden when the acknowledgement and read both fail", async () => {
+    const client = createRevisionCheckingClient();
+    setActiveMailClient(client as never);
+    const writer = createReplyDraftWriter(replyIdentity);
+    await writer.save(content);
+    const save = client.saveDraft.getMockImplementation()!;
+    client.saveDraft.mockImplementationOnce(async (input) => {
+      await save(input);
+      throw new Error("lost response");
+    });
+    vi.spyOn(client, "readDraft").mockRejectedValueOnce(new Error("offline"));
+    await expect(writer.clear()).rejects.toThrow();
+    const local = await getReplyDraft(replyIdentity);
+    expect(local?.content).toBeNull();
+    const next = createReplyDraftWriter(replyIdentity, local!.revision);
+    await next.save({ ...content, requestId: "next" });
+    clearLocalReplyDrafts();
+    expect((await getReplyDraft(replyIdentity))?.content?.requestId).toBe(
+      "next",
+    );
+  });
+
   it("hydrates earlier compact drafts from both engine HTML fields", async () => {
     const client = createRevisionCheckingClient();
     setActiveMailClient(client as never);

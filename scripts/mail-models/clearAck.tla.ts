@@ -15,6 +15,9 @@ export function signOut() {
 export function replace() {
   if (!read) original = false;
 }
+export function unavailable() {
+  if (row === "unknown") row = "offline";
+}
 export function failed() {
   if (row === "unknown") row = "failed";
 }
@@ -35,12 +38,13 @@ export function readBack() {
     1,
     row === "later" ? 3 : 2,
   );
-  rolledBack = !accepted && rollbackFailedClear(original, active);
+  rolledBack =
+    !accepted && rollbackFailedClear(original, active, row !== "failed");
 }
 export function onlyConfirmNextClear() {
   return (
     !read ||
     (accepted === (row === "cleared") &&
-      rolledBack === (row !== "cleared" && active && original))
+      rolledBack === (row === "failed" && active && original))
   );
 }
