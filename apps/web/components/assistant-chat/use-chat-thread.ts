@@ -103,9 +103,13 @@ export function useChatThread({ id }: { id: string }) {
     needsLookup ? providerIds : undefined,
     local.revision,
   );
+  const removed = useMemo(
+    () =>
+      data ? new Set(data.absentIds) : removedByThread.current.get(threadKey),
+    [data, threadKey],
+  );
   const preview = useMemo(() => {
     if (!data && local.data) {
-      const removed = removedByThread.current.get(threadKey);
       if (removed?.size) {
         const thread = local.data.thread;
         return {
@@ -140,7 +144,7 @@ export function useChatThread({ id }: { id: string }) {
     membership,
     unscopedIds,
     providerSession,
-    threadKey,
+    removed,
   ]);
 
   useEffect(() => {
@@ -168,8 +172,7 @@ export function useChatThread({ id }: { id: string }) {
     }
     if (data) {
       observedByThread.current.set(threadKey, observed);
-      if (data.absentIds?.length)
-        removedByThread.current.set(threadKey, new Set(data.absentIds));
+      if (removed?.size) removedByThread.current.set(threadKey, removed);
       else removedByThread.current.delete(threadKey);
     }
     previous.current = {
@@ -182,6 +185,7 @@ export function useChatThread({ id }: { id: string }) {
     emailAccountId,
     id,
     threadKey,
+    removed,
     data,
     error,
     refresh,
@@ -200,8 +204,24 @@ export function useChatThread({ id }: { id: string }) {
     return ids;
   }, [preview, data, local.data, local.localAvailability?.missingBodyIds]);
 
+  // The reader can page into a removed reply outside the loaded and recent IDs.
+  const readerHasRemoved = Boolean(
+    removed && [...removed].some((id) => synced.has(id)),
+  );
+  const checkRemoved =
+    local.localAvailability?.hasMore && removed?.size && !readerHasRemoved
+      ? removed
+      : undefined;
+  const removalMembership = useConversationMembership(
+    emailAccountId,
+    id,
+    checkRemoved,
+    local.revision,
+  );
   const readerHasPreview = useMemo(() => {
-    if (!local.data) return false;
+    if (!local.data || readerHasRemoved) return false;
+    if (checkRemoved && removalMembership?.matchedMessageIds?.length !== 0)
+      return false;
     // A drafts-only first page can hide synced replies that the reader can page to.
     if (!preview?.thread.messages.length)
       return synced.size > 0 || Boolean(local.localAvailability?.hasMessages);
@@ -212,6 +232,9 @@ export function useChatThread({ id }: { id: string }) {
     );
   }, [
     preview,
+    readerHasRemoved,
+    checkRemoved,
+    removalMembership,
     local.data,
     synced,
     local.localAvailability?.hasMessages,

@@ -33,7 +33,11 @@ const mockLocalThread = vi.fn();
 const mockMembership = vi.fn();
 vi.mock("@/hooks/useThread", () => ({
   useThread: () => ({ deletionSession: "session-1", ...mockLocalThread() }),
-  useConversationMembership: () => mockMembership(),
+  useConversationMembership: (
+    _account: string,
+    _id: string,
+    ids?: Set<string>,
+  ) => (ids?.size ? mockMembership(ids) : undefined),
 }));
 const mockQueueAction = vi.fn();
 
@@ -1001,6 +1005,7 @@ describe("InlineEmailCard", () => {
         mockUseSWR.mockReturnValue({ data, mutate });
         rerender();
         expect(result.current.data?.thread.messages).toEqual([first]);
+        expect(result.current.canOpenInReader).toBe(false);
       };
       await read();
       mockLocalThread.mockReturnValue({
@@ -1010,10 +1015,37 @@ describe("InlineEmailCard", () => {
       mockUseSWR.mockReturnValue({ isLoading: true, mutate });
       rerender();
       expect(result.current.data?.thread.messages).toEqual([first]);
+      expect(result.current.canOpenInReader).toBe(false);
       await read();
+      mockLocalThread.mockReturnValue({
+        data: { thread: { id: "thread-1", messages: [first] } },
+        deletionSession: "session-2",
+      });
+      rerender();
+      expect(result.current.canOpenInReader).toBe(true);
     } finally {
       vi.unstubAllGlobals();
     }
+  });
+
+  it("checks removed replies outside the loaded reader page before handoff", () => {
+    const thread = { id: "thread-1", messages: [{ id: "first" }] };
+    mockUseSWR.mockReturnValue({ data: { thread, absentIds: ["removed"] } });
+    mockLocalThread.mockReturnValue({
+      data: { thread },
+      localAvailability: { hasMore: true },
+    });
+    const { result, rerender } = renderHook(() =>
+      useChatThread({ id: thread.id }),
+    );
+    expect(result.current.canOpenInReader).toBe(false);
+    mockMembership.mockReturnValue({ matchedMessageIds: ["removed"] });
+    rerender();
+    expect(result.current.canOpenInReader).toBe(false);
+    mockMembership.mockReturnValue({ matchedMessageIds: [] });
+    rerender();
+    expect(result.current.canOpenInReader).toBe(true);
+    mockMembership.mockReset();
   });
 
   it("does not reuse an old owner's cached provider history on recovery", () => {
