@@ -30,8 +30,15 @@ export function MailPreviewOverlay({
 }) {
   const { t } = useLingui();
   const { provider } = useAccount();
-  const { data, isLoading, error, mutate, incomplete, canOpenInReader } =
-    useChatThread({ id: threadId });
+  const {
+    data,
+    isLoading,
+    error,
+    mutate,
+    incomplete,
+    canOpenInReader,
+    missingBodyIds,
+  } = useChatThread({ id: threadId });
   // The chat's cards live in another part of the page, so their order is read
   // from the document. It's re-read on every step, so new cards are picked up.
   const [position, setPosition] = useState(() => getPosition(threadId));
@@ -167,6 +174,7 @@ export function MailPreviewOverlay({
               <EmailThread
                 allowRemoteImages={false}
                 messages={data.thread.messages}
+                missingBodyIds={missingBodyIds}
                 refetch={mutate}
                 showReplyButton={isGoogleProvider(provider)}
                 withHeader

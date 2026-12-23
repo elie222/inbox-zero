@@ -788,7 +788,7 @@ function EmailPreview({
 }) {
   const { t } = useLingui();
   const { emailAccountId } = useAccount();
-  const { data, isLoading, error, incomplete } = useChatThread({
+  const { data, isLoading, error, incomplete, missingBodyIds } = useChatThread({
     id: threadId,
   });
 
@@ -841,7 +841,9 @@ function EmailPreview({
               </div>
             )
           )}
-          {message.textHtml ? (
+          {missingBodyIds?.has(message.id) ? (
+            <LoadingMiniSpinner />
+          ) : message.textHtml ? (
             <HtmlEmail
               allowRemoteImages={false}
               emailAccountId={emailAccountId}

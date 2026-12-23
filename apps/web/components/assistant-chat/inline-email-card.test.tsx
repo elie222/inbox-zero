@@ -422,6 +422,46 @@ describe("InlineEmailCard", () => {
     expect(result.current.canOpenInReader).toBe(true);
   });
 
+  it.each([
+    { isLoading: true },
+    { data: { thread: { messages: [] } } },
+    { error: new Error("Offline") },
+  ])("shows local mail and pending bodies without a usable provider response (%#)", (response) => {
+    const local = { thread: { messages: [{ id: "a" }] } };
+    mockLocalThread.mockReturnValue({
+      data: local,
+      localAvailability: { missingBodyIds: new Set(["a"]) },
+    });
+    mockUseSWR.mockReturnValue(response);
+    const { result } = renderHook(() => useChatThread({ id: "thread-1" }));
+    expect(result.current.data).toBe(local);
+    expect(result.current.isLoading).toBe(false);
+    expect(result.current.incomplete).toBe(true);
+    expect(result.current.canOpenInReader).toBe(true);
+    expect(result.current.missingBodyIds).toEqual(new Set(["a"]));
+  });
+
+  it("merges tied local replies before the cached tail without hiding provider bodies", () => {
+    const date = "2026-01-01T00:00:00Z";
+    const first = { id: "z", date: "2025-12-31T00:00:00Z" };
+    const last = { id: "b", date, textPlain: "Provider body" };
+    const reply = { id: "A", date };
+    const data = { thread: { messages: [first, last] } };
+    mockUseSWR.mockReturnValue({ data, error: new Error("Offline") });
+    mockLocalThread.mockReturnValue({
+      data: { thread: { messages: [reply, { id: "b", date }] } },
+      localAvailability: { missingBodyIds: new Set(["A", "b"]) },
+    });
+    const { result, rerender } = renderHook(() =>
+      useChatThread({ id: "thread-1" }),
+    );
+    expect(result.current.data?.thread.messages).toEqual([first, reply, last]);
+    expect(result.current.missingBodyIds).toEqual(new Set(["A"]));
+    mockLocalThread.mockReturnValue({ data });
+    rerender();
+    expect(result.current.data).toBe(data);
+  });
+
   it("allows synced mail to open during the provider read and retries local hydration on failure", async () => {
     const mutate = vi.fn();
     const hydrate = vi.fn();
@@ -587,7 +627,9 @@ describe("InlineEmailCard", () => {
     rerender();
     expect(result.current.canOpenInReader).toBe(true);
     mockLocalThread.mockReturnValue({
-      data: { thread: { messages: [{ id: "unrelated-page" }] } },
+      data: {
+        thread: { id: "other-thread", messages: [{ id: "unrelated-page" }] },
+      },
     });
     rerender();
     expect(result.current.data).toEqual(data);

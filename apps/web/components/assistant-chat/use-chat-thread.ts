@@ -4,6 +4,7 @@ import useSWR from "swr";
 import type { ThreadResponse } from "@/app/api/threads/[id]/route";
 import { useThread } from "@/hooks/useThread";
 import { useAccount } from "@/providers/EmailAccountProvider";
+import { getMessageTimestamp } from "@/utils/email/message-timestamp";
 
 // Search can return conversations outside the locally synced mailbox.
 export function useChatThread({ id }: { id: string }) {
@@ -63,48 +64,57 @@ export function useChatThread({ id }: { id: string }) {
   ]);
 
   const preview = useMemo(() => {
-    if (!error || !pageEndId || !local.data) return data;
+    if (!pageEndId || !local.data) return data;
     if (!data?.thread.messages.length) return local.data;
-    return hasLatest ? data : appendLocalReplies(data, local.data);
-  }, [data, error, local.data, pageEndId, hasLatest]);
+    return error ? mergeLocalMessages(data, local.data) : data;
+  }, [data, error, local.data, pageEndId]);
+
+  const missingBodyIds = useMemo(() => {
+    const missing = local.localAvailability?.missingBodyIds;
+    if (!missing?.size || preview === data) return;
+    if (preview === local.data) return missing;
+    // A provider body remains usable even if the local copy is still loading.
+    const ids = new Set(missing);
+    for (const message of data?.thread.messages ?? []) ids.delete(message.id);
+    return ids;
+  }, [preview, data, local.data, local.localAvailability?.missingBodyIds]);
 
   const readerHasPreview = useMemo(() => {
     if (!local.data) return false;
     // A drafts-only first page can hide synced replies that the reader can page to.
-    if (!preview) return synced.size > 0;
-    if (!preview.thread.messages.length) return false;
+    if (!preview?.thread.messages.length) return synced.size > 0;
     // The reader can paginate to newer replies, but must cover all visible history.
     return preview.thread.messages.every((message) => synced.has(message.id));
   }, [preview, local.data, synced]);
   return {
     data: preview,
+    missingBodyIds,
     error: preview ? undefined : error,
     isLoading: !preview && isLoading,
     mutate: () => {
-      if (error && local.localAvailability?.missingBodyIds.size)
+      if (missingBodyIds?.size)
         return Promise.allSettled([mutate(), local.mutate()]);
       return mutate();
     },
-    incomplete: Boolean(error && preview),
+    incomplete: Boolean(preview && (error || preview === local.data)),
     canOpenInReader: readerHasPreview && !local.error,
   };
 }
 
-// A partially synced mailbox can omit older messages even on its last page.
-// Only append replies after a shared message, keeping provider bodies intact.
-function appendLocalReplies(cached: ThreadResponse, local: ThreadResponse) {
+function mergeLocalMessages(cached: ThreadResponse, local: ThreadResponse) {
+  if (cached.thread.id !== local.thread.id) return cached;
   const history = cached.thread.messages;
-  const messages = local.thread.messages;
-  const lastCachedId = history.at(-1)?.id;
-  const overlap = messages.findIndex((message) => message.id === lastCachedId);
-  if (overlap === -1) return cached;
-
   const cachedIds = new Set(history.map((message) => message.id));
-  const replies = messages
-    .slice(overlap + 1)
-    .filter((message) => !cachedIds.has(message.id));
-  return {
-    ...cached,
-    thread: { ...cached.thread, messages: [...history, ...replies] },
-  };
+  const additions = local.thread.messages.filter(
+    (message) => !cachedIds.has(message.id),
+  );
+  if (!additions.length) return cached;
+
+  // Match SQLite's received_at_ms and binary message_id ordering on ties.
+  const messages = [...history, ...additions].sort((a, b) => {
+    const delta = getMessageTimestamp(a) - getMessageTimestamp(b);
+    if (delta || a.id === b.id) return delta;
+    return a.id < b.id ? -1 : 1;
+  });
+  return { ...cached, thread: { ...cached.thread, messages } };
 }
