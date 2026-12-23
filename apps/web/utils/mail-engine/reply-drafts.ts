@@ -1,6 +1,7 @@
 import {
   afterUndoSave,
   canRetryReplyEdit,
+  invalidateDiscardedSlot,
   keepDraftBackup,
   reconcileUndoSave,
 } from "@/utils/mail-engine/compose-policy";
@@ -961,6 +962,21 @@ async function clearEngineReplyDraft(
   const stillActive = () =>
     currentEpoch(identity.emailAccountId) === epoch &&
     getActiveMailClient() === client;
+  const localKey = draftKey(identity);
+  const clearing = drafts.get(localKey);
+  const exposeSurvivingReply = () => {
+    // Let the next read load the survivor without opening another composer.
+    if (
+      invalidateDiscardedSlot(
+        drafts.get(localKey) === clearing,
+        clearing?.content === null,
+      )
+    ) {
+      drafts.delete(localKey);
+      engineRevisions.delete(localKey);
+    }
+    return false;
+  };
   let cleared =
     expectedRevision === undefined ? undefined : await clear(expectedRevision);
   if (!stillActive()) return false;
@@ -988,7 +1004,7 @@ async function clearEngineReplyDraft(
           stored.draftRevision,
         ) !== "saved"
       )
-        return false;
+        return exposeSurvivingReply();
     } else {
       const storedReply = comparableReplyDraft(stored.content);
       if (!storedReply) return false;
@@ -999,16 +1015,12 @@ async function clearEngineReplyDraft(
             engineDraftContent(identity, previous, undefined),
           ),
         )
-      ) {
-        // A different reply survived. Let the next read load it without
-        // publishing a second composer as a side effect of clearing this one.
-        drafts.delete(draftKey(identity));
-        engineRevisions.delete(draftKey(identity));
-        return false;
-      }
+      )
+        return exposeSurvivingReply();
     }
     cleared = await clear(stored.draftRevision);
     if (!stillActive()) return false;
+    if (cleared.status === "conflict") return exposeSurvivingReply();
   }
   rememberEngineRevision(identity, cleared);
   return cleared.status === "saved";
@@ -1160,6 +1172,8 @@ function parseReplyDraftState(stored: DraftContent) {
         writerId?: string;
       };
     if (!content?.draft || !content.values) return null;
+    content.draft.editableHtml ??= stored.editableHtml;
+    content.draft.quotedHtml ??= stored.quotedHtml;
     return {
       content,
       ...(recoveryId ? { recoveryId } : {}),
@@ -1212,6 +1226,19 @@ function engineDraftContent(
   updatedAt: number | undefined,
   owner?: { recoveryId?: string; writerId?: string },
 ): DraftContent {
+  const state = {
+    ...owner,
+    ...content,
+    updatedAt,
+    // The engine key can truncate the session ID.
+    sessionMessageId: identity.messageId,
+  };
+  let clientState = JSON.stringify(state);
+  if (clientState.length > 1_000_000) {
+    // HTML already has dedicated columns. Truncating JSON loses the entire reply.
+    const { editableHtml: _body, quotedHtml: _quote, ...draft } = content.draft;
+    clientState = JSON.stringify({ ...state, draft });
+  }
   return {
     to: splitRecipientList(content.values.to).slice(0, 100),
     cc: splitRecipientList(content.values.cc ?? "").slice(0, 100),
@@ -1221,14 +1248,7 @@ function engineDraftContent(
     quotedHtml: content.draft.quotedHtml,
     // Lets startup mark the thread as a draft before it's opened.
     conversationId: identity.threadId,
-    clientState: JSON.stringify({
-      ...owner,
-      ...content,
-      updatedAt,
-      // The engine's draft id is cut to 128 characters, so startup reads
-      // the full session id from here.
-      sessionMessageId: identity.messageId,
-    }).slice(0, 1_000_000),
+    clientState,
     ...(content.providerDraftId
       ? { providerDraftId: content.providerDraftId }
       : {}),

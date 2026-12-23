@@ -39,6 +39,7 @@ const models = {
   recovery: 40,
   readback: 8,
   editRetry: 9,
+  visibility: 6,
   backup: 8,
   compose: 4,
   copies: 13,
@@ -90,6 +91,7 @@ try {
       "return recent",
       "preserveOpenedCopy",
     ],
+    visibility: ["sameEntry && empty", "empty", "onlyReleaseOriginalSlot"],
     editRetry: [
       "editTime === storedTime && sameWriter",
       "editTime === storedTime",
