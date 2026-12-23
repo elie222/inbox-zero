@@ -99,6 +99,33 @@ describe("findSentSignatures", () => {
     ).toEqual([]);
   });
 
+  it.each([
+    ["single field", "<b>From:</b> Grace<br>Earlier"],
+    ["bold value", "<b>From: Grace</b><br>Earlier"],
+    ["bold line break", "<b>From: Grace<br>Sent: Yesterday</b>"],
+    ["separate punctuation", "<b>From</b>: Grace<br>Earlier"],
+    [
+      "spacer paragraph",
+      "<b>From:</b> Grace<br><b>Sent:</b> Earlier",
+      '<p class="MsoNormal"><o:p>&nbsp;</o:p></p>',
+    ],
+  ])("recognizes an Outlook reply with %s inside and outside the signature", async (_name, fields, spacer = "") => {
+    const history = `<div style="border-top:solid #E1E1E1 1pt;padding:3pt 0cm 0cm 0cm">
+      ${spacer}<p class="MsoNormal">${fields}</p></div>Earlier reply<div id="Signature">Grace</div>`;
+    const emailProvider = providerWithSent([
+      getMockMessage({
+        textHtml: `<div class="WordSection1">Thanks${history}</div>`,
+      }),
+      getMockMessage({
+        textHtml: `<div class="WordSection1"><div id="Signature">Ada${history}</div></div>`,
+      }),
+    ]);
+
+    expect(
+      await findSentSignatures({ emailProvider, knownSignatures: [] }),
+    ).toEqual([{ html: "Ada", count: 1 }]);
+  });
+
   it("preserves blockquote formatting inside the sender's signature", async () => {
     const signature = "<blockquote>Ada Lovelace</blockquote>";
     const emailProvider = providerWithSent([

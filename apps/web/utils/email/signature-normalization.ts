@@ -64,17 +64,19 @@ export function getOwnSignatureHtml(html: string): string {
     .find(OUTLOOK_DIVIDER_SELECTOR)
     .filter((_index, divider) => {
       const block = $(divider);
-      const paragraph = block.find("p.MsoNormal").first();
-      const labels = paragraph.find("b");
-      if (!labels.length || !paragraph.find("br").length) return false;
-
-      // A signature often starts with a bold name and a line break.
-      // Require multiple fields there, even on a bordered inner wrapper.
-      if (block.closest(selector).length) return labels.length >= 2;
-
-      // Outside the signature, a single field can introduce a reply.
-      // Check label punctuation without relying on translated field names.
-      return labels.length >= 2 || /[:：]$/.test(labels.first().text().trim());
+      const paragraphs = block.find("p.MsoNormal");
+      // Later paragraphs of a bordered signature may contain contact fields.
+      // A separate divider can start with spacing, even inside that signature.
+      const isSignature = block.is(selector);
+      const candidates = isSignature ? paragraphs.first() : paragraphs;
+      return candidates.toArray().some((element) => {
+        const paragraph = $(element);
+        const labels = paragraph.find("b");
+        if (!labels.length || !paragraph.find("br").length) return false;
+        if (labels.length >= 2) return true;
+        // Outlook may put the separator or value outside the bold run.
+        return !isSignature && /[:：]/.test(paragraph.text());
+      });
     });
   const headers = $.root().find(QUOTE_HEADER_SELECTOR).add(desktopHeaders);
   const signature = $.root()
