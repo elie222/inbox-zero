@@ -887,8 +887,17 @@ export async function confirmAssistantTrashThreadsForAccount({
   provider: string;
   logger: Logger;
 }) {
-  const findPart = (parts: unknown) =>
-    findPendingTrashThreadsPart({ parts, toolCallId });
+  const findPart = (parts: unknown) => {
+    const found = findPendingTrashThreadsPart({ parts, toolCallId });
+    if (
+      found &&
+      expectedActionType &&
+      found.output.actionType !== expectedActionType
+    ) {
+      return null;
+    }
+    return found;
+  };
 
   const reservation = await reservePendingAssistantPart({
     chatId,
@@ -902,15 +911,7 @@ export async function confirmAssistantTrashThreadsForAccount({
         ? { actionType: lookup.output.actionType, confirmationResult: result }
         : null;
     },
-    validateLookup: (lookup) => {
-      throwIfCancelled(lookup);
-      if (
-        expectedActionType &&
-        lookup.output.actionType !== expectedActionType
-      ) {
-        throw new SafeError("Pending trash action not found");
-      }
-    },
+    validateLookup: throwIfCancelled,
     logPrefix: "Assistant trash confirmation",
     waitForPersistence,
     persistenceWaitMs,
