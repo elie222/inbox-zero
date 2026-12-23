@@ -329,6 +329,7 @@ describe("local reply drafts", () => {
     "unchanged",
     "edited",
     "resaved",
+    "won first",
   ])("discards only the interrupted Undo after losing its response and first read (%s)", async (otherTab) => {
     const client = createRevisionCheckingClient();
     setActiveMailClient(client as never);
@@ -337,14 +338,20 @@ describe("local reply drafts", () => {
     const recover = await writer.clear();
     const cleared = await getReplyDraft(replyIdentity);
     const next = createReplyDraftWriter(replyIdentity, cleared!.revision);
+    const original = client.saveDraft.mock.calls[0][0].content;
     const save = client.saveDraft.getMockImplementation()!;
     const started = Promise.withResolvers<void>();
     const resume = Promise.withResolvers<void>();
     client.saveDraft.mockImplementationOnce(async (input) => {
-      const result = await save(input);
+      const result = await save(
+        otherTab === "won first" ? { ...input, content: original } : input,
+      );
       started.resolve();
       await resume.promise;
-      if (otherTab !== "unchanged" && result.status === "saved") {
+      if (
+        (otherTab === "resaved" || otherTab === "edited") &&
+        result.status === "saved"
+      ) {
         await save({
           ...input,
           expectedRevision: result.draftRevision,
@@ -377,6 +384,29 @@ describe("local reply drafts", () => {
         otherTab === "edited" ? "Other tab" : content.values.subject,
       );
     }
+  });
+
+  it("shows a recovered reply when another tab resaves the same content before readback", async () => {
+    const client = createRevisionCheckingClient();
+    setActiveMailClient(client as never);
+    const writer = createReplyDraftWriter(replyIdentity);
+    await writer.save(content);
+    const original = client.saveDraft.mock.calls[0][0].content;
+    const recover = await writer.clear();
+    const save = client.saveDraft.getMockImplementation()!;
+    client.saveDraft.mockImplementationOnce(async (input) => {
+      const result = await save(input);
+      if (result.status !== "saved") throw new Error("expected save");
+      await save({
+        ...input,
+        content: original,
+        expectedRevision: result.draftRevision,
+      });
+      throw new Error("lost response");
+    });
+    expect(await recover!()).toBe(true);
+    expect((await getReplyDraft(replyIdentity))?.content).toEqual(content);
+    expect(getReplyDraftThreadKeys()).toBe("account:thread");
   });
 
   it("does not retry late Undo over a newer engine draft", async () => {
