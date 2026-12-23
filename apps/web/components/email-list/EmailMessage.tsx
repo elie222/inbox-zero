@@ -64,6 +64,7 @@ import {
 type ComposeSession = { id: number; mode: ReplyDraftMode };
 
 export function EmailMessage({
+  allowDirectImages,
   message,
   bodyAvailable = true,
   missingBodyIds,
@@ -96,6 +97,7 @@ export function EmailMessage({
 }: {
   message: ThreadMessage;
   bodyAvailable?: boolean;
+  allowDirectImages?: boolean;
   missingBodyIds?: Set<string>;
   menu?: React.ReactNode;
   draftMessages?: ThreadMessage[];
@@ -413,6 +415,7 @@ export function EmailMessage({
             !showTranslation &&
             (message.textHtml ? (
               <HtmlEmail
+                allowDirectImages={allowDirectImages}
                 onForwardMessage={showReplyButton ? onForward : undefined}
                 onReplyMessage={showReplyButton ? onReply : undefined}
                 onNavigateMessage={onNavigateMessage}

@@ -422,6 +422,24 @@ describe("InlineEmailCard", () => {
     expect(result.current.canOpenInReader).toBe(true);
   });
 
+  it("allows reader recovery after a cold provider failure with only drafts on page one", () => {
+    mockUseSWR.mockReturnValue({
+      error: new Error("Offline"),
+      mutate: vi.fn(),
+    });
+    mockLocalThread.mockReturnValue({
+      data: { thread: { messages: [] } },
+      localAvailability: { hasMore: true, recentNonDraftMessageIds: ["a"] },
+    });
+    const { result, rerender } = renderHook(() =>
+      useChatThread({ id: "thread-1" }),
+    );
+    expect(result.current.canOpenInReader).toBe(true);
+    mockLocalThread.mockReturnValue({ data: { thread: { messages: [] } } });
+    rerender();
+    expect(result.current.canOpenInReader).toBe(false);
+  });
+
   it("opens a synced thread when the first local page contains only drafts", () => {
     mockUseSWR.mockReturnValue({
       data: { thread: { messages: [{ id: "a" }] } },
@@ -622,7 +640,7 @@ describe("InlineEmailCard", () => {
     expect(mutate).toHaveBeenCalledTimes(1);
   });
 
-  it("only permits direct image loads for the latest message in an expanded card", () => {
+  it("blocks direct image loads even for a provider-only latest reply", () => {
     mockUseSWR.mockReturnValue({
       data: {
         thread: {
@@ -639,7 +657,7 @@ describe("InlineEmailCard", () => {
       screen
         .getAllByTitle("Email content preview")
         .map((frame) => frame.dataset.directImages),
-    ).toEqual(["false", "true"]);
+    ).toEqual(["false", "false"]);
   });
 
   it("opens the entire conversation when clicking a card", () => {

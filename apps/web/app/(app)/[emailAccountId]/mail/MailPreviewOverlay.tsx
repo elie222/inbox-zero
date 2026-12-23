@@ -165,6 +165,7 @@ export function MailPreviewOverlay({
             )}
             {data && (
               <EmailThread
+                allowDirectImages={false}
                 messages={data.thread.messages}
                 refetch={mutate}
                 showReplyButton={isGoogleProvider(provider)}
