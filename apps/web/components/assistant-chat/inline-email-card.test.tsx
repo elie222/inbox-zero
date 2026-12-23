@@ -110,8 +110,18 @@ vi.mock("@/components/email-list/EmailDetails", () => ({
 }));
 
 vi.mock("@/components/email-list/EmailContents", () => ({
-  HtmlEmail: ({ html }: { html: string }) => (
-    <iframe title="Email content preview" srcDoc={html} />
+  HtmlEmail: ({
+    html,
+    allowDirectImages = true,
+  }: {
+    html: string;
+    allowDirectImages?: boolean;
+  }) => (
+    <iframe
+      title="Email content preview"
+      srcDoc={html}
+      data-direct-images={allowDirectImages}
+    />
   ),
   PlainEmail: ({ text }: { text: string }) => <pre>{text}</pre>,
 }));
@@ -409,7 +419,19 @@ describe("InlineEmailCard", () => {
     rerender();
     expect(result.current.data?.thread.messages).toEqual(expected);
     expect(result.current.incomplete).toBe(true);
-    expect(result.current.canOpenInReader).toBe(false);
+    expect(result.current.canOpenInReader).toBe(true);
+  });
+
+  it("opens a synced thread when the first local page contains only drafts", () => {
+    mockUseSWR.mockReturnValue({
+      data: { thread: { messages: [{ id: "a" }] } },
+    });
+    mockLocalThread.mockReturnValue({
+      data: { thread: { messages: [] } },
+      localAvailability: { hasMore: true, recentNonDraftMessageIds: ["a"] },
+    });
+    const { result } = renderHook(() => useChatThread({ id: "thread-1" }));
+    expect(result.current.canOpenInReader).toBe(true);
   });
 
   it("allows a paginated handoff only after the newest previewed reply syncs", () => {
@@ -598,6 +620,26 @@ describe("InlineEmailCard", () => {
     });
     rerender(card());
     expect(mutate).toHaveBeenCalledTimes(1);
+  });
+
+  it("only permits direct image loads for the latest message in an expanded card", () => {
+    mockUseSWR.mockReturnValue({
+      data: {
+        thread: {
+          messages: [
+            { id: "a", textHtml: "<p>Original</p>" },
+            { id: "b", textHtml: "<p>Reply</p>" },
+          ],
+        },
+      },
+    });
+    render(<InlineEmailCard threadid="thread-1">Summary</InlineEmailCard>);
+    fireEvent.click(screen.getByRole("button", { name: /Summary/ }));
+    expect(
+      screen
+        .getAllByTitle("Email content preview")
+        .map((frame) => frame.dataset.directImages),
+    ).toEqual(["false", "true"]);
   });
 
   it("opens the entire conversation when clicking a card", () => {

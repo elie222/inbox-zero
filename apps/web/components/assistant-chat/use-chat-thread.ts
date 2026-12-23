@@ -69,20 +69,17 @@ export function useChatThread({ id }: { id: string }) {
   }, [data, error, local.data, pageEndId, hasLatest]);
 
   const readerHasPreview = useMemo(() => {
-    if (!preview || !local.data) return false;
-    if (preview === local.data) return true;
-    if (!preview.thread.messages.some((message) => message.id === latestId))
-      return false;
-    // A folder-scoped sync can have the newest reply but lack earlier mail.
+    if (!preview?.thread.messages.length || !local.data) return false;
+    // The reader can paginate to newer replies, but must cover all visible history.
     return preview.thread.messages.every((message) => synced.has(message.id));
-  }, [preview, local.data, synced, latestId]);
+  }, [preview, local.data, synced]);
   return {
     data: preview,
     error: preview ? undefined : error,
     isLoading: !preview && isLoading,
     mutate,
     incomplete: Boolean(error && preview),
-    canOpenInReader: Boolean(pageEndId && readerHasPreview && !local.error),
+    canOpenInReader: readerHasPreview && !local.error,
   };
 }
 

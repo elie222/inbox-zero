@@ -43,6 +43,7 @@ const NO_INLINE_ATTACHMENTS: ParsedMessage["inline"] = [];
 const INLINE_IMAGE_MAX_BYTES = 25 * 1024 * 1024;
 
 export function HtmlEmail({
+  allowDirectImages = true,
   html,
   messageId,
   emailAccountId,
@@ -53,6 +54,7 @@ export function HtmlEmail({
   onNavigateMessage,
   onFocusMessage,
 }: {
+  allowDirectImages?: boolean;
   html: string;
   messageId: string;
   emailAccountId?: string;
@@ -145,7 +147,9 @@ export function HtmlEmail({
   );
   // The proxied document replaces this one, so the key must change with it
   // even when the proxy leaves the html as it was.
-  const imageModeKey = `${rendered.images}:`;
+  const imageMode =
+    !allowDirectImages && !IMAGE_PROXY_BASE_URL ? "blocked" : rendered.images;
+  const imageModeKey = `${imageMode}:`;
   const applyDarkTheme = shouldApplyDarkMailTheme(mainContent, isDarkMode);
   const applyQuotedDarkTheme = shouldApplyDarkMailTheme(
     quotedContent,
@@ -164,10 +168,10 @@ export function HtmlEmail({
         imageProxyBaseUrl: IMAGE_PROXY_BASE_URL,
         imageProxyOrigin: IMAGE_PROXY_ORIGIN,
         documentKey,
-        allowRemoteImages: rendered.images === "allowed",
-        remoteImagesPending: rendered.images === "pending",
+        allowRemoteImages: imageMode === "allowed",
+        remoteImagesPending: imageMode === "pending",
       }),
-    [mainContent, applyDarkTheme, documentKey, rendered.images],
+    [mainContent, applyDarkTheme, documentKey, imageMode],
   );
 
   const quotedDocumentKey = useMemo(
@@ -186,10 +190,10 @@ export function HtmlEmail({
         imageProxyBaseUrl: IMAGE_PROXY_BASE_URL,
         imageProxyOrigin: IMAGE_PROXY_ORIGIN,
         documentKey: quotedDocumentKey,
-        allowRemoteImages: rendered.images === "allowed",
-        remoteImagesPending: rendered.images === "pending",
+        allowRemoteImages: imageMode === "allowed",
+        remoteImagesPending: imageMode === "pending",
       }),
-    [quotedContent, applyQuotedDarkTheme, quotedDocumentKey, rendered.images],
+    [quotedContent, applyQuotedDarkTheme, quotedDocumentKey, imageMode],
   );
   const frameStrings = {
     preview: t`Email content preview`,
