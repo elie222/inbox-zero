@@ -289,7 +289,7 @@ export function createMailEngine(input: {
     },
     observeConversation(key, page) {
       return queries.observe(
-        `conversation:${key.accountId}:${key.conversationId}:${page.after ?? ""}:${page.pageSize}:${JSON.stringify(page.checkMessageIds ?? [])}`,
+        `conversation:${key.accountId}:${key.conversationId}:${page.after ?? ""}:${page.pageSize}:${JSON.stringify(page.checkMessageIds ?? [])}:${Boolean(page.includeUnscopedDeletions)}`,
         () =>
           store.readConversation(key, page).then((result) => ({
             revision: result.revision,

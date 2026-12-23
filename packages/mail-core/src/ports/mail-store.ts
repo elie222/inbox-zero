@@ -48,6 +48,7 @@ export type ConversationPage = {
   pageSize: number;
   /** Check membership outside the loaded page for up to 1000 message IDs. */
   checkMessageIds?: string[];
+  includeUnscopedDeletions?: boolean;
 };
 
 export type ConversationView = {
@@ -84,8 +85,8 @@ export type ConversationView = {
   recentNonDraftMessageIds?: string[];
   /** A partial deletion list cannot safely filter cached provider messages. */
   deletedMessageIds?: string[] | "overflow";
-  /** Provider deletes without locally known conversation IDs require a targeted lookup. */
-  hasUnscopedDeletions?: boolean;
+  /** Recent provider deletes without a known conversation, only for remote previews. */
+  unscopedDeletionIds?: string[];
   nextPage: string | null;
   coverage: Coverage[];
 };

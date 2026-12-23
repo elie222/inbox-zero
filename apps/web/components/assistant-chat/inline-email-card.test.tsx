@@ -905,30 +905,30 @@ describe("InlineEmailCard", () => {
     expect(result.current.data?.thread.messages).toEqual([a, b]);
   });
 
-  it("withholds provider-only mail until unscoped deletions are checked", () => {
+  it("shows provider-only mail immediately unless its own ID was deleted", () => {
     const messages = ["synced", "removed", "outside"].map((id) => ({ id }));
-    mockUseSWR.mockReturnValue({
-      data: { thread: { id: "thread-1", messages } },
-    });
+    const data = { thread: { id: "thread-1", messages } };
+    mockUseSWR.mockReturnValue({ data });
+    const local = { thread: { id: "thread-1", messages: [messages[0]] } };
     mockLocalThread.mockReturnValue({
-      data: { thread: { id: "thread-1", messages: [messages[0]] } },
-      localAvailability: { hasUnscopedDeletions: true },
+      data: local,
+      localAvailability: { unscopedDeletionIds: ["unrelated"] },
     });
     const { result, rerender } = renderHook(() =>
       useChatThread({ id: "thread-1" }),
     );
-    expect(result.current.data?.thread.messages).toEqual([messages[0]]);
-    expect(result.current.incomplete).toBe(true);
-    mockMembership.mockReturnValue({
-      matchedMessageIds: ["synced"],
-      deletedMessageIds: ["removed"],
+    expect(result.current.data).toBe(data);
+    expect(result.current.incomplete).toBe(false);
+    mockLocalThread.mockReturnValue({
+      data: local,
+      localAvailability: { unscopedDeletionIds: ["removed"] },
     });
     rerender();
     expect(result.current.data?.thread.messages).toEqual([
       messages[0],
       messages[2],
     ]);
-    mockMembership.mockReset();
+    expect(result.current.canOpenInReader).toBe(false);
   });
 
   it("checks provider IDs beyond both local windows when deletions overflow", () => {
@@ -983,10 +983,18 @@ describe("InlineEmailCard", () => {
         missingBodyIds: new Set(["a"]),
       },
     });
-    const { result } = renderHook(() => useChatThread({ id: "thread-1" }));
+    const { result, rerender } = renderHook(() =>
+      useChatThread({ id: "thread-1" }),
+    );
     expect(result.current.data?.thread.messages).toEqual([a, reply]);
     expect(result.current.missingBodyIds?.size).toBe(0);
     expect(result.current.incomplete).toBe(true);
+    expect(result.current.canOpenInReader).toBe(false);
+    mockUseSWR.mockReturnValue({
+      data: { thread: { id: "thread-1", messages: [a, reply] } },
+    });
+    rerender();
+    expect(result.current.canOpenInReader).toBe(true);
   });
 
   it("offers explicit reconnect when the background read needs consent", () => {

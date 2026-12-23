@@ -36,6 +36,7 @@ export function useThread(
   }: { id: string | null; emailAccountId?: string },
   options?: {
     includeDrafts?: boolean;
+    includeUnscopedDeletions?: boolean;
     localMail?: boolean;
     parseReplies?: boolean;
   },
@@ -44,6 +45,7 @@ export function useThread(
   const { emailAccountId: currentEmailAccountId } = useAccount();
   const emailAccountId = explicitEmailAccountId ?? currentEmailAccountId;
   const client = useOptionalMailClient();
+  const includeUnscopedDeletions = options?.includeUnscopedDeletions;
   const includeDrafts = options?.includeDrafts;
   const [pagination, setPagination] = useState({
     accountId: emailAccountId,
@@ -60,9 +62,9 @@ export function useThread(
     }
     return client.observeConversation(
       { accountId: emailAccountId, conversationId: id },
-      { after: null, pageSize },
+      { after: null, pageSize, includeUnscopedDeletions },
     );
-  }, [client, emailAccountId, id, pageSize]);
+  }, [client, emailAccountId, id, pageSize, includeUnscopedDeletions]);
   const snapshot = useQuerySnapshot(createHandle);
   const view = useStableConversationView(snapshot.data);
   const requestedContent = useRef({ createHandle, ids: new Set<string>() });
@@ -116,7 +118,7 @@ export function useThread(
       sendOperationIds: conversationSendOperationIds(view),
       recentNonDraftMessageIds: view.recentNonDraftMessageIds,
       deletedMessageIds: view.deletedMessageIds,
-      hasUnscopedDeletions: view.hasUnscopedDeletions,
+      unscopedDeletionIds: view.unscopedDeletionIds,
       hasMore: Boolean(view.nextPage),
       loadingMore,
       loadMore: () =>
@@ -194,7 +196,7 @@ function useStableConversationView(view: ConversationView | null) {
       view.nextPage,
       view.recentNonDraftMessageIds,
       view.deletedMessageIds,
-      view.hasUnscopedDeletions,
+      view.unscopedDeletionIds,
     ]);
     if (previous.current?.key === key) return previous.current.view;
     previous.current = { key, view };

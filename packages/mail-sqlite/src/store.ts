@@ -1256,12 +1256,15 @@ export async function createSqliteMailStore(
            WHERE account_id = ? AND conversation_id = ? AND deleted = 1 ${membershipFilter} LIMIT 1001`,
           membershipParams,
         );
-        const unscoped = await tx.query(
-          `SELECT message_id FROM unscoped_deletions WHERE account_id = ? ${membershipFilter} LIMIT ${checkedIds ? 1001 : 1}`,
-          checkedIds
-            ? [key.accountId, JSON.stringify(checkedIds)]
-            : [key.accountId],
-        );
+        const unscoped =
+          checkedIds || page.includeUnscopedDeletions
+            ? await tx.query(
+                `SELECT message_id FROM unscoped_deletions WHERE account_id = ? ${membershipFilter} ORDER BY rowid DESC LIMIT 1000`,
+                checkedIds
+                  ? [key.accountId, JSON.stringify(checkedIds)]
+                  : [key.accountId],
+              )
+            : [];
         const deletedRows = checkedIds ? [...deleted, ...unscoped] : deleted;
         const matched = checkedIds
           ? await tx.query(
@@ -1309,7 +1312,12 @@ export async function createSqliteMailStore(
             ...(matched && {
               matchedMessageIds: matched.map((row) => String(row.message_id)),
             }),
-            ...(unscoped.length > 0 && { hasUnscopedDeletions: true }),
+            ...(page.includeUnscopedDeletions &&
+              unscoped.length > 0 && {
+                unscopedDeletionIds: unscoped.map((row) =>
+                  String(row.message_id),
+                ),
+              }),
             ...(deletedRows.length > 0 && {
               deletedMessageIds:
                 deletedRows.length > 1000
@@ -3002,16 +3010,18 @@ async function applyChange(
   }
   if (change.kind === "message_deleted") {
     // Provider deletes can precede the first local copy and carry no conversation ID.
-    await tx.execute(
-      `INSERT OR IGNORE INTO unscoped_deletions(account_id, message_id)
+    if (change.evidence !== "discard_draft") {
+      await tx.execute(
+        `INSERT OR REPLACE INTO unscoped_deletions(account_id, message_id)
        SELECT ?, ? WHERE NOT EXISTS (SELECT 1 FROM messages WHERE account_id = ? AND message_id = ?)`,
-      [
-        change.key.accountId,
-        change.key.messageId,
-        change.key.accountId,
-        change.key.messageId,
-      ],
-    );
+        [
+          change.key.accountId,
+          change.key.messageId,
+          change.key.accountId,
+          change.key.messageId,
+        ],
+      );
+    }
     await tx.execute(
       "UPDATE messages SET deleted = 1 WHERE account_id = ? AND message_id = ?",
       [change.key.accountId, change.key.messageId],

@@ -101,17 +101,47 @@ describe("sqlite mail store", () => {
     const read = (checkMessageIds?: string[]) =>
       store.readConversation(
         { accountId: "acc-1", conversationId: "c1" },
-        { after: null, pageSize: 1, checkMessageIds },
+        {
+          after: null,
+          pageSize: 1,
+          checkMessageIds,
+          includeUnscopedDeletions: true,
+        },
       );
     await apply(1, [
       { kind: "message_deleted", key: patch.key, evidence: "provider" },
     ]);
     expect((await read(["remote"])).view.deletedMessageIds).toEqual(["remote"]);
     expect((await read(["other"])).view.deletedMessageIds).toBeUndefined();
-    expect((await read()).view.hasUnscopedDeletions).toBe(true);
+    expect((await read()).view.unscopedDeletionIds).toEqual(["remote"]);
     await apply(2, [patch]);
     expect((await read(["remote"])).view.deletedMessageIds).toBeUndefined();
-    expect((await read()).view.hasUnscopedDeletions).toBeFalsy();
+    expect((await read()).view.unscopedDeletionIds).toBeUndefined();
+    await apply(3, [
+      {
+        kind: "message_deleted",
+        key: { accountId: "acc-1", messageId: "draft" },
+        evidence: "discard_draft",
+      },
+    ]);
+    expect((await read()).view.unscopedDeletionIds).toBeUndefined();
+    await apply(
+      4,
+      Array.from({ length: 1001 }, (_, i) => ({
+        kind: "message_deleted" as const,
+        key: { accountId: "acc-1", messageId: `gone-${i}` },
+        evidence: "provider",
+      })),
+    );
+    const recent = (await read()).view.unscopedDeletionIds;
+    expect(recent).toHaveLength(1000);
+    expect(recent).toContain("gone-1000");
+    expect((await read(["gone-0"])).view.deletedMessageIds).toBeUndefined();
+    const ordinary = await store.readConversation(
+      { accountId: "acc-1", conversationId: "c1" },
+      { after: null, pageSize: 1 },
+    );
+    expect(ordinary.view.unscopedDeletionIds).toBeUndefined();
     await store.close();
   });
 

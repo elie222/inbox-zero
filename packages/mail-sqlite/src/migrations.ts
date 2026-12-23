@@ -68,6 +68,17 @@ CREATE TABLE IF NOT EXISTS unscoped_deletions (
   PRIMARY KEY (account_id, message_id)
 );
 
+CREATE INDEX IF NOT EXISTS unscoped_deletions_by_account ON unscoped_deletions(account_id);
+
+CREATE TRIGGER IF NOT EXISTS trim_unscoped_deletions
+AFTER INSERT ON unscoped_deletions
+BEGIN
+  DELETE FROM unscoped_deletions WHERE account_id = NEW.account_id AND rowid <= (
+    SELECT rowid FROM unscoped_deletions WHERE account_id = NEW.account_id
+    ORDER BY rowid DESC LIMIT 1 OFFSET 1000
+  );
+END;
+
 CREATE TRIGGER IF NOT EXISTS clear_unscoped_deletion
 AFTER INSERT ON messages
 BEGIN

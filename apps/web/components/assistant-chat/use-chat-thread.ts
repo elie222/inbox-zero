@@ -15,7 +15,7 @@ type ChatSnapshot = ThreadResponse & {
 // Search can return conversations outside the locally synced mailbox.
 export function useChatThread({ id }: { id: string }) {
   const { emailAccountId } = useAccount();
-  const local = useThread({ id });
+  const local = useThread({ id }, { includeUnscopedDeletions: true });
   const url = `/api/threads/${encodeURIComponent(id)}?complete=true`;
 
   const synced = useMemo(() => {
@@ -79,10 +79,10 @@ export function useChatThread({ id }: { id: string }) {
   }, [synced, providerIds, data]);
 
   const deletedIds = local.localAvailability?.deletedMessageIds;
+  const unscopedIds = local.localAvailability?.unscopedDeletionIds;
   const needsLookup =
-    deletedIds === "overflow" ||
-    (local.localAvailability?.hasUnscopedDeletions &&
-      [...providerIds].some((key) => !synced.has(key)));
+    deletedIds === "overflow" &&
+    [...providerIds].some((key) => !synced.has(key));
   const membership = useConversationMembership(
     emailAccountId,
     id,
@@ -96,9 +96,9 @@ export function useChatThread({ id }: { id: string }) {
     // Until the targeted lookup completes, only synced IDs are safe to display.
     const evidence = membership ? membership.deletedMessageIds : deletedIds;
     const hiddenIds =
-      evidence === "overflow" || (needsLookup && !membership)
+      evidence === "overflow"
         ? [...providerIds].filter((key) => !synced.has(key))
-        : evidence;
+        : [...(evidence ?? []), ...(unscopedIds ?? [])];
     return mergeLocalMessages(data, local.data, unconfirmed, hiddenIds);
   }, [
     data,
@@ -108,7 +108,7 @@ export function useChatThread({ id }: { id: string }) {
     providerIds,
     synced,
     membership,
-    needsLookup,
+    unscopedIds,
   ]);
 
   useEffect(() => {
@@ -197,7 +197,7 @@ export function useChatThread({ id }: { id: string }) {
       const availability = local.localAvailability;
       const needsSync =
         missingBodyIds?.size ||
-        membership?.deletedMessageIds?.length ||
+        unscopedIds?.some((key) => providerIds.has(key)) ||
         deletedIds === "overflow" ||
         deletedIds?.some((key) => providerIds.has(key));
       if (!availability || !needsSync) return mutate();
@@ -211,7 +211,8 @@ export function useChatThread({ id }: { id: string }) {
     canRetryHistory: Boolean(
       (error || incomplete) && !isLoading && !reconnectUrl,
     ),
-    canOpenInReader: readerHasPreview && !local.error,
+    canOpenInReader:
+      readerHasPreview && !local.error && (!needsLookup || Boolean(membership)),
   };
 }
 
