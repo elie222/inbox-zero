@@ -11,7 +11,42 @@ vi.mock("@/env", () => ({
 }));
 
 import { ContactsAccessDeniedError } from "@/utils/email/contact";
-import { listContactPhotos, searchContacts } from "./contact";
+import { isSavedContact, listContactPhotos, searchContacts } from "./contact";
+
+describe("isSavedContact", () => {
+  it("treats missing contact permission as no match", async () => {
+    const { client } = createPeopleClient({
+      searchContactsMock: vi.fn().mockRejectedValue(
+        Object.assign(new Error("Access denied"), {
+          errors: [{ reason: "insufficientPermissions" }],
+        }),
+      ),
+    });
+    expect(await isSavedContact(client, "ada@example.com")).toBe(false);
+  });
+
+  it("matches exact secondary addresses without consulting Other Contacts", async () => {
+    const { client, searchContactsMock, searchOtherContactsMock } =
+      createPeopleClient();
+    searchContactsMock.mockResolvedValue({
+      data: {
+        results: [
+          {
+            person: {
+              emailAddresses: [
+                { value: "primary@example.com" },
+                { value: "Ada@example.com" },
+              ],
+            },
+          },
+        ],
+      },
+    });
+    expect(await isSavedContact(client, "ada@example.com")).toBe(true);
+    expect(await isSavedContact(client, "ada@example.co")).toBe(false);
+    expect(searchOtherContactsMock).not.toHaveBeenCalled();
+  });
+});
 
 describe("searchContacts", () => {
   afterEach(() => {

@@ -62,6 +62,7 @@ vi.mock("@/utils/llms/model", () => ({
 }));
 
 const mockProvider = {
+  isSavedContact: vi.fn().mockResolvedValue(false),
   hasPreviousCommunicationsWithSenderOrDomain: vi.fn().mockResolvedValue(false),
 };
 
@@ -538,6 +539,32 @@ describe("isColdEmail", () => {
         },
       });
     }
+  });
+
+  it.each([
+    true,
+    false,
+  ])("protects a saved contact with learned cold pattern = %s", async (learned) => {
+    prisma.groupItem.findFirst.mockResolvedValue(
+      learned ? ({ exclude: false } as never) : null,
+    );
+    mockProvider.isSavedContact.mockResolvedValueOnce(true);
+    const input = getUndecidedInput();
+    input.email.from = "Someone <unknown@example.com>";
+    expect(await isColdEmail(input)).toMatchObject({
+      isColdEmail: false,
+      reason: "savedContact",
+    });
+    expect(mockProvider.isSavedContact).toHaveBeenCalledWith(
+      "unknown@example.com",
+    );
+    expect(createGenerateObject).not.toHaveBeenCalled();
+  });
+
+  it("continues classification when contacts are unavailable", async () => {
+    prisma.groupItem.findFirst.mockResolvedValue(null);
+    mockProvider.isSavedContact.mockRejectedValueOnce(new Error("unavailable"));
+    expect(await checkColdEmailGuards(getUndecidedInput())).toBeNull();
   });
 
   it("checkColdEmailGuards returns null when every guard passes", async () => {
