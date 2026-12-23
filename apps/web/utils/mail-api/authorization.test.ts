@@ -1,8 +1,11 @@
 import { describe, expect, it, vi } from "vitest";
+import type { NextRequest } from "next/server";
 import { MAIL_PROTOCOL_VERSION } from "@inboxzero/mail-core/protocol/mail-http";
 import {
   bodyAccountMismatchResponse,
   protocolVersionFromRequest,
+  readMailRequestBody,
+  sourceFailureResponse,
   unsupportedVersionResponse,
 } from "./authorization";
 
@@ -92,5 +95,60 @@ describe("bodyAccountMismatchResponse", () => {
       requestId: "req-1",
       error: { code: "forbidden", retryable: false },
     });
+  });
+});
+
+describe("sourceFailureResponse", () => {
+  it("returns 429 for throttled failures and 503 for unavailable failures", async () => {
+    const throttled = sourceFailureResponse(
+      { status: "paused", reason: "throttled", retryAfterMs: 15_000 },
+      "req-1",
+    );
+    expect(throttled.status).toBe(429);
+    await expect(throttled.json()).resolves.toMatchObject({
+      requestId: "req-1",
+      error: { code: "throttled", retryable: true, retryAfterMs: 15_000 },
+    });
+
+    const unavailable = sourceFailureResponse(
+      { status: "paused", reason: "unavailable", retryAfterMs: 1000 },
+      "req-2",
+    );
+    expect(unavailable.status).toBe(503);
+    await expect(unavailable.json()).resolves.toMatchObject({
+      requestId: "req-2",
+      error: { code: "unavailable", retryable: true, retryAfterMs: 1000 },
+    });
+  });
+});
+
+describe("readMailRequestBody", () => {
+  it("returns 400 for malformed JSON and 503 for transport errors", async () => {
+    const baseRequest = {
+      nextUrl: new URL("http://localhost/api/mail/v1/accounts/acc-1/changes"),
+      headers: new Headers({ "x-request-id": "req-body" }),
+    };
+
+    const invalidResult = await readMailRequestBody({
+      ...baseRequest,
+      json: async () => {
+        throw new SyntaxError("Unexpected token");
+      },
+    } as unknown as NextRequest);
+    expect(invalidResult.ok).toBe(false);
+    if (!invalidResult.ok) {
+      expect(invalidResult.response.status).toBe(400);
+    }
+
+    const transportResult = await readMailRequestBody({
+      ...baseRequest,
+      json: async () => {
+        throw new Error("aborted");
+      },
+    } as unknown as NextRequest);
+    expect(transportResult.ok).toBe(false);
+    if (!transportResult.ok) {
+      expect(transportResult.response.status).toBe(503);
+    }
   });
 });

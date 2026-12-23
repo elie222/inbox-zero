@@ -1839,4 +1839,58 @@ describe("structured mailbox search", () => {
       expect(result.page.bodies?.[0]?.html).toBe("<p>hello world</p>");
     }
   });
+
+  it("classifies Gmail 429 rate-limit errors as throttled", async () => {
+    const source = createEmailProviderMailboxSource({
+      accountId: "acc-1",
+      provider: {
+        name: "google",
+        async getMailboxSyncPage() {
+          throw Object.assign(new Error("User-rate limit exceeded"), {
+            status: 429,
+            errors: [{ reason: "rateLimitExceeded" }],
+          });
+        },
+      } as unknown as EmailProvider,
+    });
+
+    const result = await source.readChanges({
+      session: { accountId: "acc-1", generation: "g1" },
+      requestId: "r-1",
+      position: { streamId: "primary", generation: "g1", checkpoint: "c0" },
+      pageSize: 50,
+      signal: new AbortController().signal,
+    });
+
+    expect(result).toEqual({
+      status: "paused",
+      retryAfterMs: 15_000,
+      reason: "throttled",
+    });
+  });
+
+  it("classifies Gmail insufficientPermissions errors as blocked_auth", async () => {
+    const source = createEmailProviderMailboxSource({
+      accountId: "acc-1",
+      provider: {
+        name: "google",
+        async getMailboxSyncPage() {
+          throw Object.assign(new Error("Insufficient Permission"), {
+            status: 403,
+            errors: [{ reason: "insufficientPermissions" }],
+          });
+        },
+      } as unknown as EmailProvider,
+    });
+
+    const result = await source.readChanges({
+      session: { accountId: "acc-1", generation: "g1" },
+      requestId: "r-1",
+      position: { streamId: "primary", generation: "g1", checkpoint: "c0" },
+      pageSize: 50,
+      signal: new AbortController().signal,
+    });
+
+    expect(result).toEqual({ status: "blocked_auth" });
+  });
 });

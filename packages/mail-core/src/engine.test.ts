@@ -565,6 +565,78 @@ describe("mail engine idle catch-up scheduling", () => {
     await harness.engine.close();
   });
 
+  it("backs off scope discovery for 15 minutes on blocked_auth until manual sync", async () => {
+    const harness = idleCatchUpHarness({ streamIds: ["inbox"] });
+    let discoveryCalls = 0;
+    const discoverScopes = harness.source.discoverScopes;
+    let blocked = true;
+    harness.source.discoverScopes = async (request) => {
+      discoveryCalls += 1;
+      if (blocked) return { status: "blocked_auth" };
+      return discoverScopes(request);
+    };
+    const recordConnection = vi.spyOn(harness.store, "recordConnection");
+
+    await harness.engine.runUntil(10_000);
+    expect(discoveryCalls).toBe(1);
+    expect(recordConnection).toHaveBeenCalledWith({
+      accountId: "acc-1",
+      connection: "blocked_auth",
+    });
+
+    // Still backed off after 14 minutes.
+    harness.advance(14 * 60_000);
+    await harness.engine.runUntil(harness.nowMs + 1000);
+    expect(discoveryCalls).toBe(1);
+
+    // Retries after 15 minutes.
+    harness.advance(60_000);
+    await harness.engine.runUntil(harness.nowMs + 1000);
+    expect(discoveryCalls).toBe(2);
+
+    // Manual requestSync resets blocked_auth backoff immediately.
+    blocked = false;
+    harness.advance(1000);
+    await harness.engine.requestSync(["acc-1"]);
+    await harness.engine.runUntil(harness.nowMs + 1000);
+    expect(discoveryCalls).toBe(3);
+    await harness.engine.close();
+  });
+
+  it("records blocked_auth and backs off assistant catch-up for 15 minutes", async () => {
+    let reads = 0;
+    const harness = idleCatchUpHarness({
+      streamIds: ["inbox"],
+      assistant: {
+        async read() {
+          reads += 1;
+          return { status: "blocked_auth" };
+        },
+      },
+    });
+    const recordConnection = vi.spyOn(harness.store, "recordConnection");
+
+    await harness.engine.runUntil(10_000);
+    expect(reads).toBe(1);
+    expect(recordConnection).toHaveBeenCalledWith({
+      accountId: "acc-1",
+      connection: "blocked_auth",
+    });
+
+    harness.advance(14 * 60_000);
+    await harness.engine.runUntil(harness.nowMs + 1000);
+    expect(reads).toBe(1);
+
+    harness.advance(60_000);
+    await harness.engine.runUntil(harness.nowMs + 1000);
+    expect(reads).toBe(2);
+
+    await harness.engine.requestSync(["acc-1"]);
+    await harness.engine.runUntil(harness.nowMs + 1000);
+    expect(reads).toBe(3);
+    await harness.engine.close();
+  });
+
   it("indexes the search backlog while idle and claims work between batches", async () => {
     const harness = idleCatchUpHarness({ streamIds: ["inbox"] });
     const events: string[] = [];

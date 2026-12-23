@@ -25,6 +25,7 @@ import {
   assertActionSucceeded,
   captureException,
   EmailProviderRateLimitError,
+  isBrowserNetworkError,
 } from "@/utils/error";
 import {
   addToArchiveSenderThreadQueue,
@@ -133,6 +134,7 @@ async function executeBulkOperation<T extends Row>({
 
   let failureCount = 0;
   let rateLimitError: EmailProviderRateLimitError | undefined;
+  let stoppedByNetworkError = false;
 
   const updateItemOptimistically = (item: T) => {
     const optimisticStatus = getNewStatus ? getNewStatus(item) : newStatus;
@@ -165,6 +167,9 @@ async function executeBulkOperation<T extends Row>({
       failureCount++;
       if (error instanceof EmailProviderRateLimitError) {
         rateLimitError = error;
+      } else if (isBrowserNetworkError(error)) {
+        stoppedByNetworkError = true;
+        captureException(error);
       } else if (!(error instanceof AutomaticUnsubscribeFailedError)) {
         captureException(error);
       }
@@ -176,7 +181,7 @@ async function executeBulkOperation<T extends Row>({
       });
     }
 
-    if (rateLimitError) break;
+    if (rateLimitError || stoppedByNetworkError) break;
   }
 
   let didRevalidateOnComplete = false;
@@ -206,9 +211,9 @@ async function executeBulkOperation<T extends Row>({
     };
   }
 
+  const succeeded = completed - failureCount;
   if (failureCount > 0) {
     await mutate();
-    const succeeded = total - failureCount;
     toast.error(errorMessage(failureCount), {
       id: toastId,
       description: i18n._(msg`${succeeded} of ${total} succeeded`),
@@ -224,7 +229,7 @@ async function executeBulkOperation<T extends Row>({
   return {
     stoppedByRateLimit: false,
     total,
-    successCount: total - failureCount,
+    successCount: succeeded,
     failureCount,
   };
 }

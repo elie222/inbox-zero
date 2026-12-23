@@ -407,7 +407,10 @@ export function createBackendOperationExecutor(input: {
         }),
         signal,
       });
-      const error = parseError(response);
+      if (response.status >= 500 && !parseError(response)) {
+        return { status: "uncertain", receiptId: null };
+      }
+      const error = readError(response);
       if (error) return mapExecutionError(error);
       return operationAdmitResultSchema.parse(response.json);
     },
@@ -425,7 +428,7 @@ export function createBackendOperationExecutor(input: {
         }),
         signal,
       });
-      const error = parseError(response);
+      const error = readError(response);
       if (error) return mapExecutionError(error);
       return operationAdmitResultSchema.parse(response.json);
     },
@@ -507,7 +510,13 @@ function readError(response: {
   const structured = parseError(response);
   if (structured) return structured;
   if (response.status === 401) {
-    return { error: { code: "blocked_auth", retryable: true } };
+    return {
+      error: {
+        code: "blocked_auth",
+        retryable: true,
+        retryAfterMs: UNSTRUCTURED_ERROR_RETRY_MS,
+      },
+    };
   }
   return {
     error: {
@@ -554,13 +563,12 @@ function mapReadError(error: Pick<MailHttpError, "error">) {
   };
 }
 
-function mapExecutionError(error: NonNullable<ReturnType<typeof parseError>>) {
-  if (!error) return { status: "uncertain" as const, receiptId: null };
+function mapExecutionError(error: Pick<MailHttpError, "error">) {
   if (error.error.code === "blocked_auth") {
     return {
       status: "not_dispatched" as const,
       reason: "blocked_auth" as const,
-      retryAfterMs: error.error.retryAfterMs ?? null,
+      retryAfterMs: error.error.retryAfterMs ?? UNSTRUCTURED_ERROR_RETRY_MS,
     };
   }
   if (error.error.code === "throttled") {

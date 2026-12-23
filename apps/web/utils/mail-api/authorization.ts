@@ -4,7 +4,10 @@ import {
 } from "@inboxzero/mail-core/protocol/mail-http";
 import type { NextRequest } from "next/server";
 import { NextResponse } from "next/server";
+import { createScopedLogger } from "@/utils/logger";
 import type { RequestWithEmailProvider } from "@/utils/middleware";
+
+const logger = createScopedLogger("mail-api/authorization");
 
 export async function readMailRequestBody(request: NextRequest) {
   try {
@@ -13,11 +16,20 @@ export async function readMailRequestBody(request: NextRequest) {
   } catch (error) {
     // A failed transport read can succeed on retry. Malformed JSON cannot.
     const invalid = error instanceof SyntaxError;
+    const requestId = mailRequestId(request);
+    if (!invalid) {
+      logger.warn("Failed to read mail request body", {
+        requestId,
+        path: request.nextUrl?.pathname,
+        errorName: error instanceof Error ? error.name : typeof error,
+        errorMessage: error instanceof Error ? error.message : String(error),
+      });
+    }
     return {
       ok: false,
       response: NextResponse.json(
         mailHttpErrorResponse({
-          requestId: mailRequestId(request),
+          requestId,
           code: invalid ? "invalid" : "unavailable",
           retryable: !invalid,
         }),
@@ -113,7 +125,7 @@ export function sourceFailureResponse(
       retryable: true,
       retryAfterMs: result.retryAfterMs,
     }),
-    { status: 503 },
+    { status: result.reason === "throttled" ? 429 : 503 },
   );
 }
 

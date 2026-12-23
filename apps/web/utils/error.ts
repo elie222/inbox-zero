@@ -109,10 +109,32 @@ export function attachLlmRepairMetadata(
   }
 }
 
+const BROWSER_NETWORK_ERROR_MESSAGES = new Set([
+  "Load failed",
+  "Failed to fetch",
+  "NetworkError when attempting to fetch resource",
+  "NetworkError when attempting to fetch resource.",
+]);
+
+// Browsers reject in-flight fetches with a TypeError when a tab is
+// backgrounded, navigated away from, or loses connectivity.
+export function isBrowserNetworkError(error: unknown): boolean {
+  return (
+    error instanceof TypeError &&
+    BROWSER_NETWORK_ERROR_MESSAGES.has(error.message)
+  );
+}
+
 export function captureException(
   error: unknown,
   context: CaptureExceptionContext = {},
 ) {
+  if (isBrowserNetworkError(error)) {
+    // biome-ignore lint/suspicious/noConsole: client-safe warning for transient browser network aborts
+    console.warn("Transient browser network error", error);
+    return;
+  }
+
   if (isKnownApiError(error) || isHandledUserKeyError(error)) {
     const logger = createScopedLogger("captureException");
     logger.warn("Known API error", { error, context });

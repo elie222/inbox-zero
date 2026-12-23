@@ -29,6 +29,7 @@ import {
   isContentFilterRefusal,
   isHandledUserKeyError,
   isAiQuotaExceededError,
+  isBrowserNetworkError,
   isKnownApiError,
   isInvalidAIModelError,
   isKnownOutlookError,
@@ -925,3 +926,37 @@ function createGmailApiError(reason: string, message: string) {
     errors: [{ message, reason }],
   });
 }
+
+describe("isBrowserNetworkError", () => {
+  it.each([
+    "Load failed",
+    "Failed to fetch",
+    "NetworkError when attempting to fetch resource",
+    "NetworkError when attempting to fetch resource.",
+  ])("matches browser network TypeError: %s", (message) => {
+    expect(isBrowserNetworkError(new TypeError(message))).toBe(true);
+  });
+
+  it("ignores non-TypeError errors and unrelated TypeErrors", () => {
+    expect(isBrowserNetworkError(new Error("Load failed"))).toBe(false);
+    expect(
+      isBrowserNetworkError(new TypeError("Cannot read properties of null")),
+    ).toBe(false);
+    expect(isBrowserNetworkError("Load failed")).toBe(false);
+  });
+
+  it("skips Sentry and warns in captureException", () => {
+    mockSentryCaptureException.mockClear();
+    const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const error = new TypeError("Load failed");
+
+    captureException(error);
+
+    expect(mockSentryCaptureException).not.toHaveBeenCalled();
+    expect(warnSpy).toHaveBeenCalledWith(
+      "Transient browser network error",
+      error,
+    );
+    warnSpy.mockRestore();
+  });
+});

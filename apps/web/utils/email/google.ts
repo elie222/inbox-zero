@@ -1734,7 +1734,12 @@ export class GmailProvider implements EmailProvider {
   ): Promise<ParsedMessage[]> {
     if (messageIds.length === 0) return [];
     if (messageIds.length === 1) {
-      return [await this.getMessage(messageIds[0])];
+      try {
+        return [await this.getMessage(messageIds[0])];
+      } catch (error) {
+        if (isGmailMessageNotFoundError(error)) return [];
+        throw error;
+      }
     }
 
     const GMAIL_BATCH_LIMIT = 100;
@@ -1749,14 +1754,19 @@ export class GmailProvider implements EmailProvider {
 
     // Preserve Gmail's original list/search ordering even if retries resolved
     // items out of order. Re-fetch any omitted ID individually so non-retryable
-    // per-message errors surface instead of silently dropping a message.
+    // per-message errors surface, while skipping messages deleted concurrently.
     const ordered: ParsedMessage[] = [];
     for (const id of messageIds) {
       const message = byId.get(id);
       if (message) {
         ordered.push(message);
       } else {
-        ordered.push(await this.getMessage(id));
+        try {
+          ordered.push(await this.getMessage(id));
+        } catch (error) {
+          if (isGmailMessageNotFoundError(error)) continue;
+          throw error;
+        }
       }
     }
     return ordered;
@@ -2530,4 +2540,12 @@ function gmailMailboxQuery(search: ProviderMailboxSearch): string {
   if (search.hasAttachment !== undefined)
     parts.push(search.hasAttachment ? "has:attachment" : "-has:attachment");
   return parts.join(" ");
+}
+
+function isGmailMessageNotFoundError(error: unknown): boolean {
+  const info = extractErrorInfo(error);
+  return (
+    info.status === 404 ||
+    /requested entity was not found/i.test(info.errorMessage)
+  );
 }
