@@ -622,8 +622,6 @@ const move_folder: ActionFunction<{
       errorMessage: "Destination folder not found",
     };
   }
-  // Not a success: removal learning would read it as the user undoing the move.
-  if (outcome === "thread_not_found") return { skipped: true };
 
   if (folderIdToUse !== originalFolderId && args.folderName) {
     after(() =>
@@ -636,6 +634,9 @@ const move_folder: ActionFunction<{
       }),
     );
   }
+
+  // Not a success: removal learning would read it as the user undoing the move.
+  if (outcome === "thread_not_found") return { skipped: true };
 };
 
 const integration: ActionFunction<{

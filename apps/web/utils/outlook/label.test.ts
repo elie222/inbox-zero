@@ -254,6 +254,70 @@ describe("archiveThread", () => {
     }
   });
 
+  it("propagates a non-404 error when a thread move fails with mixed 404 and 403 errors", async () => {
+    const { client, post } = createPagingClient([
+      { value: [{ id: "m1" }, { id: "m2" }] },
+    ]);
+    post
+      .mockRejectedValueOnce(
+        Object.assign(new Error("Not found"), {
+          statusCode: 404,
+          code: "ErrorItemNotFound",
+        }),
+      )
+      .mockRejectedValueOnce(
+        Object.assign(new Error("Access denied"), {
+          statusCode: 403,
+          code: "ErrorAccessDenied",
+        }),
+      );
+
+    await expect(
+      archiveThread({
+        client,
+        threadId: "thread-1",
+        ownerEmail: "user@example.com",
+        actionSource: "automation",
+        logger: createTestLogger(),
+      }),
+    ).rejects.toThrow("Access denied");
+  });
+
+  it("returns 404 when the thread has no messages to move", async () => {
+    const { client, post } = createPagingClient([{ value: [] }]);
+
+    await expect(
+      archiveThread({
+        client,
+        threadId: "thread-1",
+        ownerEmail: "user@example.com",
+        actionSource: "automation",
+        logger: createTestLogger(),
+      }),
+    ).resolves.toMatchObject({ status: 404 });
+
+    expect(post).not.toHaveBeenCalled();
+  });
+
+  it("returns 404 when the fallback finds no matching messages", async () => {
+    const { client, post } = createPagingClient([
+      { error: Object.assign(new Error("Filter failed"), { statusCode: 400 }) },
+      { value: [{ id: "other", conversationId: "other-thread" }] },
+    ]);
+
+    await expect(
+      archiveThread({
+        client,
+        threadId: "thread-1",
+        ownerEmail: "user@example.com",
+        actionSource: "automation",
+        logger: createTestLogger(),
+      }),
+    ).resolves.toMatchObject({ status: 404 });
+
+    expect(post).not.toHaveBeenCalled();
+  });
+
   it("does not mistake a failed folder check for a missing folder", async () => {
     const { client, post } = createPagingClient([
       { error: Object.assign(new Error("Access denied"), { statusCode: 403 }) },

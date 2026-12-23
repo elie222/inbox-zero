@@ -553,6 +553,26 @@ describe("runActionFunction", () => {
       expect(client.findFolderIdByPath).not.toHaveBeenCalled();
     });
 
+    it("still repairs the saved folder ID when the retry finds no message left to move", async () => {
+      const client = createMockEmailProvider({
+        moveThreadToFolder: vi
+          .fn()
+          .mockRejectedValueOnce(new MailFolderNotFoundError("old-id"))
+          .mockRejectedValueOnce(new MailThreadNotFoundError()),
+        findFolderIdByPath: vi.fn().mockResolvedValue("new-id"),
+      });
+
+      expect(isActionResultSkipped(await runMove(client))).toBe(true);
+      expect(prisma.action.updateMany).toHaveBeenCalledWith({
+        where: {
+          folderName: receiptsPath,
+          folderId: "old-id",
+          rule: { emailAccountId: "account-1" },
+        },
+        data: { folderId: "new-id" },
+      });
+    });
+
     it("reports a failure when the replacement folder disappears too", async () => {
       const client = createMockEmailProvider({
         moveThreadToFolder: vi

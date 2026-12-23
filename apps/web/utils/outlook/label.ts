@@ -437,6 +437,11 @@ export async function archiveThread({
     });
   }
 
+  if (messages.length === 0) {
+    logger.warn("Thread not found", { threadId, userEmail: ownerEmail });
+    return { status: 404, message: "Thread not found" };
+  }
+
   const archivePromise = runThreadMessageMutation({
     messageIds: messages.map((message) => message.id),
     threadId,
@@ -786,7 +791,7 @@ async function archiveThreadWithFallback({
   });
 
   try {
-    await processThreadMessagesFallback({
+    const matchedCount = await processThreadMessagesFallback({
       client,
       threadId,
       logger,
@@ -803,6 +808,10 @@ async function archiveThreadWithFallback({
         "No messages found for conversationId, skipping folder move",
       throwIfAllFail: true,
     });
+
+    if (matchedCount === 0) {
+      return { status: 404, message: "Thread not found" };
+    }
 
     try {
       await publishArchive({
