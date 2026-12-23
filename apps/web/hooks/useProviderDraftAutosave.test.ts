@@ -426,3 +426,34 @@ it.each([
   expect(save.mock.calls).toEqual([["original"], ["change"]]);
   current.unmount();
 });
+
+it("keeps autosaving after Strict Mode replays a reopened session with a pending write", async () => {
+  vi.useFakeTimers();
+  let finish!: () => void;
+  const pending = new Promise<void>((resolve) => {
+    finish = resolve;
+  });
+  const save = vi
+    .fn()
+    .mockResolvedValue(undefined)
+    .mockReturnValueOnce(pending);
+  const options = { enabled: true, sessionKey: "strict-reopen", save };
+  const first = renderHook(() =>
+    useProviderDraftAutosave({ ...options, getContent: () => "first" }),
+  );
+  act(() => first.result.current.capture());
+  await act(() => vi.advanceTimersByTimeAsync(3000));
+  first.unmount();
+
+  const reopened = renderHook(
+    () => useProviderDraftAutosave({ ...options, getContent: () => "second" }),
+    { reactStrictMode: true },
+  );
+  act(() => reopened.result.current.capture());
+  await act(() => vi.advanceTimersByTimeAsync(3000));
+  expect(save).toHaveBeenCalledExactlyOnceWith("first");
+  finish();
+  await act(() => vi.advanceTimersByTimeAsync(3000));
+  expect(save.mock.calls).toEqual([["first"], ["second"]]);
+  reopened.unmount();
+});

@@ -149,10 +149,11 @@ export function useProviderDraftAutosave<T>({
   useLayoutEffect(() => () => readPendingContent(), [readPendingContent]);
 
   useEffect(() => {
+    const previous = sessionKey ? sessions.get(sessionKey) : undefined;
+    // Effect replay can cancel this same hook while it inherits a pending save.
+    previous?.cancel();
     mounted.current = true;
     status.current = "running";
-    const previous = sessionKey ? sessions.get(sessionKey) : undefined;
-    previous?.cancel();
     const session = {
       cancel: () => {
         status.current = "superseded";
