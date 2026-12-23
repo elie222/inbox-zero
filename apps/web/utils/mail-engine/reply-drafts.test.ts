@@ -99,6 +99,21 @@ describe("local reply drafts", () => {
     expect((await getReplyDraft(replyIdentity))?.content).toEqual(content);
   });
 
+  it("does not clear a newer reply saved by another tab while send is settling", async () => {
+    const client = createRevisionCheckingClient();
+    setActiveMailClient(client as never);
+    const writer = createReplyDraftWriter(replyIdentity);
+    await writer.save(content);
+    const key = { accountId: "account", draftId: replyIdentity.messageId };
+    await client.saveDraft({
+      key,
+      expectedRevision: 1,
+      content: { subject: "New tab" },
+    });
+    await writer.clear();
+    expect((await client.readDraft(key)).content?.subject).toBe("New tab");
+  });
+
   it("does not retry late Undo over a newer engine draft", async () => {
     const client = createRevisionCheckingClient();
     setActiveMailClient(client as never);
@@ -1186,6 +1201,75 @@ describe("drafts still saving when the page is left", () => {
   afterEach(() => {
     vi.unstubAllGlobals();
     vi.resetModules();
+  });
+
+  it.each([
+    "pending",
+    "failed",
+    "conflict",
+  ])("keeps confirmed Undo across reload when recovery is %s", async (action) => {
+    const engine = createRevisionCheckingClient();
+    const page = await loadPage(engine);
+    const writer = page.drafts.createReplyDraftWriter(replyIdentity);
+    await writer.save(content);
+    const recover = await writer.clear();
+    const started = Promise.withResolvers<void>();
+    engine.saveDraft.mockImplementationOnce(async () => {
+      started.resolve();
+      if (action === "pending") return new Promise<never>(() => {});
+      throw new Error("offline");
+    });
+    const recovery = recover?.();
+    await started.promise;
+    if (action !== "pending") await recovery;
+    window.dispatchEvent(new Event("pagehide"));
+    expect(localStorage.length).toBe(1);
+    if (action === "conflict") {
+      await engine.saveDraft({
+        key: { accountId: "account", draftId: replyIdentity.messageId },
+        expectedRevision: 2,
+        content: {
+          clientState: JSON.stringify({
+            ...content,
+            updatedAt: 1,
+            values: { subject: "New tab" },
+          }),
+        },
+      });
+    }
+    vi.resetModules();
+    const next = await loadPage(engine);
+    const restored = await next.drafts.getReplyDraft(replyIdentity);
+    expect(restored?.content?.values.subject).toBe(
+      action === "conflict" ? "New tab" : "Reply",
+    );
+    expect(localStorage.length).toBe(0);
+  });
+
+  it.each([
+    "same content",
+    "provider metadata",
+  ])("discards the current offline backup after %s", async (change) => {
+    const page = await loadPage({
+      saveDraft: async () => {
+        throw new Error("offline");
+      },
+    });
+    const initial = { ...content, requestId: "session" };
+    await page.drafts.createReplyDraftWriter(replyIdentity).save(initial);
+    if (change === "same content")
+      await page.drafts.createReplyDraftWriter(replyIdentity, 1).save(initial);
+    else
+      await page.drafts.rememberProviderDraftMessage(
+        replyIdentity,
+        "session",
+        "message",
+      );
+    window.dispatchEvent(new Event("pagehide"));
+    expect(localStorage.length).toBe(1);
+    await page.drafts.createReplyDraftWriter(replyIdentity, 1).clear();
+    window.dispatchEvent(new Event("pagehide"));
+    expect(localStorage.length).toBe(0);
   });
 
   it("brings back the last keystrokes after a reload cuts their save short", async () => {

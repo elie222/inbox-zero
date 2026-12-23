@@ -476,6 +476,21 @@ describe("undo send", () => {
     }
   });
 
+  it("resumes pending draft cleanup when cancellation fails", async () => {
+    const { client } = createClient({ cancelStatus: "too_late" });
+    const { finish } = beginUndoSend({
+      i18n,
+      client,
+      operationId: "mutation",
+      emailAccountId: "account",
+      holdUntil: Date.now() + UNDO_SEND_DELAY_MS,
+      restoreComposer: vi.fn(),
+    });
+    const attempt = undoPendingSend();
+    expect(await finish({ status: "pending" })).toBe("complete");
+    expect(await attempt).toBe(false);
+  });
+
   it("reports uncertainty once when undo fails before the delivery callback", async () => {
     const { client, handle } = createClient({ cancelStatus: "too_late" });
     const { finish } = beginUndoSend({

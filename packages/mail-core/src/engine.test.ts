@@ -7,9 +7,13 @@ import type { OperationExecutor } from "./ports/operation-executor";
 import type { ConversationQuery, QueryHandle } from "./queries";
 
 describe("held send cancellation", () => {
-  it("aborts a stalled remote cancellation without unfreezing the draft", async () => {
+  it.each([
+    "cancelled",
+    "unavailable",
+  ] as const)("reconciles a timed-out cancellation when the retry returns %s", async (status) => {
     vi.useFakeTimers();
-    const cancelHeldSend = vi.fn();
+    const cancelHeldSend = vi.fn().mockResolvedValue({ status: "cancelled" });
+    let attempts = 0;
     const engine = createMailEngine({
       store: {
         cancelOperation: async () => ({ status: "too_late" }),
@@ -21,11 +25,13 @@ describe("held send cancellation", () => {
       executor: {
         ...idleExecutor(),
         cancel: ({ signal }) =>
-          new Promise((resolve) => {
-            signal.addEventListener("abort", () =>
-              resolve({ status: "unavailable" }),
-            );
-          }),
+          ++attempts === 2 && status === "cancelled"
+            ? Promise.resolve({ status })
+            : new Promise((resolve) => {
+                signal.addEventListener("abort", () =>
+                  resolve({ status: "unavailable" }),
+                );
+              }),
       },
       runtime: createHostRuntime(),
     });
@@ -35,8 +41,11 @@ describe("held send cancellation", () => {
         .cancelOperation({ accountId: "account", operationId: "send" })
         .then(settled);
       await vi.advanceTimersByTimeAsync(29_000);
-      expect(settled).toHaveBeenCalledWith({ status: "unavailable" });
-      expect(cancelHeldSend).not.toHaveBeenCalled();
+      expect(settled).toHaveBeenCalledWith({ status });
+      expect(attempts).toBe(2);
+      expect(cancelHeldSend).toHaveBeenCalledTimes(
+        status === "cancelled" ? 1 : 0,
+      );
     } finally {
       vi.useRealTimers();
       await engine.close();

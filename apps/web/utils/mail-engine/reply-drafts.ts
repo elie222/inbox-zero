@@ -61,6 +61,7 @@ type UnsavedReplyDraft = {
   identity: ReplyDraftIdentity;
   content: ReplyDraftContent;
   updatedAt: number;
+  recoveryRevision?: number | null;
   writerId: string;
   editId: string;
 };
@@ -375,10 +376,7 @@ export async function updateReplyDraftProviderState(
       providerDraftId: draftId,
       providerDraftCreationUnconfirmed: !draftId,
     };
-    drafts.set(draftKey(identity), {
-      ...current,
-      content: nextContent,
-    });
+    replaceProviderMetadata(current, nextContent);
     await persistEngineReplyDraft(identity, nextContent, epoch).catch(() => {});
     return draftId;
   });
@@ -400,7 +398,7 @@ export async function forgetReplyDraftProvider(
       providerDraftMessageIds: _messageIds,
       ...content
     } = current.content;
-    drafts.set(draftKey(identity), { ...current, content });
+    replaceProviderMetadata(current, content);
     await persistEngineReplyDraft(identity, content, epoch).catch(() => {});
   });
 }
@@ -421,7 +419,7 @@ export async function rememberProviderDraftMessage(
       ...current.content,
       providerDraftMessageIds: [...messageIds, messageId].slice(-50),
     };
-    drafts.set(draftKey(identity), { ...current, content: nextContent });
+    replaceProviderMetadata(current, nextContent);
     await persistEngineReplyDraft(identity, nextContent, epoch).catch(() => {});
     if (currentEpoch(identity.emailAccountId) !== epoch) return;
     notifyReplyDraftChange(identity);
@@ -529,7 +527,7 @@ export function createReplyDraftWriter(
         };
         drafts.set(key, next);
         if (content) draftWriters.set(next, writerId);
-      }
+      } else draftWriters.set(previous, writerId);
       const cleared = !content ? drafts.get(key) : undefined;
       // The list marks the thread as a draft from this change, so it
       // mustn't wait on the local save.
@@ -779,6 +777,17 @@ function recoveryForClearedDraft(
       if (drafts.get(key) !== cleared) return false;
       const client = getActiveMailClient();
       const updatedAt = Date.now();
+      const backup: UnsavedReplyDraft = {
+        identity: pickIdentity(cleared),
+        content,
+        updatedAt,
+        writerId: randomUuid(),
+        editId: randomUuid(),
+        recoveryRevision: expectedRevision,
+      };
+      if (unsavedWrites.has(key)) return false;
+      unsavedWrites.set(key, backup);
+      keepUnsavedReplyDraft(key, backup);
       if (client) {
         const saved = await client
           .saveDraft({
@@ -790,6 +799,10 @@ function recoveryForClearedDraft(
             content: engineDraftContent(cleared, content, updatedAt),
           })
           .catch(() => undefined);
+        if (saved?.status === "saved" || saved?.status === "conflict") {
+          if (unsavedWrites.get(key) === backup) unsavedWrites.delete(key);
+          forgetKeptReplyDraft(cleared, backup.editId);
+        }
         if (
           drafts.get(key) !== cleared ||
           client !== getActiveMailClient() ||
@@ -798,12 +811,14 @@ function recoveryForClearedDraft(
           return false;
         if (saved) rememberEngineRevision(cleared, saved);
       }
-      drafts.set(key, {
+      const restored = {
         ...cleared,
         revision: cleared.revision + 1,
         content,
         updatedAt,
-      });
+      };
+      drafts.set(key, restored);
+      draftWriters.set(restored, backup.writerId);
       notifyReplyDraftChange(cleared);
       return true;
     });
@@ -874,19 +889,13 @@ async function persistEngineReplyDraft(
   if (!client || currentEpoch(identity.emailAccountId) !== epoch) return false;
   const draftId = engineDraftId(identity);
   if (content == null) {
-    const current = await client.readDraft({
-      accountId: identity.emailAccountId,
-      draftId,
-    });
-    if (
-      current.status !== "found" ||
-      currentEpoch(identity.emailAccountId) !== epoch ||
-      getActiveMailClient() !== client
-    )
-      return false;
+    // A fresh read would authorize clearing an edit committed by another tab.
+    const key = draftKey(identity);
+    const expectedRevision = engineRevisions.get(key);
+    if (expectedRevision === undefined) return false;
     const cleared = await client.saveDraft({
       key: { accountId: identity.emailAccountId, draftId },
-      expectedRevision: current.draftRevision,
+      expectedRevision,
       content: {
         to: [],
         cc: [],
@@ -901,6 +910,12 @@ async function persistEngineReplyDraft(
       getActiveMailClient() !== client
     )
       return false;
+    if (cleared.status === "conflict") {
+      drafts.delete(key);
+      engineRevisions.delete(key);
+      await loadEngineReplyDraft(identity);
+      return false;
+    }
     rememberEngineRevision(identity, cleared);
     return cleared.status === "saved";
   }
@@ -1051,24 +1066,33 @@ function engineDraftContent(
 
 function keepUnsavedReplyDrafts() {
   for (const flush of leaveFlushers) flush();
-  for (const [key, unsaved] of unsavedWrites) {
-    const storageKey = `${UNSAVED_DRAFT_KEY_PREFIX}${key}`;
-    // Another tab may have kept a later edit of the same draft.
-    if ((readKeptReplyDraft(storageKey)?.updatedAt ?? 0) > unsaved.updatedAt)
-      continue;
-    const kept: KeptReplyDraft = {
-      ...unsaved,
-      // The edit may not have reached the writer, which would add these.
-      content: withProviderReferences(
-        unsaved.content,
-        drafts.get(key)?.content,
-      ),
-      engineRevision: engineRevisions.get(key) ?? null,
-    };
-    try {
-      localStorage.setItem(storageKey, JSON.stringify(kept));
-    } catch {}
-  }
+  for (const [key, unsaved] of unsavedWrites)
+    keepUnsavedReplyDraft(key, unsaved);
+}
+
+function keepUnsavedReplyDraft(key: string, unsaved: UnsavedReplyDraft) {
+  const storageKey = `${UNSAVED_DRAFT_KEY_PREFIX}${key}`;
+  // Another tab may have kept a later edit of the same draft.
+  const existing = readKeptReplyDraft(storageKey);
+  if (
+    existing &&
+    (existing.updatedAt > unsaved.updatedAt ||
+      (unsaved.recoveryRevision !== undefined &&
+        existing.editId !== unsaved.editId))
+  )
+    return;
+  const kept: KeptReplyDraft = {
+    ...unsaved,
+    // The edit may not have reached the writer, which would add these.
+    content: withProviderReferences(unsaved.content, drafts.get(key)?.content),
+    engineRevision:
+      unsaved.recoveryRevision !== undefined
+        ? unsaved.recoveryRevision
+        : (engineRevisions.get(key) ?? null),
+  };
+  try {
+    localStorage.setItem(storageKey, JSON.stringify(kept));
+  } catch {}
 }
 
 /**
@@ -1110,7 +1134,12 @@ async function recoverKeptReplyDraft(kept: KeptReplyDraft) {
           expectedRevision,
           content: engineDraftContent(identity, content, kept.updatedAt),
         });
-        if (saved.status !== "conflict" || attempt > 0) break;
+        if (
+          saved.status !== "conflict" ||
+          attempt > 0 ||
+          kept.recoveryRevision !== undefined
+        )
+          break;
         if (
           currentEpoch(identity.emailAccountId) !== epoch ||
           getActiveMailClient() !== client ||
@@ -1178,6 +1207,16 @@ function readKeptReplyDraft(storageKey: string) {
     )
       return parsed;
   } catch {}
+}
+
+function replaceProviderMetadata(
+  current: StoredReplyDraft,
+  content: ReplyDraftContent,
+) {
+  const next = { ...current, content };
+  drafts.set(draftKey(current), next);
+  const owner = draftWriters.get(current);
+  if (owner) draftWriters.set(next, owner);
 }
 
 function discardDraftBackup(draft: StoredReplyDraft) {

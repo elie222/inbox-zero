@@ -178,26 +178,27 @@ function finishUndoSend(
   const result = current ? settleUndo(current, outcome.status) : "complete";
   if (outcome.status !== "sent" || result === "undone") {
     toast.dismiss(toastId);
-    if (outcome.status !== "uncertain" || result === "undone") return result;
-
-    // Warn even if cancellation never answers. Only a confirmed undo keeps
-    // the draft once the cancellation request settles.
-    const warning = outcome.ownsNotification
-      ? toastError({
-          description: t(
-            i18n,
-          )`This reply may have been sent. Check Sent before retrying.`,
-        })
-      : undefined;
-    if (
-      current?.state.status === "timedOut" ||
-      current?.state.status === "uncertain"
-    ) {
-      if (current.state.warning !== undefined)
-        toast.dismiss(current.state.warning);
-      current.state.warning = warning;
+    if (result === "undone") return result;
+    if (outcome.status === "uncertain") {
+      // Warn even if cancellation never answers. Only a confirmed undo keeps
+      // the draft once the cancellation request settles.
+      const warning = outcome.ownsNotification
+        ? toastError({
+            description: t(
+              i18n,
+            )`This reply may have been sent. Check Sent before retrying.`,
+          })
+        : undefined;
+      if (
+        current?.state.status === "timedOut" ||
+        current?.state.status === "uncertain"
+      ) {
+        if (current.state.warning !== undefined)
+          toast.dismiss(current.state.warning);
+        current.state.warning = warning;
+      }
     }
-    if (current?.state.status !== "uncertain") return result;
+    if (!current || !("result" in current.state)) return result;
     return current.state.result.then((cancelled) => {
       if (!cancelled) return "complete" as const;
       return "undone" as const;
