@@ -28,10 +28,13 @@ export const GET = withEmailAccount(
     // A new chat has no row until its first message, so a missing chat is
     // empty. Only the user's own accounts get the mismatch error, so other
     // users' chat ids look the same as unknown ones.
-    if (
-      !chat &&
-      (await isChatInOtherAccountOfUser({ chatId, userId, emailAccountId }))
-    ) {
+    if (chat) return NextResponse.json(chat);
+    const owner = await prisma.chat.findFirst({
+      where: { id: chatId, deletedAt: null, emailAccount: { userId } },
+      select: { emailAccountId: true },
+    });
+    if (!owner) return NextResponse.json(null);
+    if (owner.emailAccountId !== emailAccountId) {
       request.logger.warn("Chat belongs to another email account", { chatId });
       return NextResponse.json(
         {
@@ -43,7 +46,8 @@ export const GET = withEmailAccount(
       );
     }
 
-    return NextResponse.json(chat);
+    // The first send created the chat between the two reads.
+    return NextResponse.json(await getChat({ chatId, emailAccountId }));
   },
 );
 
@@ -189,21 +193,4 @@ async function deleteChat({
   emailAccountId: string;
 }) {
   return softDeleteChat({ chatId, emailAccountId });
-}
-
-async function isChatInOtherAccountOfUser({
-  chatId,
-  userId,
-  emailAccountId,
-}: {
-  chatId: string;
-  userId: string;
-  emailAccountId: string;
-}) {
-  const chat = await prisma.chat.findFirst({
-    where: { id: chatId, deletedAt: null, emailAccount: { userId } },
-    select: { emailAccountId: true },
-  });
-  // The first send may have created this chat since the initial lookup.
-  return chat !== null && chat.emailAccountId !== emailAccountId;
 }

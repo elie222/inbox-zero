@@ -20,6 +20,12 @@ vi.mock("./download-queue", () => ({
 const MiB = 1024 * 1024;
 const image = {
   filename: "image.png",
+  headers: {
+    "content-description": "image.png",
+    "content-id": "file",
+    "content-transfer-encoding": "base64",
+    "content-type": "image/png",
+  },
   mimeType: "image/png",
   size: MiB,
   attachmentId: "file",
@@ -105,9 +111,11 @@ it("does not expose MIME-spoofed documents as image previews", async () => {
 
 function rasterBlob() {
   return new Blob([
-    Buffer.from(
-      "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aX1sAAAAASUVORK5CYII=",
-      "base64",
+    new Uint8Array(
+      Buffer.from(
+        "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aX1sAAAAASUVORK5CYII=",
+        "base64",
+      ),
     ),
   ]);
 }

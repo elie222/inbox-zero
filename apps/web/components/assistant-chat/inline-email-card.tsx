@@ -885,69 +885,65 @@ function EmailPreview({
       </Button>
     </div>
   );
-  const body = (
+  const content = (
     <OpenedConversationAttachments
       emailAccountId={emailAccountId}
       threadId={threadId}
       allowUncached
     >
-      {historyNotice}
-      {pages[index].map((message) => (
-        <div
-          key={message.id}
-          className="border-b py-3 first:pt-0 last:border-0 last:pb-0"
-        >
-          {showDetails ? (
-            <EmailDetails message={message} />
-          ) : (
-            data.thread.messages.length > 1 && (
-              <div className="mb-2 text-xs font-medium">
-                {message.headers?.from}
-              </div>
-            )
-          )}
-          {!missingBodyIds?.has(message.id) &&
-            failedBodyRetries?.has(message.id) && (
-              <MessageBodyRetry
-                retry={() => failedBodyRetries.get(message.id)?.()}
-              />
-            )}
-          {missingBodyIds?.has(message.id) ? (
-            <div className="text-sm text-muted-foreground">
-              {message.snippet || t`No content available.`}
-              <MessageBodyRetry retry={() => retryBody?.(message.id)} />
-            </div>
-          ) : message.textHtml ? (
-            <HtmlEmail
-              allowRemoteImages={false}
-              emailAccountId={emailAccountId}
-              html={message.textHtml}
-              inlineAttachments={message.inline}
-              messageId={message.id}
-            />
-          ) : (
-            <PlainEmail
-              text={
-                message.textPlain || message.snippet || t`No content available.`
-              }
-            />
-          )}
-
-          {message.attachments?.length ? (
-            <EmailAttachments message={message} />
-          ) : null}
-        </div>
-      ))}
-    </OpenedConversationAttachments>
-  );
-
-  const content = (
-    <>
       {controls}
       <div key={index} className="max-h-[32rem] overflow-auto px-4 py-3">
-        {body}
+        {historyNotice}
+        {pages[index].map((message) => (
+          <div
+            key={message.id}
+            className="border-b py-3 first:pt-0 last:border-0 last:pb-0"
+          >
+            {showDetails ? (
+              <EmailDetails message={message} />
+            ) : (
+              data.thread.messages.length > 1 && (
+                <div className="mb-2 text-xs font-medium">
+                  {message.headers?.from}
+                </div>
+              )
+            )}
+            {!missingBodyIds?.has(message.id) &&
+              failedBodyRetries?.has(message.id) && (
+                <MessageBodyRetry
+                  retry={() => failedBodyRetries.get(message.id)?.()}
+                />
+              )}
+            {missingBodyIds?.has(message.id) ? (
+              <div className="text-sm text-muted-foreground">
+                {message.snippet || t`No content available.`}
+                <MessageBodyRetry retry={() => retryBody?.(message.id)} />
+              </div>
+            ) : message.textHtml ? (
+              <HtmlEmail
+                allowRemoteImages={false}
+                emailAccountId={emailAccountId}
+                html={message.textHtml}
+                inlineAttachments={message.inline}
+                messageId={message.id}
+              />
+            ) : (
+              <PlainEmail
+                text={
+                  message.textPlain ||
+                  message.snippet ||
+                  t`No content available.`
+                }
+              />
+            )}
+
+            {message.attachments?.length ? (
+              <EmailAttachments message={message} />
+            ) : null}
+          </div>
+        ))}
       </div>
-    </>
+    </OpenedConversationAttachments>
   );
   if (compact) return content;
 

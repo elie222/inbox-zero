@@ -4,6 +4,8 @@ import {
   useContext,
   useLayoutEffect,
   useMemo,
+  useRef,
+  useState,
   type ReactNode,
 } from "react";
 import { AttachmentPreviewProvider } from "./AttachmentPreview";
@@ -11,6 +13,10 @@ import { createOpenedConversationAttachments } from "@/utils/attachments/opened-
 const Context = createContext<
   ReturnType<typeof createOpenedConversationAttachments> | undefined
 >(undefined);
+const Downloads = createContext<ReturnType<typeof useDownloadOwner> | null>(
+  null,
+);
+
 export function OpenedConversationAttachments({
   emailAccountId,
   threadId,
@@ -59,11 +65,33 @@ export function OpenedConversationAttachments({
   return (
     <Context.Provider value={session}>
       <AttachmentPreviewProvider key={`${emailAccountId}:${threadId}`}>
-        {children}
+        <AttachmentDownloads>{children}</AttachmentDownloads>
       </AttachmentPreviewProvider>
     </Context.Provider>
   );
 }
 export function useOpenedConversationAttachments() {
   return useContext(Context);
+}
+
+export function AttachmentDownloads({ children }: { children: ReactNode }) {
+  const downloads = useDownloadOwner();
+  return <Downloads.Provider value={downloads}>{children}</Downloads.Provider>;
+}
+
+export function useAttachmentDownloads() {
+  const downloads = useContext(Downloads);
+  if (!downloads) throw new Error("AttachmentDownloads provider is missing");
+  return downloads;
+}
+
+function useDownloadOwner() {
+  const [active, setActive] = useState(new Map<string, string>());
+  const controller = useRef<AbortController | null>(null);
+  useLayoutEffect(() => {
+    const current = new AbortController();
+    controller.current = current;
+    return () => current.abort();
+  }, []);
+  return { active, controller, setActive };
 }

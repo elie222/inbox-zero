@@ -26,3 +26,17 @@ For isolated SQL query timings, run
 `pnpm exec tsx packages/mail-sqlite/scripts/benchmark-queries.ts` from the repository root.
 `packages/mail-sqlite/scripts/benchmark-body-compression.ts` measures body
 storage, backfill batches, and conversation reads on a synthetic mailbox.
+
+## Rolling back a mailbox owner
+
+Do not run an older owner that lacks deletion tracking against an upgraded
+store. It can advance the sync checkpoint past a deletion for a message that
+was never stored locally. Reopening the database with the newer owner cannot
+reconstruct that event from the checkpoint.
+
+Before rollback, stop the owner and preserve a consistent SQLite backup,
+including pending operations. Use an isolated store for the older owner.
+Resume with the upgraded owner on the preserved store and let sync catch up.
+Reconcile pending operations before replaying them. If the checkpoint has
+expired or the older owner already advanced it, treat deletion history as
+incomplete. A fresh provider read cannot guarantee recovery of missed events.

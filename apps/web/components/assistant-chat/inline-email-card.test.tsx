@@ -17,6 +17,7 @@ import {
   InlineEmailList,
 } from "@/components/assistant-chat/inline-email-card";
 import { useChatThread } from "@/components/assistant-chat/use-chat-thread";
+import { fetchAttachment, saveBlob } from "@/utils/attachments/download";
 import { getEmailUrlForMessage } from "@/utils/url";
 import { createStore, Provider as JotaiProvider } from "jotai";
 import { mailPreviewAtom, mailScreenMountedAtom } from "@/store/mail-preview";
@@ -132,8 +133,20 @@ vi.mock("@/components/email-list/EmailContents", () => ({
   PlainEmail: ({ text }: { text: string }) => <pre>{text}</pre>,
 }));
 
-vi.mock("@/components/email-list/EmailAttachments", () => ({
-  EmailAttachments: () => <div>Attachments</div>,
+vi.mock("@/utils/attachments/download-queue", () => ({
+  queueAttachmentDownload: ({
+    download,
+    signal,
+  }: {
+    download: (signal: AbortSignal) => Promise<unknown>;
+    signal: AbortSignal;
+  }) => download(signal),
+}));
+
+vi.mock("@/utils/attachments/download", () => ({
+  getAttachmentUrl: () => "/file",
+  fetchAttachment: vi.fn(),
+  saveBlob: vi.fn(),
 }));
 
 afterEach(() => {
@@ -1525,6 +1538,72 @@ describe("InlineEmailCard", () => {
     });
     rerender(card());
     expect(mutate).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps downloads active across pages and cancels them on close", async () => {
+    const messages = Array.from({ length: 6 }, (_, index) => ({
+      id: String(index),
+      textPlain: "Reply",
+      attachments:
+        index === 5
+          ? [
+              {
+                filename: "notes.zip",
+                attachmentId: "file",
+                mimeType: "application/zip",
+                size: 40,
+              },
+            ]
+          : [],
+    }));
+    mockUseSWR.mockReturnValue({ data: { thread: { messages } } });
+    const pending = Promise.withResolvers<Blob>();
+    vi.mocked(fetchAttachment)
+      .mockReturnValueOnce(pending.promise)
+      .mockReturnValueOnce(new Promise(() => {}));
+    const { unmount } = render(
+      <InlineEmailCard threadid="thread-1">Summary</InlineEmailCard>,
+    );
+    fireEvent.click(screen.getByRole("button", { name: /Summary/ }));
+    const download = () =>
+      screen.getByRole("button", { name: "Download notes.zip" });
+    fireEvent.click(download());
+    fireEvent.click(screen.getByRole("button", { name: "Previous messages" }));
+    expect(vi.mocked(fetchAttachment).mock.calls[0][0].signal?.aborted).toBe(
+      false,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Next messages" }));
+    expect(download().hasAttribute("disabled")).toBe(true);
+    const blob = new Blob(["notes"]);
+    await act(async () => pending.resolve(blob));
+    expect(saveBlob).toHaveBeenCalledWith(blob, "notes.zip");
+    fireEvent.click(download());
+    unmount();
+    expect(vi.mocked(fetchAttachment).mock.calls[1][0].signal?.aborted).toBe(
+      true,
+    );
+  });
+
+  it("shares the speculative attachment budget across conversation pages", () => {
+    const messages = Array.from({ length: 10 }, (_, index) => ({
+      id: String(index),
+      textPlain: "Reply",
+      attachments: [
+        {
+          filename: "image.png",
+          attachmentId: "file",
+          mimeType: "image/png",
+          size: 1024 * 1024,
+        },
+      ],
+    }));
+    mockUseSWR.mockReturnValue({ data: { thread: { messages } } });
+    vi.mocked(fetchAttachment).mockReturnValue(new Promise(() => {}));
+    render(<InlineEmailCard threadid="thread-1">Summary</InlineEmailCard>);
+    fireEvent.click(screen.getByRole("button", { name: /Summary/ }));
+    expect(fetchAttachment).toHaveBeenCalledTimes(3);
+    fireEvent.click(screen.getByRole("button", { name: "Previous messages" }));
+    expect(fetchAttachment).toHaveBeenCalledTimes(3);
   });
 
   it("mounts only one page of bodies and keeps every older reply reachable", () => {

@@ -3,9 +3,13 @@
 import { Trans, useLingui } from "@lingui/react/macro";
 import { useAttachmentPreview } from "./AttachmentPreview";
 import { getAttachmentFileType } from "./attachment-file-type";
-import { useOpenedConversationAttachments } from "./OpenedConversationAttachments";
+import {
+  useOpenedConversationAttachments,
+  AttachmentDownloads,
+  useAttachmentDownloads,
+} from "./OpenedConversationAttachments";
 import Image from "next/image";
-import { useEffect, useState, useRef, type ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { Button } from "@/components/ui/button";
 import { DownloadIcon, ImageIcon, Loader2 } from "lucide-react";
 import type { ThreadMessage } from "@/components/email-list/types";
@@ -25,10 +29,23 @@ import {
 type Attachment = NonNullable<ThreadMessage["attachments"]>[number];
 
 export function EmailAttachments({ message }: { message: ThreadMessage }) {
+  const session = useOpenedConversationAttachments();
+  const { emailAccountId } = useAccount();
+  const rows = <AttachmentRows message={message} />;
+  if (session) return rows;
+  return (
+    <AttachmentDownloads key={JSON.stringify([emailAccountId, message.id])}>
+      {rows}
+    </AttachmentDownloads>
+  );
+}
+
+function AttachmentRows({ message }: { message: ThreadMessage }) {
+  const downloads = useAttachmentDownloads();
   const { t } = useLingui();
   const { emailAccountId } = useAccount();
   const openPreview = useAttachmentPreview();
-  const [downloading, setDownloading] = useState<string>();
+  const downloading = downloads.active.get(message.id);
   const attachments = message.attachments ?? [];
 
   const urlFor = (attachment: Attachment) =>
@@ -52,17 +69,10 @@ export function EmailAttachments({ message }: { message: ThreadMessage }) {
       )
     : [];
 
-  const controller = useRef(new AbortController());
-  useEffect(() => {
-    if (!emailAccountId || !message.id) return;
-    const current = new AbortController();
-    controller.current = current;
-    return () => current.abort();
-  }, [emailAccountId, message.id]);
-
   const download = async (targets: Attachment[], id: string) => {
-    const signal = controller.current.signal;
-    setDownloading(id);
+    const signal = downloads.controller.current?.signal;
+    if (!signal || signal.aborted || downloading) return;
+    downloads.setActive((current) => new Map(current).set(message.id, id));
 
     // Fetch everything first so the saves run back-to-back, and keep going
     // past a failed file so the rest still download.
@@ -76,8 +86,12 @@ export function EmailAttachments({ message }: { message: ThreadMessage }) {
         }),
       })),
     );
-    setDownloading(undefined);
     if (signal.aborted) return;
+    downloads.setActive((current) => {
+      const next = new Map(current);
+      next.delete(message.id);
+      return next;
+    });
 
     let failed = 0;
     for (const result of results) {
