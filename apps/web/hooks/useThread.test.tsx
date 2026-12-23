@@ -4,7 +4,7 @@ import { act, renderHook, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { ConversationView } from "@inboxzero/mail-core/ports/mail-store";
 import type { QuerySnapshot } from "@inboxzero/mail-core/queries";
-import { useThread } from "./useThread";
+import { useConversationMembership, useThread } from "./useThread";
 
 const mail = vi.hoisted(() => ({
   client: {
@@ -31,6 +31,32 @@ describe("useThread", () => {
     vi.clearAllMocks();
     mail.client.ensureMessageContent.mockResolvedValue({ status: "scheduled" });
     mail.client.requestSync.mockResolvedValue({ status: "scheduled" });
+  });
+
+  it("only uses targeted deletion checks current with the mailbox", () => {
+    const ids = new Set(["middle", "removed"]);
+    const checked = view({
+      matchedMessageIds: ["middle"],
+      deletedMessageIds: ["removed"],
+    });
+    mail.client.observeConversation.mockReturnValue(
+      handle(readySnapshot(checked)),
+    );
+    const { result, rerender } = renderHook(
+      (sequence: number) =>
+        useConversationMembership("account", "c-1", ids, {
+          databaseEpoch: "epoch",
+          sequence,
+        }),
+      { initialProps: 1 },
+    );
+    expect(mail.client.observeConversation).toHaveBeenCalledWith(
+      { accountId: "account", conversationId: "c-1" },
+      expect.objectContaining({ checkMessageIds: ["middle", "removed"] }),
+    );
+    expect(result.current?.matchedMessageIds).toEqual(["middle"]);
+    rerender(2);
+    expect(result.current).toBeUndefined();
   });
 
   it("projects an engine conversation onto the reader thread", async () => {

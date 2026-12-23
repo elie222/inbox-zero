@@ -1244,11 +1244,24 @@ export async function createSqliteMailStore(
             page.pageSize + 1,
           ],
         );
+        const checkedIds = page.checkMessageIds;
+        const membershipFilter = checkedIds
+          ? "AND message_id IN (SELECT value FROM json_each(?))"
+          : "";
+        const membershipParams = [key.accountId, key.conversationId];
+        if (checkedIds) membershipParams.push(JSON.stringify(checkedIds));
         const deleted = await tx.query(
           `SELECT message_id FROM messages
-           WHERE account_id = ? AND conversation_id = ? AND deleted = 1 LIMIT 1001`,
-          [key.accountId, key.conversationId],
+           WHERE account_id = ? AND conversation_id = ? AND deleted = 1 ${membershipFilter} LIMIT 1001`,
+          membershipParams,
         );
+        const matched = checkedIds
+          ? await tx.query(
+              `SELECT message_id FROM effective_messages
+               WHERE account_id = ? AND conversation_id = ? AND in_draft = 0 ${membershipFilter}`,
+              membershipParams,
+            )
+          : undefined;
         const recentMessages =
           rows.length > page.pageSize
             ? await tx.query(
@@ -1285,6 +1298,9 @@ export async function createSqliteMailStore(
           revision,
           view: {
             key,
+            ...(matched && {
+              matchedMessageIds: matched.map((row) => String(row.message_id)),
+            }),
             ...(deleted.length > 0 && {
               deletedMessageIds:
                 deleted.length > 1000

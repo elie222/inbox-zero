@@ -23,6 +23,12 @@ const EMPTY_SNAPSHOT: QuerySnapshot<ConversationView> = {
   error: null,
 };
 
+const EMPTY_HANDLE = {
+  getSnapshot: () => EMPTY_SNAPSHOT,
+  subscribe: () => () => undefined,
+  close: () => undefined,
+};
+
 export function useThread(
   {
     id,
@@ -50,11 +56,7 @@ export function useThread(
       : CONVERSATION_PAGE_SIZE;
   const createHandle = useCallback(() => {
     if (!client || !emailAccountId || !id) {
-      return {
-        getSnapshot: () => EMPTY_SNAPSHOT,
-        subscribe: () => () => undefined,
-        close: () => undefined,
-      };
+      return EMPTY_HANDLE;
     }
     return client.observeConversation(
       { accountId: emailAccountId, conversationId: id },
@@ -130,9 +132,39 @@ export function useThread(
     error,
     isLoading,
     isValidating: snapshot.refreshing,
+    revision: snapshot.revision,
     mutate,
     localAvailability,
   };
+}
+
+export function useConversationMembership(
+  emailAccountId: string,
+  id: string,
+  messageIds: Set<string> | undefined,
+  revision: QuerySnapshot<ConversationView>["revision"],
+) {
+  const client = useOptionalMailClient();
+  const createHandle = useCallback(() => {
+    if (!client || !messageIds?.size || messageIds.size > 1000) {
+      return EMPTY_HANDLE;
+    }
+    return client.observeConversation(
+      { accountId: emailAccountId, conversationId: id },
+      { after: null, pageSize: 1, checkMessageIds: [...messageIds] },
+    );
+  }, [client, emailAccountId, id, messageIds]);
+  const snapshot = useQuerySnapshot(createHandle);
+  // Never apply deletion evidence older than the current mailbox view.
+  if (
+    !snapshot.data?.matchedMessageIds ||
+    !revision ||
+    !snapshot.revision ||
+    snapshot.revision.databaseEpoch !== revision.databaseEpoch ||
+    snapshot.revision.sequence < revision.sequence
+  )
+    return;
+  return snapshot.data;
 }
 
 function conversationQueryError(

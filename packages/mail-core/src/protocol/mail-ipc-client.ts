@@ -55,6 +55,7 @@ export function createMailIpcClient(
         key,
         after: page.after,
         pageSize: page.pageSize,
+        checkMessageIds: page.checkMessageIds,
       })),
     observeOperation: (key) =>
       observeSnapshot(observation, "observeOperation", () => key),

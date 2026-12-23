@@ -43,7 +43,15 @@ import type {
 } from "../sync";
 import type { MessageAttachmentDescriptor, MessageMetadata } from "../messages";
 
+export type ConversationPage = {
+  after: string | null;
+  pageSize: number;
+  /** Check membership outside the loaded page for up to 1000 message IDs. */
+  checkMessageIds?: string[];
+};
+
 export type ConversationView = {
+  matchedMessageIds?: string[];
   key: ConversationKey;
   messages: Array<{
     key: MessageKey;
@@ -372,7 +380,7 @@ export interface MailStore {
   ): Promise<ContactSuggestion[]>;
   readConversation(
     key: ConversationKey,
-    page: { after: string | null; pageSize: number },
+    page: ConversationPage,
   ): Promise<{ revision: LocalRevision; view: ConversationView }>;
   readDraft(key: DraftKey): Promise<DraftReadResult>;
   /**

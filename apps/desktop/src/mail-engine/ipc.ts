@@ -141,6 +141,7 @@ export function openMailIpcObservation(
       return engine.observeConversation(request.payload.key, {
         after: request.payload.after,
         pageSize: request.payload.pageSize,
+        checkMessageIds: request.payload.checkMessageIds,
       });
     case "observeOperation":
       return engine.observeOperation(request.payload);

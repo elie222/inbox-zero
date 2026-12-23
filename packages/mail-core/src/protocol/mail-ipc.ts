@@ -13,6 +13,7 @@ import {
   conversationKeySchema,
   draftKeySchema,
   messageKeySchema,
+  messageIdSchema,
   operationKeySchema,
   accountIdSchema,
 } from "../identities";
@@ -131,6 +132,7 @@ export const mailIpcRequestSchema = z.discriminatedUnion("method", [
       key: conversationKeySchema,
       after: z.string().nullable(),
       pageSize: z.number().int().min(1).max(100),
+      checkMessageIds: z.array(messageIdSchema).max(1000).optional(),
     }),
   }),
   z.object({

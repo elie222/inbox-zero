@@ -30,8 +30,10 @@ const mockArchiveThreadAction = vi.fn();
 const mockMarkReadThreadAction = vi.fn();
 const mockUseSWR = vi.fn();
 const mockLocalThread = vi.fn();
+const mockMembership = vi.fn();
 vi.mock("@/hooks/useThread", () => ({
   useThread: () => mockLocalThread(),
+  useConversationMembership: () => mockMembership(),
 }));
 const mockQueueAction = vi.fn();
 
@@ -811,6 +813,39 @@ describe("InlineEmailCard", () => {
     mockUseSWR.mockReturnValue({ data: local, mutate });
     rerender();
     expect(result.current.data?.thread.messages).toEqual([a, b]);
+  });
+
+  it("checks provider IDs beyond both local windows when deletions overflow", () => {
+    const messages = [
+      "first",
+      "middle",
+      "provider-only",
+      "deleted",
+      "last",
+    ].map((id) => ({ id }));
+    mockUseSWR.mockReturnValue({
+      data: { thread: { id: "thread-1", messages } },
+    });
+    mockLocalThread.mockReturnValue({
+      data: { thread: { id: "thread-1", messages: [messages[0]] } },
+      localAvailability: {
+        deletedMessageIds: "overflow",
+        recentNonDraftMessageIds: ["last"],
+      },
+    });
+    mockMembership.mockReturnValue({
+      matchedMessageIds: ["middle"],
+      deletedMessageIds: ["deleted"],
+    });
+    const { result } = renderHook(() => useChatThread({ id: "thread-1" }));
+    expect(result.current.data?.thread.messages.map((m) => m.id)).toEqual([
+      "first",
+      "middle",
+      "provider-only",
+      "last",
+    ]);
+    expect(result.current.canOpenInReader).toBe(false);
+    mockMembership.mockReset();
   });
 
   it("keeps provider bodies and later synced pages when the deletion lookup overflows", () => {

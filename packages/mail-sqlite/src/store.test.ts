@@ -62,6 +62,19 @@ describe("sqlite mail store", () => {
       { pageSize: 1, after: null },
     );
     expect(view.deletedMessageIds).toBe("overflow");
+    const checked = await store.readConversation(
+      { accountId: "acc-1", conversationId: "c1" },
+      {
+        pageSize: 1,
+        after: null,
+        checkMessageIds: ["removed-0", "removed-1000", "m1", "unknown"],
+      },
+    );
+    expect(checked.view.deletedMessageIds).toEqual(
+      expect.arrayContaining(["removed-0", "removed-1000"]),
+    );
+    expect(checked.view.deletedMessageIds).toHaveLength(2);
+    expect(checked.view.matchedMessageIds).toEqual(["m1"]);
     await store.close();
   });
 

@@ -2,7 +2,7 @@ import throttle from "lodash/throttle";
 import { useEffect, useMemo, useRef } from "react";
 import useSWR from "swr";
 import type { ThreadResponse } from "@/app/api/threads/[id]/route";
-import { useThread } from "@/hooks/useThread";
+import { useConversationMembership, useThread } from "@/hooks/useThread";
 import { useAccount } from "@/providers/EmailAccountProvider";
 import { needsEmailConsent, swrFetcher } from "@/providers/swr-fetcher";
 import { prefixPath } from "@/utils/path";
@@ -79,18 +79,32 @@ export function useChatThread({ id }: { id: string }) {
   }, [synced, providerIds, data]);
 
   const deletedIds = local.localAvailability?.deletedMessageIds;
+  const membership = useConversationMembership(
+    emailAccountId,
+    id,
+    deletedIds === "overflow" ? providerIds : undefined,
+    local.revision,
+  );
   const preview = useMemo(() => {
     if (!local.data) return data;
     if (!data || (!data.thread.messages.length && !data.absentIds?.length))
       return local.data.thread.messages.length ? local.data : data;
-    // With incomplete deletion evidence, only synced IDs are safe to display.
-    // Keep their provider bodies, including replies beyond the first local page.
+    // Until the targeted lookup completes, only synced IDs are safe to display.
+    const evidence = membership ? membership.deletedMessageIds : deletedIds;
     const hiddenIds =
-      deletedIds === "overflow"
+      evidence === "overflow"
         ? [...providerIds].filter((key) => !synced.has(key))
-        : deletedIds;
+        : evidence;
     return mergeLocalMessages(data, local.data, unconfirmed, hiddenIds);
-  }, [data, local.data, unconfirmed, deletedIds, providerIds, synced]);
+  }, [
+    data,
+    local.data,
+    unconfirmed,
+    deletedIds,
+    providerIds,
+    synced,
+    membership,
+  ]);
 
   useEffect(() => {
     const before = previous.current;
@@ -149,8 +163,17 @@ export function useChatThread({ id }: { id: string }) {
     if (!preview?.thread.messages.length)
       return synced.size > 0 || Boolean(local.localAvailability?.hasMessages);
     // The reader can paginate to newer replies, but must cover all visible history.
-    return preview.thread.messages.every((message) => synced.has(message.id));
-  }, [preview, local.data, synced, local.localAvailability?.hasMessages]);
+    const matched = new Set(membership?.matchedMessageIds);
+    return preview.thread.messages.every(
+      (message) => synced.has(message.id) || matched.has(message.id),
+    );
+  }, [
+    preview,
+    local.data,
+    synced,
+    local.localAvailability?.hasMessages,
+    membership,
+  ]);
   const incomplete = Boolean(
     preview && (error || unconfirmed.size || preview !== data),
   );
