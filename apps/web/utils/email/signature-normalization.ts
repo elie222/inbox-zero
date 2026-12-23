@@ -15,8 +15,7 @@ const SIGNATURE_SELECTORS = [
 
 // Cheerio lacks browser CSS normalization. Treat a Word divider with
 // formatted header fields as a quote even when the exact CSS varies.
-const OUTLOOK_DIVIDER_SELECTOR =
-  '.WordSection1 div[style*="border-top" i][style*="padding" i]';
+const OUTLOOK_DIVIDER_SELECTOR = '.WordSection1 div[style*="border-top" i]';
 
 const PLAIN_TEXT_SIGNATURE_DELIMITER = /\r?\n-- ?\r?\n/;
 
@@ -64,8 +63,17 @@ export function getOwnSignatureHtml(html: string): string {
   const desktopHeaders = $.root()
     .find(OUTLOOK_DIVIDER_SELECTOR)
     .filter((_index, divider) => {
-      const fields = $(divider).find("p.MsoNormal").first();
-      return fields.find("b").length >= 2 && fields.find("br").length > 0;
+      // A bordered signature can have a bold name and a line break. Require
+      // multiple fields only when the divider itself is marked as a signature.
+      const minFields = $(divider).is(selector) ? 2 : 1;
+      return $(divider)
+        .find("p.MsoNormal")
+        .toArray()
+        .some(
+          (paragraph) =>
+            $(paragraph).find("b").length >= minFields &&
+            $(paragraph).find("br").length > 0,
+        );
     });
   const headers = $.root().find(QUOTE_HEADER_SELECTOR).add(desktopHeaders);
   const signature = $.root()

@@ -81,6 +81,24 @@ describe("findSentSignatures", () => {
     ).toEqual([{ html: english, count: 1 }]);
   });
 
+  it.each([
+    "",
+    "padding:3pt 0cm 0cm 0cm",
+  ])("stops before an Outlook reply with one formatted field (%s)", async (padding) => {
+    const emailProvider = providerWithSent([
+      getMockMessage({
+        textHtml: `<div class="WordSection1"><p>Thanks</p>
+            <div style="border-top:solid #E1E1E1 1pt;${padding}">
+              <p class="MsoNormal"><b>From:</b> Grace<br>Earlier message</p>
+            </div><div id="Signature">Grace Hopper</div></div>`,
+      }),
+    ]);
+
+    expect(
+      await findSentSignatures({ emailProvider, knownSignatures: [] }),
+    ).toEqual([]);
+  });
+
   it("preserves blockquote formatting inside the sender's signature", async () => {
     const signature = "<blockquote>Ada Lovelace</blockquote>";
     const emailProvider = providerWithSent([
