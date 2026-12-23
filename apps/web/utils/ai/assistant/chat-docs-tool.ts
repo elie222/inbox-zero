@@ -183,15 +183,23 @@ async function loadDocsIndex(logger: Logger): Promise<string | null> {
 
   const results = await Promise.all(
     DOCS_INDEX_URLS.map(async (indexUrl) => {
-      const result = await fetchAllowedDocsPage(indexUrl);
-      if (!result.ok) {
-        logger.warn("Failed to fetch Inbox Zero docs index", {
+      try {
+        const result = await fetchAllowedDocsPage(indexUrl);
+        if (!result.ok) {
+          logger.warn("Failed to fetch Inbox Zero docs index", {
+            indexUrl,
+            reason: result.error,
+          });
+          return null;
+        }
+        return result.content.trim();
+      } catch (error) {
+        logger.warn("Error fetching Inbox Zero docs index", {
           indexUrl,
-          reason: result.error,
+          error,
         });
         return null;
       }
-      return result.content.trim();
     }),
   );
 
@@ -263,12 +271,13 @@ async function fetchAllowedDocsPage(
       .trim()
       .toLowerCase();
     if (
-      contentType &&
+      !contentType ||
       !ALLOWED_CONTENT_TYPE_PREFIXES.some((prefix) => contentType === prefix)
     ) {
+      await response.body?.cancel();
       return {
         ok: false,
-        error: `Unsupported documentation content type: ${contentType}.`,
+        error: `Unsupported documentation content type: ${contentType || "missing"}.`,
       };
     }
 
