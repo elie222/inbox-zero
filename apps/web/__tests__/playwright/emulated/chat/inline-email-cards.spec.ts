@@ -191,6 +191,46 @@ test("freeform text with an empty card under each email", async ({
   await capturePlaywrightCheckpoint(page, testInfo, "chat-email-inline");
 });
 
+test("email details fetch the conversation only after a click", async ({
+  page,
+}, testInfo) => {
+  const { conversations } = await openMail(page);
+  const [item] = await withThreadIds(conversations, [URGENT[0]]);
+  await page.getByRole("button", { name: "Toggle the assistant" }).click();
+  const reads: string[] = [];
+  page.on("request", (request) => {
+    const url = new URL(request.url());
+    if (
+      url.pathname.startsWith("/api/threads/") &&
+      url.searchParams.get("complete") === "true"
+    )
+      reads.push(url.pathname);
+  });
+  await scriptReply({
+    match: "show me the refund request",
+    toolCall: { name: "searchInbox", arguments: inboxSearch },
+  });
+  await scriptReply({
+    match: "totalReturned",
+    text: `<email-detail threadid="${item.threadId}"></email-detail>`,
+  });
+  await sendChatMessage(page, "Please show me the refund request");
+  const detail = page.getByRole("button", {
+    name: new RegExp(item.subject),
+    expanded: false,
+  });
+  await expect(detail).toBeVisible({ timeout: 60_000 });
+  expect(reads).toEqual([]);
+  await detail.click();
+  await expect(
+    page
+      .locator("[data-inline-email-detail]")
+      .getByText("Please reply to this seeded conversation.", { exact: true }),
+  ).toBeVisible({ timeout: 30_000 });
+  expect(reads).toEqual([`/api/threads/${encodeURIComponent(item.threadId)}`]);
+  await capturePlaywrightCheckpoint(page, testInfo, "chat-detail-open");
+});
+
 async function withThreadIds<T extends { subject: string }>(
   conversations: Locator,
   items: T[],

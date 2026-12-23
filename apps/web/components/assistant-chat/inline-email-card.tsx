@@ -355,9 +355,9 @@ export function InlineEmailCard({
   const { emailAccountId, provider, userEmail } = useAccount();
   const [actionState, setActionState] = useState<ActionState>("idle");
   const [markReadState, setMarkReadState] = useState<ActionState>("idle");
-  const [expanded, setExpanded] = useState(false);
   const [showDetails, setShowDetails] = useState(false);
   const threadId = resolveInlineEmailThreadId({ id, threadid, knownThreadIds });
+  const [expanded, toggleExpanded] = useExpandedThread(threadId);
   const mailScreenMounted = useAtomValue(mailScreenMountedAtom);
   const [preview, setPreview] = useAtom(mailPreviewAtom);
   // Beside the mail screen there's room to show the whole email there.
@@ -373,7 +373,7 @@ export function InlineEmailCard({
       setPreview(isPreviewed ? null : { emailAccountId, threadId });
       return;
     }
-    setExpanded(!expanded);
+    toggleExpanded();
   }
 
   const meta = threadId ? emailLookup.get(threadId) : undefined;
@@ -534,7 +534,7 @@ export function InlineEmailCard({
                   <DropdownMenuItem
                     onClick={() => {
                       setShowDetails((v) => !v);
-                      if (!expanded) setExpanded(true);
+                      if (!expanded) toggleExpanded();
                     }}
                   >
                     <InfoIcon className="mr-2 size-4" />
@@ -594,6 +594,7 @@ export function InlineEmailDetail({
   const { t, i18n } = useLingui();
   const { provider, userEmail } = useAccount();
   const threadId = resolveInlineEmailThreadId({ id, threadid, knownThreadIds });
+  const [expanded, toggleExpanded] = useExpandedThread(threadId);
   const meta = threadId ? emailLookup.get(threadId) : undefined;
   const externalUrl = getInlineEmailExternalUrl({
     threadId,
@@ -604,26 +605,44 @@ export function InlineEmailDetail({
   });
 
   return (
-    <div className="my-2 overflow-hidden rounded-lg border bg-card shadow-sm">
-      <div className="flex items-center justify-between gap-3 border-b px-3 py-2">
-        <div className="min-w-0">
-          <div className="truncate text-sm font-medium">
-            {meta?.subject || t`Email`}
-          </div>
-          {meta ? (
-            <div className="text-xs text-muted-foreground">
-              {meta.from}
-              {" · "}
-              {formatShortDate(new Date(meta.date), {
-                lowercase: true,
-                locale: i18n.locale,
-              })}
-            </div>
-          ) : null}
-          {children ? (
-            <div className="mt-1 text-xs text-muted-foreground">{children}</div>
-          ) : null}
-        </div>
+    <div
+      data-inline-email-detail=""
+      className="my-2 overflow-hidden rounded-lg border bg-card shadow-sm"
+    >
+      <div className="flex items-center justify-between gap-3 px-3">
+        <button
+          type="button"
+          className="flex min-w-0 flex-1 items-center gap-2 py-2 text-left"
+          aria-expanded={expanded}
+          disabled={!threadId}
+          onClick={toggleExpanded}
+        >
+          <span className="min-w-0 flex-1">
+            <span className="block truncate text-sm font-medium">
+              {meta?.subject || t`Email`}
+            </span>
+            {meta ? (
+              <span className="block text-xs text-muted-foreground">
+                {meta.from}
+                {" · "}
+                {formatShortDate(new Date(meta.date), {
+                  lowercase: true,
+                  locale: i18n.locale,
+                })}
+              </span>
+            ) : null}
+            {children ? (
+              <span className="block mt-1 text-xs text-muted-foreground">
+                {children}
+              </span>
+            ) : null}
+          </span>
+          {expanded ? (
+            <ChevronDownIcon className="size-4 shrink-0" />
+          ) : (
+            <ChevronRightIcon className="size-4 shrink-0" />
+          )}
+        </button>
         {externalUrl ? (
           <Tooltip content={t`Open in email`}>
             <a
@@ -637,15 +656,25 @@ export function InlineEmailDetail({
           </Tooltip>
         ) : null}
       </div>
-      {threadId ? (
-        <EmailPreview threadId={threadId} compact />
-      ) : (
+      {expanded && threadId && <EmailPreview threadId={threadId} compact />}
+      {!threadId && (
         <div className="px-3 py-2 text-xs text-muted-foreground">
           <Trans>No email content found.</Trans>
         </div>
       )}
     </div>
   );
+}
+
+// Streaming markup can replace the thread at the same position. Only load
+// the conversation the user actually opened.
+function useExpandedThread(threadId: string | undefined) {
+  const [openedId, setOpenedId] = useState<string>();
+  const expanded = Boolean(threadId && openedId === threadId);
+  return [
+    expanded,
+    () => setOpenedId(expanded ? undefined : threadId),
+  ] as const;
 }
 
 function InlineEmailCardBody({

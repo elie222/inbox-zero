@@ -12,6 +12,8 @@ export function useChatThread({ id }: { id: string }) {
     ThreadResponse,
     Error & { info?: { error?: string }; status?: number }
   >([`/api/threads/${encodeURIComponent(id)}?complete=true`, emailAccountId], {
+    revalidateOnFocus: false,
+    revalidateOnReconnect: false,
     shouldRetryOnError: false,
   });
 

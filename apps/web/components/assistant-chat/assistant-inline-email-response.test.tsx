@@ -144,6 +144,8 @@ describe("AssistantInlineEmailResponse", () => {
 
       expect(screen.getByText("Subject")).toBeTruthy();
       expect(screen.getByText("Focus on the action item.")).toBeTruthy();
+      expect(mockUseThread).not.toHaveBeenCalled();
+      fireEvent.click(screen.getByRole("button", { name: /Subject/ }));
       expect(screen.getByText("Rendered detail body")).toBeTruthy();
       expect(screen.getByRole("link").getAttribute("href")).toBe(
         getEmailUrlForMessage(
@@ -210,6 +212,7 @@ describe("AssistantInlineEmailResponse", () => {
     // Lookup succeeds only when the smart quotes are normalized away.
     expect(screen.getByText("Subject")).toBeTruthy();
     expect(screen.getByText("A receipt.")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: /Subject/ }));
     expect(mockUseThread).toHaveBeenCalledWith({ id: "thread-1" });
   });
 
@@ -225,6 +228,7 @@ describe("AssistantInlineEmailResponse", () => {
     );
 
     expect(screen.getByText("Subject")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: /Subject/ }));
     expect(mockUseThread).toHaveBeenCalledWith({ id: "thread-1" });
   });
 
@@ -287,6 +291,7 @@ describe("AssistantInlineEmailResponse", () => {
       ),
     );
 
+    fireEvent.click(screen.getByRole("button", { name: /Subject/ }));
     expect(mockUseThread).toHaveBeenCalledWith({ id: "thread-1" });
   });
 

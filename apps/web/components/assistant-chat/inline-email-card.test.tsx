@@ -13,6 +13,7 @@ import {
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   InlineEmailCard,
+  InlineEmailDetail,
   InlineEmailList,
 } from "@/components/assistant-chat/inline-email-card";
 import { useChatThread } from "@/components/assistant-chat/use-chat-thread";
@@ -277,6 +278,19 @@ describe("InlineEmailCard", () => {
     ).toBeNull();
   });
 
+  it("does not start sync or fetch bodies when streamed details change thread", () => {
+    const { rerender } = render(<InlineEmailDetail threadid="thread-1" />);
+    expect(mockLocalThread).not.toHaveBeenCalled();
+    expect(mockUseSWR).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button"));
+    expect(mockLocalThread).toHaveBeenCalled();
+    mockUseSWR.mockClear();
+    mockLocalThread.mockClear();
+    rerender(<InlineEmailDetail threadid="thread-2" />);
+    expect(mockLocalThread).not.toHaveBeenCalled();
+    expect(mockUseSWR).not.toHaveBeenCalled();
+  });
+
   it("only hands off to the reader once it can show the latest message", () => {
     const data = {
       thread: { id: "thread-1", messages: [{ id: "a" }, { id: "b" }] },
@@ -368,7 +382,10 @@ describe("InlineEmailCard", () => {
     fireEvent.click(screen.getByRole("button", { name: /Summary/ }));
     expect(mockUseSWR).toHaveBeenCalledWith(
       ["/api/threads/AAABBB%2B%2F%3D?complete=true", "account-1"],
-      expect.anything(),
+      expect.objectContaining({
+        revalidateOnFocus: false,
+        revalidateOnReconnect: false,
+      }),
     );
     expect(screen.getByText("Original request")).toBeTruthy();
     expect(screen.getByText("Follow-up reply")).toBeTruthy();
