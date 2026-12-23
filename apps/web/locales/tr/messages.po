@@ -13351,6 +13351,10 @@ msgstr "Bu kural otomatik olarak e-posta gönderebilir. Etkinleştirmeden önce 
 msgid "This rule no longer exists. It may have been deleted."
 msgstr "Bu kural artık mevcut değil. Silinmiş olabilir."
 
+#: app/(app)/[emailAccountId]/cold-email-blocker/TestRules.tsx
+msgid "This sender is in your Google Contacts, so the cold email blocker skipped this email."
+msgstr "Bu gönderen Google Kişiler listenizde olduğu için soğuk e-posta engelleyici bu e-postayı atladı."
+
 #: app/(app)/[emailAccountId]/assistant/settings/SignaturesSetting.tsx
 msgid "This signature is too long."
 msgstr "Bu imza çok uzun."

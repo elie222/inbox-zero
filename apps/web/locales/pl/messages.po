@@ -13351,6 +13351,10 @@ msgstr "Ta reguła może automatycznie wysyłać e-maile. Przejrzyj ją przed w�
 msgid "This rule no longer exists. It may have been deleted."
 msgstr "Ta reguła już nie istnieje. Mogła zostać usunięta."
 
+#: app/(app)/[emailAccountId]/cold-email-blocker/TestRules.tsx
+msgid "This sender is in your Google Contacts, so the cold email blocker skipped this email."
+msgstr "Ten nadawca jest w Twoich Kontaktach Google, więc filtr zimnych e-maili pominął tę wiadomość."
+
 #: app/(app)/[emailAccountId]/assistant/settings/SignaturesSetting.tsx
 msgid "This signature is too long."
 msgstr "Ten podpis jest za długi."

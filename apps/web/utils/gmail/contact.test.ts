@@ -14,6 +14,30 @@ import { ContactsAccessDeniedError } from "@/utils/email/contact";
 import { isSavedContact, listContactPhotos, searchContacts } from "./contact";
 
 describe("isSavedContact", () => {
+  it("checks later saved contact pages when prefix matches fill the search results", async () => {
+    const list = vi
+      .fn()
+      .mockResolvedValueOnce({ data: { nextPageToken: "next" } })
+      .mockResolvedValueOnce({
+        data: {
+          connections: [{ emailAddresses: [{ value: "ada@example.co" }] }],
+        },
+      });
+    const client = {
+      people: {
+        connections: { list },
+        searchContacts: vi.fn().mockImplementation(({ pageSize }) => ({
+          data: {
+            results: new Array(pageSize).fill({
+              person: { emailAddresses: [{ value: "ada@example.com" }] },
+            }),
+          },
+        })),
+      },
+    };
+    expect(await isSavedContact(client as never, "ada@example.co")).toBe(true);
+  });
+
   it("treats missing contact permission as no match", async () => {
     const { client } = createPeopleClient({
       searchContactsMock: vi.fn().mockRejectedValue(
