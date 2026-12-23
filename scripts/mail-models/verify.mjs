@@ -7,8 +7,7 @@ import { project } from "./projection.ts";
 
 const root = resolve(import.meta.dirname, "../..");
 const cli = join(root, "apps/web/node_modules/tla/dist/cli.js");
-const policyPath = join(root, "apps/web/utils/mail-engine/compose-policy.ts");
-const policy = await readFile(policyPath, "utf8");
+const composePolicy = "../../apps/web/utils/mail-engine/compose-policy.ts";
 const cases = [];
 for (const inbox of [false, true]) {
   for (const archived of [false, true]) {
@@ -34,6 +33,10 @@ if ((await readFile(vectors, "utf8")) !== json)
   );
 
 const models = {
+  outbox: 6,
+  delivery: 1484,
+  recovery: 40,
+  backup: 8,
   compose: 4,
   copies: 13,
   undo: 9,
@@ -53,10 +56,31 @@ try {
   // Exercise the same checker with a broken production decision. A parse error,
   // timeout or missing import must never count as detecting the regression.
   const mutations = {
+    outbox: [
+      "claimedBy != null",
+      "true",
+      "settleOnce",
+      "../../packages/mail-sqlite/src/operation-policy.ts",
+    ],
+    delivery: [
+      "return [openedId, ...recent.slice(-49)]",
+      "return recent",
+      "preserveOpenedCopy",
+    ],
+    recovery: [
+      'claimed ? "yield" : "restore"',
+      '"restore"',
+      "preserveOwnership",
+    ],
+    backup: ["!recovery || sameEdit", "true", "preserveNewest"],
     compose: ["current === null", 'current !== "send"', "exclusive"],
     copies: ["copies.findLast", "copies.find", "oneEditor"],
   };
-  for (const [name, [original, replacement]] of Object.entries(mutations)) {
+  for (const [
+    name,
+    [original, replacement, , path = composePolicy],
+  ] of Object.entries(mutations)) {
+    const policy = await readFile(join(import.meta.dirname, path), "utf8");
     const model = await readFile(
       join(import.meta.dirname, `${name}.tla.ts`),
       "utf8",
@@ -69,10 +93,7 @@ try {
     );
     await writeFile(
       join(temp, `${name}.ts`),
-      model.replace(
-        "../../apps/web/utils/mail-engine/compose-policy.ts",
-        `./${name}-policy.ts`,
-      ),
+      model.replace(path, `./${name}-policy.ts`),
     );
   }
   const jobs = [

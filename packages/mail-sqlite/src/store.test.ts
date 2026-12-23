@@ -3305,6 +3305,19 @@ describe("drafts, freeze, and uncertain settlement", () => {
     });
     const key = { accountId: "acc-1", operationId: "send-held" };
 
+    // An accepted dispatch must never be put back on the send queue.
+    expect(
+      await store.settleAttempt({
+        attemptId: work.attemptId,
+        operation: work.operation,
+        result: {
+          status: "not_dispatched",
+          reason: "throttled",
+          retryAfterMs: 5000,
+        },
+      }),
+    ).toMatchObject({ status: "stale" });
+
     expect(await store.cancelOperation(key)).toEqual({ status: "too_late" });
     expect((await store.readHeldSend(key))?.intent).toMatchObject({
       kind: "send",

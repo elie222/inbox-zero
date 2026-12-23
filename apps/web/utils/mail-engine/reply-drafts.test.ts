@@ -1,9 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { setActiveMailClient } from "./active-client";
-import {
-  draftMessageIdsForDelivery,
-  sendEmailToDraftContent,
-} from "./draft-content";
+import { draftMessageIdsForDelivery } from "./compose-policy";
+import { sendEmailToDraftContent } from "./draft-content";
 import {
   clearLocalReplyDrafts,
   createReplyDraftWriter,
@@ -249,6 +247,48 @@ describe("local reply drafts", () => {
       "New tab",
     );
     expect((await client.readDraft(key)).content?.subject).toBe("New tab");
+  });
+
+  it.each([
+    ["edit", "saved"],
+    ["edit", "offline"],
+    ["discard", "saved"],
+    ["discard", "offline"],
+  ])("honors a queued %s while late Undo is saving (%s)", async (action, outcome) => {
+    const client = createRevisionCheckingClient();
+    setActiveMailClient(client as never);
+    const writer = createReplyDraftWriter(replyIdentity);
+    await writer.save(content);
+    const recover = await writer.clear();
+    const cleared = await getReplyDraft(replyIdentity);
+    const next = createReplyDraftWriter(replyIdentity, cleared!.revision);
+    const save = client.saveDraft.getMockImplementation()!;
+    const started = Promise.withResolvers<void>();
+    const resume = Promise.withResolvers<void>();
+    client.saveDraft.mockImplementationOnce(async (input) => {
+      started.resolve();
+      await resume.promise;
+      if (outcome === "offline") throw new Error("offline");
+      return save(input);
+    });
+    const recovery = recover!();
+    await started.promise;
+    const newer = {
+      ...content,
+      values: { ...content.values, subject: "New reply" },
+    };
+    const edit = action === "edit" ? next.save(newer) : next.clear();
+    resume.resolve();
+    const [restored] = await Promise.all([recovery, edit]);
+    expect(restored).toBe(false);
+    expect((await getReplyDraft(replyIdentity))?.content).toEqual(
+      action === "edit" ? newer : null,
+    );
+    expect(client.conflicts).toBe(0);
+    clearLocalReplyDrafts();
+    expect((await getReplyDraft(replyIdentity))?.content).toEqual(
+      action === "edit" ? newer : undefined,
+    );
   });
 
   it("does not retry late Undo over a newer engine draft", async () => {

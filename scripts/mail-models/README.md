@@ -7,12 +7,22 @@ The web app imports only the decision functions. No checker runs in the app.
 
 Each TypeScript model exports actions and an invariant. TLA-ts explores
 reachable states until its queue is empty. The runner checks minimum state
-counts and also requires specific counterexamples from two temporary mutations
+counts and also requires specific counterexamples from six temporary mutations
 of the production policy. Removing the lock during discard must violate
 `exclusive`. Picking the oldest available draft must violate `oneEditor`.
+The other four counterexamples are described below.
+
+Nightly mail verification runs the models again, the full SQLite suite and
+`node scripts/mail-models/deep.mjs`. This last check compares delivery IDs to
+a reference queue over 500 rotations and every possible opening position,
+including when sync has removed that copy. It runs outside the app.
 
 | Model | Bounded inputs and guarantee | Implementation exercised |
 | --- | --- | --- |
+| recovery | One late Undo save, one queued edit or discard, offline failure, competing tab, client change and sign-out. Publishing over a queued writer violates `preserveOwnership`. | afterUndoSave |
+| backup | Three edit times relative to a recovered snapshot. Replacing a different edit on a tie violates `preserveNewest`. | keepDraftBackup |
+| outbox | One matching attempt ID. Accept, lose response, retry, confirm or cancel. Accepting another result after releasing the worker claim violates `settleOnce`. | canSettleAttempt |
+| delivery | Up to 52 autosaves and one open. Dropping the opened ID when limiting delivery to 50 copies violates `preserveOpenedCopy`. | draftMessageIdsForDelivery |
 | compose | One owner, send, discard, pop-out, completion. Only idle accepts a claim. | claimComposeAction |
 | copies | One original and two replacements. Sync can add and remove copies out of order. Select the newest available one. | newestAvailableCopy |
 | handoff | Two text values, one in-flight save, close, reopen, close again, send. The send barrier must see an unfinished write. | closeDraftSession and an abstract session registry |
