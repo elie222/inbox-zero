@@ -62,8 +62,8 @@ vi.mock("@/providers/ChatProvider", () => ({
   }),
 }));
 
-vi.mock("@/hooks/useThread", () => ({
-  useThread: (...args: unknown[]) => mockUseThread(...args),
+vi.mock("@/components/assistant-chat/use-chat-thread", () => ({
+  useChatThread: (...args: unknown[]) => mockUseThread(...args),
 }));
 
 afterEach(() => {

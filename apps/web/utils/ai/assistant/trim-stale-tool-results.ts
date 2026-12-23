@@ -104,6 +104,7 @@ const STALE_RESULT_PROJECTIONS: Record<
           ? pick(message, [
               "messageId",
               "threadId",
+              "cardRef",
               "subject",
               "from",
               "date",

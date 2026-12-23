@@ -10,7 +10,10 @@ import {
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { useStableCallback } from "@/app/(app)/[emailAccountId]/mail/use-stable-callback";
-import { ThreadContent } from "@/components/EmailViewer";
+import { useChatThread } from "@/components/assistant-chat/use-chat-thread";
+import { EmailThread } from "@/components/email-list/EmailThread";
+import { LoadingContent } from "@/components/LoadingContent";
+import { ErrorBoundary } from "@/components/ErrorBoundary";
 import { useAccount } from "@/providers/EmailAccountProvider";
 import { isGoogleProvider } from "@/utils/email/provider-types";
 
@@ -27,6 +30,7 @@ export function MailPreviewOverlay({
 }) {
   const { t } = useLingui();
   const { provider } = useAccount();
+  const { data, isLoading, error, mutate } = useChatThread({ id: threadId });
   // The chat's cards live in another part of the page, so their order is read
   // from the document. It's re-read on every step, so new cards are picked up.
   const [position, setPosition] = useState(() => getPosition(threadId));
@@ -143,11 +147,21 @@ export function MailPreviewOverlay({
         </div>
       </div>
       <div className="min-h-0 flex-1 overflow-y-auto px-6 py-4">
-        <ThreadContent
+        <ErrorBoundary
           key={threadId}
-          threadId={threadId}
-          showReplyButton={isGoogleProvider(provider)}
-        />
+          extra={{ component: "MailPreviewOverlay", threadId }}
+        >
+          <LoadingContent loading={isLoading} error={error}>
+            {data && (
+              <EmailThread
+                messages={data.thread.messages}
+                refetch={mutate}
+                showReplyButton={isGoogleProvider(provider)}
+                withHeader
+              />
+            )}
+          </LoadingContent>
+        </ErrorBoundary>
       </div>
     </section>
   );

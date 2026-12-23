@@ -2,6 +2,25 @@ import { describe, expect, it } from "vitest";
 import { collectToolThreadIds } from "@/components/assistant-chat/email-lookup-context";
 
 describe("collectToolThreadIds", () => {
+  it("resolves reordered cards by their search references and rejects ambiguous references", () => {
+    const parts = [
+      {
+        type: "tool-searchInbox",
+        state: "output-available",
+        output: {
+          messages: [
+            { threadId: "AAABBB1=", cardRef: "bank-123" },
+            { threadId: "AAABBB2=", cardRef: "shop-456" },
+            { threadId: "AAABBB3=", cardRef: "bank-123" },
+          ],
+        },
+      },
+    ];
+    const ids = collectToolThreadIds([{ parts }]);
+    expect(ids.get("shop-456")).toBe("AAABBB2=");
+    expect(ids.get("bank-123")).toBeUndefined();
+  });
+
   it("collects thread IDs from successful tool outputs only", () => {
     const parts = [
       {
@@ -29,6 +48,10 @@ describe("collectToolThreadIds", () => {
 
     const threadIds = collectToolThreadIds([{ parts }]);
 
-    expect([...threadIds].sort()).toEqual(["thread-1", "thread-2", "thread-3"]);
+    expect([...threadIds.keys()].sort()).toEqual([
+      "thread-1",
+      "thread-2",
+      "thread-3",
+    ]);
   });
 });

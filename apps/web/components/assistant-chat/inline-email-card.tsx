@@ -49,7 +49,7 @@ import { Tooltip } from "@/components/Tooltip";
 import { EmailAttachments } from "@/components/email-list/EmailAttachments";
 import { HtmlEmail, PlainEmail } from "@/components/email-list/EmailContents";
 import { EmailDetails } from "@/components/email-list/EmailDetails";
-import { useThread } from "@/hooks/useThread";
+import { useChatThread } from "@/components/assistant-chat/use-chat-thread";
 import { LoadingMiniSpinner } from "@/components/Loading";
 import { SenderIcon } from "@/components/SenderIcon";
 import { useAtom, useAtomValue } from "jotai";
@@ -731,7 +731,7 @@ function getRowStateClass({
 
 function collectThreadIds(
   children: ReactNode,
-  knownThreadIds: Set<string> | null,
+  knownThreadIds: Map<string, string> | null,
 ): string[] {
   const ids: string[] = [];
   Children.forEach(children, (child) => {
@@ -759,7 +759,7 @@ function EmailPreview({
 }) {
   const { t } = useLingui();
   const { emailAccountId } = useAccount();
-  const { data, isLoading, error } = useThread({ id: threadId });
+  const { data, isLoading, error } = useChatThread({ id: threadId });
 
   if (isLoading) {
     return (
@@ -772,7 +772,7 @@ function EmailPreview({
   if (error) {
     return (
       <div className="px-3 py-2 text-xs text-muted-foreground">
-        <Trans>Could not load email content: {error.error}</Trans>
+        <Trans>Could not load email content: {error.message}</Trans>
       </div>
     );
   }
@@ -785,36 +785,46 @@ function EmailPreview({
     );
   }
 
-  const lastMessage = data.thread.messages[data.thread.messages.length - 1];
-
   const body = (
     <OpenedConversationAttachments
       emailAccountId={emailAccountId}
       threadId={threadId}
       allowUncached
     >
-      {lastMessage.textHtml ? (
-        <HtmlEmail
-          // A newer message is a different email, not an update of this one.
-          key={lastMessage.id}
-          emailAccountId={emailAccountId}
-          html={lastMessage.textHtml}
-          inlineAttachments={lastMessage.inline}
-          messageId={lastMessage.id}
-        />
-      ) : (
-        <PlainEmail
-          text={
-            lastMessage.textPlain ||
-            lastMessage.snippet ||
-            t`No content available.`
-          }
-        />
-      )}
+      {data.thread.messages.map((message) => (
+        <div
+          key={message.id}
+          className="border-b py-3 first:pt-0 last:border-0 last:pb-0"
+        >
+          {showDetails ? (
+            <EmailDetails message={message} />
+          ) : (
+            data.thread.messages.length > 1 && (
+              <div className="mb-2 text-xs font-medium">
+                {message.headers?.from}
+              </div>
+            )
+          )}
+          {message.textHtml ? (
+            <HtmlEmail
+              emailAccountId={emailAccountId}
+              html={message.textHtml}
+              inlineAttachments={message.inline}
+              messageId={message.id}
+            />
+          ) : (
+            <PlainEmail
+              text={
+                message.textPlain || message.snippet || t`No content available.`
+              }
+            />
+          )}
 
-      {lastMessage.attachments?.length ? (
-        <EmailAttachments message={lastMessage} />
-      ) : null}
+          {message.attachments?.length ? (
+            <EmailAttachments message={message} />
+          ) : null}
+        </div>
+      ))}
     </OpenedConversationAttachments>
   );
 
@@ -825,11 +835,6 @@ function EmailPreview({
   return (
     <div className="border-t bg-muted/40 p-3">
       <div className="max-h-[32rem] overflow-auto rounded-md border bg-background px-4 py-3 shadow-xs">
-        {showDetails ? (
-          <div className="mb-3">
-            <EmailDetails message={lastMessage} />
-          </div>
-        ) : null}
         {body}
       </div>
     </div>
@@ -846,11 +851,11 @@ function resolveInlineEmailThreadId({
 }: {
   id?: string;
   threadid?: string;
-  knownThreadIds: Set<string> | null;
+  knownThreadIds: Map<string, string> | null;
 }) {
   const threadId = getRawInlineEmailThreadId({ id, threadid });
   if (!threadId || !knownThreadIds) return threadId;
-  return knownThreadIds.has(threadId) ? threadId : undefined;
+  return knownThreadIds.get(threadId);
 }
 
 function getRawInlineEmailThreadId({

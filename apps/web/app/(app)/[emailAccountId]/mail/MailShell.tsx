@@ -2129,8 +2129,16 @@ export function MailShell() {
     },
   );
   useEffect(() => {
-    setMailScreenMounted(true);
+    // SidebarRight covers the mail screen until its lg breakpoint.
+    const besideChat = window.matchMedia("(min-width: 1024px)");
+    const updatePreviewTarget = () => {
+      setMailScreenMounted(besideChat.matches);
+      if (!besideChat.matches) setPreview(null);
+    };
+    updatePreviewTarget();
+    besideChat.addEventListener("change", updatePreviewTarget);
     return () => {
+      besideChat.removeEventListener("change", updatePreviewTarget);
       setMailScreenMounted(false);
       setPreview(null);
     };

@@ -25,7 +25,7 @@ const mockUseEmailLookup = vi.fn();
 const mockUseKnownThreadIds = vi.fn();
 const mockArchiveThreadAction = vi.fn();
 const mockMarkReadThreadAction = vi.fn();
-const mockUseThread = vi.fn();
+const mockUseSWR = vi.fn();
 const mockQueueAction = vi.fn();
 
 vi.mock("@/providers/EmailAccountProvider", () => ({
@@ -75,8 +75,8 @@ vi.mock("@/components/ui/button", () => ({
     ),
 }));
 
-vi.mock("@/hooks/useThread", () => ({
-  useThread: (...args: unknown[]) => mockUseThread(...args),
+vi.mock("swr", () => ({
+  default: (...args: unknown[]) => mockUseSWR(...args),
 }));
 
 vi.mock("@/components/email-list/EmailDetails", () => ({
@@ -182,7 +182,7 @@ describe("InlineEmailCard", () => {
     mockArchiveThreadAction.mockResolvedValue({});
     mockMarkReadThreadAction.mockResolvedValue({});
     mockQueueAction.mockReset();
-    mockUseThread.mockReturnValue({
+    mockUseSWR.mockReturnValue({
       data: undefined,
       isLoading: false,
       error: null,
@@ -270,8 +270,32 @@ describe("InlineEmailCard", () => {
     ).toBeNull();
   });
 
+  it("opens the entire conversation when clicking a card", () => {
+    mockUseSWR.mockReturnValue({
+      data: {
+        thread: {
+          messages: [
+            { id: "a", textPlain: "Original request" },
+            { id: "b", textPlain: "Follow-up reply" },
+          ],
+        },
+      },
+    });
+    mockUseKnownThreadIds.mockReturnValue(
+      new Map([["card-shop-123", "AAABBB+/="]]),
+    );
+    render(<InlineEmailCard threadid="card-shop-123">Summary</InlineEmailCard>);
+    fireEvent.click(screen.getByRole("button", { name: /Summary/ }));
+    expect(mockUseSWR).toHaveBeenCalledWith(
+      ["/api/threads/AAABBB%2B%2F%3D?complete=true", "account-1"],
+      expect.anything(),
+    );
+    expect(screen.getByText("Original request")).toBeTruthy();
+    expect(screen.getByText("Follow-up reply")).toBeTruthy();
+  });
+
   it("renders the app email preview details from the menu", async () => {
-    mockUseThread.mockReturnValue({
+    mockUseSWR.mockReturnValue({
       data: {
         thread: {
           id: "thread-1",
@@ -316,7 +340,7 @@ describe("InlineEmailCard", () => {
   });
 
   it("does not link a card to a thread ID that no tool returned", () => {
-    mockUseKnownThreadIds.mockReturnValue(new Set(["thread-1"]));
+    mockUseKnownThreadIds.mockReturnValue(new Map([["thread-1", "thread-1"]]));
 
     render(
       <InlineEmailCard threadid="thread-1x" action="none">
@@ -326,13 +350,11 @@ describe("InlineEmailCard", () => {
 
     expect(screen.getByText("Mistyped")).toBeTruthy();
     expect(screen.queryByRole("button", { name: "More actions" })).toBeNull();
-    expect(mockUseThread).not.toHaveBeenCalledWith(
-      expect.objectContaining({ id: "thread-1x" }),
-    );
+    expect(mockUseSWR).not.toHaveBeenCalled();
   });
 
   it("links a card to a thread ID that a tool returned", () => {
-    mockUseKnownThreadIds.mockReturnValue(new Set(["thread-1"]));
+    mockUseKnownThreadIds.mockReturnValue(new Map([["thread-1", "thread-1"]]));
 
     render(
       <InlineEmailCard threadid="thread-1" action="none">
@@ -346,7 +368,7 @@ describe("InlineEmailCard", () => {
   it("opens the email over the mail screen instead of inline when it's mounted", () => {
     const store = createStore();
     store.set(mailScreenMountedAtom, true);
-    mockUseThread.mockClear();
+    mockUseSWR.mockClear();
 
     render(
       <JotaiProvider store={store}>
@@ -361,7 +383,7 @@ describe("InlineEmailCard", () => {
       threadId: "thread-1",
     });
     expect(card.getAttribute("aria-current")).toBe("true");
-    expect(mockUseThread).not.toHaveBeenCalled();
+    expect(mockUseSWR).not.toHaveBeenCalled();
 
     fireEvent.click(card);
     expect(store.get(mailPreviewAtom)).toBeNull();
@@ -415,7 +437,7 @@ describe("InlineEmailCard", () => {
   });
 
   it("renders the preview when message headers are missing", () => {
-    mockUseThread.mockReturnValue({
+    mockUseSWR.mockReturnValue({
       data: {
         thread: {
           id: "thread-1",
@@ -464,7 +486,7 @@ describe("InlineEmailList", () => {
     mockArchiveThreadAction.mockResolvedValue({});
     mockMarkReadThreadAction.mockResolvedValue({});
     mockQueueAction.mockReset();
-    mockUseThread.mockReturnValue({
+    mockUseSWR.mockReturnValue({
       data: undefined,
       isLoading: false,
       error: null,
@@ -508,7 +530,7 @@ describe("InlineEmailList", () => {
   });
 
   it("leaves cards with unknown thread IDs out of archive all", async () => {
-    mockUseKnownThreadIds.mockReturnValue(new Set(["thread-1"]));
+    mockUseKnownThreadIds.mockReturnValue(new Map([["thread-1", "thread-1"]]));
 
     render(
       createElement(
