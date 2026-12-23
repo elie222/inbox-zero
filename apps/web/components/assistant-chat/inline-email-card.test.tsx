@@ -532,7 +532,7 @@ describe("InlineEmailCard", () => {
     }
   });
 
-  it("shows a tied reply provisionally and checks it once even when it was synced before mount", () => {
+  it("shows an unconfirmed tied reply without a second read on mount", () => {
     const first = { id: "a", date: "2026-01-01" };
     const reply = { id: "b", date: first.date };
     const mutate = vi.fn();
@@ -551,6 +551,70 @@ describe("InlineEmailCard", () => {
     rerender();
     expect(result.current.data?.thread.messages).toEqual([first, reply]);
     expect(result.current.incomplete).toBe(true);
+    expect(mutate).not.toHaveBeenCalled();
+  });
+
+  it("keeps a local reply across lagging reads until the provider catches up", async () => {
+    const first = { id: "a", date: "2026-01-01" };
+    const reply = { id: "b", date: "2026-01-02" };
+    const data = { thread: { id: "thread-1", messages: [first] } };
+    const synced = { thread: { id: "thread-1", messages: [first, reply] } };
+    const mutate = vi.fn();
+    mockLocalThread.mockReturnValue({});
+    mockUseSWR.mockReturnValue({ data, mutate });
+    const { result, rerender } = renderHook(() =>
+      useChatThread({ id: "thread-1" }),
+    );
+    mockLocalThread.mockReturnValue({ data: synced });
+    rerender();
+    expect(mutate).not.toHaveBeenCalled();
+    vi.stubGlobal("fetch", async () => Response.json(data));
+    try {
+      const response = await mockUseSWR.mock.lastCall?.[1].fetcher();
+      mockUseSWR.mockReturnValue({ data: response, mutate });
+      rerender();
+      expect(result.current.data?.thread.messages).toEqual([first, reply]);
+      expect(result.current.incomplete).toBe(true);
+      mockUseSWR.mockReturnValue({ data: synced, mutate });
+      rerender();
+      expect(result.current.incomplete).toBe(false);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("keeps an unconfirmed reply when a later message is already readable", () => {
+    const first = { id: "a", date: "2026-01-01" };
+    const reply = { id: "b", date: "2026-01-02" };
+    const last = { id: "c", date: "2026-01-03" };
+    const mutate = vi.fn();
+    mockUseSWR.mockReturnValue({
+      data: { thread: { messages: [first, last] } },
+      mutate,
+    });
+    mockLocalThread.mockReturnValue({
+      data: { thread: { messages: [first, reply, last] } },
+    });
+    const { result } = renderHook(() => useChatThread({ id: "thread-1" }));
+    expect(result.current.data?.thread.messages).toEqual([first, reply, last]);
+    expect(result.current.incomplete).toBe(true);
+    expect(mutate).not.toHaveBeenCalled();
+  });
+
+  it("offers manual retry for an unconfirmed local reply", () => {
+    const mutate = vi.fn();
+    const first = { id: "a", textPlain: "First" };
+    mockUseSWR.mockReturnValue({
+      data: { thread: { messages: [first] } },
+      mutate,
+    });
+    mockLocalThread.mockReturnValue({
+      data: { thread: { messages: [first, { id: "b", textPlain: "Recent" }] } },
+    });
+    render(<InlineEmailCard threadid="thread-1">Summary</InlineEmailCard>);
+    fireEvent.click(screen.getByRole("button", { name: /Summary/ }));
+    expect(mutate).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
     expect(mutate).toHaveBeenCalledTimes(1);
   });
 
@@ -798,6 +862,8 @@ describe("InlineEmailCard", () => {
     sync("e");
     rerender();
     expect(mutate).toHaveBeenCalledTimes(1);
+    expect(result.current.incomplete).toBe(true);
+    expect(result.current.canRetryHistory).toBe(true);
     const error = new Error("Offline");
     mockUseSWR.mockReturnValue({ data: cached, error, mutate });
     rerender();

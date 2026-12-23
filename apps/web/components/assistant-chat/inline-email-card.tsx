@@ -795,6 +795,8 @@ function EmailPreview({
     incomplete,
     missingBodyIds,
     retryBody,
+    canRetryHistory,
+    mutate,
     reconnectUrl,
   } = useChatThread({
     id: threadId,
@@ -838,6 +840,11 @@ function EmailPreview({
       {incomplete && (
         <p className="text-xs text-muted-foreground">
           <Trans>This email history is incomplete.</Trans> {reconnect}
+          {canRetryHistory && !missingBodyIds?.size && (
+            <Button size="xs-2" variant="ghost" onClick={() => mutate()}>
+              <Trans>Retry</Trans>
+            </Button>
+          )}
         </p>
       )}
       {data.thread.messages.map((message) => (
