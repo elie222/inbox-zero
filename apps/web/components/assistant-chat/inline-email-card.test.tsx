@@ -453,6 +453,40 @@ describe("InlineEmailCard", () => {
     expect(requestSync).toHaveBeenCalledTimes(1);
   });
 
+  it("reconciles a deletion once while retrying only the missing local body", async () => {
+    const requestSync = vi.fn();
+    const retryBody = vi.fn();
+    const mutate = vi.fn();
+    mockUseSWR.mockReturnValue({
+      data: {
+        thread: {
+          id: "thread-1",
+          messages: [{ id: "deleted" }, { id: "cached" }],
+        },
+      },
+      mutate,
+    });
+    mockLocalThread.mockReturnValue({
+      data: {
+        thread: {
+          id: "thread-1",
+          messages: [{ id: "cached" }, { id: "missing" }],
+        },
+      },
+      localAvailability: {
+        deletedMessageIds: ["deleted"],
+        missingBodyIds: new Set(["cached", "missing"]),
+        requestSync,
+        retryBody,
+      },
+    });
+    const { result } = renderHook(() => useChatThread({ id: "thread-1" }));
+    await result.current.mutate();
+    expect(mutate).toHaveBeenCalledOnce();
+    expect(requestSync).toHaveBeenCalledOnce();
+    expect(retryBody).toHaveBeenCalledExactlyOnceWith("missing");
+  });
+
   it("hides a confirmed deletion during failed refresh without dropping unsynced history", () => {
     const messages = ["provider-only", "deleted", "last"].map((id) => ({ id }));
     const mutate = vi.fn();
@@ -594,11 +628,16 @@ describe("InlineEmailCard", () => {
   it("shows the saved snippet and retries an unavailable body without reopening the card", () => {
     const retry = vi.fn();
     const readHistory = vi.fn();
+    const requestSync = vi.fn();
     const hydrate = vi.fn();
     mockLocalThread.mockReturnValue({
       data: { thread: { messages: [{ id: "a", snippet: "Saved snippet" }] } },
       mutate: hydrate,
-      localAvailability: { missingBodyIds: new Set(["a"]), retryBody: retry },
+      localAvailability: {
+        missingBodyIds: new Set(["a"]),
+        retryBody: retry,
+        requestSync,
+      },
     });
     mockUseSWR.mockReturnValue({
       error: new Error("Offline"),
@@ -611,11 +650,13 @@ describe("InlineEmailCard", () => {
     expect(retries).toHaveLength(2);
     fireEvent.click(retries[0]);
     expect(readHistory).toHaveBeenCalledOnce();
+    expect(requestSync).toHaveBeenCalledOnce();
     expect(hydrate).not.toHaveBeenCalled();
     expect(retry).toHaveBeenCalledExactlyOnceWith("a");
     retry.mockClear();
     fireEvent.click(retries[1]);
     expect(retry).toHaveBeenCalledWith("a");
+    expect(requestSync).toHaveBeenCalledOnce();
   });
 
   it.each([
@@ -917,6 +958,7 @@ describe("InlineEmailCard", () => {
       localAvailability: {
         missingBodyIds: new Set(["a", "c"]),
         retryBody: hydrate,
+        requestSync: vi.fn(),
       },
       mutate: refreshAll,
     });

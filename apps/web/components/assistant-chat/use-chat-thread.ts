@@ -188,23 +188,17 @@ export function useChatThread({ id }: { id: string }) {
     error: preview ? undefined : error,
     isLoading: !preview && isLoading,
     mutate: () => {
-      if (missingBodyIds?.size)
-        return Promise.allSettled([
-          mutate(),
-          ...Array.from(missingBodyIds, (messageId) =>
-            local.localAvailability?.retryBody(messageId),
-          ),
-        ]);
-      if (
-        local.localAvailability &&
-        (deletedIds === "overflow" ||
-          deletedIds?.some((key) => providerIds.has(key)))
-      )
-        return Promise.allSettled([
-          mutate(),
-          local.localAvailability.requestSync(),
-        ]);
-      return mutate();
+      const availability = local.localAvailability;
+      const needsSync =
+        missingBodyIds?.size ||
+        deletedIds === "overflow" ||
+        deletedIds?.some((key) => providerIds.has(key));
+      if (!availability || !needsSync) return mutate();
+      return Promise.allSettled([
+        mutate(),
+        availability.requestSync(),
+        ...Array.from(missingBodyIds ?? [], (id) => availability.retryBody(id)),
+      ]);
     },
     incomplete,
     canRetryHistory: Boolean(
