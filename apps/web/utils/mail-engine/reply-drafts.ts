@@ -541,7 +541,11 @@ export function createReplyDraftWriter(
       ).catch(() => false);
       if (persisted && unsaved) forgetUnsavedReplyDraft(unsaved);
       if (cleared && previous?.content && drafts.get(key) === cleared) {
-        return recoveryForClearedDraft(cleared, previous.content);
+        return recoveryForClearedDraft(
+          cleared,
+          previous.content,
+          previous.updatedAt,
+        );
       }
     });
     // A write refused for a conflict or a cleared account isn't the user's
@@ -769,6 +773,7 @@ export async function restoreUnsentReplyDraft(input: {
 function recoveryForClearedDraft(
   cleared: StoredReplyDraft,
   content: ReplyDraftContent,
+  updatedAt: number,
 ) {
   const key = draftKey(cleared);
   const expectedRevision = engineRevisions.get(key) ?? null;
@@ -776,7 +781,6 @@ function recoveryForClearedDraft(
     enqueueDraftWrite(cleared, async () => {
       if (drafts.get(key) !== cleared) return false;
       const client = getActiveMailClient();
-      const updatedAt = Date.now();
       const backup: UnsavedReplyDraft = {
         identity: pickIdentity(cleared),
         content,
@@ -910,12 +914,8 @@ async function persistEngineReplyDraft(
       getActiveMailClient() !== client
     )
       return false;
-    if (cleared.status === "conflict") {
-      drafts.delete(key);
-      engineRevisions.delete(key);
-      await loadEngineReplyDraft(identity);
-      return false;
-    }
+    // Keep the local cleared entry on conflict. Rehydrating another tab's
+    // copy here would reopen the reply immediately after sending it.
     rememberEngineRevision(identity, cleared);
     return cleared.status === "saved";
   }
@@ -1072,15 +1072,10 @@ function keepUnsavedReplyDrafts() {
 
 function keepUnsavedReplyDraft(key: string, unsaved: UnsavedReplyDraft) {
   const storageKey = `${UNSAVED_DRAFT_KEY_PREFIX}${key}`;
-  // Another tab may have kept a later edit of the same draft.
+  // Undo uses the original edit time so a late confirmation cannot
+  // displace text typed in another tab while the send was pending.
   const existing = readKeptReplyDraft(storageKey);
-  if (
-    existing &&
-    (existing.updatedAt > unsaved.updatedAt ||
-      (unsaved.recoveryRevision !== undefined &&
-        existing.editId !== unsaved.editId))
-  )
-    return;
+  if (existing && existing.updatedAt > unsaved.updatedAt) return;
   const kept: KeptReplyDraft = {
     ...unsaved,
     // The edit may not have reached the writer, which would add these.

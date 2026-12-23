@@ -108,9 +108,16 @@ describe("local reply drafts", () => {
     await client.saveDraft({
       key,
       expectedRevision: 1,
-      content: { subject: "New tab" },
+      content: {
+        subject: "New tab",
+        conversationId: replyIdentity.threadId,
+        clientState: JSON.stringify({ ...content, updatedAt: Date.now() }),
+      },
     });
     await writer.clear();
+    expect(getReplyDraftThreadKeys()).toBe("");
+    await hydrateReplyDrafts("account");
+    expect((await getReplyDraft(replyIdentity))?.content).toBeNull();
     expect((await client.readDraft(key)).content?.subject).toBe("New tab");
   });
 
@@ -1244,6 +1251,44 @@ describe("drafts still saving when the page is left", () => {
       action === "conflict" ? "New tab" : "Reply",
     );
     expect(localStorage.length).toBe(0);
+  });
+
+  it.each([
+    "older",
+    "newer",
+  ])("keeps the latest edit when Undo encounters a %s offline backup", async (age) => {
+    const engine = createRevisionCheckingClient();
+    const page = await loadPage(engine);
+    const writer = page.drafts.createReplyDraftWriter(replyIdentity);
+    const clock = vi.spyOn(Date, "now").mockReturnValue(2000);
+    await writer.save(content);
+    clock.mockRestore();
+    const recover = await writer.clear();
+    const offline = {
+      ...content,
+      values: { ...content.values, subject: "Offline" },
+    };
+    const key = `inbox-zero:unsaved-reply-draft:${JSON.stringify([replyIdentity.emailAccountId, replyIdentity.threadId, replyIdentity.messageId])}`;
+    localStorage.setItem(
+      key,
+      JSON.stringify({
+        identity: replyIdentity,
+        content: offline,
+        updatedAt: age === "older" ? 1000 : 3000,
+        writerId: "other",
+        editId: "offline",
+        engineRevision: 2,
+      }),
+    );
+    engine.saveDraft.mockRejectedValueOnce(new Error("offline"));
+    await recover?.();
+    window.dispatchEvent(new Event("pagehide"));
+    vi.resetModules();
+    const reloaded = await loadPage(engine);
+    const draft = await reloaded.drafts.getReplyDraft(replyIdentity);
+    expect(draft?.content?.values.subject).toBe(
+      age === "older" ? "Reply" : "Offline",
+    );
   });
 
   it.each([
