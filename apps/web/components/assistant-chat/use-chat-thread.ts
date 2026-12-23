@@ -1,4 +1,4 @@
-import { useEffect, useRef } from "react";
+import { useEffect, useMemo, useRef } from "react";
 import useSWR from "swr";
 import type { ThreadResponse } from "@/app/api/threads/[id]/route";
 import { useThread } from "@/hooks/useThread";
@@ -38,17 +38,19 @@ export function useChatThread({ id }: { id: string }) {
     if (data || before.latestId) mutate();
   }, [emailAccountId, id, latestId, data, error, hasLatest, mutate]);
 
-  // A reply on a later page triggers a refresh, but the oldest local page
-  // cannot supply that reply or replace the history already in the cache.
-  const useLocal = Boolean(
-    error &&
-      pageEndId &&
-      !hasLatest &&
-      (!data?.thread.messages.length || pageEndId === latestId),
-  );
-  const preview = useLocal ? local.data : data;
-  const readerHasPreview =
-    useLocal || latestId === preview?.thread.messages.at(-1)?.id;
+  const { preview, readerHasPreview } = useMemo(() => {
+    if (error && pageEndId && local.data) {
+      if (!data?.thread.messages.length)
+        return { preview: local.data, readerHasPreview: true };
+      if (!hasLatest && pageEndId === latestId) {
+        return appendLocalReplies(data, local.data);
+      }
+    }
+    return {
+      preview: data,
+      readerHasPreview: latestId === data?.thread.messages.at(-1)?.id,
+    };
+  }, [data, error, local.data, pageEndId, latestId, hasLatest]);
   return {
     data: preview,
     error: preview ? undefined : error,
@@ -61,5 +63,28 @@ export function useChatThread({ id }: { id: string }) {
         !local.error &&
         !local.localAvailability?.missingBodyIds.has(pageEndId),
     ),
+  };
+}
+
+// A partially synced mailbox can omit older messages even on its last page.
+// Only append replies after a shared message, keeping provider bodies intact.
+function appendLocalReplies(cached: ThreadResponse, local: ThreadResponse) {
+  const history = cached.thread.messages;
+  const messages = local.thread.messages;
+  const lastCachedId = history.at(-1)?.id;
+  const overlap = messages.findIndex((message) => message.id === lastCachedId);
+  if (overlap === -1) return { preview: cached, readerHasPreview: false };
+
+  const cachedIds = new Set(history.map((message) => message.id));
+  const replies = messages
+    .slice(overlap + 1)
+    .filter((message) => !cachedIds.has(message.id));
+  const localIds = new Set(messages.map((message) => message.id));
+  return {
+    preview: {
+      ...cached,
+      thread: { ...cached.thread, messages: [...history, ...replies] },
+    },
+    readerHasPreview: history.every((message) => localIds.has(message.id)),
   };
 }

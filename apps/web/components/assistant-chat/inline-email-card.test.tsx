@@ -388,7 +388,7 @@ describe("InlineEmailCard", () => {
     expect(mutate).toHaveBeenCalledTimes(1);
   });
 
-  it("keeps the complete cached response on failure unless local mail has a newer reply", () => {
+  it("preserves cached history when a partial local copy includes a new reply", () => {
     const data = { thread: { messages: [{ id: "a" }, { id: "b" }] } };
     mockUseSWR.mockReturnValue({
       data,
@@ -405,7 +405,23 @@ describe("InlineEmailCard", () => {
     const updated = { thread: { messages: [{ id: "b" }, { id: "c" }] } };
     mockLocalThread.mockReturnValue({ data: updated });
     rerender();
-    expect(result.current.data).toEqual(updated);
+    expect(result.current.data?.thread.messages).toEqual([
+      { id: "a" },
+      { id: "b" },
+      { id: "c" },
+    ]);
+    expect(result.current.incomplete).toBe(true);
+    expect(result.current.canOpenInReader).toBe(false);
+    mockLocalThread.mockReturnValue({
+      data: { thread: { messages: [{ id: "a" }, { id: "b" }, { id: "c" }] } },
+    });
+    rerender();
+    expect(result.current.canOpenInReader).toBe(true);
+    mockLocalThread.mockReturnValue({
+      data: { thread: { messages: [{ id: "unrelated-page" }] } },
+    });
+    rerender();
+    expect(result.current.data).toEqual(data);
   });
 
   it("keeps cached replies beyond the first local page when refreshing a new reply fails", () => {
