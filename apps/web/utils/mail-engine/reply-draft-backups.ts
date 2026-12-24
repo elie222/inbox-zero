@@ -10,7 +10,7 @@ import type {
 } from "@/utils/mail-engine/reply-drafts";
 
 export const SENT_CLEAR_PREFIX = "inbox-zero:sent-clear:";
-export const UNSAVED_DRAFT_KEY_PREFIX = "inbox-zero:unsaved-reply-draft:";
+const UNSAVED_DRAFT_KEY_PREFIX = "inbox-zero:unsaved-reply-draft:";
 
 export type UnsavedReplyDraft = {
   identity: ReplyDraftIdentity;
@@ -50,14 +50,12 @@ export function stagePendingBackup(key: string, edit: UnsavedReplyDraft) {
 export function acceptPendingBackup(key: string, writerId: string) {
   const slot = backupSlots.get(key);
   if (!slot) return;
-  for (const [otherWriterId, entry] of [...slot.edits]) {
+  for (const [otherWriterId, entry] of slot.edits) {
     if (otherWriterId !== writerId && entry.state === "retained") {
-      slot.edits.delete(otherWriterId);
-      if (slot.acceptedWriterId === otherWriterId) slot.acceptedWriterId = null;
+      removeSlotEdit(key, slot, otherWriterId);
     }
   }
   if (slot.edits.has(writerId)) slot.acceptedWriterId = writerId;
-  if (slot.edits.size === 0) backupSlots.delete(key);
 }
 
 export function retainPendingBackup(key: string, edit: UnsavedReplyDraft) {
@@ -73,11 +71,10 @@ export function resolvePendingBackup(
 ) {
   const slot = backupSlots.get(key);
   if (slot && slot.edits.get(edit.writerId)?.edit === edit) {
-    slot.edits.delete(edit.writerId);
-    if (slot.acceptedWriterId === edit.writerId) slot.acceptedWriterId = null;
-    if (slot.edits.size === 0) backupSlots.delete(key);
+    removeSlotEdit(key, slot, edit.writerId);
   }
-  const kept = readKeptReplyDraft(`${UNSAVED_DRAFT_KEY_PREFIX}${key}`);
+  const storageKey = `${UNSAVED_DRAFT_KEY_PREFIX}${key}`;
+  const kept = readKeptReplyDraftByStorageKey(storageKey);
   if (
     kept &&
     shouldForgetKeptBackup(
@@ -88,7 +85,7 @@ export function resolvePendingBackup(
       resolution,
     )
   ) {
-    forgetKeptReplyDraft(key, kept.editId);
+    removeKeptReplyDraftKey(storageKey);
   }
 }
 
@@ -96,20 +93,18 @@ export function discardPendingWriterBackup(key: string, writerId: string) {
   const slot = backupSlots.get(key);
   const pending = slot?.edits.get(writerId)?.edit;
   if (slot && pending) {
-    slot.edits.delete(writerId);
-    if (slot.acceptedWriterId === writerId) slot.acceptedWriterId = null;
-    if (slot.edits.size === 0) backupSlots.delete(key);
+    removeSlotEdit(key, slot, writerId);
   }
-  const kept = readKeptReplyDraft(`${UNSAVED_DRAFT_KEY_PREFIX}${key}`);
-  if (kept?.writerId === writerId) forgetKeptReplyDraft(key, kept.editId);
+  const storageKey = `${UNSAVED_DRAFT_KEY_PREFIX}${key}`;
+  const kept = readKeptReplyDraftByStorageKey(storageKey);
+  if (kept?.writerId === writerId) removeKeptReplyDraftKey(storageKey);
   return pending;
 }
 
 export function restorePendingBackup(
   key: string,
   edit: UnsavedReplyDraft,
-  resolveContent: (edit: UnsavedReplyDraft) => ReplyDraftContent,
-  engineRevision: number | null,
+  persist: (key: string, edit: UnsavedReplyDraft) => void,
 ) {
   let slot = backupSlots.get(key);
   if (slot?.edits.has(edit.writerId)) return;
@@ -119,7 +114,7 @@ export function restorePendingBackup(
   }
   slot.edits.set(edit.writerId, { edit, state: "retained" });
   slot.acceptedWriterId = edit.writerId;
-  keepUnsavedReplyDraft(key, edit, resolveContent(edit), engineRevision);
+  persist(key, edit);
 }
 
 export function hasPendingBackup(key: string) {
@@ -147,9 +142,7 @@ export function clearPendingBackupByEditId(key: string, editId: string) {
   if (!slot) return;
   for (const [writerId, { edit }] of slot.edits) {
     if (edit.editId === editId) {
-      slot.edits.delete(writerId);
-      if (slot.acceptedWriterId === writerId) slot.acceptedWriterId = null;
-      if (slot.edits.size === 0) backupSlots.delete(key);
+      removeSlotEdit(key, slot, writerId);
       return;
     }
   }
@@ -174,9 +167,7 @@ export function keepUnsavedReplyDraft(
   engineRevision: number | null,
 ) {
   const storageKey = `${UNSAVED_DRAFT_KEY_PREFIX}${key}`;
-  // Undo uses the original edit time so a late confirmation cannot
-  // displace text typed in another tab while the send was pending.
-  const existing = readKeptReplyDraft(storageKey);
+  const existing = readKeptReplyDraftByStorageKey(storageKey);
   if (
     existing &&
     !keepDraftBackup(
@@ -203,14 +194,63 @@ export function readKeptReplyDrafts() {
     for (let index = 0; index < localStorage.length; index += 1) {
       const key = localStorage.key(index);
       if (!key?.startsWith(UNSAVED_DRAFT_KEY_PREFIX)) continue;
-      const draft = readKeptReplyDraft(key);
+      const draft = readKeptReplyDraftByStorageKey(key);
       if (draft) kept.push(draft);
     }
   } catch {}
   return kept;
 }
 
-export function readKeptReplyDraft(storageKey: string) {
+export function readKeptReplyDraft(key: string) {
+  return readKeptReplyDraftByStorageKey(`${UNSAVED_DRAFT_KEY_PREFIX}${key}`);
+}
+
+export function forgetKeptReplyDraft(key: string, editId: string) {
+  const storageKey = `${UNSAVED_DRAFT_KEY_PREFIX}${key}`;
+  if (readKeptReplyDraftByStorageKey(storageKey)?.editId !== editId) return;
+  removeKeptReplyDraftKey(storageKey);
+}
+
+export function forgetAllPendingBackups(emailAccountId?: string) {
+  for (const [key, slot] of backupSlots) {
+    for (const [writerId, { edit }] of slot.edits) {
+      if (!emailAccountId || edit.identity.emailAccountId === emailAccountId) {
+        removeSlotEdit(key, slot, writerId);
+      }
+    }
+  }
+  try {
+    for (let index = localStorage.length - 1; index >= 0; index -= 1) {
+      const key = localStorage.key(index);
+      if (key?.startsWith(SENT_CLEAR_PREFIX)) {
+        if (
+          !emailAccountId ||
+          key.startsWith(
+            `${SENT_CLEAR_PREFIX}[${JSON.stringify(emailAccountId)},`,
+          )
+        )
+          localStorage.removeItem(key);
+        continue;
+      }
+      if (!key?.startsWith(UNSAVED_DRAFT_KEY_PREFIX)) continue;
+      if (!emailAccountId) {
+        localStorage.removeItem(key);
+        continue;
+      }
+      const kept = readKeptReplyDraftByStorageKey(key);
+      if (!kept || kept.identity.emailAccountId === emailAccountId)
+        localStorage.removeItem(key);
+    }
+  } catch {}
+}
+
+function removeSlotEdit(key: string, slot: BackupSlot, writerId: string) {
+  slot.edits.delete(writerId);
+  if (slot.acceptedWriterId === writerId) slot.acceptedWriterId = null;
+  if (slot.edits.size === 0) backupSlots.delete(key);
+}
+
+function readKeptReplyDraftByStorageKey(storageKey: string) {
   try {
     const parsed = JSON.parse(
       localStorage.getItem(storageKey) ?? "null",
@@ -230,45 +270,8 @@ export function readKeptReplyDraft(storageKey: string) {
   } catch {}
 }
 
-export function forgetKeptReplyDraft(key: string, editId: string) {
-  const storageKey = `${UNSAVED_DRAFT_KEY_PREFIX}${key}`;
-  if (readKeptReplyDraft(storageKey)?.editId !== editId) return;
+function removeKeptReplyDraftKey(storageKey: string) {
   try {
     localStorage.removeItem(storageKey);
-  } catch {}
-}
-
-export function forgetAllPendingBackups(emailAccountId?: string) {
-  for (const [key, slot] of backupSlots) {
-    for (const [writerId, { edit }] of slot.edits) {
-      if (!emailAccountId || edit.identity.emailAccountId === emailAccountId) {
-        slot.edits.delete(writerId);
-        if (slot.acceptedWriterId === writerId) slot.acceptedWriterId = null;
-      }
-    }
-    if (slot.edits.size === 0) backupSlots.delete(key);
-  }
-  try {
-    for (let index = localStorage.length - 1; index >= 0; index -= 1) {
-      const key = localStorage.key(index);
-      if (key?.startsWith(SENT_CLEAR_PREFIX)) {
-        if (
-          !emailAccountId ||
-          key.startsWith(
-            `${SENT_CLEAR_PREFIX}[${JSON.stringify(emailAccountId)},`,
-          )
-        )
-          localStorage.removeItem(key);
-        continue;
-      }
-      if (!key?.startsWith(UNSAVED_DRAFT_KEY_PREFIX)) continue;
-      const kept = readKeptReplyDraft(key);
-      if (
-        !emailAccountId ||
-        !kept ||
-        kept.identity.emailAccountId === emailAccountId
-      )
-        localStorage.removeItem(key);
-    }
   } catch {}
 }

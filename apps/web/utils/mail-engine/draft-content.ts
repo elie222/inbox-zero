@@ -32,7 +32,6 @@ export function sendEmailToDraftContent(
           ),
         }
       : {}),
-    // Restoring the send for editing lists these without asking the mailbox.
     ...(attachments.length
       ? { clientState: JSON.stringify({ attachments }) }
       : {}),

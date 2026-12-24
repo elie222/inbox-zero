@@ -42,8 +42,6 @@ export function draftDownloadInvalidated(
   );
 }
 
-// A save may commit while a new editor is already queued on the cleared
-// revision. Keep the engine acknowledgement without moving that editor forward.
 export function afterUndoSave(
   result: "saved" | "matching" | "conflict" | "rejected" | undefined,
   sameDraft: boolean,

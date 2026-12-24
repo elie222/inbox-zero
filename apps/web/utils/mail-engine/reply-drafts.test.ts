@@ -502,10 +502,12 @@ describe("local reply drafts", () => {
         }),
       },
     });
-    expect((await getReplyDraft(replyIdentity))?.content?.draft).toEqual({
+    const restored = await getReplyDraft(replyIdentity);
+    expect(restored?.content?.draft).toEqual({
       ...content.draft,
       quotedHtml: "quote",
     });
+    expect(restored?.updatedAt).toBe(0);
   });
 
   it.each([
@@ -702,7 +704,6 @@ describe("local reply drafts", () => {
       await vi.waitFor(() => expect(listener).toHaveBeenCalled());
       expect(getReplyDraftThreadKeys()).toBe("account:thread");
     } finally {
-      // Left blocked, the save would hold up every later test's writes.
       finishSave();
       await saved;
       unsubscribe();
@@ -718,7 +719,6 @@ describe("local reply drafts", () => {
       threadId: "other-thread",
       messageId: "other-parent:reply",
     }).save(content);
-    // A send's draft and a discarded reply aren't drafts the list should mark.
     await client.saveDraft({
       key: { accountId: "account", draftId: "send-operation" },
       expectedRevision: null,
@@ -1060,7 +1060,6 @@ describe("local reply drafts", () => {
     const writer = createReplyDraftWriter(identity);
     await writer.save({ ...content, requestId: "compose-1" });
     await updateReplyDraftProviderState(identity, "compose-1");
-    // The server reuses the draft a lost create left, so a retry is safe.
     await expect(
       updateReplyDraftProviderState(identity, "compose-1"),
     ).resolves.toBeUndefined();
@@ -1164,7 +1163,6 @@ describe("local reply drafts", () => {
     const first = createReplyDraftWriter(identity);
     await first.save(original);
     const remounted = createReplyDraftWriter(identity, 1);
-    // The departing composer flushes after its replacement read the revision.
     await first.save(original);
     await remounted.clear();
     expect((await getReplyDraft(identity))?.content).toBeNull();
@@ -2519,7 +2517,6 @@ describe("drafts still saving when the page is left", () => {
 
   it("brings back the last keystrokes after a reload cuts their save short", async () => {
     const leaving = await loadPage({
-      // The engine's worker dies with the page before it answers.
       saveDraft: () => new Promise(() => {}),
       readDraft: async () => ({ status: "missing" }),
     });
@@ -2611,14 +2608,12 @@ describe("drafts still saving when the page is left", () => {
     const engine = createRevisionCheckingClient();
     const leaving = await loadPage({
       ...engine,
-      // The save lands, but the page is gone before the engine answers.
       saveDraft: (input: Parameters<typeof engine.saveDraft>[0]) => {
         engine.saveDraft(input);
         return new Promise(() => {});
       },
     });
     const writer = leaving.drafts.createReplyDraftWriter(replyIdentity);
-    // Both saves in one millisecond, so their edit times can't order them.
     const clock = vi.spyOn(Date, "now").mockReturnValue(1000);
     writer.save({ ...content, composeMode: "reply" }).catch(() => {});
     writer
@@ -2660,7 +2655,6 @@ describe("drafts still saving when the page is left", () => {
       readDraft: async () => ({ status: "missing" }),
     } as never);
     writer.save(edit).catch(() => {});
-    // Queued behind the save above, so the writer hasn't added the reference.
     writer
       .save({
         ...edit,
@@ -3141,10 +3135,40 @@ describe("drafts still saving when the page is left", () => {
       releaseFirstAttempt();
       await pendingUpdate;
 
-      // Must not retry saveDraft after the account was cleared.
       expect(saveCallsAfterInitial).toBe(1);
     } finally {
       setActiveMailClient(null);
+    }
+  });
+
+  it("keeps a thread listed when one of two remote tabs clears its copy of a reply", async () => {
+    const listeners = new Set<(event: { data: unknown }) => void>();
+    vi.stubGlobal(
+      "BroadcastChannel",
+      class {
+        addEventListener(
+          _type: string,
+          listener: (event: { data: unknown }) => void,
+        ) {
+          listeners.add(listener);
+        }
+        postMessage() {}
+      },
+    );
+    try {
+      vi.resetModules();
+      const draftsModule = await import("./reply-drafts");
+      const broadcast = (data: unknown) => {
+        for (const listener of listeners) listener({ data });
+      };
+      broadcast({ ...replyIdentity, tabId: "tab-1", present: true });
+      broadcast({ ...replyIdentity, tabId: "tab-2", present: true });
+      broadcast({ ...replyIdentity, tabId: "tab-1", present: false });
+      expect(draftsModule.getReplyDraftThreadKeys()).toBe("account:thread");
+      broadcast({ ...replyIdentity, tabId: "tab-2", present: false });
+      expect(draftsModule.getReplyDraftThreadKeys()).toBe("");
+    } finally {
+      vi.unstubAllGlobals();
     }
   });
 });
@@ -3168,7 +3192,6 @@ function stubMailboxDraftLookup(exists: boolean) {
 }
 
 function createRevisionCheckingClient() {
-  // Keyed like the real store, by account and draft.
   const drafts = new Map<
     string,
     {

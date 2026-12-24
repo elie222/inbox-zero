@@ -1,7 +1,6 @@
 export type TabFollowerStatus = "connecting" | "connected" | "disposed";
 export type WorkerSessionKind = "idle" | "starting" | "running" | "closing";
 
-// Accept undefined ownerId from tabs left open across a rolling deploy.
 export function shouldOwnerHandleTabMessage(
   activeOwnerId: string | null,
   targetOwnerId: string | undefined,
