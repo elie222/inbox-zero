@@ -1870,6 +1870,69 @@ describe("drafts still saving when the page is left", () => {
     }
   });
 
+  it.each([
+    "open",
+    "hydrate",
+    "newer",
+  ])("retries only the sent revision after failed cleanup (%s)", async (mode) => {
+    const engine = createRevisionCheckingClient();
+    const page = await loadPage(engine);
+    const writer = page.drafts.createReplyDraftWriter(replyIdentity);
+    await writer.save({ ...content, requestId: "sent" });
+    vi.resetModules();
+    const other = await loadPage(engine);
+    const opened = await other.drafts.getReplyDraft(replyIdentity);
+    engine.saveDraft.mockRejectedValueOnce(new Error("offline"));
+    await expect(writer.clear("sent")).rejects.toThrow();
+    if (mode === "newer") {
+      const next = other.drafts.createReplyDraftWriter(
+        replyIdentity,
+        opened?.revision,
+      );
+      await next.save({ ...content, requestId: "next" });
+    }
+    vi.resetModules();
+    const reload = await loadPage(engine);
+    if (mode === "hydrate") {
+      await reload.drafts.hydrateReplyDrafts("account");
+      expect(reload.drafts.getReplyDraftThreadKeys()).toBe("");
+    }
+    const restored = await reload.drafts.getReplyDraft(replyIdentity);
+    if (mode === "newer") expect(restored?.content?.requestId).toBe("next");
+    else expect(restored?.content).toBeFalsy();
+    expect(localStorage.length).toBe(0);
+    expect((await engine.listDrafts("account"))[0].content.subject).toBe(
+      mode === "newer" ? "Reply" : "",
+    );
+  });
+
+  it("keeps mailbox copies added between a failed edit and an uncertain discard", async () => {
+    const engine = createRevisionCheckingClient();
+    const page = await loadPage(engine);
+    const writer = page.drafts.createReplyDraftWriter(replyIdentity);
+    const edit = {
+      ...content,
+      requestId: "request",
+      providerDraftId: "provider",
+    };
+    await writer.save(edit);
+    engine.saveDraft.mockRejectedValueOnce(new Error("offline"));
+    await writer.save({
+      ...edit,
+      values: { ...edit.values, subject: "Latest" },
+    });
+    await page.drafts.rememberProviderDraftMessage(
+      replyIdentity,
+      "request",
+      "copy",
+    );
+    engine.saveDraft.mockRejectedValueOnce(new Error("offline"));
+    vi.spyOn(engine, "readDraft").mockRejectedValueOnce(new Error("offline"));
+    await expect(writer.clear()).rejects.toThrow();
+    const restored = await page.drafts.getReplyDraft(replyIdentity);
+    expect(restored?.content?.providerDraftMessageIds).toEqual(["copy"]);
+  });
+
   it("keeps mailbox copies saved after the page captured its backup", async () => {
     const engine = createRevisionCheckingClient();
     const page = await loadPage(engine);

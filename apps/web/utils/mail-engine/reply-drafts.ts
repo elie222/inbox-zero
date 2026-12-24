@@ -1,4 +1,5 @@
 import {
+  retrySentClear,
   afterUndoSave,
   confirmedClear,
   replyEditRetry,
@@ -118,6 +119,7 @@ let globalEpoch = 0;
 // The engine runs in this page's worker, so a save still on its way there
 // dies with the page. Leaving the page keeps those synchronously in
 // localStorage, and the next load saves them.
+const SENT_CLEAR_PREFIX = "inbox-zero:sent-clear:";
 const UNSAVED_DRAFT_KEY_PREFIX = "inbox-zero:unsaved-reply-draft:";
 const unsavedWrites = new Map<string, UnsavedReplyDraft>();
 const leaveFlushers = new Set<() => void>();
@@ -287,6 +289,7 @@ export async function hydrateReplyDrafts(emailAccountId: string) {
     getActiveMailClient() !== client
   )
     return;
+  const cleanups: Promise<void>[] = [];
   for (const { key, draftRevision, content } of stored) {
     const state = parseReplyDraftState(content);
     const threadId =
@@ -295,16 +298,17 @@ export async function hydrateReplyDrafts(emailAccountId: string) {
     // migrated when their thread opens, not adopted here as a session.
     const messageId = state?.sessionMessageId ?? key.draftId;
     if (!state || !threadId || !isReplyDraftSessionId(messageId)) continue;
-    restoreReplyDraft(
-      {
-        emailAccountId,
-        threadId,
-        messageId,
-      },
+    const identity = { emailAccountId, threadId, messageId };
+    const cleanup = retrySentDraftCleanup(
+      client,
+      identity,
       draftRevision,
-      state,
+      state.content.requestId,
     );
+    if (cleanup) cleanups.push(cleanup);
+    else restoreReplyDraft(identity, draftRevision, state);
   }
+  await Promise.all(cleanups);
 }
 
 export async function getReplyDraft(identity: ReplyDraftIdentity) {
@@ -626,6 +630,7 @@ export function createReplyDraftWriter(
           previous?.content,
           epoch,
           discarded,
+          reason === "sent",
         );
       } catch (error) {
         const decision = afterClearFailure(
@@ -640,6 +645,10 @@ export function createReplyDraftWriter(
           if (pending && !unsavedWrites.has(key)) {
             keepUnsavedReplyDraft(key, {
               ...pending,
+              content: withProviderReferences(
+                pending.content,
+                previous?.content,
+              ),
               recoveryRevision: engineRevisions.get(key) ?? null,
             });
           }
@@ -712,6 +721,7 @@ export function createReplyDraftWriter(
         async (error) => {
           if (
             typeof state.revision !== "number" &&
+            !pendingWrites.has(key) &&
             currentEpoch(identity.emailAccountId) === epoch
           ) {
             await getReplyDraft(identity).catch(() => {});
@@ -1050,12 +1060,26 @@ async function clearEngineReplyDraft(
   previous: ReplyDraftContent | null | undefined,
   epoch: number,
   discarded?: UnsavedReplyDraft,
+  sent = false,
 ) {
   const client = getActiveMailClient();
   const expectedRevision = engineRevisions.get(draftKey(identity));
   if (currentEpoch(identity.emailAccountId) !== epoch) return;
+  const rememberFailure = (revision: number) => {
+    if (!sent || !previous || currentEpoch(identity.emailAccountId) !== epoch)
+      return;
+    try {
+      localStorage.setItem(
+        SENT_CLEAR_PREFIX + draftKey(identity),
+        JSON.stringify({ revision, requestId: previous.requestId }),
+      );
+    } catch {}
+  };
   if (!client) {
-    if (expectedRevision !== undefined) throw new UnconfirmedClearError();
+    if (expectedRevision !== undefined) {
+      rememberFailure(expectedRevision);
+      throw new UnconfirmedClearError();
+    }
     return;
   }
   const key = {
@@ -1066,7 +1090,7 @@ async function clearEngineReplyDraft(
     ...EMPTY_DRAFT,
     clientState: JSON.stringify({ clearId: randomUuid() }),
   };
-  const clear = async (revision: number) => {
+  const attemptClear = async (revision: number) => {
     try {
       return await client.saveDraft({
         key,
@@ -1090,6 +1114,16 @@ async function clearEngineReplyDraft(
         throw new UnconfirmedClearError();
       }
       return { status: "saved" as const, draftRevision: stored.draftRevision };
+    }
+  };
+  const clear = async (revision: number) => {
+    try {
+      const result = await attemptClear(revision);
+      if (result.status === "rejected") rememberFailure(revision);
+      return result;
+    } catch (error) {
+      rememberFailure(revision);
+      throw error;
     }
   };
   const stillActive = () =>
@@ -1318,7 +1352,57 @@ async function loadEngineReplyDraft(identity: ReplyDraftIdentity) {
     return;
   const state = parseReplyDraftState(stored.content);
   if (!state) return;
+  const cleanup = retrySentDraftCleanup(
+    client,
+    identity,
+    stored.draftRevision,
+    state.content.requestId,
+  );
+  if (cleanup) {
+    await cleanup;
+    return;
+  }
   return restoreReplyDraft(identity, stored.draftRevision, state);
+}
+
+// A failed post-send clear survives a reload without storing a second copy of the email.
+function retrySentDraftCleanup(
+  client: MailClient,
+  identity: ReplyDraftIdentity,
+  revision: number,
+  requestId?: string,
+) {
+  const storageKey = SENT_CLEAR_PREFIX + draftKey(identity);
+  try {
+    const marker = localStorage.getItem(storageKey);
+    if (!marker) return;
+    const sent = JSON.parse(marker);
+    if (
+      !retrySentClear(sent.requestId === requestId, sent.revision, revision)
+    ) {
+      if (sent.revision <= revision) localStorage.removeItem(storageKey);
+      return;
+    }
+    return client
+      .saveDraft({
+        key: {
+          accountId: identity.emailAccountId,
+          draftId: engineDraftId(identity),
+        },
+        expectedRevision: revision,
+        content: EMPTY_DRAFT,
+      })
+      .then((result) => {
+        if (
+          result.status === "saved" &&
+          localStorage.getItem(storageKey) === marker
+        )
+          localStorage.removeItem(storageKey);
+      })
+      .catch(() => {});
+  } catch {
+    return;
+  }
 }
 
 function restoreReplyDraft(
@@ -1711,6 +1795,16 @@ function forgetUnsavedReplyDrafts(emailAccountId?: string) {
   try {
     for (let index = localStorage.length - 1; index >= 0; index -= 1) {
       const key = localStorage.key(index);
+      if (key?.startsWith(SENT_CLEAR_PREFIX)) {
+        if (
+          !emailAccountId ||
+          key.startsWith(
+            `${SENT_CLEAR_PREFIX}[${JSON.stringify(emailAccountId)},`,
+          )
+        )
+          localStorage.removeItem(key);
+        continue;
+      }
       if (!key?.startsWith(UNSAVED_DRAFT_KEY_PREFIX)) continue;
       const kept = readKeptReplyDraft(key);
       // Unreadable copies go too; there's nothing left to recover from them.

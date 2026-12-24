@@ -151,3 +151,11 @@ export function canResumeReplyWriter(
 ) {
   return sameSnapshot && (owner ? owner === writer : sameRevision);
 }
+
+export function retrySentClear(
+  sameRequest: boolean,
+  sentRevision: number,
+  currentRevision: number,
+) {
+  return sameRequest && sentRevision === currentRevision;
+}
