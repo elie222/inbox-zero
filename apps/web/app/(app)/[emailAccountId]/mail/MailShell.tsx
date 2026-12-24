@@ -686,10 +686,13 @@ export function MailShell() {
   useLayoutEffect(() => {
     const prev = previousFocus.current;
     const sameView = prev?.view === listViewIdentity;
-    // Keep focus pinned to the same thread key across list insertions/removals
-    // within the same view whenever the user didn't change focusedIndex.
-    const next =
-      sameView && prev.index === focusedIndex && prev.key
+    // Reset focus to the top when switching views so a stale index from a
+    // longer list cannot linger past the end of a shorter or empty view.
+    // Within the same view, keep focus pinned to the same thread key across
+    // list insertions/removals whenever the user didn't move focusedIndex.
+    const next = !sameView
+      ? { key: orderedIds[0], index: 0 }
+      : prev.index === focusedIndex && prev.key
         ? reconcileFocusedIndex({
             previousKey: prev.key,
             focusedIndex,

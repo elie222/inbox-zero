@@ -9,7 +9,7 @@ import { recordMailStateTransition } from "./mail-debug-log";
 import { useStableCallback } from "./use-stable-callback";
 import { getListThreadKey, type ListThread } from "./types";
 
-const AWAITING_SNAPSHOT_FALLBACK_MS = 3000;
+const AWAITING_SNAPSHOT_FALLBACK_MS = 10_000;
 
 export function useOptimisticArchive(
   threads: ListThread[],
@@ -35,9 +35,11 @@ export function useOptimisticArchive(
     };
   }, []);
 
-  // Reconcile awaiting_snapshot entries once the source list drops those keys.
+  // Reconcile pending entries only while this inbox view is active; non-inbox
+  // or unsettled search views pass `enabled = false` and must not mark an
+  // in-flight inbox archive as dropped.
   useEffect(() => {
-    if (pending.size === 0) return;
+    if (!enabled || pending.size === 0) return;
     const sourceKeys = new Set(threads.map(getListThreadKey));
     setPending((current) => {
       let changed = false;
@@ -60,7 +62,7 @@ export function useOptimisticArchive(
       }
       return changed ? next : current;
     });
-  }, [pending.size, scope, threads]);
+  }, [enabled, pending.size, scope, threads]);
 
   const visibleThreads = useMemo(
     () =>
