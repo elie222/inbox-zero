@@ -2199,6 +2199,31 @@ describe("drafts still saving when the page is left", () => {
     });
   });
 
+  it("does not hang draft reads when observeOperation stays loading", async () => {
+    vi.useFakeTimers();
+    try {
+      const engine = Object.assign(createRevisionCheckingClient(), {
+        observeOperation: vi.fn(() => ({
+          getSnapshot: () => ({ status: "loading" as const }),
+          subscribe: () => () => {},
+          close: vi.fn(),
+        })),
+      });
+      const page = await loadPage(engine);
+      const writer = page.drafts.createReplyDraftWriter(replyIdentity);
+      await writer.save(content);
+      engine.saveDraft.mockRejectedValueOnce(new Error("offline"));
+      await expect(writer.clear("sent", "send-1")).rejects.toThrow();
+      vi.resetModules();
+      const reload = await loadPage(engine);
+      const read = reload.drafts.getReplyDraft(replyIdentity);
+      await vi.advanceTimersByTimeAsync(2000);
+      expect(await read).toBeUndefined();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("recovers Undo across reload while the failed clear is being checked", async () => {
     const engine = createRevisionCheckingClient();
     const page = await loadPage(engine);
@@ -2744,6 +2769,40 @@ describe("drafts still saving when the page is left", () => {
     const reloaded = await loadPage(createRevisionCheckingClient());
     expect(await reloaded.drafts.getReplyDraft(replyIdentity)).toMatchObject({
       content: { draft: { editableHtml: "<p>New edit</p>" } },
+    });
+  });
+
+  it("drops a refused recovery-writer edit so it cannot overwrite a newer save on pagehide", async () => {
+    const engine = createRevisionCheckingClient();
+    const page = await loadPage(engine);
+    const writerA = page.drafts.createReplyDraftWriter(replyIdentity);
+    await writerA.save(content);
+    const save = engine.saveDraft.getMockImplementation()!;
+    engine.saveDraft.mockImplementationOnce(async (input) => {
+      await save(input);
+      throw new Error("lost response");
+    });
+    vi.spyOn(engine, "readDraft").mockRejectedValueOnce(new Error("offline"));
+    await expect(writerA.clear()).rejects.toThrow();
+
+    const writerB = page.drafts.createReplyDraftWriter(replyIdentity, 0);
+    await writerB.save({
+      ...content,
+      draft: { ...content.draft, editableHtml: "<p>Writer B edit</p>" },
+    });
+    await expect(
+      writerA.save({
+        ...content,
+        draft: { ...content.draft, editableHtml: "<p>Stale A edit</p>" },
+      }),
+    ).rejects.toThrow();
+
+    window.dispatchEvent(new Event("pagehide"));
+    expect(localStorage.length).toBe(0);
+    vi.resetModules();
+    const reloaded = await loadPage(engine);
+    expect(await reloaded.drafts.getReplyDraft(replyIdentity)).toMatchObject({
+      content: { draft: { editableHtml: "<p>Writer B edit</p>" } },
     });
   });
 

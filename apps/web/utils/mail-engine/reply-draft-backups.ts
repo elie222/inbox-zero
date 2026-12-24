@@ -46,8 +46,8 @@ export function stagePendingBackup(key: string, edit: UnsavedReplyDraft) {
 export function acceptPendingBackup(key: string, writerId: string) {
   const slot = backupSlots.get(key);
   if (!slot) return;
-  if (slot.acceptedWriterId && slot.acceptedWriterId !== writerId) {
-    slot.edits.delete(slot.acceptedWriterId);
+  for (const otherWriterId of [...slot.edits.keys()]) {
+    if (otherWriterId !== writerId) slot.edits.delete(otherWriterId);
   }
   slot.acceptedWriterId = writerId;
 }

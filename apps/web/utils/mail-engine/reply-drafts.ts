@@ -45,7 +45,10 @@ import type {
 import type { EmailEditorPreservedBlock } from "@inboxzero/email-editor/web";
 import { splitRecipientList } from "@/utils/email";
 import { fetchWithAccount } from "@/utils/fetch";
-import { getActiveMailClient } from "@/utils/mail-engine/active-client";
+import {
+  getActiveMailClient,
+  subscribeMailEngineLogout,
+} from "@/utils/mail-engine/active-client";
 import type { SendEmailBody } from "@/utils/types/mail";
 import { randomUuid } from "@/utils/uuid";
 
@@ -142,6 +145,7 @@ const deferredCleanupWatchers = new Map<
   string,
   { emailAccountId: string; stop: () => void }
 >();
+subscribeMailEngineLogout(() => stopDeferredCleanupWatchers());
 const leaveFlushers = new Set<() => void>();
 const channel =
   typeof window !== "undefined" && typeof BroadcastChannel !== "undefined"
@@ -604,8 +608,10 @@ export function createReplyDraftWriter(
             owner?.writerId,
             writerId,
           )
-        )
+        ) {
+          if (unsaved) resolvePendingBackup(key, unsaved, "rejected");
           throw new DraftSaveError("Could not save draft on this device.");
+        }
         state = { ...state, revision: previous?.revision ?? 0 };
       }
       if ((previous?.revision ?? 0) !== state.revision) {
@@ -1580,15 +1586,23 @@ function retrySentDraftCleanup(
     let settledInitial = false;
     let settlingAction = false;
     let unsubscribe = () => {};
+    let timeout: ReturnType<typeof setTimeout> | undefined;
+    const resolveInitial = (value: StoredReplyDraft | undefined) => {
+      if (timeout) {
+        clearTimeout(timeout);
+        timeout = undefined;
+      }
+      if (!settledInitial) {
+        settledInitial = true;
+        firstObservation.resolve(value);
+      }
+    };
     const stop = () => {
       unsubscribe();
       handle.close();
       if (deferredCleanupWatchers.get(key)?.stop === stop)
         deferredCleanupWatchers.delete(key);
-      if (!settledInitial) {
-        settledInitial = true;
-        firstObservation.resolve(undefined);
-      }
+      resolveInitial(undefined);
     };
     deferredCleanupWatchers.set(key, {
       emailAccountId: identity.emailAccountId,
@@ -1602,20 +1616,25 @@ function retrySentDraftCleanup(
       }
       const snapshot = handle.getSnapshot();
       if (snapshot.status === "loading") return;
+      if (snapshot.status === "error") {
+        resolveInitial(undefined);
+        return;
+      }
       const status =
         snapshot.data?.error?.code === "not_found"
           ? undefined
           : snapshot.data?.status;
       const action = deferredCleanupAction(status);
       if (action === "wait") {
-        if (!settledInitial) {
-          settledInitial = true;
-          firstObservation.resolve(undefined);
-        }
+        resolveInitial(undefined);
         return;
       }
       settlingAction = true;
       const finishInitial = !settledInitial;
+      if (timeout) {
+        clearTimeout(timeout);
+        timeout = undefined;
+      }
       settledInitial = true;
       stop();
       const next = (
@@ -1627,6 +1646,12 @@ function retrySentDraftCleanup(
     };
     unsubscribe = handle.subscribe(inspect);
     inspect();
+    if (!settledInitial) {
+      timeout = setTimeout(() => {
+        if (!isStillCurrent()) stop();
+        else resolveInitial(undefined);
+      }, 2000);
+    }
     return firstObservation.promise;
   } catch {
     return;
