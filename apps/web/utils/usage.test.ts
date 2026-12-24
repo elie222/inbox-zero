@@ -327,6 +327,26 @@ describe("calculateUsageCost", () => {
     );
   });
 
+  it.each([
+    ["claude-sonnet-5-6", 0.1, 2.5],
+    ["claude-opus-5-6", 0.2, 5],
+    ["claude-fable-5-2", 0.2, 10],
+    ["claude-fable-5-1", 0.25, 12.5],
+    ["claude-fable-5", 1, 12.5],
+  ])("prices %s cache reads and writes", (model, readPerM, writePerM) => {
+    const usage = languageModelUsage({
+      inputTokens: 1_000_000,
+      cachedInputTokens: 600_000,
+      cacheWriteTokens: 400_000,
+      outputTokens: 0,
+      totalTokens: 1_000_000,
+    });
+
+    expect(
+      calculateUsageCost({ provider: "anthropic", model, usage }),
+    ).toBeCloseTo(0.6 * readPerM + 0.4 * writePerM, 12);
+  });
+
   it("applies Haiku 5.5 long-context rates from 100k prompt tokens", () => {
     const usage = languageModelUsage({
       inputTokens: 100_000,
