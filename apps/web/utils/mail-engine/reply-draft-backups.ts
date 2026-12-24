@@ -23,7 +23,6 @@ export type UnsavedReplyDraft = {
 };
 
 export type KeptReplyDraft = UnsavedReplyDraft & {
-  /** The engine revision this edit was made on; null when it had none. */
   engineRevision: number | null;
 };
 
@@ -101,7 +100,6 @@ export function discardPendingWriterBackup(key: string, writerId: string) {
     if (slot.acceptedWriterId === writerId) slot.acceptedWriterId = null;
     if (slot.edits.size === 0) backupSlots.delete(key);
   }
-  // Pagehide may have kept an earlier edit from this same composer.
   const kept = readKeptReplyDraft(`${UNSAVED_DRAFT_KEY_PREFIX}${key}`);
   if (kept?.writerId === writerId) forgetKeptReplyDraft(key, kept.editId);
   return pending;
@@ -265,7 +263,6 @@ export function forgetAllPendingBackups(emailAccountId?: string) {
       }
       if (!key?.startsWith(UNSAVED_DRAFT_KEY_PREFIX)) continue;
       const kept = readKeptReplyDraft(key);
-      // Unreadable copies go too; there's nothing left to recover from them.
       if (
         !emailAccountId ||
         !kept ||

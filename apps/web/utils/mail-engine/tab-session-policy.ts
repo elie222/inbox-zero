@@ -1,10 +1,7 @@
 export type TabFollowerStatus = "connecting" | "connected" | "disposed";
 export type WorkerSessionKind = "idle" | "starting" | "running" | "closing";
 
-// Every routed tab message from current builds carries the ownerId it targets
-// or originates from so delayed broadcasts from a retiring owner cannot corrupt
-// a follower after handover. Undefined ownerId stays accepted for tabs left open
-// across a rolling deploy.
+// Accept undefined ownerId from tabs left open across a rolling deploy.
 export function shouldOwnerHandleTabMessage(
   activeOwnerId: string | null,
   targetOwnerId: string | undefined,
