@@ -38,6 +38,7 @@ vi.mock("@/utils/prisma", () => ({
     },
     newsletter: {
       findFirst: vi.fn().mockResolvedValue(null),
+      findMany: vi.fn().mockResolvedValue([]),
       findUnique: vi.fn().mockResolvedValue(null),
     },
     action: {
