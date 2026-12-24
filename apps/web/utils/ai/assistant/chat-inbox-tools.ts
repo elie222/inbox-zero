@@ -1229,6 +1229,13 @@ const buildManageInboxTool = ({
             const failedSenderDetails = failedResults.map((result) => ({
               senderEmail: result.senderEmail,
               reason: result.unsubscribe.reason ?? null,
+              detail: formatUnsubscribeFailureDetail(result.unsubscribe),
+              ...(result.unsubscribe.statusCode !== undefined
+                ? { statusCode: result.unsubscribe.statusCode }
+                : {}),
+              ...(result.unsubscribe.method
+                ? { method: result.unsubscribe.method }
+                : {}),
             }));
             const successCount = successfulSenders.length;
             const autoUnsubscribeCount = unsubscribeResults.filter(
@@ -1246,6 +1253,11 @@ const buildManageInboxTool = ({
               );
             await refreshOpenMailViews(archivedMessagesCount);
 
+            const failureMessage = formatUnsubscribeFailureSummary(
+              failedSenderDetails,
+              archivedMessagesCount,
+            );
+
             return withChatTotals(
               {
                 success: failedSenders.length === 0,
@@ -1253,12 +1265,15 @@ const buildManageInboxTool = ({
                 sendersCount: normalizedFromEmails.length,
                 archivedMessagesCount,
                 senders: normalizedFromEmails,
+                unsubscribedSenders: successfulSenders,
+                archiveAttemptedSenders: normalizedFromEmails,
                 successCount,
                 failedCount: failedSenders.length,
                 failedSenders,
                 failedSenderDetails,
                 autoUnsubscribeCount,
                 autoUnsubscribeAttemptedCount,
+                ...(failureMessage ? { message: failureMessage } : {}),
               },
               {
                 senders_unsubscribed: successCount,
@@ -2044,6 +2059,9 @@ async function runSenderUnsubscribeActions({
       };
     }
 
+    logger.warn("Sender unsubscribe action threw", { error: result.reason });
+    logger.trace("Sender unsubscribe action threw for sender", { senderEmail });
+
     return {
       senderEmail,
       success: false,
@@ -2330,4 +2348,46 @@ function getCardRef(message: ParsedMessage) {
     .digest("hex")
     .slice(0, 8);
   return `card-${hint || "email"}-${suffix}`;
+}
+
+function formatUnsubscribeFailureDetail(
+  unsubscribe: AutomaticUnsubscribeResult,
+): string {
+  const httpSuffix =
+    typeof unsubscribe.statusCode === "number" && unsubscribe.statusCode > 0
+      ? ` (HTTP ${unsubscribe.statusCode})`
+      : "";
+
+  switch (unsubscribe.reason) {
+    case "no_unsubscribe_url":
+      return "No supported HTTP(S) unsubscribe link was found in recent emails from this sender; manual opt-out may be required.";
+    case "unsafe_unsubscribe_url":
+      return "The sender's unsubscribe link was blocked as unsafe.";
+    case "needs_user":
+      return "Requires manual opt-out on the sender's website (for example, login, CAPTCHA, or preference confirmation).";
+    case "request_timeout":
+      return "The sender's unsubscribe page timed out.";
+    case "request_rejected":
+      return `The sender's unsubscribe endpoint rejected the request${httpSuffix}.`;
+    case "request_failed":
+      return `Automatic unsubscribe request failed${httpSuffix}.`;
+    default:
+      return "Automatic unsubscribe did not succeed; manual opt-out may be required.";
+  }
+}
+
+function formatUnsubscribeFailureSummary(
+  failedSenderDetails: Array<{ senderEmail: string; detail: string }>,
+  archivedMessagesCount: number | undefined,
+): string | null {
+  if (failedSenderDetails.length === 0) return null;
+
+  const details = failedSenderDetails
+    .map(({ senderEmail, detail }) => `${senderEmail}: ${detail}`)
+    .join(" ");
+  const archiveNote =
+    typeof archivedMessagesCount === "number" && archivedMessagesCount > 0
+      ? ` Existing messages were still archived (${archivedMessagesCount}).`
+      : "";
+  return `Could not automatically unsubscribe from ${failedSenderDetails.length} ${failedSenderDetails.length === 1 ? "sender" : "senders"}. ${details}${archiveNote}`;
 }

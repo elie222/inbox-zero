@@ -427,10 +427,8 @@ export async function aiProcessAssistantChat({
       onModelResolved?.(resolvedModel);
     },
     onEnd,
-    stopWhen: (options) => {
-      const lastStep = options?.steps.at(-1);
-      return lastStep ? endsWithPendingBulkInboxAction(lastStep) : false;
-    },
+    stopWhen: (options) =>
+      options?.steps ? endsWithPendingBulkInboxAction(options.steps) : false,
     createSteering: finalReply.createSteering,
     prepareStep: ({
       messages: stepMessages,

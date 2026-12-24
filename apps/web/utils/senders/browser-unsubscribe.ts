@@ -90,7 +90,9 @@ export async function browserUnsubscribe({
       method: "browser",
       ...(result.status === "needs_user"
         ? { reason: "needs_user" as const }
-        : {}),
+        : result.status === "failed"
+          ? { reason: "request_failed" as const }
+          : {}),
     };
   } catch {
     logger.warn("Browser unsubscribe failed", { jobId });

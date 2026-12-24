@@ -14,16 +14,32 @@ export function getToolFailureWarning(
   const parts = message?.parts;
   if (!parts?.length) return null;
 
-  return parts.some((part) => {
-    if (!isRecord(part)) return false;
+  const failureMessages: string[] = [];
+  let hasVisibleText = false;
+
+  for (const part of parts) {
+    if (!isRecord(part)) continue;
+    if (
+      part.type === "text" &&
+      typeof part.text === "string" &&
+      part.text.trim().length > 0
+    ) {
+      hasVisibleText = true;
+      continue;
+    }
     if (typeof part.type !== "string" || !part.type.startsWith("tool-")) {
-      return false;
+      continue;
     }
 
-    return Boolean(getUserVisibleToolFailureMessage(part.output));
-  })
-    ? TOOL_FAILURE_WARNING
-    : null;
+    const failureMessage = getUserVisibleToolFailureMessage(part.output);
+    if (failureMessage) failureMessages.push(failureMessage);
+  }
+
+  if (failureMessages.length === 0) return null;
+  if (hasVisibleText) return TOOL_FAILURE_WARNING;
+
+  const details = [...new Set(failureMessages)].join(" ");
+  return `Some tool calls failed during this request: ${details}`;
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -47,6 +63,7 @@ export function getToolFailureMessage(output: unknown): string | null {
   if (output.success === false) {
     return (
       toMessageString(output.message) ??
+      formatFailedSenderDetails(output.failedSenderDetails) ??
       toMessageString(output.reason) ??
       toMessageString(output.error) ??
       "Operation failed"
@@ -54,6 +71,23 @@ export function getToolFailureMessage(output: unknown): string | null {
   }
 
   return null;
+}
+
+function formatFailedSenderDetails(value: unknown): string | null {
+  if (!Array.isArray(value) || value.length === 0) return null;
+
+  const entries = value
+    .map((item) => {
+      if (!isRecord(item) || typeof item.senderEmail !== "string") return null;
+      const explanation =
+        toMessageString(item.detail) ?? toMessageString(item.reason);
+      return explanation
+        ? `${item.senderEmail}: ${explanation}`
+        : item.senderEmail;
+    })
+    .filter((entry): entry is string => Boolean(entry));
+
+  return entries.length > 0 ? entries.join(" ") : null;
 }
 
 function toMessageString(value: unknown): string | null {

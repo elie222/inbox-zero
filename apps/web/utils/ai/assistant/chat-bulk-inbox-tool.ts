@@ -6,6 +6,7 @@ import {
   resolveThreadLabel,
 } from "@/utils/ai/assistant/chat-inbox-tools";
 import { hideToolErrorFromUser } from "@/utils/ai/assistant/tool-error-visibility";
+import { getUserVisibleToolFailureMessage } from "@/utils/ai/assistant/chat-response-guard";
 import type {
   BulkInboxActionSearch,
   BulkInboxActionType,
@@ -337,19 +338,53 @@ async function previewInstruction({
   }
 }
 
-/**
- * A pending bulk card is the whole reply: it asks for confirmation and then
- * shows progress, so text after it would only repeat it and go stale.
- */
-export function endsWithPendingBulkInboxAction(step: {
+type BulkStopCheckStep = {
   toolResults: Array<{ toolName: string; output: unknown }>;
+  content?: Array<{ type: string }>;
+};
+
+/**
+ * A pending bulk card is the whole reply only when nothing else in the turn
+ * needs explaining: no sibling tools in the same step and no user-visible tool
+ * failures in the turn. Otherwise let the model write a follow-up reply.
+ */
+export function endsWithPendingBulkInboxAction(steps: BulkStopCheckStep[]) {
+  const lastStep = steps.at(-1);
+  if (!lastStep) return false;
+
+  const hasPendingBulkAction = lastStep.toolResults.some(
+    isPendingBulkInboxActionResult,
+  );
+  if (!hasPendingBulkAction) return false;
+
+  const hasSiblingToolInLastStep = lastStep.toolResults.some(
+    (result) => !isPendingBulkInboxActionResult(result),
+  );
+  if (hasSiblingToolInLastStep) return false;
+
+  if (steps.some(stepHasUserVisibleToolFailure)) return false;
+
+  return true;
+}
+
+function isPendingBulkInboxActionResult({
+  toolName,
+  output,
+}: {
+  toolName: string;
+  output: unknown;
 }) {
-  return step.toolResults.some(
-    ({ toolName, output }) =>
-      toolName === "bulkManageInbox" &&
-      typeof output === "object" &&
-      output !== null &&
-      (output as { requiresConfirmation?: unknown }).requiresConfirmation ===
-        true,
+  return (
+    toolName === "bulkManageInbox" &&
+    typeof output === "object" &&
+    output !== null &&
+    (output as { requiresConfirmation?: unknown }).requiresConfirmation === true
+  );
+}
+
+function stepHasUserVisibleToolFailure(step: BulkStopCheckStep) {
+  if (step.content?.some((part) => part.type === "tool-error")) return true;
+  return step.toolResults.some((result) =>
+    Boolean(getUserVisibleToolFailureMessage(result.output)),
   );
 }

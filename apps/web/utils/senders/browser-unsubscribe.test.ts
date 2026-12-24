@@ -112,6 +112,21 @@ describe("browser unsubscribe", () => {
     });
   });
 
+  it("reports request_failed when the browser worker returns failed", async () => {
+    fetchMock.mockImplementation(async (_url, init) =>
+      Response.json({
+        jobId: JSON.parse(init.body).jobId,
+        status: "failed",
+      }),
+    );
+    expect(await browserUnsubscribe(options)).toMatchObject({
+      attempted: true,
+      success: false,
+      method: "browser",
+      reason: "request_failed",
+    });
+  });
+
   it("bounds mailbox resolution against the worker deadline", async () => {
     vi.useFakeTimers();
     const timeoutSpy = vi.spyOn(AbortSignal, "timeout");
