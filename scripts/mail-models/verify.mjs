@@ -9,6 +9,8 @@ const root = resolve(import.meta.dirname, "../..");
 const cli = join(root, "apps/web/node_modules/tla/dist/cli.js");
 const composePolicy = "../../apps/web/utils/mail-engine/compose-policy.ts";
 const previewPolicy = "../../apps/web/utils/mail-engine/preview-policy.ts";
+const tabSessionPolicy =
+  "../../apps/web/utils/mail-engine/tab-session-policy.ts";
 const cases = [];
 for (const inbox of [false, true]) {
   for (const archived of [false, true]) {
@@ -56,6 +58,8 @@ const models = {
   preview: 11,
   read: 4,
   downloads: 32,
+  tabHandover: 12,
+  workerSession: 9,
 };
 const files = (await readdir(import.meta.dirname)).filter((file) =>
   file.endsWith(".tla.ts"),
@@ -146,6 +150,34 @@ try {
     backup: ["!recovery || sameEdit", "true", "preserveNewest"],
     compose: ["current === null", 'current !== "send"', "exclusive"],
     copies: ["copies.findLast", "copies.find", "oneEditor"],
+    tabHandoverSnapshot: [
+      "connectedOwnerId !== null && messageOwnerId === connectedOwnerId",
+      "connectedOwnerId !== null",
+      "fencedOwnerTraffic",
+      tabSessionPolicy,
+      "tabHandover",
+    ],
+    tabHandoverOwner: [
+      "activeOwnerId !== null && targetOwnerId === activeOwnerId",
+      "activeOwnerId !== null",
+      "fencedOwnerTraffic",
+      tabSessionPolicy,
+      "tabHandover",
+    ],
+    workerSessionFence: [
+      "activeAccount !== undefined && activeAccount !== nextAccountId",
+      "false",
+      "fencedWorkerSession",
+      tabSessionPolicy,
+      "workerSession",
+    ],
+    workerSessionSnapshot: [
+      'stateKind === "running" && handleActive',
+      'stateKind === "running"',
+      "fencedWorkerSession",
+      tabSessionPolicy,
+      "workerSession",
+    ],
   };
   for (const [
     name,

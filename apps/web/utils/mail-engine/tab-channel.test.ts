@@ -293,6 +293,107 @@ describe("mail engine tab channel", () => {
     disposeTabFollowerClient(follower);
     stopSecond();
   });
+
+  it("ignores delayed snapshots from a previous owner after handover", async () => {
+    const bus = createMemoryTabBus();
+    let oldOwnerId = "";
+    const unsubscribeSpy = bus.subscribe((message) => {
+      if (message.type === "owner" && !oldOwnerId) oldOwnerId = message.ownerId;
+    });
+    const stopFirst = bindTabMailOwner({ client: stubClient({}), bus });
+    const follower = createTabFollowerClient({ accountId: "acc-1", bus });
+    const handle = follower.observeMailbox({
+      accountIds: ["acc-1"],
+      predicate: { kind: "role", role: "inbox" },
+      order: "newest_first",
+      pageSize: 25,
+      after: null,
+    });
+    await waitFor(() => handle.getSnapshot().status === "ready");
+    stopFirst();
+
+    const nextClient = stubClient({});
+    const freshSnapshot: QuerySnapshot<unknown> = {
+      status: "ready",
+      revision: { databaseEpoch: "e2", sequence: 2 },
+      data: {
+        conversations: [],
+        counts: { matchingConversations: 9, unreadConversations: 9 },
+        coverage: [],
+        nextPage: null,
+      },
+      refreshing: false,
+      error: null,
+    };
+    nextClient.observeMailbox = () => ({
+      getSnapshot: () => freshSnapshot as never,
+      subscribe: () => () => {},
+      close: () => {},
+    });
+    const stopSecond = bindTabMailOwner({ client: nextClient, bus });
+    bus.post({ type: "ready" });
+    await waitFor(
+      () => handle.getSnapshot().data?.counts.matchingConversations === 9,
+    );
+
+    const handleId = (handle as unknown as { handleId: string }).handleId;
+    bus.post({
+      type: "snapshot",
+      ownerId: oldOwnerId,
+      handleId,
+      snapshot: {
+        status: "ready",
+        revision: { databaseEpoch: "e", sequence: 1 },
+        data: {
+          conversations: [],
+          counts: { matchingConversations: 1, unreadConversations: 1 },
+          coverage: [],
+          nextPage: null,
+        },
+        refreshing: false,
+        error: null,
+      },
+    });
+
+    expect(handle.getSnapshot().data?.counts.matchingConversations).toBe(9);
+    unsubscribeSpy();
+    handle.close();
+    disposeTabFollowerClient(follower);
+    stopSecond();
+  });
+
+  it("ignores calls targeted to a newer owner when two owners overlap on the bus", async () => {
+    const bus = createMemoryTabBus();
+    const firstCalls: string[] = [];
+    const secondCalls: string[] = [];
+    const firstOwner = stubClient({
+      onSubmit(commandId) {
+        firstCalls.push(commandId);
+      },
+    });
+    const secondOwner = stubClient({
+      onSubmit(commandId) {
+        secondCalls.push(commandId);
+      },
+    });
+    const stopFirst = bindTabMailOwner({ client: firstOwner, bus });
+    const follower = createTabFollowerClient({ accountId: "acc-1", bus });
+    const stopSecond = bindTabMailOwner({ client: secondOwner, bus });
+    bus.post({ type: "ready" });
+
+    await follower.submitMetadata({
+      accountId: "acc-1",
+      commandId: "cmd-new-owner",
+      targets: [{ accountId: "acc-1", messageId: "m1" }],
+      change: { kind: "archive" },
+    });
+
+    expect(secondCalls).toEqual(["cmd-new-owner"]);
+    expect(firstCalls).toEqual([]);
+    disposeTabFollowerClient(follower);
+    stopFirst();
+    stopSecond();
+  });
 });
 
 function stubClient(input: {
