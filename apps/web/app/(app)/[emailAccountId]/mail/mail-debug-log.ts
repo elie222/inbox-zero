@@ -87,7 +87,12 @@ function isMailDebugEnabled(): boolean {
 }
 
 function attachDebugGlobal(): void {
-  if (typeof window === "undefined" || window.__inboxZeroMailDebug) return;
+  if (
+    typeof window === "undefined" ||
+    window.__inboxZeroMailDebug?.getEvents === getMailStateTransitions
+  ) {
+    return;
+  }
   window.__inboxZeroMailDebug = {
     getEvents: getMailStateTransitions,
     clear: clearMailStateTransitions,

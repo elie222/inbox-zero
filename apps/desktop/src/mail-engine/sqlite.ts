@@ -17,6 +17,7 @@ import type { MailStore } from "@inboxzero/mail-core/ports/mail-store";
 export const SLOW_SQLITE_QUERY_THRESHOLD_MS = 100;
 const MAX_SQL_LOG_LENGTH = 240;
 const MAX_BUFFERED_SLOW_QUERIES = 50;
+const MAX_PENDING_SLOW_QUERY_WRITES = 100;
 const MAX_SLOW_QUERY_LOG_BYTES = 2 * 1024 * 1024;
 
 export type SqliteTransactionTimer = (
@@ -166,6 +167,7 @@ export function createSlowSqliteQueryLogger(
   const prevLogFile = path.join(logDir, "slow-sqlite.prev.jsonl");
   const recent: SlowSqliteQuery[] = [];
   let dirReady = false;
+  let pendingWrites = 0;
   let writeChain = Promise.resolve();
 
   const appendEntry = async (line: string) => {
@@ -182,6 +184,8 @@ export function createSlowSqliteQueryLogger(
       await appendFile(logFile, line, "utf8");
     } catch {
       // Never let diagnostic logging disrupt the mail engine.
+    } finally {
+      pendingWrites = Math.max(0, pendingWrites - 1);
     }
   };
 
@@ -190,6 +194,8 @@ export function createSlowSqliteQueryLogger(
     record(entry: SlowSqliteQuery) {
       if (recent.length >= maxBuffered) recent.shift();
       recent.push(entry);
+      if (pendingWrites >= MAX_PENDING_SLOW_QUERY_WRITES) return;
+      pendingWrites += 1;
       const line = `${JSON.stringify(entry)}\n`;
       writeChain = writeChain.then(() => appendEntry(line));
     },
