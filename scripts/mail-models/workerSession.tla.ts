@@ -7,7 +7,9 @@ import {
 
 let stateKind: WorkerSessionKind = "idle";
 let activeAccount: string | undefined;
-let handleOpen = false;
+let activeHandleId = 0;
+let handle1Created = false;
+let handle2Created = false;
 let accountSwitchedWhileActive = false;
 let invalidWorkRan = false;
 let leakedSnapshot = false;
@@ -40,29 +42,50 @@ export function failStart() {
   }
 }
 
-export function observe() {
-  if (shouldWorkerHandleRequest(stateKind)) {
+export function observeFirst() {
+  if (shouldWorkerHandleRequest(stateKind) && !handle1Created) {
     if (stateKind !== "running") invalidWorkRan = true;
-    handleOpen = true;
+    handle1Created = true;
+    activeHandleId = 1;
+  }
+}
+
+export function observeReplace() {
+  if (
+    shouldWorkerHandleRequest(stateKind) &&
+    handle1Created &&
+    !handle2Created
+  ) {
+    if (stateKind !== "running") invalidWorkRan = true;
+    handle2Created = true;
+    activeHandleId = 2;
   }
 }
 
 export function unobserve() {
-  if (shouldWorkerHandleRequest(stateKind)) {
-    handleOpen = false;
+  if (shouldWorkerHandleRequest(stateKind) && activeHandleId !== 0) {
+    activeHandleId = 0;
   }
 }
 
-export function emitSnapshot() {
-  if (shouldWorkerPostSnapshot(stateKind, handleOpen)) {
-    if (stateKind !== "running" || !handleOpen) leakedSnapshot = true;
+export function emitFromHandle1() {
+  if (!handle1Created) return;
+  if (shouldWorkerPostSnapshot(stateKind, activeHandleId === 1)) {
+    if (stateKind !== "running" || activeHandleId !== 1) leakedSnapshot = true;
+  }
+}
+
+export function emitFromHandle2() {
+  if (!handle2Created) return;
+  if (shouldWorkerPostSnapshot(stateKind, activeHandleId === 2)) {
+    if (stateKind !== "running" || activeHandleId !== 2) leakedSnapshot = true;
   }
 }
 
 export function beginClose() {
   if (stateKind === "running") {
     stateKind = "closing";
-    handleOpen = false;
+    activeHandleId = 0;
   }
 }
 
@@ -70,6 +93,8 @@ export function finishClose() {
   if (stateKind === "closing") {
     stateKind = "idle";
     activeAccount = undefined;
+    handle1Created = false;
+    handle2Created = false;
   }
 }
 
@@ -77,6 +102,6 @@ export function fencedWorkerSession() {
   if (accountSwitchedWhileActive) return false;
   if (invalidWorkRan) return false;
   if (leakedSnapshot) return false;
-  if (stateKind === "idle" && handleOpen) return false;
+  if (stateKind === "idle" && activeHandleId !== 0) return false;
   return true;
 }

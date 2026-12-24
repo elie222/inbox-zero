@@ -394,6 +394,41 @@ describe("mail engine tab channel", () => {
     stopFirst();
     stopSecond();
   });
+
+  it("accepts unfenced messages from mixed-version tabs during rolling deploys", async () => {
+    const bus = createMemoryTabBus();
+    const submitted: string[] = [];
+    const stop = bindTabMailOwner({
+      client: stubClient({
+        onSubmit(commandId) {
+          submitted.push(commandId);
+        },
+      }),
+      bus,
+    });
+    const replies: Array<{ type: string; id?: string }> = [];
+    const unsubscribe = bus.subscribe((message) => {
+      if (message.type === "ok") replies.push(message);
+    });
+    bus.post({
+      type: "call",
+      id: "legacy-call",
+      accountId: "acc-1",
+      method: "submitMetadata",
+      args: [
+        {
+          accountId: "acc-1",
+          commandId: "legacy-cmd",
+          targets: [{ accountId: "acc-1", messageId: "m1" }],
+          change: { kind: "archive" },
+        },
+      ],
+    });
+    await waitFor(() => replies.some((reply) => reply.id === "legacy-call"));
+    expect(submitted).toEqual(["legacy-cmd"]);
+    unsubscribe();
+    stop();
+  });
 });
 
 function stubClient(input: {

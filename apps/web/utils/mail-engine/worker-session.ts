@@ -77,8 +77,8 @@ export function createMailWorkerHost(hooks: {
         return;
       }
       if (message.type === "observe") {
-        handles.get(message.handleId)?.close();
         const observed = observeByKind(engine, message.kind, message.args);
+        handles.get(message.handleId)?.close();
         handles.set(message.handleId, observed);
         observed.subscribe(() => {
           if (
