@@ -42,3 +42,42 @@ export function draftDownloadInvalidated(
     newest !== undefined && copies.indexOf(newest) > copies.indexOf(messageId)
   );
 }
+
+// A save may commit while a new editor is already queued on the cleared
+// revision. Keep the engine acknowledgement without moving that editor forward.
+export function afterUndoSave(
+  result: "saved" | "conflict" | "rejected" | undefined,
+  sameDraft: boolean,
+  sameClient: boolean,
+  claimed: boolean,
+) {
+  if (!sameDraft || result === "conflict") return "ignore";
+  if (result !== "saved" && !sameClient) return "ignore";
+  return claimed ? "yield" : "restore";
+}
+
+export function keepDraftBackup(
+  currentTime: number,
+  editTime: number,
+  recovery: boolean,
+  sameEdit: boolean,
+) {
+  if (currentTime !== editTime) return editTime > currentTime;
+  return !recovery || sameEdit;
+}
+
+// The server keeps at most 50 IDs. The opened message can still be visible
+// after reload even when Gmail has rotated it through many autosaves.
+export function draftMessageIdsForDelivery(ids: string[], openedId?: string) {
+  const recent = ids.slice(-50);
+  if (!openedId || recent.includes(openedId)) return recent;
+  return [openedId, ...recent.slice(-49)];
+}
+
+export function reconcileUndoSave(
+  sameSnapshot: boolean,
+  revisionChanged: boolean,
+): "saved" | "conflict" | undefined {
+  if (sameSnapshot) return "saved";
+  return revisionChanged ? "conflict" : undefined;
+}

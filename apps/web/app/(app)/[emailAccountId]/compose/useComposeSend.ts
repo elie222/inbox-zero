@@ -21,7 +21,7 @@ import { useAccount } from "@/providers/EmailAccountProvider";
 import { scheduleEmailAction } from "@/utils/actions/scheduled-email";
 import { publishOutgoingInlineImages } from "@/utils/email/outgoing-inline-images";
 import { getActionErrorMessage } from "@/utils/error";
-import { draftMessageIdsForDelivery } from "@/utils/mail-engine/draft-content";
+import { draftMessageIdsForDelivery } from "@/utils/mail-engine/compose-policy";
 import {
   getDraftSessionMessageIds,
   getReplyDraft,

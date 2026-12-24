@@ -7,6 +7,8 @@ import { project } from "./projection.ts";
 
 const root = resolve(import.meta.dirname, "../..");
 const cli = join(root, "apps/web/node_modules/tla/dist/cli.js");
+const composePolicy = "../../apps/web/utils/mail-engine/compose-policy.ts";
+const previewPolicy = "../../apps/web/utils/mail-engine/preview-policy.ts";
 const cases = [];
 for (const inbox of [false, true]) {
   for (const archived of [false, true]) {
@@ -32,6 +34,10 @@ if ((await readFile(vectors, "utf8")) !== json)
   );
 
 const models = {
+  outbox: 6,
+  delivery: 1484,
+  recovery: 40,
+  backup: 8,
   compose: 4,
   copies: 13,
   undo: 9,
@@ -54,15 +60,38 @@ try {
   // Exercise the same checker with a broken production decision. A parse error,
   // timeout or missing import must never count as detecting the regression.
   const mutations = {
-    compose: ["compose", "current === null", 'current !== "send"', "exclusive"],
-    copies: ["compose", "copies.findLast", "copies.find", "oneEditor"],
-    read: ["preview", "displaced === false", "true", "refusedStaysUnread"],
-    preview: ["preview", "!input.previewOpen", "true", "restoreOnceWhenFree"],
-    downloads: ["compose", "newestAvailableCopy(copies, available)", "copies.at(-1)", "noSupersededSave"],
+    read: ["displaced === false", "true", "refusedStaysUnread", previewPolicy],
+    preview: ["!input.previewOpen", "true", "restoreOnceWhenFree", previewPolicy],
+    downloads: [
+      "newestAvailableCopy(copies, available)",
+      "copies.at(-1)",
+      "noSupersededSave",
+    ],
+    outbox: [
+      "claimedBy != null",
+      "true",
+      "settleOnce",
+      "../../packages/mail-sqlite/src/operation-policy.ts",
+    ],
+    delivery: [
+      "return [openedId, ...recent.slice(-49)]",
+      "return recent",
+      "preserveOpenedCopy",
+    ],
+    recovery: [
+      'claimed ? "yield" : "restore"',
+      '"restore"',
+      "preserveOwnership",
+    ],
+    backup: ["!recovery || sameEdit", "true", "preserveNewest"],
+    compose: ["current === null", 'current !== "send"', "exclusive"],
+    copies: ["copies.findLast", "copies.find", "oneEditor"],
   };
-  for (const [name, [source, original, replacement]] of Object.entries(mutations)) {
-    const policyPath = `apps/web/utils/mail-engine/${source}-policy.ts`;
-    const policy = await readFile(join(root, policyPath), "utf8");
+  for (const [
+    name,
+    [original, replacement, , path = composePolicy],
+  ] of Object.entries(mutations)) {
+    const policy = await readFile(join(import.meta.dirname, path), "utf8");
     const model = await readFile(
       join(import.meta.dirname, `${name}.tla.ts`),
       "utf8",
@@ -75,10 +104,7 @@ try {
     );
     await writeFile(
       join(temp, `${name}.ts`),
-      model.replace(
-        `../../${policyPath}`,
-        `./${name}-policy.ts`,
-      ),
+      model.replace(path, `./${name}-policy.ts`),
     );
   }
   const jobs = [
@@ -86,7 +112,7 @@ try {
       name,
       file: join(import.meta.dirname, `${name}.tla.ts`),
     })),
-    ...Object.entries(mutations).map(([name, [, , , invariant]]) => ({
+    ...Object.entries(mutations).map(([name, [, , invariant]]) => ({
       name,
       file: join(temp, `${name}.ts`),
       invariant,

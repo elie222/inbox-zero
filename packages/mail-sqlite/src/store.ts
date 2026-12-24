@@ -1,3 +1,4 @@
+import { canSettleAttempt } from "./operation-policy";
 import {
   deleteAccountContactSuggestions,
   indexContactMessage,
@@ -774,12 +775,9 @@ export async function createSqliteMailStore(
             input.attemptId,
           ],
         );
-        if (!current[0]) return { status: "stale" };
         if (
-          current[0].status === "succeeded" ||
-          current[0].status === "failed" ||
-          current[0].status === "cancelled" ||
-          current[0].status === "superseded"
+          !current[0] ||
+          !canSettleAttempt(current[0].status, current[0].claimed_by)
         ) {
           return { status: "stale" };
         }

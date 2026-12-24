@@ -1,3 +1,8 @@
+import {
+  afterUndoSave,
+  keepDraftBackup,
+  reconcileUndoSave,
+} from "@/utils/mail-engine/compose-policy";
 import isEqual from "lodash/isEqual";
 import type {
   DraftContent,
@@ -75,6 +80,8 @@ const draftWriters = new WeakMap<
   StoredReplyDraft,
   { writerId: string; inheritedEditId?: string }
 >();
+// A queued edit or discard owns the empty revision before its write can run.
+const claimedClears = new WeakSet<StoredReplyDraft>();
 const pendingWrites = new Map<string, Promise<unknown>>();
 const engineRevisions = new Map<string, number>();
 // Gmail stores every draft save as a new message. Remembering which message a
@@ -485,6 +492,13 @@ export function createReplyDraftWriter(
   const writerId = randomUuid();
   const key = draftKey(identity);
   const write = (content: ReplyDraftContent | null) => {
+    const current = drafts.get(key);
+    if (
+      current?.content === null &&
+      current.revision === state.revision &&
+      currentEpoch(identity.emailAccountId) === epoch
+    )
+      claimedClears.add(current);
     const updatedAt = Date.now();
     // Nothing is kept for an account cleared since this writer opened, such as
     // after sign-out; the write itself is refused below.
@@ -788,7 +802,8 @@ function recoveryForClearedDraft(
   const expectedRevision = engineRevisions.get(key) ?? null;
   return () =>
     enqueueDraftWrite(cleared, async () => {
-      if (drafts.get(key) !== cleared) return false;
+      if (drafts.get(key) !== cleared || claimedClears.has(cleared))
+        return false;
       const client = getActiveMailClient();
       const backup: UnsavedReplyDraft = {
         identity: pickIdentity(cleared),
@@ -799,30 +814,47 @@ function recoveryForClearedDraft(
         recoveryRevision: expectedRevision,
       };
       if (unsavedWrites.has(key)) return false;
+      draftWriters.set(cleared, { writerId: backup.writerId });
       unsavedWrites.set(key, backup);
       keepUnsavedReplyDraft(key, backup);
       if (client) {
-        const saved = await client
-          .saveDraft({
-            key: {
-              accountId: cleared.emailAccountId,
-              draftId: engineDraftId(cleared),
-            },
-            expectedRevision,
-            content: engineDraftContent(cleared, content, updatedAt),
-          })
-          .catch(() => undefined);
+        const draft = {
+          key: {
+            accountId: cleared.emailAccountId,
+            draftId: engineDraftId(cleared),
+          },
+          expectedRevision,
+          content: engineDraftContent(cleared, content, updatedAt),
+        };
+        const saved = await client.saveDraft(draft).catch(async () => {
+          // A lost response can hide a committed revision from the next discard.
+          if (drafts.get(key) !== cleared || client !== getActiveMailClient())
+            return;
+          const stored = await client
+            .readDraft(draft.key)
+            .catch(() => undefined);
+          if (stored?.status !== "found") return;
+          const status = reconcileUndoSave(
+            isEqual(stored.content, draft.content),
+            stored.draftRevision !== expectedRevision,
+          );
+          if (status)
+            return { status, draftRevision: stored.draftRevision } as const;
+        });
         if (saved?.status === "saved" || saved?.status === "conflict") {
           if (unsavedWrites.get(key) === backup) unsavedWrites.delete(key);
           forgetKeptReplyDraft(cleared, backup.editId);
         }
-        if (
-          drafts.get(key) !== cleared ||
-          (saved?.status !== "saved" && client !== getActiveMailClient()) ||
-          saved?.status === "conflict"
-        )
-          return false;
-        if (saved) rememberEngineRevision(cleared, saved);
+        const decision = afterUndoSave(
+          saved?.status,
+          drafts.get(key) === cleared,
+          client === getActiveMailClient(),
+          claimedClears.has(cleared),
+        );
+        if (decision === "ignore") return false;
+        if (saved?.status === "saved")
+          engineRevisions.set(key, saved.draftRevision);
+        if (decision === "yield") return false;
       }
       const restored = {
         ...cleared,
@@ -1137,10 +1169,12 @@ function keepUnsavedReplyDraft(key: string, unsaved: UnsavedReplyDraft) {
   const existing = readKeptReplyDraft(storageKey);
   if (
     existing &&
-    (existing.updatedAt > unsaved.updatedAt ||
-      (existing.updatedAt === unsaved.updatedAt &&
-        unsaved.recoveryRevision !== undefined &&
-        existing.editId !== unsaved.editId))
+    !keepDraftBackup(
+      existing.updatedAt,
+      unsaved.updatedAt,
+      unsaved.recoveryRevision !== undefined,
+      existing.editId === unsaved.editId,
+    )
   )
     return;
   const kept: KeptReplyDraft = {

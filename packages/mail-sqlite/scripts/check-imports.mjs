@@ -8,6 +8,7 @@ const portableFiles = [
   "contact-suggestions.ts",
   "migrations.ts",
   "store.ts",
+  "operation-policy.ts",
   "rows.ts",
   "queries.ts",
   "commands.ts",
