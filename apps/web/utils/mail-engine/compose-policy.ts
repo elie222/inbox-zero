@@ -19,7 +19,6 @@ export function newestAvailableCopy(copies: string[], available: Set<string>) {
   return copies.findLast((id) => available.has(id));
 }
 
-// An inherited write still belongs to the session after the editor unmounts.
 export function closeDraftSession(
   running: boolean,
   saving: boolean,
@@ -69,8 +68,6 @@ export function keepDraftBackup(
 
 export type BackupResolution = "saved" | "rejected";
 
-// A committed save supersedes older page-exit backups; a rejected (stale)
-// write may only retire its own exact edit.
 export function shouldForgetKeptBackup(
   keptEditId: string,
   keptUpdatedAt: number,
@@ -118,7 +115,6 @@ export function reconcileUndoSave(
   return storedRevision !== expectedRevision ? "conflict" : undefined;
 }
 
-// A reply slot can be reused while the previous send waits for autosave.
 export function lateDraftCopiesToHide(
   requestId: string,
   saved:

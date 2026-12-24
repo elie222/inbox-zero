@@ -119,14 +119,14 @@ const EMPTY_DRAFT: DraftContent = {
   editableHtml: "",
   quotedHtml: "",
 };
+type ClearedSlotState = "pending_sent_cleanup" | "claimed";
+
 const drafts = new Map<string, StoredReplyDraft>();
 const draftWriters = new WeakMap<
   StoredReplyDraft,
   { writerId: string; inheritedEditId?: string }
 >();
-const failedSentClears = new WeakSet<StoredReplyDraft>();
-// A queued edit or discard owns the empty revision before its write can run.
-const claimedClears = new WeakSet<StoredReplyDraft>();
+const clearedSlotStates = new WeakMap<StoredReplyDraft, ClearedSlotState>();
 const pendingWrites = new Map<string, Promise<unknown>>();
 const engineRevisions = new Map<string, number>();
 // Gmail stores every draft save as a new message. Remembering which message a
@@ -556,10 +556,8 @@ export function createReplyDraftWriter(
       current.revision === state.revision &&
       currentEpoch(identity.emailAccountId) === epoch
     )
-      claimedClears.add(current);
+      clearedSlotStates.set(current, "claimed");
     const updatedAt = Date.now();
-    // Nothing is kept for an account cleared since this writer opened, such as
-    // after sign-out; the write itself is refused below.
     const unsaved: UnsavedReplyDraft | undefined =
       content && currentEpoch(identity.emailAccountId) === epoch
         ? {
@@ -576,7 +574,6 @@ export function createReplyDraftWriter(
           }
         : undefined;
     if (unsaved) stagePendingBackup(key, unsaved);
-    // Clear immediately even when an offline save blocks the write queue.
     const pendingDiscard = !content
       ? discardPendingWriterBackup(key, writerId)
       : undefined;
@@ -650,8 +647,6 @@ export function createReplyDraftWriter(
         if (current) recordDraftWriter(current, previous, unsaved);
       }
       const cleared = !content ? drafts.get(key) : undefined;
-      // The list marks the thread as a draft from this change, so it
-      // mustn't wait on the local save.
       if (Boolean(previous?.content) !== Boolean(content)) {
         notifyReplyDraftChange(identity);
       }
@@ -686,7 +681,8 @@ export function createReplyDraftWriter(
         );
       } catch (error) {
         if (reason === "sent" && cleared && previous?.content) {
-          failedSentClears.add(cleared);
+          if (!isClaimedClear(cleared))
+            clearedSlotStates.set(cleared, "pending_sent_cleanup");
           if (
             currentEpoch(identity.emailAccountId) === epoch &&
             attempt.revision !== undefined
@@ -719,7 +715,6 @@ export function createReplyDraftWriter(
         );
         const pending = discarded ?? pendingDiscard;
         if (decision === "reload") {
-          // Replay the pending edit only if the clear did not move the row.
           if (pending && !hasPendingBackupForWriter(key, pending.writerId)) {
             const recovered: UnsavedReplyDraft = {
               ...pending,
@@ -773,7 +768,6 @@ export function createReplyDraftWriter(
         );
       }
     });
-    // Only stale local writers and cleared accounts lose backup ownership.
     if (unsaved)
       operation.catch((error) => {
         if (error instanceof DraftSaveError) retainPendingBackup(key, unsaved);
@@ -1046,8 +1040,7 @@ function recoveryForClearedDraft(
     failedClear?.revision ?? engineRevisions.get(key) ?? null;
   return () =>
     enqueueDraftWrite(cleared, async () => {
-      if (drafts.get(key) !== cleared || claimedClears.has(cleared))
-        return false;
+      if (drafts.get(key) !== cleared || isClaimedClear(cleared)) return false;
       const client = getActiveMailClient();
       let expectedRevision = originalRevision;
       const backup: UnsavedReplyDraft = {
@@ -1097,9 +1090,7 @@ function recoveryForClearedDraft(
             failedClear.clearId,
           ).catch(() => null);
           if (owned === null) {
-            // A known conflict is not permission to publish the old reply.
-            // Let the next lookup reconcile the durable backup.
-            if (drafts.get(key) === cleared && !claimedClears.has(cleared)) {
+            if (drafts.get(key) === cleared && !isClaimedClear(cleared)) {
               drafts.delete(key);
               engineRevisions.delete(key);
             }
@@ -1108,7 +1099,7 @@ function recoveryForClearedDraft(
           if (
             owned === undefined ||
             drafts.get(key) !== cleared ||
-            claimedClears.has(cleared) ||
+            isClaimedClear(cleared) ||
             client !== getActiveMailClient()
           )
             return first;
@@ -1150,7 +1141,7 @@ function recoveryForClearedDraft(
           saved?.status,
           drafts.get(key) === cleared,
           client === getActiveMailClient(),
-          claimedClears.has(cleared),
+          isClaimedClear(cleared),
         );
         if (decision === "ignore") return false;
         if (saved?.status === "saved" || saved?.status === "matching")
@@ -1548,7 +1539,7 @@ function retrySentDraftCleanup(
     const executeRestore = async () => {
       if (!isStillCurrent()) return;
       const local = drafts.get(key);
-      if (local && failedSentClears.has(local) && !claimedClears.has(local)) {
+      if (local && isUnclaimedFailedSentClear(local)) {
         drafts.delete(key);
         engineRevisions.delete(key);
       }
@@ -1684,9 +1675,7 @@ function restoreReplyDraft(
   const current = drafts.get(draftKey(identity));
   if (
     current &&
-    (!failedSentClears.has(current) ||
-      current.content !== null ||
-      claimedClears.has(current) ||
+    (!isUnclaimedFailedSentClear(current) ||
       revision <= (engineRevisions.get(draftKey(identity)) ?? 0))
   )
     return current;
@@ -1845,7 +1834,6 @@ function keepReplyDraftBackup(key: string, unsaved: UnsavedReplyDraft) {
   keepUnsavedReplyDraft(
     key,
     unsaved,
-    // The edit may not have reached the writer, which would add these.
     withProviderReferences(unsaved.content, drafts.get(key)?.content),
     unsaved.recoveryRevision !== undefined
       ? unsaved.recoveryRevision
@@ -1947,7 +1935,6 @@ async function recoverKeptReplyDraft(kept: KeptReplyDraft) {
       getActiveMailClient() !== client
     )
       return;
-    // A rejected save leaves the copy for a later load to try again.
     if (saved.status !== "saved" && saved.status !== "conflict") return;
     const slotKey = draftKey(identity);
     clearPendingBackupByEditId(slotKey, kept.editId);
@@ -2040,4 +2027,15 @@ function withProviderReferences(
       providerDraftMessageIds: previous.providerDraftMessageIds,
     };
   return next;
+}
+
+function isClaimedClear(draft: StoredReplyDraft) {
+  return clearedSlotStates.get(draft) === "claimed";
+}
+
+function isUnclaimedFailedSentClear(draft: StoredReplyDraft) {
+  return (
+    draft.content === null &&
+    clearedSlotStates.get(draft) === "pending_sent_cleanup"
+  );
 }

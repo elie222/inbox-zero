@@ -3,8 +3,6 @@ import {
   shouldForgetKeptBackup,
 } from "../../apps/web/utils/mail-engine/compose-policy.ts";
 
-// Writer B holds an accepted offline edit at time 1.
-// Stale writer A attempts to save at time 2.
 let hasB = true;
 let hasA = false;
 let accepted: string | null = "B";
