@@ -112,3 +112,7 @@ export function canRetryReplyEdit(
 ) {
   return editTime > storedTime || (editTime === storedTime && sameWriter);
 }
+
+export function invalidateDiscardedSlot(sameEntry: boolean, empty: boolean) {
+  return sameEntry && empty;
+}

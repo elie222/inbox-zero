@@ -371,6 +371,11 @@ describe("local reply drafts", () => {
     resume.resolve();
     expect(await recovery).toBe(false);
     await discard;
+    if (otherTab !== "unchanged") {
+      expect(
+        (await getReplyDraft(replyIdentity))?.content?.draft.editableHtml,
+      ).toBe(content.draft.editableHtml);
+    }
 
     clearLocalReplyDrafts();
     const stored = await client.readDraft({
@@ -385,6 +390,24 @@ describe("local reply drafts", () => {
         otherTab === "edited" ? "Other tab" : content.values.subject,
       );
     }
+  });
+
+  it("reopens a large reply after Undo without truncating the stored JSON", async () => {
+    const client = createRevisionCheckingClient();
+    setActiveMailClient(client as never);
+    const writer = createReplyDraftWriter(replyIdentity);
+    const draft = {
+      ...content.draft,
+      editableHtml: "x".repeat(750_000),
+      quotedHtml: "y".repeat(300_000),
+    };
+    await writer.save({ ...content, draft });
+    const recover = await writer.clear();
+    expect(await recover!()).toBe(true);
+    clearLocalReplyDrafts();
+    const reopened = await getReplyDraft(replyIdentity);
+    expect(reopened?.content?.draft.editableHtml.length).toBe(750_000);
+    expect(reopened?.content?.draft).toEqual(draft);
   });
 
   it("shows a recovered reply when another tab resaves the same content before readback", async () => {
