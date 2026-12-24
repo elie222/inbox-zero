@@ -2,6 +2,10 @@ import prisma from "@/utils/prisma";
 import type { Logger } from "@/utils/logger";
 import { GroupItemSource, GroupItemType } from "@/generated/prisma/enums";
 import { isDuplicateError } from "@/utils/prisma-helpers";
+import {
+  formatOwnEmailIncludePatternError,
+  isOwnEmailIncludePattern,
+} from "@/utils/rule/email-from-pattern";
 import { findMatchingGroupItem } from "@/utils/group/find-matching-group";
 import {
   normalizeGroupItemValue,
@@ -36,11 +40,27 @@ export async function saveLearnedPattern({
 }) {
   const rule = await prisma.rule.findUnique({
     where: { id: ruleId, emailAccountId },
-    select: { id: true, name: true, groupId: true },
+    select: {
+      id: true,
+      name: true,
+      groupId: true,
+      emailAccount: { select: { email: true } },
+    },
   });
 
   if (!rule) {
     logger.error("Rule not found", { ruleId });
+    return;
+  }
+
+  if (
+    !exclude &&
+    rule.emailAccount?.email &&
+    isOwnEmailIncludePattern(from, rule.emailAccount.email)
+  ) {
+    logger.warn("Skipping learned INCLUDE pattern for own email address", {
+      ruleId,
+    });
     return;
   }
 
@@ -144,12 +164,30 @@ export async function saveLearnedPatterns({
         emailAccountId,
       },
     },
-    select: { id: true, groupId: true },
+    select: {
+      id: true,
+      groupId: true,
+      emailAccount: { select: { email: true } },
+    },
   });
 
   if (!rule) {
     logger.error("Rule not found", { emailAccountId, ruleName });
     return { error: "Rule not found" };
+  }
+
+  if (
+    rule.emailAccount?.email &&
+    patterns.some(
+      (pattern) =>
+        pattern.type === GroupItemType.FROM &&
+        !pattern.exclude &&
+        isOwnEmailIncludePattern(pattern.value, rule.emailAccount.email),
+    )
+  ) {
+    return {
+      error: formatOwnEmailIncludePatternError(rule.emailAccount.email),
+    };
   }
 
   let groupId: string;

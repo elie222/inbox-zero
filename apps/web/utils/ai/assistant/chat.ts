@@ -22,6 +22,7 @@ import { updatePersonalInstructionsTool } from "./tools/rules/update-personal-in
 import { updateLearnedPatternsTool } from "./tools/rules/update-learned-patterns-tool";
 import { updateRuleTool } from "./tools/rules/update-rule-tool";
 import { deleteRuleTool } from "./tools/rules/delete-rule-tool";
+import { createRuleOperationSerializer } from "./tools/rules/shared";
 import { getAssistantCapabilitiesTool } from "./tools/settings/get-assistant-capabilities-tool";
 import { updateAssistantSettingsTool } from "./tools/settings/update-assistant-settings-tool";
 import {
@@ -147,6 +148,7 @@ export async function aiProcessAssistantChat({
   );
   let ruleReadState: RuleReadState | null = null;
   const pendingRuleDeletionNames = new Set<string>();
+  const runSerializedRuleOperation = createRuleOperationSerializer();
   const memoryConversationMessages = conversationMessagesForMemory ?? messages;
   const userTimezone = user.timezone || "UTC";
   const currentTimestamp = new Date().toISOString();
@@ -192,6 +194,7 @@ export async function aiProcessAssistantChat({
     },
     hasPendingRuleDeletion: (ruleName: string) =>
       pendingRuleDeletionNames.has(ruleName),
+    runSerializedRuleOperation,
     onRulesStateExposed,
   };
   const providerPolicy = getAssistantChatProvider(user.account.provider);

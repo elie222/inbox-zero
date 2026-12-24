@@ -9,18 +9,22 @@ import { createTestLogger } from "@/__tests__/helpers";
 import { createRuleTool } from "./tools/rules/create-rule-tool";
 import { updateRuleTool } from "./tools/rules/update-rule-tool";
 import { deleteRuleTool } from "./tools/rules/delete-rule-tool";
+import { updateLearnedPatternsTool } from "./tools/rules/update-learned-patterns-tool";
+import { createRuleOperationSerializer } from "./tools/rules/shared";
 
 const {
   mockCreateRule,
   mockActionsNeedChatRiskConfirmation,
   mockPartialUpdateRule,
   mockPrisma,
+  mockSaveLearnedPatterns,
   mockSetRuleEnabled,
   mockUpdateRuleActions,
 } = vi.hoisted(() => ({
   mockCreateRule: vi.fn(),
   mockActionsNeedChatRiskConfirmation: vi.fn(),
   mockPartialUpdateRule: vi.fn(),
+  mockSaveLearnedPatterns: vi.fn(),
   mockSetRuleEnabled: vi.fn(),
   mockUpdateRuleActions: vi.fn(),
   mockPrisma: {
@@ -36,6 +40,10 @@ const {
 
 vi.mock("@/utils/prisma", () => ({
   default: mockPrisma,
+}));
+
+vi.mock("@/utils/rule/learned-patterns", () => ({
+  saveLearnedPatterns: mockSaveLearnedPatterns,
 }));
 
 vi.mock("@/utils/rule/rule", async (importOriginal) => {
@@ -699,6 +707,202 @@ describe("updateRuleTool", () => {
       mockSetRuleEnabled.mock.calls.map(([input]) => input.ruleId),
     ).toEqual(["marketing-rule-id", "newsletter-rule-id"]);
     expect(rulesRevision).toBe(5);
+  });
+
+  it("serializes concurrent updateRule and updateLearnedPatterns without false stale-revision errors", async () => {
+    const ruleStates = new Map([
+      [
+        "Marketing",
+        {
+          id: "marketing-rule-id",
+          enabled: true,
+          updatedAt: new Date("2026-04-27T00:00:00.000Z"),
+        },
+      ],
+      [
+        "Newsletter",
+        {
+          id: "newsletter-rule-id",
+          enabled: true,
+          updatedAt: new Date("2026-04-27T00:00:00.000Z"),
+        },
+      ],
+    ]);
+    let rulesRevision = 3;
+    let releaseFirstWrite!: () => void;
+    let markFirstWriteStarted!: () => void;
+    const firstWriteCanFinish = new Promise<void>((resolve) => {
+      releaseFirstWrite = resolve;
+    });
+    const firstWriteStarted = new Promise<void>((resolve) => {
+      markFirstWriteStarted = resolve;
+    });
+    let ruleReadState = {
+      readAt: Date.now(),
+      rulesRevision,
+      ruleUpdatedAtByName: new Map(
+        [...ruleStates].map(([name, rule]) => [
+          name,
+          rule.updatedAt.toISOString(),
+        ]),
+      ),
+    };
+
+    mockPrisma.rule.findUnique.mockImplementation(async ({ where }) => {
+      const ruleName = where.name_emailAccountId.name;
+      const rule = ruleStates.get(ruleName);
+      if (!rule) return null;
+
+      return {
+        ...rule,
+        name: ruleName,
+        emailAccount: { rulesRevision },
+        organizationRuleId: null,
+        instructions: null,
+        from: null,
+        to: null,
+        subject: null,
+        conditionalOperator: "AND",
+        actions: [],
+      };
+    });
+    mockPrisma.emailAccount.findUnique.mockImplementation(async () => ({
+      about: null,
+      rulesRevision,
+      rules: [...ruleStates].map(([name, rule]) => ({
+        name,
+        instructions: null,
+        updatedAt: rule.updatedAt,
+        from: null,
+        to: null,
+        subject: null,
+        conditionalOperator: "AND",
+        enabled: rule.enabled,
+        runOnThreads: true,
+        actions: [],
+      })),
+      messagingChannels: [],
+    }));
+    mockSetRuleEnabled.mockImplementation(
+      async ({ ruleId, enabled }: { ruleId: string; enabled: boolean }) => {
+        markFirstWriteStarted();
+        await firstWriteCanFinish;
+
+        const rule = [...ruleStates.values()].find(
+          (candidate) => candidate.id === ruleId,
+        );
+        if (rule) {
+          rulesRevision += 1;
+          rule.enabled = enabled;
+          rule.updatedAt = new Date(rule.updatedAt.getTime() + 60_000);
+        }
+
+        return { id: ruleId };
+      },
+    );
+    mockSaveLearnedPatterns.mockImplementation(async ({ ruleName }) => {
+      const rule = ruleStates.get(ruleName);
+      if (rule) {
+        rulesRevision += 1;
+        rule.updatedAt = new Date(rule.updatedAt.getTime() + 60_000);
+      }
+      return { success: true };
+    });
+
+    const runSerializedRuleOperation = createRuleOperationSerializer();
+    const sharedOptions = {
+      email: "user@example.com",
+      emailAccountId: "email-account-id",
+      logger,
+      getRuleReadState: () => ruleReadState,
+      setRuleReadState: (state: typeof ruleReadState) => {
+        ruleReadState = state;
+      },
+      runSerializedRuleOperation,
+    };
+
+    const updateTool = updateRuleTool({
+      ...sharedOptions,
+      provider: "google",
+    });
+    const learnedPatternsTool = updateLearnedPatternsTool(sharedOptions);
+
+    const updatePromise = updateTool.execute({
+      ruleName: "Marketing",
+      updates: { enabled: false },
+    });
+    const learnedPatternsPromise = learnedPatternsTool.execute({
+      ruleName: "Newsletter",
+      learnedPatterns: [{ include: { from: "news@vendor.com" } }],
+    });
+
+    await firstWriteStarted;
+    expect(mockPrisma.rule.findUnique).toHaveBeenCalledTimes(1);
+
+    releaseFirstWrite();
+    const [updateResult, learnedResult] = await Promise.all([
+      updatePromise,
+      learnedPatternsPromise,
+    ]);
+
+    expect(updateResult.success).toBe(true);
+    expect(learnedResult.success).toBe(true);
+    expect(ruleReadState.rulesRevision).toBe(5);
+  });
+
+  it("still rejects genuine external edits made before serialized rule writes", async () => {
+    const ruleUpdatedAt = new Date("2026-04-27T00:00:00.000Z");
+    mockPrisma.rule.findUnique.mockResolvedValue({
+      id: "rule-id",
+      name: "Vendor Billing",
+      enabled: true,
+      updatedAt: ruleUpdatedAt,
+      organizationRuleId: null,
+      instructions: null,
+      from: null,
+      to: null,
+      subject: null,
+      conditionalOperator: "AND",
+      actions: [],
+      emailAccount: { rulesRevision: 4 },
+    });
+
+    const runSerializedRuleOperation = createRuleOperationSerializer();
+    const sharedOptions = {
+      email: "user@example.com",
+      emailAccountId: "email-account-id",
+      logger,
+      getRuleReadState: () => ({
+        readAt: Date.now(),
+        rulesRevision: 3,
+        ruleUpdatedAtByName: new Map([
+          ["Vendor Billing", ruleUpdatedAt.toISOString()],
+        ]),
+      }),
+      runSerializedRuleOperation,
+    };
+
+    const [updateResult, learnedResult] = await Promise.all([
+      updateRuleTool({ ...sharedOptions, provider: "google" }).execute({
+        ruleName: "Vendor Billing",
+        updates: { enabled: false },
+      }),
+      updateLearnedPatternsTool(sharedOptions).execute({
+        ruleName: "Vendor Billing",
+        learnedPatterns: [{ include: { from: "billing@vendor.com" } }],
+      }),
+    ]);
+
+    expect(updateResult.success).toBe(false);
+    expect(updateResult.error).toContain(
+      "Rule state changed since the last read",
+    );
+    expect(learnedResult.success).toBe(false);
+    expect(learnedResult.error).toContain(
+      "Rule state changed since the last read",
+    );
+    expect(mockSetRuleEnabled).not.toHaveBeenCalled();
+    expect(mockSaveLearnedPatterns).not.toHaveBeenCalled();
   });
 });
 

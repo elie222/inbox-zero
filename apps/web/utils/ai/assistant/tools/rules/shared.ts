@@ -17,6 +17,29 @@ import {
 
 export const emptyInputSchema = z.object({});
 
+export type RunSerializedRuleOperation = <T>(
+  operation: () => Promise<T>,
+) => Promise<T>;
+
+export function createRuleOperationSerializer(): RunSerializedRuleOperation {
+  let queue = Promise.resolve();
+
+  return async <T>(operation: () => Promise<T>): Promise<T> => {
+    const previous = queue;
+    let release!: () => void;
+    queue = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+
+    await previous;
+    try {
+      return await operation();
+    } finally {
+      release();
+    }
+  };
+}
+
 const RULE_READ_FRESHNESS_WINDOW_MS = 2 * 60 * 1000;
 const RULE_NOT_FOUND_ERROR =
   "Rule not found. Try listing the rules again. The user may have made changes since you last checked.";
