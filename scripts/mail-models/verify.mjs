@@ -151,8 +151,8 @@ try {
     compose: ["current === null", 'current !== "send"', "exclusive"],
     copies: ["copies.findLast", "copies.find", "oneEditor"],
     tabHandoverSnapshot: [
-      "messageOwnerId === undefined || messageOwnerId === connectedOwnerId",
-      "true",
+      "if (ownerFenced) return messageOwnerId === connectedOwnerId;",
+      "if (ownerFenced) return true;",
       "fencedOwnerTraffic",
       tabSessionPolicy,
       "tabHandover",

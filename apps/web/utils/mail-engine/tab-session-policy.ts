@@ -17,12 +17,12 @@ export function shouldOwnerHandleTabMessage(
 
 export function shouldFollowerAcceptTabMessage(
   connectedOwnerId: string | null,
+  ownerFenced: boolean,
   messageOwnerId: string | undefined,
 ) {
-  return (
-    connectedOwnerId !== null &&
-    (messageOwnerId === undefined || messageOwnerId === connectedOwnerId)
-  );
+  if (connectedOwnerId === null) return false;
+  if (ownerFenced) return messageOwnerId === connectedOwnerId;
+  return messageOwnerId === undefined || messageOwnerId === connectedOwnerId;
 }
 
 export function tabFollowerOnOwner(

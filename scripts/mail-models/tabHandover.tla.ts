@@ -41,7 +41,7 @@ export function handoverToOwner2() {
 export function owner2SendsSnapshot() {
   if (
     connectedOwner === "owner-2" &&
-    shouldFollowerAcceptTabMessage(connectedOwner, "owner-2")
+    shouldFollowerAcceptTabMessage(connectedOwner, true, "owner-2")
   ) {
     snapshotOwner = "owner-2";
   }
@@ -50,11 +50,26 @@ export function owner2SendsSnapshot() {
 export function delayedOwner1SnapshotArrives() {
   if (!delayedOwner1Snapshot) return;
   delayedOwner1Snapshot = false;
-  if (shouldFollowerAcceptTabMessage(connectedOwner, "owner-1")) {
+  if (
+    shouldFollowerAcceptTabMessage(
+      connectedOwner,
+      connectedOwner === "owner-2",
+      "owner-1",
+    )
+  ) {
     snapshotOwner = "owner-1";
     if (connectedOwner !== "owner-1" || followerStatus === "disposed") {
       staleSnapshotAccepted = true;
     }
+  }
+}
+
+export function delayedLegacySnapshotArrives() {
+  if (!delayedOwner1Snapshot || connectedOwner !== "owner-2") return;
+  delayedOwner1Snapshot = false;
+  if (shouldFollowerAcceptTabMessage(connectedOwner, true, undefined)) {
+    snapshotOwner = "legacy";
+    staleSnapshotAccepted = true;
   }
 }
 

@@ -26,7 +26,7 @@ export type TabMailMessage =
       provider?: "google" | "microsoft";
     }
   | { type: "ready" }
-  | { type: "owner"; accountId: string; ownerId: string }
+  | { type: "owner"; accountId: string; ownerId: string; fenced?: true }
   | {
       type: "call";
       id: string;
@@ -113,13 +113,14 @@ type TabFollowerState =
   | {
       status: "connected";
       ownerId: string;
+      ownerFenced: boolean;
       pending: Map<string, PendingWaiter>;
       observations: Map<string, FollowerObservation>;
     }
   | { status: "disposed" };
 
 type TabFollowerEvent =
-  | { type: "owner"; ownerId: string }
+  | { type: "owner"; ownerId: string; fenced: boolean }
   | { type: "dispose" };
 
 export function bindTabMailOwner(input: {
@@ -336,6 +337,7 @@ export function createTabFollowerClient(input: {
       state = {
         status: "connected",
         ownerId: event.ownerId,
+        ownerFenced: event.fenced,
         pending: new Map(),
         observations,
       };
@@ -351,6 +353,7 @@ export function createTabFollowerClient(input: {
     state = {
       status: "connected",
       ownerId: event.ownerId,
+      ownerFenced: event.fenced,
       pending,
       observations,
     };
@@ -370,13 +373,25 @@ export function createTabFollowerClient(input: {
       return;
     }
     if (message.type === "owner" && message.accountId === input.accountId) {
-      transition({ type: "owner", ownerId: message.ownerId });
+      transition({
+        type: "owner",
+        ownerId: message.ownerId,
+        fenced: message.fenced === true,
+      });
       return;
     }
     const connectedOwnerId =
       state.status === "connected" ? state.ownerId : null;
+    const ownerFenced =
+      state.status === "connected" ? state.ownerFenced : false;
     if (message.type === "snapshot") {
-      if (!shouldFollowerAcceptTabMessage(connectedOwnerId, message.ownerId))
+      if (
+        !shouldFollowerAcceptTabMessage(
+          connectedOwnerId,
+          ownerFenced,
+          message.ownerId,
+        )
+      )
         return;
       const observation = state.observations.get(message.handleId);
       if (!observation) return;
@@ -385,7 +400,13 @@ export function createTabFollowerClient(input: {
       return;
     }
     if (message.type !== "ok" && message.type !== "error") return;
-    if (!shouldFollowerAcceptTabMessage(connectedOwnerId, message.ownerId))
+    if (
+      !shouldFollowerAcceptTabMessage(
+        connectedOwnerId,
+        ownerFenced,
+        message.ownerId,
+      )
+    )
       return;
     if (state.status !== "connected") return;
     const waiter = state.pending.get(message.id);
@@ -568,7 +589,12 @@ function announceOwner(
 ) {
   const postOwner = () => {
     if (!isActive()) return;
-    input.bus.post({ type: "owner", accountId: message.accountId, ownerId });
+    input.bus.post({
+      type: "owner",
+      accountId: message.accountId,
+      ownerId,
+      fenced: true,
+    });
   };
   if (!message.provider || !input.ensureAccount) {
     postOwner();

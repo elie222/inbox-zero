@@ -425,9 +425,46 @@ describe("mail engine tab channel", () => {
       ],
     });
     await waitFor(() => replies.some((reply) => reply.id === "legacy-call"));
+    expect(replies.some((reply) => reply.id === "legacy-call")).toBe(true);
     expect(submitted).toEqual(["legacy-cmd"]);
     unsubscribe();
     stop();
+  });
+
+  it("ignores delayed unfenced snapshots from a retiring legacy owner after handover to a fenced owner", async () => {
+    const bus = createMemoryTabBus();
+    const stopNext = bindTabMailOwner({ client: stubClient({}), bus });
+    const follower = createTabFollowerClient({ accountId: "acc-1", bus });
+    const handle = follower.observeMailbox({
+      accountIds: ["acc-1"],
+      predicate: { kind: "role", role: "inbox" },
+      order: "newest_first",
+      pageSize: 25,
+      after: null,
+    });
+    await waitFor(() => handle.getSnapshot().status === "ready");
+    const handleId = (handle as unknown as { handleId: string }).handleId;
+    bus.post({
+      type: "snapshot",
+      ownerId: undefined as unknown as string,
+      handleId,
+      snapshot: {
+        status: "ready",
+        revision: { databaseEpoch: "legacy", sequence: 0 },
+        data: {
+          conversations: [],
+          counts: { matchingConversations: 99, unreadConversations: 99 },
+          coverage: [],
+          nextPage: null,
+        },
+        refreshing: false,
+        error: null,
+      },
+    });
+    expect(handle.getSnapshot().data?.counts.matchingConversations).toBe(1);
+    handle.close();
+    disposeTabFollowerClient(follower);
+    stopNext();
   });
 });
 
