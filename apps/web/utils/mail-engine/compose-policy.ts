@@ -104,3 +104,11 @@ export function lateDraftCopiesToHide(
     (id) => !hidden.includes(id),
   );
 }
+
+export function canRetryReplyEdit(
+  storedTime: number,
+  editTime: number,
+  sameWriter: boolean,
+) {
+  return editTime > storedTime || (editTime === storedTime && sameWriter);
+}
