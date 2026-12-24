@@ -681,7 +681,8 @@ export function createReplyDraftWriter(
         );
       } catch (error) {
         if (reason === "sent" && cleared && previous?.content) {
-          clearedSlotStates.set(cleared, "pending_sent_cleanup");
+          if (!isClaimedClear(cleared))
+            clearedSlotStates.set(cleared, "pending_sent_cleanup");
           if (
             currentEpoch(identity.emailAccountId) === epoch &&
             attempt.revision !== undefined
