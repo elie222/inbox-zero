@@ -7,7 +7,7 @@ The web app imports only the decision functions. No checker runs in the app.
 
 Each TypeScript model exports actions and an invariant. TLA-ts explores
 reachable states until its queue is empty. The runner checks minimum state
-counts and also requires specific counterexamples from sixteen temporary mutations
+counts and also requires specific counterexamples from temporary mutations
 of the production policy. Removing the lock during discard must violate
 `exclusive`. Picking the oldest available draft must violate `oneEditor`.
 Additional counterexamples are described below.
