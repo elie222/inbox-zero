@@ -132,10 +132,11 @@ export function replySaveConflict(attempt: number, missing: boolean) {
   return missing ? "create" : "compare";
 }
 
-export function rollbackFailedClear(
+export function afterClearFailure(
   sameEntry: boolean,
   sameAccount: boolean,
   uncertain: boolean,
 ) {
-  return sameEntry && sameAccount && !uncertain;
+  if (!sameEntry || !sameAccount) return "ignore";
+  return uncertain ? "reload" : "restore";
 }

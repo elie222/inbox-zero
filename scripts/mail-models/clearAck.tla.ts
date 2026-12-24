@@ -1,6 +1,6 @@
 import {
   confirmedClear,
-  rollbackFailedClear,
+  afterClearFailure,
 } from "../../apps/web/utils/mail-engine/compose-policy.ts";
 
 let row = "unknown";
@@ -8,7 +8,7 @@ let read = false;
 let accepted = false;
 let active = true;
 let original = true;
-let rolledBack = false;
+let decision = "ignore";
 export function signOut() {
   if (!read) active = false;
 }
@@ -38,13 +38,13 @@ export function readBack() {
     1,
     row === "later" ? 3 : 2,
   );
-  rolledBack =
-    !accepted && rollbackFailedClear(original, active, row !== "failed");
+  if (!accepted)
+    decision = afterClearFailure(original, active, row !== "failed");
 }
 export function onlyConfirmNextClear() {
-  return (
-    !read ||
-    (accepted === (row === "cleared") &&
-      rolledBack === (row === "failed" && active && original))
-  );
+  if (!read) return true;
+  if (accepted !== (row === "cleared")) return false;
+  if (accepted || !active || !original) return decision === "ignore";
+  if (row === "failed") return decision === "restore";
+  return decision === "reload";
 }

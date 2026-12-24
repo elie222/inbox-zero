@@ -6,7 +6,7 @@ import {
   keepDraftBackup,
   reconcileUndoSave,
   replySaveConflict,
-  rollbackFailedClear,
+  afterClearFailure,
 } from "@/utils/mail-engine/compose-policy";
 import isEqual from "lodash/isEqual";
 import type {
@@ -598,21 +598,29 @@ export function createReplyDraftWriter(
           discarded,
         );
       } catch (error) {
-        const sameEntry = drafts.get(key) === cleared;
-        const active = currentEpoch(identity.emailAccountId) === epoch;
-        const uncertain = error instanceof UnconfirmedClearError;
-        // Keep the slot empty until storage can confirm what survived.
-        if (uncertain && sameEntry && active) engineRevisions.delete(key);
-        if (
-          previous &&
-          cleared &&
-          rollbackFailedClear(sameEntry, active, uncertain)
-        ) {
+        const decision = afterClearFailure(
+          drafts.get(key) === cleared,
+          currentEpoch(identity.emailAccountId) === epoch,
+          error instanceof UnconfirmedClearError,
+        );
+        const pending = discarded ?? pendingDiscard;
+        if (decision === "reload") {
+          // Replay the pending edit only if the clear did not move the row.
+          if (pending && !unsavedWrites.has(key)) {
+            keepUnsavedReplyDraft(key, {
+              ...pending,
+              recoveryRevision: engineRevisions.get(key) ?? null,
+            });
+          }
+          drafts.delete(key);
+          engineRevisions.delete(key);
+          state = { ...state, revision: 0 };
+        }
+        if (previous && cleared && decision === "restore") {
           const restored = { ...previous, revision: cleared.revision + 1 };
           drafts.set(key, restored);
           const owner = draftWriters.get(previous);
           if (owner) draftWriters.set(restored, owner);
-          const pending = discarded ?? pendingDiscard;
           if (pending && !unsavedWrites.has(key)) {
             unsavedWrites.set(key, pending);
             keepUnsavedReplyDraft(key, pending);
@@ -1005,7 +1013,11 @@ async function clearEngineReplyDraft(
 ) {
   const client = getActiveMailClient();
   const expectedRevision = engineRevisions.get(draftKey(identity));
-  if (!client || currentEpoch(identity.emailAccountId) !== epoch) return false;
+  if (currentEpoch(identity.emailAccountId) !== epoch) return;
+  if (!client) {
+    if (expectedRevision !== undefined) throw new UnconfirmedClearError();
+    return;
+  }
   const key = {
     accountId: identity.emailAccountId,
     draftId: engineDraftId(identity),
@@ -1052,21 +1064,21 @@ async function clearEngineReplyDraft(
       drafts.delete(localKey);
       engineRevisions.delete(localKey);
     }
-    return false;
   };
   let cleared =
     expectedRevision === undefined ? undefined : await clear(expectedRevision);
-  if (!stillActive()) return false;
+  if (!stillActive()) throw new UnconfirmedClearError();
   if (!cleared || cleared.status === "conflict") {
-    if (!previous && !discarded) return false;
+    if (!previous && !discarded) return;
     // Autosave can replace mailbox IDs without changing the reply. Retry
     // only against the exact revision whose compose content we compared.
     const stored = await client.readDraft(key);
-    if (!stillActive() || stored.status !== "found") return false;
+    if (!stillActive()) throw new UnconfirmedClearError();
+    if (stored.status !== "found") return;
     if (!previous) {
       // Undo may have committed even though both its response and first
       // read failed. Only the exact write owned by this discard is safe.
-      if (!discarded || discarded.recoveryRevision === undefined) return false;
+      if (!discarded || discarded.recoveryRevision === undefined) return;
       const snapshot = engineDraftContent(
         identity,
         discarded.content,
@@ -1084,7 +1096,7 @@ async function clearEngineReplyDraft(
         return exposeSurvivingReply();
     } else {
       const storedReply = comparableReplyDraft(stored.content);
-      if (!storedReply) return false;
+      if (!storedReply) return;
       if (
         !isEqual(
           storedReply,
@@ -1096,13 +1108,12 @@ async function clearEngineReplyDraft(
         return exposeSurvivingReply();
     }
     cleared = await clear(stored.draftRevision);
-    if (!stillActive()) return false;
+    if (!stillActive()) throw new UnconfirmedClearError();
     if (cleared.status === "conflict") return exposeSurvivingReply();
   }
   if (cleared.status !== "saved")
     throw new Error("Could not discard this draft.");
   engineRevisions.set(localKey, cleared.draftRevision);
-  return true;
 }
 
 function comparableReplyDraft(stored: DraftContent) {

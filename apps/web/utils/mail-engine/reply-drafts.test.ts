@@ -406,8 +406,8 @@ describe("local reply drafts", () => {
     vi.spyOn(client, "readDraft").mockRejectedValueOnce(new Error("offline"));
     await expect(writer.clear()).rejects.toThrow();
     const local = await getReplyDraft(replyIdentity);
-    expect(local?.content).toBeNull();
-    const next = createReplyDraftWriter(replyIdentity, local!.revision);
+    expect(local?.content).toBeFalsy();
+    const next = createReplyDraftWriter(replyIdentity, local?.revision);
     await next.save({ ...content, requestId: "next" });
     clearLocalReplyDrafts();
     expect((await getReplyDraft(replyIdentity))?.content?.requestId).toBe(
@@ -1753,6 +1753,39 @@ describe("drafts still saving when the page is left", () => {
   afterEach(() => {
     vi.unstubAllGlobals();
     vi.resetModules();
+  });
+
+  it.each([
+    "stored",
+    "pending",
+    "cleared",
+  ])("rechecks the surviving draft after an unconfirmed clear (%s)", async (outcome) => {
+    const engine = createRevisionCheckingClient();
+    const page = await loadPage(engine);
+    const writer = page.drafts.createReplyDraftWriter(replyIdentity);
+    await writer.save(content);
+    if (outcome !== "stored") {
+      engine.saveDraft.mockRejectedValueOnce(new Error("offline"));
+      await writer.save({
+        ...content,
+        values: { ...content.values, subject: "Latest" },
+      });
+      window.dispatchEvent(new Event("pagehide"));
+    }
+    const save = engine.saveDraft.getMockImplementation()!;
+    engine.saveDraft.mockImplementationOnce(async (input) => {
+      if (outcome === "cleared") await save(input);
+      throw new Error("offline");
+    });
+    vi.spyOn(engine, "readDraft").mockRejectedValueOnce(new Error("offline"));
+    await expect(writer.clear()).rejects.toThrow();
+    const restored = await page.drafts.getReplyDraft(replyIdentity);
+    if (outcome === "cleared") expect(restored?.content).toBeFalsy();
+    else
+      expect(restored?.content?.values.subject).toBe(
+        outcome === "pending" ? "Latest" : "Reply",
+      );
+    expect(localStorage.length).toBe(0);
   });
 
   it("keeps the refused edit for page exit until the composer discards it", async () => {
