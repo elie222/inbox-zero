@@ -95,6 +95,17 @@ test("feature groups preserve every selected spec, including unassigned and nest
   expect(new Set(batches.map(({ name }) => name)).size).toBe(batches.length);
 });
 
+test("mail specs do not pile up into the fallback mail batch", () => {
+  const webRoot = path.resolve(import.meta.dirname, "../..");
+  const targets = expandPlaywrightTargets(
+    ["__tests__/playwright/emulated/mail"],
+    webRoot,
+  );
+  const batches = batchPlaywrightTargets(targets);
+  const fallbackMailBatch = batches.find(({ name }) => name === "mail");
+  expect(fallbackMailBatch?.paths.length ?? 0).toBeLessThanOrEqual(4);
+});
+
 test("focused selections keep their feature names without adding unselected specs", () => {
   expect(batchPlaywrightTargets([])).toEqual([]);
   const target = {
