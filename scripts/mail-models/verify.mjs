@@ -42,7 +42,7 @@ const models = {
   copies: 13,
   undo: 9,
   handoff: 28,
-  sync: 5,
+  sync: 18,
   projection: 16,
   preview: 11,
   read: 4,
@@ -60,8 +60,18 @@ try {
   // Exercise the same checker with a broken production decision. A parse error,
   // timeout or missing import must never count as detecting the regression.
   const mutations = {
+    sync: [
+      "restored || saved?.requestId !== requestId",
+      "restored || !saved",
+      "hideOnlySendingCopies",
+    ],
     read: ["displaced === false", "true", "refusedStaysUnread", previewPolicy],
-    preview: ["!input.previewOpen", "true", "restoreOnceWhenFree", previewPolicy],
+    preview: [
+      "!input.previewOpen",
+      "true",
+      "restoreOnceWhenFree",
+      previewPolicy,
+    ],
     downloads: [
       "newestAvailableCopy(copies, available)",
       "copies.at(-1)",

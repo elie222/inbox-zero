@@ -21,7 +21,10 @@ import { useAccount } from "@/providers/EmailAccountProvider";
 import { scheduleEmailAction } from "@/utils/actions/scheduled-email";
 import { publishOutgoingInlineImages } from "@/utils/email/outgoing-inline-images";
 import { getActionErrorMessage } from "@/utils/error";
-import { draftMessageIdsForDelivery } from "@/utils/mail-engine/compose-policy";
+import {
+  draftMessageIdsForDelivery,
+  lateDraftCopiesToHide,
+} from "@/utils/mail-engine/compose-policy";
 import {
   getDraftSessionMessageIds,
   getReplyDraft,
@@ -463,12 +466,13 @@ export function useComposeSend({
                 draftSaveSettled
                   .then(() => getReplyDraft(localDraftIdentity))
                   .then((saved) => {
-                    // An undo before the save landed already handed it back.
-                    if (draftShownAgain) return;
                     showSavedDraft = hideSendingDraftMessages(
                       selectedEmailAccountId,
-                      (saved?.content?.providerDraftMessageIds ?? []).filter(
-                        (id) => !draftMessageIds.includes(id),
+                      lateDraftCopiesToHide(
+                        requestId,
+                        saved?.content,
+                        draftShownAgain,
+                        draftMessageIds,
                       ),
                     );
                   })
