@@ -41,11 +41,12 @@ const models = {
   editRetry: 18,
   visibility: 6,
   saveConflict: 15,
-  deferred: 11,
+  deferred: 8,
   sentClear: 31,
   clearAck: 104,
   resume: 15,
   backup: 8,
+  backupOwnership: 9,
   compose: 4,
   copies: 13,
   undo: 9,
@@ -97,7 +98,32 @@ try {
       "preserveOpenedCopy",
     ],
     resume: ["owner ? owner === writer : sameRevision", "sameRevision", "resumeOnlyOwnReply"],
-    deferred: ['status === "succeeded"', 'status !== "verifying"', "clearOnlyDelivered"],
+    deferred: [
+      'status === "succeeded"',
+      'status !== "verifying"',
+      "clearOnlyDelivered",
+    ],
+    deferredAlwaysWait: [
+      'if (status === "succeeded") return "clear";',
+      'if (status === "succeeded") return "wait";',
+      "clearOnlyDelivered",
+      composePolicy,
+      "deferred",
+    ],
+    backupOwnershipReject: [
+      'resolution === "saved" && keptUpdatedAt < updatedAt',
+      "keptUpdatedAt < updatedAt",
+      "preserveOwnerBackup",
+      composePolicy,
+      "backupOwnership",
+    ],
+    backupOwnershipSelect: [
+      "if (acceptedWriterId !== null)",
+      "if (false)",
+      "preserveOwnerBackup",
+      composePolicy,
+      "backupOwnership",
+    ],
     sentClear: ['if (status === "conflict") return "reload"', 'if (status === "conflict") return "done"', "hideOnlySentRevision"],
     clearAck: ["empty && stored === expected + 1", "empty", "onlyConfirmNextClear"],
     saveConflict: ['missing ? "create" : "compare"', '"compare"', "boundedRetry"],
@@ -123,11 +149,11 @@ try {
   };
   for (const [
     name,
-    [original, replacement, , path = composePolicy],
+    [original, replacement, , path = composePolicy, modelName = name],
   ] of Object.entries(mutations)) {
     const policy = await readFile(join(import.meta.dirname, path), "utf8");
     const model = await readFile(
-      join(import.meta.dirname, `${name}.tla.ts`),
+      join(import.meta.dirname, `${modelName}.tla.ts`),
       "utf8",
     );
     if (!policy.includes(original))

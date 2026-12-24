@@ -2129,9 +2129,15 @@ describe("drafts still saving when the page is left", () => {
     "verifying",
   ])("checks %s before replaying a timed-out send cleanup", async (status) => {
     const engine = Object.assign(createRevisionCheckingClient(), {
-      getDiagnostics: async () => ({
-        commands: [{ operationId: "send-1", status }],
-      }),
+      observeOperation: vi.fn(() => ({
+        getSnapshot: () => ({
+          status: "ready" as const,
+          revision: 1,
+          data: { status },
+        }),
+        subscribe: () => () => {},
+        close: () => {},
+      })),
     });
     const page = await loadPage(engine);
     const writer = page.drafts.createReplyDraftWriter(replyIdentity);
@@ -2146,6 +2152,128 @@ describe("drafts still saving when the page is left", () => {
       status === "succeeded" ? "" : "Reply",
     );
     expect(localStorage.length).toBe(status === "verifying" ? 1 : 0);
+  });
+
+  it("restores a draft in the same session when a verifying send is later cancelled", async () => {
+    let operationStatus: "verifying" | "cancelled" = "verifying";
+    const listeners = new Set<() => void>();
+    const close = vi.fn();
+    const engine = Object.assign(createRevisionCheckingClient(), {
+      observeOperation: vi.fn(() => ({
+        getSnapshot: () => ({
+          status: "ready" as const,
+          revision: 1,
+          data: { status: operationStatus },
+        }),
+        subscribe: (listener: () => void) => {
+          listeners.add(listener);
+          return () => listeners.delete(listener);
+        },
+        close,
+      })),
+    });
+    const page = await loadPage(engine);
+    const writer = page.drafts.createReplyDraftWriter(replyIdentity);
+    await writer.save(content);
+    engine.saveDraft.mockRejectedValueOnce(new Error("offline"));
+    await expect(writer.clear("sent", "send-1")).rejects.toThrow();
+    vi.resetModules();
+    const reload = await loadPage(engine);
+    const notified = Promise.withResolvers<void>();
+    const unsubscribe = reload.drafts.subscribeToReplyDrafts(() => {
+      notified.resolve();
+    });
+    expect(await reload.drafts.getReplyDraft(replyIdentity)).toBeUndefined();
+    expect(localStorage.length).toBe(1);
+    expect(close).not.toHaveBeenCalled();
+
+    operationStatus = "cancelled";
+    for (const listener of [...listeners]) listener();
+    await notified.promise;
+    unsubscribe();
+
+    expect(close).toHaveBeenCalledTimes(1);
+    expect(localStorage.length).toBe(0);
+    expect(await reload.drafts.getReplyDraft(replyIdentity)).toMatchObject({
+      content: { values: { subject: "Reply" } },
+    });
+  });
+
+  it("does not clear a newer offline reply when a watched verifying send later succeeds", async () => {
+    let operationStatus: "verifying" | "succeeded" = "verifying";
+    const listeners = new Set<() => void>();
+    const engine = Object.assign(createRevisionCheckingClient(), {
+      observeOperation: vi.fn(() => ({
+        getSnapshot: () => ({
+          status: "ready" as const,
+          revision: 1,
+          data: { status: operationStatus },
+        }),
+        subscribe: (listener: () => void) => {
+          listeners.add(listener);
+          return () => listeners.delete(listener);
+        },
+        close: vi.fn(),
+      })),
+    });
+    const page = await loadPage(engine);
+    const writer = page.drafts.createReplyDraftWriter(replyIdentity);
+    await writer.save(content);
+    engine.saveDraft.mockRejectedValueOnce(new Error("offline"));
+    await expect(writer.clear("sent", "send-1")).rejects.toThrow();
+    vi.resetModules();
+
+    const reload = await loadPage(engine);
+    expect(await reload.drafts.getReplyDraft(replyIdentity)).toBeUndefined();
+
+    engine.saveDraft.mockRejectedValueOnce(new Error("offline"));
+    const nextWriter = reload.drafts.createReplyDraftWriter(replyIdentity);
+    await nextWriter.save({
+      ...content,
+      requestId: "new-reply",
+      draft: { ...content.draft, editableHtml: "<p>New offline reply</p>" },
+    });
+
+    operationStatus = "succeeded";
+    for (const listener of [...listeners]) listener();
+    await Promise.resolve();
+
+    window.dispatchEvent(new Event("pagehide"));
+    vi.resetModules();
+    const afterReload = await loadPage(engine);
+    expect(await afterReload.drafts.getReplyDraft(replyIdentity)).toMatchObject(
+      {
+        content: {
+          requestId: "new-reply",
+          draft: { editableHtml: "<p>New offline reply</p>" },
+        },
+      },
+    );
+  });
+
+  it("does not hang draft reads when observeOperation stays loading", async () => {
+    vi.useFakeTimers();
+    try {
+      const engine = Object.assign(createRevisionCheckingClient(), {
+        observeOperation: vi.fn(() => ({
+          getSnapshot: () => ({ status: "loading" as const }),
+          subscribe: () => () => {},
+          close: vi.fn(),
+        })),
+      });
+      const page = await loadPage(engine);
+      const writer = page.drafts.createReplyDraftWriter(replyIdentity);
+      await writer.save(content);
+      engine.saveDraft.mockRejectedValueOnce(new Error("offline"));
+      await expect(writer.clear("sent", "send-1")).rejects.toThrow();
+      vi.resetModules();
+      const reload = await loadPage(engine);
+      const read = reload.drafts.getReplyDraft(replyIdentity);
+      await vi.advanceTimersByTimeAsync(2000);
+      expect(await read).toBeUndefined();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("recovers Undo across reload while the failed clear is being checked", async () => {
@@ -2598,6 +2726,80 @@ describe("drafts still saving when the page is left", () => {
   it.each([
     "before",
     "after",
+  ])("preserves a reopened draft when stale save runs %s pagehide", async (when) => {
+    const clock = vi.spyOn(Date, "now").mockReturnValue(1000);
+    try {
+      const page = await loadPage({
+        saveDraft: async () => {
+          throw new Error("offline");
+        },
+        readDraft: async () => ({ status: "missing" }),
+      });
+      const old = page.drafts.createReplyDraftWriter(replyIdentity);
+      await old.save(content);
+      const reopened = page.drafts.createReplyDraftWriter(replyIdentity, 1);
+      await reopened.save({
+        ...content,
+        draft: { ...content.draft, editableHtml: "<p>New edit</p>" },
+      });
+      if (when === "after") window.dispatchEvent(new Event("pagehide"));
+      clock.mockReturnValue(2000);
+      await expect(old.save(content)).rejects.toThrow();
+      if (when === "before") window.dispatchEvent(new Event("pagehide"));
+    } finally {
+      clock.mockRestore();
+    }
+    vi.resetModules();
+    const reloaded = await loadPage(createRevisionCheckingClient());
+    expect(await reloaded.drafts.getReplyDraft(replyIdentity)).toMatchObject({
+      content: { draft: { editableHtml: "<p>New edit</p>" } },
+    });
+  });
+
+  it("preserves a reopened draft when pagehide runs while a stale save is queued", async () => {
+    const clock = vi.spyOn(Date, "now").mockReturnValue(1000);
+    const saveStarted = Promise.withResolvers<void>();
+    const blockedSave = Promise.withResolvers<never>();
+    let calls = 0;
+    try {
+      const page = await loadPage({
+        saveDraft: () => {
+          calls += 1;
+          if (calls === 2) {
+            saveStarted.resolve();
+            return blockedSave.promise;
+          }
+          return Promise.reject(new Error("offline"));
+        },
+        readDraft: async () => ({ status: "missing" }),
+      });
+      const old = page.drafts.createReplyDraftWriter(replyIdentity);
+      await old.save(content);
+      const reopened = page.drafts.createReplyDraftWriter(replyIdentity, 1);
+      const ownerSave = reopened.save({
+        ...content,
+        draft: { ...content.draft, editableHtml: "<p>New edit</p>" },
+      });
+      await saveStarted.promise;
+      clock.mockReturnValue(2000);
+      const staleSave = old.save(content);
+      window.dispatchEvent(new Event("pagehide"));
+      blockedSave.reject(new Error("offline"));
+      await ownerSave;
+      await expect(staleSave).rejects.toThrow();
+    } finally {
+      clock.mockRestore();
+    }
+    vi.resetModules();
+    const reloaded = await loadPage(createRevisionCheckingClient());
+    expect(await reloaded.drafts.getReplyDraft(replyIdentity)).toMatchObject({
+      content: { draft: { editableHtml: "<p>New edit</p>" } },
+    });
+  });
+
+  it.each([
+    "before",
+    "after",
   ])("preserves a reopened draft when stale cleanup runs %s pagehide", async (when) => {
     const page = await loadPage({
       saveDraft: async () => {
@@ -2619,6 +2821,127 @@ describe("drafts still saving when the page is left", () => {
     const reloaded = await loadPage(createRevisionCheckingClient());
     expect(await reloaded.drafts.getReplyDraft(replyIdentity)).toMatchObject({
       content: { draft: { editableHtml: "<p>New edit</p>" } },
+    });
+  });
+
+  it("drops a refused recovery-writer edit so it cannot overwrite a newer save on pagehide", async () => {
+    const engine = createRevisionCheckingClient();
+    const page = await loadPage(engine);
+    const writerA = page.drafts.createReplyDraftWriter(replyIdentity);
+    await writerA.save(content);
+    const save = engine.saveDraft.getMockImplementation()!;
+    engine.saveDraft.mockImplementationOnce(async (input) => {
+      await save(input);
+      throw new Error("lost response");
+    });
+    vi.spyOn(engine, "readDraft").mockRejectedValueOnce(new Error("offline"));
+    await expect(writerA.clear()).rejects.toThrow();
+
+    const writerB = page.drafts.createReplyDraftWriter(replyIdentity, 0);
+    await writerB.save({
+      ...content,
+      draft: { ...content.draft, editableHtml: "<p>Writer B edit</p>" },
+    });
+    await expect(
+      writerA.save({
+        ...content,
+        draft: { ...content.draft, editableHtml: "<p>Stale A edit</p>" },
+      }),
+    ).rejects.toThrow();
+
+    window.dispatchEvent(new Event("pagehide"));
+    expect(localStorage.length).toBe(0);
+    vi.resetModules();
+    const reloaded = await loadPage(engine);
+    expect(await reloaded.drafts.getReplyDraft(replyIdentity)).toMatchObject({
+      content: { draft: { editableHtml: "<p>Writer B edit</p>" } },
+    });
+  });
+
+  it("keeps a queued writer backup when a prior writer flushes unchanged text offline", async () => {
+    const page = await loadPage({
+      saveDraft: async () => {
+        throw new Error("offline");
+      },
+      readDraft: async () => ({ status: "missing" }),
+    });
+    const writerA = page.drafts.createReplyDraftWriter(replyIdentity);
+    await writerA.save(content);
+    const writerB = page.drafts.createReplyDraftWriter(replyIdentity, 1);
+
+    const sameFlush = writerA.save(content);
+    const newerEdit = writerB.save({
+      ...content,
+      draft: { ...content.draft, editableHtml: "<p>Queued B edit</p>" },
+    });
+    await sameFlush;
+    await newerEdit;
+
+    window.dispatchEvent(new Event("pagehide"));
+    vi.resetModules();
+    const reloaded = await loadPage(createRevisionCheckingClient());
+    expect(await reloaded.drafts.getReplyDraft(replyIdentity)).toMatchObject({
+      content: { draft: { editableHtml: "<p>Queued B edit</p>" } },
+    });
+  });
+
+  it("keeps a writer's newer queued edit when another writer flushes unchanged text in between", async () => {
+    const page = await loadPage({
+      saveDraft: async () => {
+        throw new Error("offline");
+      },
+      readDraft: async () => ({ status: "missing" }),
+    });
+    const writerA = page.drafts.createReplyDraftWriter(replyIdentity);
+    await writerA.save(content);
+    const writerB = page.drafts.createReplyDraftWriter(replyIdentity, 1);
+
+    const sameFlushB = writerB.save(content);
+    const newerEditA = writerA.save({
+      ...content,
+      draft: { ...content.draft, editableHtml: "<p>Newer A edit</p>" },
+    });
+    await sameFlushB;
+    await newerEditA;
+
+    window.dispatchEvent(new Event("pagehide"));
+    vi.resetModules();
+    const reloaded = await loadPage(createRevisionCheckingClient());
+    expect(await reloaded.drafts.getReplyDraft(replyIdentity)).toMatchObject({
+      content: { draft: { editableHtml: "<p>Newer A edit</p>" } },
+    });
+  });
+
+  it("allows Undo after a new writer supersedes a retained recovery-writer error", async () => {
+    const engine = createRevisionCheckingClient();
+    const page = await loadPage(engine);
+    const writerY = page.drafts.createReplyDraftWriter(replyIdentity);
+    await writerY.save(content);
+    const save = engine.saveDraft.getMockImplementation()!;
+    engine.saveDraft.mockImplementationOnce(async (input) => {
+      await save(input);
+      throw new Error("lost response");
+    });
+    vi.spyOn(engine, "readDraft").mockRejectedValueOnce(new Error("offline"));
+    await expect(writerY.clear()).rejects.toThrow();
+
+    vi.spyOn(engine, "readDraft").mockRejectedValueOnce(new Error("offline"));
+    await expect(
+      writerY.save({
+        ...content,
+        draft: { ...content.draft, editableHtml: "<p>Stale Y edit</p>" },
+      }),
+    ).rejects.toThrow();
+
+    const writerX = page.drafts.createReplyDraftWriter(replyIdentity, 0);
+    await writerX.save({
+      ...content,
+      draft: { ...content.draft, editableHtml: "<p>Writer X edit</p>" },
+    });
+    const recover = await writerX.clear();
+    expect(await recover?.()).toBe(true);
+    expect(await page.drafts.getReplyDraft(replyIdentity)).toMatchObject({
+      content: { draft: { editableHtml: "<p>Writer X edit</p>" } },
     });
   });
 
