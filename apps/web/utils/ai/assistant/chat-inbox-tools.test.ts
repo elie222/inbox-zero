@@ -2822,7 +2822,7 @@ describe("chat inbox tools - sender categories", () => {
       successCount: 1,
       failedCount: 3,
       unsubscribedSenders: ["ok@example.com"],
-      archivedSenders: [
+      archiveAttemptedSenders: [
         "ok@example.com",
         "manual@example.com",
         "rejected@example.com",
@@ -2853,14 +2853,14 @@ describe("chat inbox tools - sender categories", () => {
           senderEmail: "nolink@example.com",
           reason: "no_unsubscribe_url",
           detail:
-            "No List-Unsubscribe header or unsubscribe link found in recent emails from this sender.",
+            "No supported HTTP(S) unsubscribe link was found in recent emails from this sender; manual opt-out may be required.",
         },
       ],
       archivedMessagesCount: 4,
     });
     expect(result.message).toContain("manual@example.com");
     expect(result.message).toContain("HTTP 403");
-    expect(result.message).toContain("No List-Unsubscribe header");
+    expect(result.message).toContain("No supported HTTP(S) unsubscribe link");
     expect(result.message).toContain("Existing messages were still archived");
   });
 });

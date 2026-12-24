@@ -1266,7 +1266,7 @@ const buildManageInboxTool = ({
                 archivedMessagesCount,
                 senders: normalizedFromEmails,
                 unsubscribedSenders: successfulSenders,
-                archivedSenders: normalizedFromEmails,
+                archiveAttemptedSenders: normalizedFromEmails,
                 successCount,
                 failedCount: failedSenders.length,
                 failedSenders,
@@ -2360,7 +2360,7 @@ function formatUnsubscribeFailureDetail(
 
   switch (unsubscribe.reason) {
     case "no_unsubscribe_url":
-      return "No List-Unsubscribe header or unsubscribe link found in recent emails from this sender.";
+      return "No supported HTTP(S) unsubscribe link was found in recent emails from this sender; manual opt-out may be required.";
     case "unsafe_unsubscribe_url":
       return "The sender's unsubscribe link was blocked as unsafe.";
     case "needs_user":

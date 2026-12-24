@@ -47,9 +47,9 @@ describe("endsWithPendingBulkInboxAction", () => {
             {
               toolName: "manageInbox",
               output: {
-                success: false,
+                success: true,
                 action: "unsubscribe_senders",
-                failedSenders: ["news@example.com"],
+                successCount: 1,
               },
             },
             {
