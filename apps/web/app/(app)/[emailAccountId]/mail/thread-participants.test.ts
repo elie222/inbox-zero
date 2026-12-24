@@ -90,6 +90,25 @@ describe("getThreadParticipantNames", () => {
       ),
     ).toEqual(["Jordan"]);
   });
+
+  it("ignores missing from and to headers at runtime", () => {
+    expect(
+      getThreadParticipantNames(
+        [
+          message({
+            from: undefined as unknown as string,
+            to: undefined as unknown as string,
+          }),
+          message({
+            from: "Ada <ada@example.com>",
+            to: undefined as unknown as string,
+          }),
+        ],
+        "owner@example.com",
+        "me",
+      ),
+    ).toEqual(["Ada"]);
+  });
 });
 
 function message({
