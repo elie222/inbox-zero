@@ -110,23 +110,26 @@ export function useReplyDraftPersistence({
     [flush, writer],
   );
 
-  const clear = useCallback(async () => {
-    stopped.current = true;
-    clearTimeout(timer.current);
-    try {
-      return await writer?.clear();
-    } catch (error) {
-      stopped.current = false;
-      if (mounted.current) {
-        setSaveError(
-          error instanceof Error
-            ? error.message
-            : "Could not discard this draft.",
-        );
+  const clear = useCallback(
+    async (reason: "sent" | "discard" = "discard") => {
+      stopped.current = true;
+      clearTimeout(timer.current);
+      try {
+        return await writer?.clear(reason);
+      } catch (error) {
+        stopped.current = reason === "sent";
+        if (mounted.current) {
+          setSaveError(
+            error instanceof Error
+              ? error.message
+              : "Could not discard this draft.",
+          );
+        }
+        throw error;
       }
-      throw error;
-    }
-  }, [writer]);
+    },
+    [writer],
+  );
 
   // The editor handle detaches before passive cleanups run, so read the last
   // keystrokes while it is still mounted and let the unmount flush save them.

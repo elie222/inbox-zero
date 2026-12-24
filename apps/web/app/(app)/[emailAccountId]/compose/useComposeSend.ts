@@ -384,7 +384,7 @@ export function useComposeSend({
           deliveryAccepted = true;
           forgetAttachedComposeFiles();
           try {
-            await clearLocalDraft();
+            await clearLocalDraft("sent");
           } catch {
             toastError({
               description: t`Reply scheduled, but its local draft copy could not be cleared.`,
@@ -504,7 +504,7 @@ export function useComposeSend({
         const discardLocalDraft = async () => {
           forgetAttachedComposeFiles();
           try {
-            return await clearLocalDraft();
+            return await clearLocalDraft("sent");
           } catch {
             toastError({
               description: isInlineReply

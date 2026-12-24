@@ -109,9 +109,10 @@ export function replyEditRetry(
   storedTime: number,
   editTime: number,
   sameWriter: boolean,
+  source: "live" | "backup",
 ) {
   if (editTime > storedTime || (editTime === storedTime && sameWriter))
-    return sameWriter ? "incoming" : "merge";
+    return sameWriter && source === "live" ? "incoming" : "merge";
   return "refuse";
 }
 
@@ -136,7 +137,17 @@ export function afterClearFailure(
   sameEntry: boolean,
   sameAccount: boolean,
   uncertain: boolean,
+  sent: boolean,
 ) {
-  if (!sameEntry || !sameAccount) return "ignore";
+  if (sent || !sameEntry || !sameAccount) return "ignore";
   return uncertain ? "reload" : "restore";
+}
+
+export function canResumeReplyWriter(
+  sameSnapshot: boolean,
+  sameRevision: boolean,
+  owner: string | undefined,
+  writer: string,
+) {
+  return sameSnapshot && (owner ? owner === writer : sameRevision);
 }

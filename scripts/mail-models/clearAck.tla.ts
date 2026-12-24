@@ -7,6 +7,13 @@ let row = "unknown";
 let read = false;
 let accepted = false;
 let active = true;
+let sent = false;
+export function acceptedSend() {
+  if (!read) sent = true;
+}
+export function competingClear() {
+  if (row === "unknown") row = "other";
+}
 let original = true;
 let decision = "ignore";
 export function signOut() {
@@ -39,12 +46,12 @@ export function readBack() {
     row === "later" ? 3 : 2,
   );
   if (!accepted)
-    decision = afterClearFailure(original, active, row !== "failed");
+    decision = afterClearFailure(original, active, row !== "failed", sent);
 }
 export function onlyConfirmNextClear() {
   if (!read) return true;
   if (accepted !== (row === "cleared")) return false;
-  if (accepted || !active || !original) return decision === "ignore";
+  if (sent || accepted || !active || !original) return decision === "ignore";
   if (row === "failed") return decision === "restore";
   return decision === "reload";
 }

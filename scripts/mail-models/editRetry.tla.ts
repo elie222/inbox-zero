@@ -3,6 +3,10 @@ import { replyEditRetry } from "../../apps/web/utils/mail-engine/compose-policy.
 let storedTime = 0;
 let sameWriter = false;
 let retried = false;
+let backup = false;
+export function pageExit() {
+  if (!retried) backup = true;
+}
 let decision = "waiting";
 
 export function olderEdit() {
@@ -22,13 +26,13 @@ export function newerEdit() {
 }
 export function retry() {
   if (storedTime > 0 && !retried) {
-    decision = replyEditRetry(storedTime, 2, sameWriter);
+    decision = replyEditRetry(storedTime, 2, sameWriter, backup ? "backup" : "live");
     retried = true;
   }
 }
 export function preserveConcurrentEdit() {
   if (!retried) return true;
-  if (sameWriter) return decision === "incoming";
+  if (sameWriter) return decision === (backup ? "merge" : "incoming");
   if (storedTime === 1) return decision === "merge";
   return decision === "refuse";
 }

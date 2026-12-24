@@ -393,6 +393,78 @@ describe("local reply drafts", () => {
     }
   });
 
+  it.each([
+    "edit",
+    "discard",
+    "other tab",
+  ])("handles %s in the same composer after a failed clear and reload", async (action) => {
+    const client = createRevisionCheckingClient();
+    setActiveMailClient(client as never);
+    const writer = createReplyDraftWriter(replyIdentity);
+    await writer.save(content);
+    if (action === "other tab") {
+      const input = client.saveDraft.mock.calls[0][0];
+      const values = { ...content.values, subject: "Other" };
+      await client.saveDraft({
+        ...input,
+        expectedRevision: 1,
+        content: {
+          ...input.content,
+          subject: "Other",
+          clientState: JSON.stringify({ ...content, values }),
+        },
+      });
+    }
+    client.saveDraft.mockRejectedValueOnce(new Error("offline"));
+    vi.spyOn(client, "readDraft").mockRejectedValueOnce(new Error("offline"));
+    await expect(writer.clear()).rejects.toThrow();
+    expect((await getReplyDraft(replyIdentity))?.content).toBeDefined();
+    if (action === "other tab") await expect(writer.clear()).rejects.toThrow();
+    if (action === "edit")
+      await writer.save({
+        ...content,
+        values: { ...content.values, subject: "Edited" },
+      });
+    if (action === "discard") await writer.clear();
+    clearLocalReplyDrafts();
+    const stored = await getReplyDraft(replyIdentity);
+    if (action === "discard") expect(stored?.content).toBeFalsy();
+    else
+      expect(stored?.content?.values.subject).toBe(
+        action === "edit" ? "Edited" : "Other",
+      );
+  });
+
+  it.each([
+    "conflict",
+    "other clear",
+    "sent",
+  ])("does not restore cleared text after %s", async (outcome) => {
+    const client = createRevisionCheckingClient();
+    setActiveMailClient(client as never);
+    const writer = createReplyDraftWriter(replyIdentity);
+    await writer.save(content);
+    const save = client.saveDraft.getMockImplementation()!;
+    client.saveDraft.mockImplementationOnce(async (input) => {
+      if (outcome === "sent") throw new Error("offline");
+      await save({
+        ...input,
+        content: { ...input.content, clientState: undefined },
+      });
+      if (outcome === "conflict") {
+        vi.spyOn(client, "readDraft").mockRejectedValueOnce(
+          new Error("offline"),
+        );
+        return save(input);
+      }
+      throw new Error("lost response");
+    });
+    await expect(
+      writer.clear(outcome === "sent" ? "sent" : "discard"),
+    ).rejects.toThrow();
+    expect((await getReplyDraft(replyIdentity))?.content).toBeFalsy();
+  });
+
   it("keeps a committed clear hidden when the acknowledgement and read both fail", async () => {
     const client = createRevisionCheckingClient();
     setActiveMailClient(client as never);
@@ -1786,6 +1858,45 @@ describe("drafts still saving when the page is left", () => {
         outcome === "pending" ? "Latest" : "Reply",
       );
     expect(localStorage.length).toBe(0);
+    if (outcome === "pending") {
+      await writer.save({
+        ...content,
+        values: { ...content.values, subject: "Continued" },
+      });
+      expect(
+        (await page.drafts.getReplyDraft(replyIdentity))?.content?.values
+          .subject,
+      ).toBe("Continued");
+    }
+  });
+
+  it("keeps mailbox copies saved after the page captured its backup", async () => {
+    const engine = createRevisionCheckingClient();
+    const page = await loadPage(engine);
+    const writer = page.drafts.createReplyDraftWriter(replyIdentity);
+    const edit = {
+      ...content,
+      requestId: "request",
+      providerDraftId: "provider",
+    };
+    await writer.save(edit);
+    engine.saveDraft.mockRejectedValueOnce(new Error("offline"));
+    await writer.save({
+      ...edit,
+      values: { ...edit.values, subject: "Latest" },
+    });
+    window.dispatchEvent(new Event("pagehide"));
+    await page.drafts.rememberProviderDraftMessage(
+      replyIdentity,
+      "request",
+      "copy",
+    );
+    vi.resetModules();
+    const reload = await loadPage(engine);
+    expect(
+      (await reload.drafts.getReplyDraft(replyIdentity))?.content
+        ?.providerDraftMessageIds,
+    ).toEqual(["copy"]);
   });
 
   it("keeps the refused edit for page exit until the composer discards it", async () => {
@@ -2331,7 +2442,8 @@ describe("drafts still saving when the page is left", () => {
         draftId: replyIdentity.messageId,
       });
       expect(stored.status).toBe("found");
-      expect(stored.content?.clientState).toBeUndefined();
+      expect(stored.content?.editableHtml).toBe("");
+      expect(stored.content?.providerDraftId).toBeUndefined();
     } finally {
       setActiveMailClient(null);
     }
