@@ -314,6 +314,7 @@ describe("calculateUsageCost", () => {
     ["anthropic", "claude-opus-5-6", 4, 20],
     ["anthropic", "claude-fable-5-2", 8, 40],
     ["anthropic", "claude-fable-5-1", 10, 50],
+    ["anthropic", "claude-fable-5", 10, 50],
   ])("estimates %s %s costs", (provider, model, inputPerM, outputPerM) => {
     const usage = languageModelUsage({
       inputTokens: 1000,
