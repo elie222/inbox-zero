@@ -527,7 +527,8 @@ export function createReplyDraftWriter(
       }
       // A reopened composer may discard without typing. Only inherit cleanup
       // rights after verifying that the revision it opened is still current.
-      if (!content && previous) discardDraftBackup(previous);
+      const discarded =
+        !content && previous ? discardDraftBackup(previous) : undefined;
       const nextContent =
         content && withProviderReferences(content, previous?.content);
       // Flushing the same snapshot mustn't invalidate a composer that just
@@ -558,7 +559,7 @@ export function createReplyDraftWriter(
       }
       const persisted = await (nextContent
         ? persistEngineReplyDraft(identity, nextContent, epoch)
-        : clearEngineReplyDraft(identity, previous?.content, epoch)
+        : clearEngineReplyDraft(identity, previous?.content, epoch, discarded)
       ).catch(() => false);
       if (persisted && unsaved) forgetUnsavedReplyDraft(unsaved);
       // Recovery checks ownership when Undo arrives. Omitting the callback
@@ -824,7 +825,12 @@ function recoveryForClearedDraft(
             draftId: engineDraftId(cleared),
           },
           expectedRevision,
-          content: engineDraftContent(cleared, content, updatedAt),
+          content: engineDraftContent(
+            cleared,
+            content,
+            updatedAt,
+            backup.editId,
+          ),
         };
         const saved = await client.saveDraft(draft).catch(async () => {
           // A lost response can hide a committed revision from the next discard.
@@ -834,14 +840,20 @@ function recoveryForClearedDraft(
             .readDraft(draft.key)
             .catch(() => undefined);
           if (stored?.status !== "found") return;
+          const storedId = parseReplyDraftState(stored.content)?.recoveryId;
           const status = reconcileUndoSave(
-            isEqual(stored.content, draft.content),
-            stored.draftRevision !== expectedRevision,
+            isEqual(
+              stored.content,
+              engineDraftContent(cleared, content, updatedAt, storedId),
+            ),
+            storedId === backup.editId,
+            expectedRevision,
+            stored.draftRevision,
           );
           if (status)
             return { status, draftRevision: stored.draftRevision } as const;
         });
-        if (saved?.status === "saved" || saved?.status === "conflict") {
+        if (saved && saved.status !== "rejected") {
           if (unsavedWrites.get(key) === backup) unsavedWrites.delete(key);
           forgetKeptReplyDraft(cleared, backup.editId);
         }
@@ -852,7 +864,7 @@ function recoveryForClearedDraft(
           claimedClears.has(cleared),
         );
         if (decision === "ignore") return false;
-        if (saved?.status === "saved")
+        if (saved?.status === "saved" || saved?.status === "matching")
           engineRevisions.set(key, saved.draftRevision);
         if (decision === "yield") return false;
       }
@@ -929,6 +941,7 @@ async function clearEngineReplyDraft(
   identity: ReplyDraftIdentity,
   previous: ReplyDraftContent | null | undefined,
   epoch: number,
+  discarded?: UnsavedReplyDraft,
 ) {
   const client = getActiveMailClient();
   const expectedRevision = engineRevisions.get(draftKey(identity));
@@ -957,24 +970,47 @@ async function clearEngineReplyDraft(
     expectedRevision === undefined ? undefined : await clear(expectedRevision);
   if (!stillActive()) return false;
   if (!cleared || cleared.status === "conflict") {
-    if (!previous) return false;
+    if (!previous && !discarded) return false;
     // Autosave can replace mailbox IDs without changing the reply. Retry
     // only against the exact revision whose compose content we compared.
     const stored = await client.readDraft(key);
     if (!stillActive() || stored.status !== "found") return false;
-    const snapshot = comparableReplyDraft(stored.content);
-    if (!snapshot) return false;
-    if (
-      !isEqual(
-        snapshot,
-        comparableReplyDraft(engineDraftContent(identity, previous, undefined)),
+    if (!previous) {
+      // Undo may have committed even though both its response and first
+      // read failed. Only the exact write owned by this discard is safe.
+      if (!discarded || discarded.recoveryRevision === undefined) return false;
+      const snapshot = engineDraftContent(
+        identity,
+        discarded.content,
+        discarded.updatedAt,
+        discarded.editId,
+      );
+      if (
+        reconcileUndoSave(
+          isEqual(stored.content, snapshot),
+          parseReplyDraftState(stored.content)?.recoveryId === discarded.editId,
+          discarded.recoveryRevision,
+          stored.draftRevision,
+        ) !== "saved"
       )
-    ) {
-      // A different reply survived. Let the next read load it without
-      // publishing a second composer as a side effect of clearing this one.
-      drafts.delete(draftKey(identity));
-      engineRevisions.delete(draftKey(identity));
-      return false;
+        return false;
+    } else {
+      const storedReply = comparableReplyDraft(stored.content);
+      if (!storedReply) return false;
+      if (
+        !isEqual(
+          storedReply,
+          comparableReplyDraft(
+            engineDraftContent(identity, previous, undefined),
+          ),
+        )
+      ) {
+        // A different reply survived. Let the next read load it without
+        // publishing a second composer as a side effect of clearing this one.
+        drafts.delete(draftKey(identity));
+        engineRevisions.delete(draftKey(identity));
+        return false;
+      }
     }
     cleared = await clear(stored.draftRevision);
     if (!stillActive()) return false;
@@ -1081,12 +1117,17 @@ function restoreReplyDraft(
 function parseReplyDraftState(stored: DraftContent) {
   if (!stored.clientState) return null;
   try {
-    const { updatedAt, sessionMessageId, ...content } = JSON.parse(
+    const { updatedAt, sessionMessageId, recoveryId, ...content } = JSON.parse(
       stored.clientState,
-    ) as ReplyDraftContent & { updatedAt?: number; sessionMessageId?: string };
+    ) as ReplyDraftContent & {
+      updatedAt?: number;
+      sessionMessageId?: string;
+      recoveryId?: string;
+    };
     if (!content?.draft || !content.values) return null;
     return {
       content,
+      ...(recoveryId ? { recoveryId } : {}),
       sessionMessageId:
         typeof sessionMessageId === "string" ? sessionMessageId : undefined,
       // Older persisted drafts have no edit time; reading them isn't an edit.
@@ -1133,6 +1174,7 @@ function engineDraftContent(
   identity: ReplyDraftIdentity,
   content: ReplyDraftContent,
   updatedAt: number | undefined,
+  recoveryId?: string,
 ): DraftContent {
   return {
     to: splitRecipientList(content.values.to).slice(0, 100),
@@ -1144,6 +1186,7 @@ function engineDraftContent(
     // Lets startup mark the thread as a draft before it's opened.
     conversationId: identity.threadId,
     clientState: JSON.stringify({
+      ...(recoveryId ? { recoveryId } : {}),
       ...content,
       updatedAt,
       // The engine's draft id is cut to 128 characters, so startup reads
@@ -1342,16 +1385,19 @@ function recordDraftWriter(
 function discardDraftBackup(draft: StoredReplyDraft) {
   const owner = draftWriters.get(draft);
   if (!owner) return;
-  discardWriterBackup(draft, owner.writerId);
+  const discarded = discardWriterBackup(draft, owner.writerId);
   if (owner.inheritedEditId) forgetKeptReplyDraft(draft, owner.inheritedEditId);
+  return discarded;
 }
 
 function discardWriterBackup(identity: ReplyDraftIdentity, writerId: string) {
   const key = draftKey(identity);
-  if (unsavedWrites.get(key)?.writerId === writerId) unsavedWrites.delete(key);
+  const pending = unsavedWrites.get(key);
+  if (pending?.writerId === writerId) unsavedWrites.delete(key);
   // Pagehide may have kept an earlier edit from this same composer.
   const kept = readKeptReplyDraft(`${UNSAVED_DRAFT_KEY_PREFIX}${key}`);
   if (kept?.writerId === writerId) forgetKeptReplyDraft(identity, kept.editId);
+  return pending?.writerId === writerId ? pending : undefined;
 }
 
 function forgetUnsavedReplyDraft(unsaved: UnsavedReplyDraft) {

@@ -1,4 +1,7 @@
-import { afterUndoSave, reconcileUndoSave } from "../../apps/web/utils/mail-engine/compose-policy.ts";
+import {
+  afterUndoSave,
+  reconcileUndoSave,
+} from "../../apps/web/utils/mail-engine/compose-policy.ts";
 
 // Start after the cleared revision is reserved and recovery starts its write.
 let phase = "saving";
@@ -27,7 +30,7 @@ export function complete() {
 }
 export function loseAcknowledgement() {
   if (phase !== "saving" || switched || signedOut) return;
-  finish(reconcileUndoSave(!conflict, true));
+  finish(reconcileUndoSave(!conflict, !conflict, 1, 2));
   committed = !conflict;
 }
 export function offline() {
@@ -40,7 +43,7 @@ export function preserveOwnership() {
   if (claimed) return !published;
   return published === (committed || !switched);
 }
-function finish(result: "saved" | "conflict" | undefined) {
+function finish(result: "saved" | "matching" | "conflict" | undefined) {
   const decision = afterUndoSave(result, !signedOut, !switched, claimed);
   phase = "finished";
   committed = result === "saved";

@@ -46,12 +46,13 @@ export function draftDownloadInvalidated(
 // A save may commit while a new editor is already queued on the cleared
 // revision. Keep the engine acknowledgement without moving that editor forward.
 export function afterUndoSave(
-  result: "saved" | "conflict" | "rejected" | undefined,
+  result: "saved" | "matching" | "conflict" | "rejected" | undefined,
   sameDraft: boolean,
   sameClient: boolean,
   claimed: boolean,
 ) {
   if (!sameDraft || result === "conflict") return "ignore";
+  if (result === "matching" && claimed) return "ignore";
   if (result !== "saved" && !sameClient) return "ignore";
   return claimed ? "yield" : "restore";
 }
@@ -76,10 +77,16 @@ export function draftMessageIdsForDelivery(ids: string[], openedId?: string) {
 
 export function reconcileUndoSave(
   sameSnapshot: boolean,
-  revisionChanged: boolean,
-): "saved" | "conflict" | undefined {
-  if (sameSnapshot) return "saved";
-  return revisionChanged ? "conflict" : undefined;
+  sameWrite: boolean,
+  expectedRevision: number | null,
+  storedRevision: number,
+): "saved" | "matching" | "conflict" | undefined {
+  if (sameSnapshot) {
+    if (sameWrite && storedRevision === (expectedRevision ?? 0) + 1)
+      return "saved";
+    return "matching";
+  }
+  return storedRevision !== expectedRevision ? "conflict" : undefined;
 }
 
 // A reply slot can be reused while the previous send waits for autosave.
