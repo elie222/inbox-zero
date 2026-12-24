@@ -309,6 +309,11 @@ describe("calculateUsageCost", () => {
     ["anthropic", "claude-haiku-5-5", 0.1, 0.5],
     ["openrouter", "anthropic/claude-sonnet-5.5", 2, 10],
     ["anthropic", "claude-sonnet-5-5", 2, 10],
+    ["openrouter", "anthropic/claude-sonnet-5.6", 2, 10],
+    ["anthropic", "claude-sonnet-5-6", 2, 10],
+    ["anthropic", "claude-opus-5-6", 4, 20],
+    ["anthropic", "claude-fable-5-2", 8, 40],
+    ["anthropic", "claude-fable-5-1", 10, 50],
   ])("estimates %s %s costs", (provider, model, inputPerM, outputPerM) => {
     const usage = languageModelUsage({
       inputTokens: 1000,

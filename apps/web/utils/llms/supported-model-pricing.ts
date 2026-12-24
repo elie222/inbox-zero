@@ -61,6 +61,24 @@ const opus5 = {
   cachedInput: 0.5 / 1_000_000,
   cacheWrite: 6.25 / 1_000_000,
 };
+const fable5_2 = {
+  input: 8 / 1_000_000,
+  output: 40 / 1_000_000,
+  cachedInput: 0.2 / 1_000_000,
+  cacheWrite: 10 / 1_000_000,
+};
+const fable5_1 = {
+  input: 10 / 1_000_000,
+  output: 50 / 1_000_000,
+  cachedInput: 0.25 / 1_000_000,
+  cacheWrite: 12.5 / 1_000_000,
+};
+const fable5 = {
+  input: 10 / 1_000_000,
+  output: 50 / 1_000_000,
+  cachedInput: 1 / 1_000_000,
+  cacheWrite: 12.5 / 1_000_000,
+};
 
 const gemini2_0flash = {
   input: 0.1 / 1_000_000,
@@ -183,9 +201,19 @@ export const STATIC_MODEL_PRICING: Record<string, ModelPricing> = {
   "claude-haiku-5-5": haiku5_5,
   "claude-sonnet-5-5": sonnet5_5,
   "claude-opus-5-5": opus5_5,
+  "claude-sonnet-5-6": sonnet5_5,
+  "claude-opus-5-6": opus5_5,
+  "claude-fable-5": fable5,
+  "claude-fable-5-1": fable5_1,
+  "claude-fable-5-2": fable5_2,
   "anthropic/claude-haiku-5.5": haiku5_5,
   "anthropic/claude-sonnet-5.5": sonnet5_5,
   "anthropic/claude-opus-5.5": opus5_5,
+  "anthropic/claude-sonnet-5.6": sonnet5_5,
+  "anthropic/claude-opus-5.6": opus5_5,
+  "anthropic/claude-fable-5": fable5,
+  "anthropic/claude-fable-5.1": fable5_1,
+  "anthropic/claude-fable-5.2": fable5_2,
   "anthropic/claude-3.5-sonnet": sonnet,
   "anthropic/claude-3.7-sonnet": sonnet,
   "anthropic/claude-sonnet-4": sonnet,
@@ -348,6 +376,11 @@ export const OPENROUTER_MODEL_ID_BY_SUPPORTED_MODEL: Partial<
   "claude-haiku-5-5": "anthropic/claude-haiku-5.5",
   "claude-sonnet-5-5": "anthropic/claude-sonnet-5.5",
   "claude-opus-5-5": "anthropic/claude-opus-5.5",
+  "claude-sonnet-5-6": "anthropic/claude-sonnet-5.6",
+  "claude-opus-5-6": "anthropic/claude-opus-5.6",
+  "claude-fable-5": "anthropic/claude-fable-5",
+  "claude-fable-5-1": "anthropic/claude-fable-5.1",
+  "claude-fable-5-2": "anthropic/claude-fable-5.2",
   "gemini-2.0-flash": "google/gemini-2.0-flash-001",
   "gemini-2.5-flash": "google/gemini-2.5-flash",
   "gemini-3-flash": "google/gemini-3-flash",
