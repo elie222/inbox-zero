@@ -851,6 +851,28 @@ describe("queryBatchMessages", () => {
     expect(request.filter).not.toHaveBeenCalled();
   });
 
+  it("rejects impossible calendar dates in timestamps and preserves sub-millisecond precision", async () => {
+    const invalidRequest = createMockMessagesRequest();
+    await queryBatchMessages(
+      createCachedOutlookClient(vi.fn().mockReturnValue(invalidRequest)),
+      { searchQuery: "received>=2026-02-30T00:00:00Z" },
+      createTestLogger(),
+    );
+    expect(invalidRequest.search).toHaveBeenCalled();
+    expect(invalidRequest.filter).not.toHaveBeenCalled();
+
+    const preciseRequest = createMockMessagesRequest();
+    await queryBatchMessages(
+      createCachedOutlookClient(vi.fn().mockReturnValue(preciseRequest)),
+      { searchQuery: "received>=2026-04-01T00:00:00.0001Z" },
+      createTestLogger(),
+    );
+    expect(preciseRequest.search).not.toHaveBeenCalled();
+    expect(decodeURIComponent(preciseRequest.filter.mock.calls[0][0])).toBe(
+      "receivedDateTime ge 2026-04-01T00:00:00.0001Z",
+    );
+  });
+
   it("preserves folder scope on continuation pages", async () => {
     const request = createMockMessagesRequest();
     request.get.mockResolvedValue({

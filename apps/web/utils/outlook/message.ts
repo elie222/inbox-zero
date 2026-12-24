@@ -1555,7 +1555,7 @@ const PURE_OUTLOOK_DATE_CLAUSE_PATTERN =
   /^(received(?:DateTime)?|sent(?:DateTime)?)\s*(>=|<=|>|<)\s*(\S+)(?:\s+(?:AND\s+)?)?/i;
 const ISO_DATE_ONLY_PATTERN = /^(\d{4})-(\d{2})-(\d{2})$/;
 const ISO_DATE_TIME_PATTERN =
-  /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:\d{2})$/i;
+  /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})(?::(\d{2})(?:\.(\d{1,7}))?)?(Z|([+-])(\d{2}):(\d{2}))$/i;
 
 // Converts a query composed solely of received/sent date comparisons (e.g.
 // `received>=2026-04-01`) into OData $filter clauses so Graph can evaluate them
@@ -1580,6 +1580,15 @@ function parsePureOutlookDateFilters(query: string): string[] | null {
   return filters.length > 0 ? filters : null;
 }
 
+function isValidCalendarDate(year: number, month: number, day: number) {
+  const date = new Date(Date.UTC(year, month - 1, day));
+  return (
+    date.getUTCFullYear() === year &&
+    date.getUTCMonth() + 1 === month &&
+    date.getUTCDate() === day
+  );
+}
+
 function toODataDateFilter(
   rawField: string,
   operator: string,
@@ -1594,15 +1603,11 @@ function toODataDateFilter(
     const year = Number(yearStr);
     const month = Number(monthStr);
     const day = Number(dayStr);
-    const startOfDay = new Date(Date.UTC(year, month - 1, day));
-    if (
-      startOfDay.getUTCFullYear() !== year ||
-      startOfDay.getUTCMonth() + 1 !== month ||
-      startOfDay.getUTCDate() !== day
-    ) {
+    if (!isValidCalendarDate(year, month, day)) {
       return null;
     }
 
+    const startOfDay = new Date(Date.UTC(year, month - 1, day));
     if (operator === ">=") return `${field} ge ${startOfDay.toISOString()}`;
     if (operator === "<") return `${field} lt ${startOfDay.toISOString()}`;
 
@@ -1612,10 +1617,49 @@ function toODataDateFilter(
     return null;
   }
 
-  if (!ISO_DATE_TIME_PATTERN.test(rawDate)) return null;
+  const dateTimeMatch = rawDate.match(ISO_DATE_TIME_PATTERN);
+  if (!dateTimeMatch) return null;
+
+  const [
+    ,
+    yearStr,
+    monthStr,
+    dayStr,
+    hourStr,
+    minuteStr,
+    secondStr,
+    fraction,
+    ,
+    ,
+    offsetHourStr,
+    offsetMinuteStr,
+  ] = dateTimeMatch;
+  const year = Number(yearStr);
+  const month = Number(monthStr);
+  const day = Number(dayStr);
+  const hour = Number(hourStr);
+  const minute = Number(minuteStr);
+  const second = secondStr ? Number(secondStr) : 0;
+  const offsetHour = offsetHourStr ? Number(offsetHourStr) : 0;
+  const offsetMinute = offsetMinuteStr ? Number(offsetMinuteStr) : 0;
+  if (
+    !isValidCalendarDate(year, month, day) ||
+    hour > 23 ||
+    minute > 59 ||
+    second > 59 ||
+    offsetHour > 23 ||
+    offsetMinute > 59
+  ) {
+    return null;
+  }
+
   const parsed = new Date(rawDate);
   if (Number.isNaN(parsed.getTime())) return null;
 
+  const isoLiteral =
+    fraction && fraction.length > 3
+      ? `${parsed.toISOString().replace(/\.\d+Z$/, "")}.${fraction}Z`
+      : parsed.toISOString();
   const odataOperator =
     operator === ">="
       ? "ge"
@@ -1624,5 +1668,5 @@ function toODataDateFilter(
         : operator === "<="
           ? "le"
           : "lt";
-  return `${field} ${odataOperator} ${parsed.toISOString()}`;
+  return `${field} ${odataOperator} ${isoLiteral}`;
 }

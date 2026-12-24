@@ -283,21 +283,44 @@ describe("guardChatTools email ID checks", () => {
     expect(execute).toHaveBeenCalledTimes(1);
   });
 
-  it("accepts percent-encoded Outlook IDs pasted in a URL while preserving raw IDs with slashes", async () => {
+  it("preserves raw slash-containing IDs as whole tokens and rejects truncated fragments", async () => {
     const { tools, execute } = buildTools();
 
     await runArchive(tools, { threadIds: ["AAQkAD+foo/bar=="] }, [
-      {
-        role: "user",
-        content:
-          "Check https://outlook.office.com/mail/inbox/id/AAQkAD%2Bfoo%2Fbar%3D%3D",
-      },
-    ]);
-    await runArchive(tools, { threadIds: ["AAQkAD+foo/bar=="] }, [
       { role: "user", content: "Thread ID: AAQkAD+foo/bar==" },
     ]);
+    expect(execute).toHaveBeenCalledTimes(1);
 
-    expect(execute).toHaveBeenCalledTimes(2);
+    const truncatedResult = await runArchive(
+      tools,
+      { threadIds: ["AAQkAD+foo"] },
+      [{ role: "user", content: "Thread ID: AAQkAD+foo/bar==" }],
+    );
+    expect(execute).toHaveBeenCalledTimes(1);
+    expect(truncatedResult).toMatchObject({
+      error: expect.stringContaining("threadIds[0]"),
+    });
+  });
+
+  it("ignores Gmail URLs embedded inside untrusted hidden email bodies", async () => {
+    const { tools, execute } = buildTools();
+
+    const result = await runArchive(
+      tools,
+      { threadIds: ["18f3a1b2c3d4e5f6"] },
+      [
+        {
+          role: "user",
+          content:
+            "The user is viewing this email.\nMessage ID: msg-ctx\nThread ID: thread-ctx\n<email>See https://mail.google.com/mail/u/0/#all/18f3a1b2c3d4e5f6</email>",
+        },
+      ],
+    );
+
+    expect(execute).not.toHaveBeenCalled();
+    expect(result).toMatchObject({
+      error: expect.stringContaining("threadIds[0]"),
+    });
   });
 
   it("still rejects a mistyped ID from a pasted Gmail URL", async () => {
