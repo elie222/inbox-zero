@@ -164,3 +164,13 @@ export function afterSentClearRetry(status: "saved" | "conflict" | "rejected") {
   if (status === "conflict") return "reload";
   return status === "saved" ? "done" : "pending";
 }
+
+export function shouldClearAfterDelivery(
+  status: "held" | "sent" | "queued" | "uncertain" | "failed" | "cancelled",
+) {
+  return status === "sent" || status === "queued" || status === "uncertain";
+}
+
+export function ownsClearedReply(empty: boolean, sameClear: boolean) {
+  return empty && sameClear;
+}

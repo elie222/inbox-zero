@@ -1,5 +1,6 @@
-import { afterSentClearRetry, retrySentClear } from "../../apps/web/utils/mail-engine/compose-policy.ts";
+import { shouldClearAfterDelivery, afterSentClearRetry, retrySentClear } from "../../apps/web/utils/mail-engine/compose-policy.ts";
 
+let outcome: "held" | "failed" | "cancelled" | "sent" = "held";
 let pending = false;
 let revision = 1;
 let same = true;
@@ -7,8 +8,17 @@ let selected = false;
 let checked = false;
 let hidden = false;
 
+export function failSend() {
+  if (outcome === "held") outcome = "failed";
+}
+export function cancelSend() {
+  if (outcome === "held") outcome = "cancelled";
+}
+export function sent() {
+  if (outcome === "held") outcome = "sent";
+}
 export function cleanupFailed() {
-  pending = true;
+  if (outcome !== "held") pending = shouldClearAfterDelivery(outcome);
 }
 export function editInAnotherTab() {
   if (!checked) revision = 2;
@@ -28,5 +38,6 @@ export function complete() {
   checked = true;
 }
 export function hideOnlySentRevision() {
+  if (pending && outcome !== "sent") return false;
   return !checked || hidden === (same && revision === 1);
 }

@@ -10,6 +10,7 @@ import {
   replySaveConflict,
   afterClearFailure,
   canResumeReplyWriter,
+  ownsClearedReply,
 } from "@/utils/mail-engine/compose-policy";
 import isEqual from "lodash/isEqual";
 import type {
@@ -75,6 +76,7 @@ type UnsavedReplyDraft = {
   content: ReplyDraftContent;
   updatedAt: number;
   recoveryRevision?: number | null;
+  recoveryClearId?: string;
   writerId: string;
   editId: string;
 };
@@ -83,7 +85,7 @@ type KeptReplyDraft = UnsavedReplyDraft & {
   engineRevision: number | null;
 };
 
-type SentClear = { clearId: string; revision: number | undefined };
+type ClearAttempt = { clearId: string; revision: number | undefined };
 
 export class SentDraftCleanupError extends Error {
   readonly recover: () => Promise<boolean>;
@@ -110,6 +112,7 @@ const draftWriters = new WeakMap<
   StoredReplyDraft,
   { writerId: string; inheritedEditId?: string }
 >();
+const failedSentClears = new WeakSet<StoredReplyDraft>();
 // A queued edit or discard owns the empty revision before its write can run.
 const claimedClears = new WeakSet<StoredReplyDraft>();
 const pendingWrites = new Map<string, Promise<unknown>>();
@@ -512,6 +515,7 @@ type ReplyDraftWriterState = {
   revision:
     | number
     | {
+        clearId: string;
         previous: StoredReplyDraft | undefined;
         engineRevision: number | undefined;
       };
@@ -564,9 +568,19 @@ export function createReplyDraftWriter(
       await previousPending.catch(() => {});
       assertAccountEpoch(identity.emailAccountId, epoch);
       const anchor = state.revision;
-      if (typeof anchor !== "number" && !drafts.has(key) && !content) {
-        await loadEngineReplyDraft(identity);
+      if (typeof anchor !== "number" && !drafts.has(key)) {
+        const client = getActiveMailClient();
+        if (!client)
+          throw new DraftSaveError("Could not save draft on this device.");
+        const ownedRevision = await readOwnedClearRevision(
+          client,
+          identity,
+          anchor.clearId,
+        );
+        if (client !== getActiveMailClient() || ownedRevision === undefined)
+          throw new Error("Could not save draft on this device.");
         assertAccountEpoch(identity.emailAccountId, epoch);
+        engineRevisions.set(key, ownedRevision);
       }
       const previous = drafts.get(key);
       if (typeof anchor !== "number") {
@@ -636,29 +650,30 @@ export function createReplyDraftWriter(
         if (result === "saved" && unsaved) forgetUnsavedReplyDraft(unsaved);
         return;
       }
-      const sentClear: SentClear | undefined =
-        reason === "sent"
-          ? { clearId: randomUuid(), revision: engineRevisions.get(key) }
-          : undefined;
+      const attempt = {
+        clearId: randomUuid(),
+        revision: engineRevisions.get(key),
+      };
       try {
         await clearEngineReplyDraft(
           identity,
           previous?.content,
           epoch,
           discarded,
-          sentClear,
+          attempt,
         );
       } catch (error) {
-        if (sentClear && cleared && previous?.content) {
+        if (reason === "sent" && cleared && previous?.content) {
+          failedSentClears.add(cleared);
           if (
             currentEpoch(identity.emailAccountId) === epoch &&
-            sentClear.revision !== undefined
+            attempt.revision !== undefined
           ) {
             try {
               localStorage.setItem(
                 SENT_CLEAR_PREFIX + key,
                 JSON.stringify({
-                  ...sentClear,
+                  ...attempt,
                   requestId: previous.content.requestId,
                 }),
               );
@@ -669,7 +684,7 @@ export function createReplyDraftWriter(
               cleared,
               previous.content,
               previous.updatedAt,
-              sentClear,
+              attempt,
             ),
           );
         }
@@ -694,7 +709,11 @@ export function createReplyDraftWriter(
           }
           state = {
             ...state,
-            revision: { previous, engineRevision: engineRevisions.get(key) },
+            revision: {
+              clearId: attempt.clearId,
+              previous,
+              engineRevision: engineRevisions.get(key),
+            },
           };
           drafts.delete(key);
           engineRevisions.delete(key);
@@ -946,13 +965,33 @@ export async function restoreUnsentReplyDraft(input: {
   });
 }
 
+// A lost acknowledgement can leave Undo owning the marked empty revision.
+async function readOwnedClearRevision(
+  client: MailClient,
+  identity: ReplyDraftIdentity,
+  clearId: string,
+) {
+  const stored = await client.readDraft({
+    accountId: identity.emailAccountId,
+    draftId: engineDraftId(identity),
+  });
+  if (
+    stored.status === "found" &&
+    ownsClearedReply(
+      isClearedReply(stored.content),
+      stored.content.clientState === JSON.stringify({ clearId }),
+    )
+  )
+    return stored.draftRevision;
+}
+
 // Keep an in-memory recovery option without leaving a resendable local draft.
 // Unlike an edit, a late undo must never retry over another tab's revision.
 function recoveryForClearedDraft(
   cleared: StoredReplyDraft,
   content: ReplyDraftContent,
   updatedAt: number,
-  failedClear?: SentClear,
+  failedClear?: ClearAttempt,
 ) {
   const key = draftKey(cleared);
   const originalRevision =
@@ -963,34 +1002,6 @@ function recoveryForClearedDraft(
         return false;
       const client = getActiveMailClient();
       let expectedRevision = originalRevision;
-      if (failedClear) {
-        const storageKey = SENT_CLEAR_PREFIX + key;
-        try {
-          const marker = localStorage.getItem(storageKey);
-          if (marker && JSON.parse(marker).clearId === failedClear.clearId)
-            localStorage.removeItem(storageKey);
-        } catch {}
-        // If only the acknowledgement was lost, Undo owns the marked empty row.
-        const stored = await client
-          ?.readDraft({
-            accountId: cleared.emailAccountId,
-            draftId: engineDraftId(cleared),
-          })
-          .catch(() => undefined);
-        if (
-          drafts.get(key) !== cleared ||
-          claimedClears.has(cleared) ||
-          client !== getActiveMailClient()
-        )
-          return false;
-        if (
-          stored?.status === "found" &&
-          isClearedReply(stored.content) &&
-          stored.content.clientState ===
-            JSON.stringify({ clearId: failedClear.clearId })
-        )
-          expectedRevision = stored.draftRevision;
-      }
       const backup: UnsavedReplyDraft = {
         identity: pickIdentity(cleared),
         content,
@@ -998,17 +1009,26 @@ function recoveryForClearedDraft(
         writerId: randomUuid(),
         editId: randomUuid(),
         recoveryRevision: expectedRevision,
+        recoveryClearId: failedClear?.clearId,
       };
       if (unsavedWrites.has(key)) return false;
       draftWriters.set(cleared, { writerId: backup.writerId });
       unsavedWrites.set(key, backup);
       keepUnsavedReplyDraft(key, backup);
+      if (failedClear) {
+        const storageKey = SENT_CLEAR_PREFIX + key;
+        try {
+          const marker = localStorage.getItem(storageKey);
+          if (marker && JSON.parse(marker).clearId === failedClear.clearId)
+            localStorage.removeItem(storageKey);
+        } catch {}
+      }
       if (client) {
         const engineKey = {
           accountId: cleared.emailAccountId,
           draftId: engineDraftId(cleared),
         };
-        const saveRecovery = async () =>
+        const save = async () =>
           client.saveDraft({
             key: engineKey,
             expectedRevision,
@@ -1017,6 +1037,26 @@ function recoveryForClearedDraft(
               writerId: backup.writerId,
             }),
           });
+        const saveRecovery = async () => {
+          const first = await save();
+          if (first.status !== "conflict" || !failedClear) return first;
+          const owned = await readOwnedClearRevision(
+            client,
+            cleared,
+            failedClear.clearId,
+          ).catch(() => null);
+          if (owned === null) return;
+          if (
+            owned === undefined ||
+            drafts.get(key) !== cleared ||
+            claimedClears.has(cleared) ||
+            client !== getActiveMailClient()
+          )
+            return first;
+          expectedRevision = owned;
+          backup.recoveryRevision = owned;
+          return save();
+        };
         const saved = await saveRecovery().catch(async (error) => {
           if (error instanceof DraftSaveError) return;
           // A lost response can hide a committed revision from the next discard.
@@ -1131,7 +1171,7 @@ async function clearEngineReplyDraft(
   previous: ReplyDraftContent | null | undefined,
   epoch: number,
   discarded?: UnsavedReplyDraft,
-  sentClear?: SentClear,
+  attempt?: ClearAttempt,
 ) {
   const client = getActiveMailClient();
   const expectedRevision = engineRevisions.get(draftKey(identity));
@@ -1147,11 +1187,11 @@ async function clearEngineReplyDraft(
   const empty = {
     ...EMPTY_DRAFT,
     clientState: JSON.stringify({
-      clearId: sentClear?.clearId ?? randomUuid(),
+      clearId: attempt?.clearId ?? randomUuid(),
     }),
   };
   const clear = async (revision: number) => {
-    if (sentClear) sentClear.revision = revision;
+    if (attempt) attempt.revision = revision;
     try {
       return await client.saveDraft({
         key,
@@ -1474,12 +1514,19 @@ function restoreReplyDraft(
   state: NonNullable<ReturnType<typeof parseReplyDraftState>>,
 ) {
   const current = drafts.get(draftKey(identity));
-  if (current) return current;
+  if (
+    current &&
+    (!failedSentClears.has(current) ||
+      current.content !== null ||
+      claimedClears.has(current) ||
+      revision <= (engineRevisions.get(draftKey(identity)) ?? 0))
+  )
+    return current;
   engineRevisions.set(draftKey(identity), revision);
   const restored: StoredReplyDraft = {
     ...identity,
     content: state.content,
-    revision,
+    revision: current ? Math.max(current.revision + 1, revision) : revision,
     updatedAt: state.updatedAt,
   };
   drafts.set(draftKey(identity), restored);
@@ -1697,12 +1744,18 @@ async function recoverKeptReplyDraft(kept: KeptReplyDraft) {
             writerId: kept.writerId,
           }),
         });
-        if (
-          saved.status !== "conflict" ||
-          attempt > 0 ||
-          kept.recoveryRevision !== undefined
-        )
-          break;
+        if (saved.status !== "conflict" || attempt > 0) break;
+        if (kept.recoveryClearId) {
+          const owned = await readOwnedClearRevision(
+            client,
+            identity,
+            kept.recoveryClearId,
+          );
+          if (owned === undefined) break;
+          expectedRevision = owned;
+          continue;
+        }
+        if (kept.recoveryRevision !== undefined) break;
         if (
           currentEpoch(identity.emailAccountId) !== epoch ||
           getActiveMailClient() !== client ||

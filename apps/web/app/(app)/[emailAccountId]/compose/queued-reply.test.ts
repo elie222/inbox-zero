@@ -3,6 +3,7 @@ import type { OperationState } from "@inboxzero/mail-core/operations";
 import type { QueryHandle } from "@inboxzero/mail-core/queries";
 import { queueReaderEmail, waitForReaderEmailSettlement } from "./queued-reply";
 import { UNDO_SEND_DELAY_MS } from "./undo-send";
+import { shouldClearAfterDelivery } from "@/utils/mail-engine/compose-policy";
 import { admissionRejectionCopy } from "@/utils/mail-engine/admission-notice";
 
 describe("queueReaderEmail", () => {
@@ -307,6 +308,22 @@ describe("queueReaderEmail", () => {
       status: "uncertain",
       threadId: "thread",
     });
+  });
+
+  it.each([
+    "failed",
+    "cancelled",
+    "succeeded",
+  ] as const)("only cleans up delivered replies after held send settles as %s", async (status) => {
+    const result = await waitForReaderEmailSettlement({
+      client: createClient({ handle: createHandle({ status }) }),
+      accountId: "account",
+      mutationId: "mutation",
+      threadId: "thread",
+    });
+    expect(shouldClearAfterDelivery(result.status)).toBe(
+      status === "succeeded",
+    );
   });
 
   it("returns the persisted terminal failure", async () => {

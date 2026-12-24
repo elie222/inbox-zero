@@ -24,6 +24,7 @@ import { getActionErrorMessage } from "@/utils/error";
 import {
   draftMessageIdsForDelivery,
   lateDraftCopiesToHide,
+  shouldClearAfterDelivery,
 } from "@/utils/mail-engine/compose-policy";
 import {
   getDraftSessionMessageIds,
@@ -558,11 +559,12 @@ export function useComposeSend({
                   : delivery,
               );
               if (result !== "complete" || draftShownAgain) return;
-              if (settled.status === "cancelled" || settled.status === "failed")
+              if (shouldClearAfterDelivery(settled.status)) {
+                cleanup = discardLocalDraft();
+                await cleanup;
+              } else {
                 showDraftAgain();
-              if (settled.status === "cancelled") return;
-              cleanup = discardLocalDraft();
-              await cleanup;
+              }
               if (settled.status === "sent") {
                 if (markDoneAfterSend) onMarkDone?.();
                 onSuccess?.(settled.messageId, settled.threadId);
@@ -578,9 +580,8 @@ export function useComposeSend({
             .catch(() => undo.finish({ status: "pending" }));
           return;
         }
-        if (outcome.status === "failed" || outcome.status === "cancelled")
-          showDraftAgain();
-        await discardLocalDraft();
+        if (shouldClearAfterDelivery(outcome.status)) await discardLocalDraft();
+        else showDraftAgain();
         if (outcome.status === "sent") {
           if (!isInlineReply) {
             const viewSentEmail = getViewSentEmail(
