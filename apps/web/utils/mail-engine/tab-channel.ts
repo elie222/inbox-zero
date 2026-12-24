@@ -407,13 +407,14 @@ export function createTabFollowerClient(input: {
     if (state.status === "disposed") {
       return Promise.reject(new Error("channel_closed"));
     }
+    const current = state;
     return new Promise((resolve, reject) => {
       const waiter: PendingWaiter = { resolve, reject };
-      if (state.status === "connecting") {
-        state.queued.push({ id: message.id, message, waiter });
+      if (current.status === "connecting") {
+        current.queued.push({ id: message.id, message, waiter });
       } else {
-        state.pending.set(message.id, waiter);
-        input.bus.post({ ...message, ownerId: state.ownerId });
+        current.pending.set(message.id, waiter);
+        input.bus.post({ ...message, ownerId: current.ownerId });
       }
     });
   }
