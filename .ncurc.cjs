@@ -30,7 +30,6 @@ module.exports = {
     "@tiptap/starter-kit",
     "@tiptap/suggestion",
     "tiptap-markdown",
-    "react-resizable-panels",
     "recharts",
     "@tanstack/react-table",
     "@chronark/zod-bird",
