@@ -7,7 +7,12 @@ import {
   loadAssistantRuleSnapshot,
   type RuleReadState,
 } from "../../chat-rule-state";
-import { emptyInputSchema, trackRuleToolCall } from "./shared";
+import {
+  createRuleOperationSerializer,
+  emptyInputSchema,
+  type RunSerializedRuleOperation,
+  trackRuleToolCall,
+} from "./shared";
 
 type GetUserRulesAndSettingsOutput =
   | {
@@ -54,41 +59,44 @@ export const getUserRulesAndSettingsTool = ({
   logger,
   setRuleReadState,
   onRulesStateExposed,
+  runSerializedRuleOperation = createRuleOperationSerializer(),
 }: {
   email: string;
   emailAccountId: string;
   logger: Logger;
   setRuleReadState?: (state: RuleReadState) => void;
   onRulesStateExposed?: (rulesRevision: number) => void;
+  runSerializedRuleOperation?: RunSerializedRuleOperation;
 }) =>
   tool({
     description:
       "Retrieve the latest rules and personal instructions for the user.",
     inputSchema: emptyInputSchema,
-    execute: async (): Promise<GetUserRulesAndSettingsOutput> => {
-      trackRuleToolCall({
-        tool: "get_user_rules_and_settings",
-        email,
-        logger,
-      });
-      try {
-        const snapshot = await loadAssistantRuleSnapshot({ emailAccountId });
+    execute: async (): Promise<GetUserRulesAndSettingsOutput> =>
+      runSerializedRuleOperation(async () => {
+        trackRuleToolCall({
+          tool: "get_user_rules_and_settings",
+          email,
+          logger,
+        });
+        try {
+          const snapshot = await loadAssistantRuleSnapshot({ emailAccountId });
 
-        setRuleReadState?.(buildRuleReadState(snapshot));
-        onRulesStateExposed?.(snapshot.rulesRevision);
+          setRuleReadState?.(buildRuleReadState(snapshot));
+          onRulesStateExposed?.(snapshot.rulesRevision);
 
-        return {
-          personalInstructions: snapshot.about,
-          ruleNotificationDestinations: snapshot.ruleNotificationDestinations,
-          rules: getVisibleRulesFromSnapshot(snapshot),
-        };
-      } catch (error) {
-        logger.error("Failed to load rules and settings", { error });
-        return {
-          error: "Failed to load rules and settings",
-        };
-      }
-    },
+          return {
+            personalInstructions: snapshot.about,
+            ruleNotificationDestinations: snapshot.ruleNotificationDestinations,
+            rules: getVisibleRulesFromSnapshot(snapshot),
+          };
+        } catch (error) {
+          logger.error("Failed to load rules and settings", { error });
+          return {
+            error: "Failed to load rules and settings",
+          };
+        }
+      }),
   });
 
 export type GetUserRulesAndSettingsTool = InferUITool<

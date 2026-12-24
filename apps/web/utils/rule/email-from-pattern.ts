@@ -1,3 +1,9 @@
+import {
+  canonicalizeEmailAddress,
+  extractEmailAddresses,
+  isValidEmail,
+} from "@/utils/email";
+
 /**
  * Split email rule patterns by pipe, comma, or " OR " separator.
  * Used for from/to fields to support multiple addresses (same semantics as matching).
@@ -37,4 +43,33 @@ export function createAnchoredAddressRegex(pattern: string) {
   // Bare domain → addresses at that domain or a subdomain (`@domain`/`.domain`),
   // but not a lookalike domain (e.g. `example.com` must not match myexample.com).
   return new RegExp(`^.*[@.]${globToRegexSource(pattern)}$`);
+}
+
+export function isOwnEmailIncludePattern(
+  patternValue: string,
+  accountEmail: string,
+): boolean {
+  const canonicalAccountEmail = canonicalizeEmailAddress(accountEmail);
+  if (!canonicalAccountEmail) return false;
+
+  const trimmed = patternValue.trim();
+  if (isValidEmail(trimmed)) {
+    return trimmed.toLowerCase() === canonicalAccountEmail;
+  }
+
+  const headerAddresses = trimmed.includes("<")
+    ? extractEmailAddresses(trimmed)
+    : [];
+  const candidates = headerAddresses.length
+    ? headerAddresses
+    : splitEmailPatterns(trimmed);
+
+  return candidates.some(
+    (candidate) =>
+      canonicalizeEmailAddress(candidate) === canonicalAccountEmail,
+  );
+}
+
+export function formatOwnEmailIncludePatternError(accountEmail: string) {
+  return `Cannot add the account's own email address (${accountEmail}) as an INCLUDE sender pattern because it would cause sent and forwarded emails to match unrelated rules. Use the actual sender's address or a subject pattern instead.`;
 }

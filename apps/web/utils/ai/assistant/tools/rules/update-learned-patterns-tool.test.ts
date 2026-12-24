@@ -217,4 +217,326 @@ describe("updateLearnedPatternsTool", () => {
       error: "Failed to update learned patterns",
     });
   });
+
+  it.each([
+    "user@example.com",
+    "USER@EXAMPLE.COM",
+    "Jane User <user@example.com>",
+    "vendor@acme.com, user@example.com",
+    "vendor@acme.com | user@example.com",
+  ])("blocks adding the account's own email (%s) as an INCLUDE sender pattern", async (fromPattern) => {
+    prisma.rule.findUnique.mockResolvedValue({
+      id: "rule-1",
+      name: "VIP senders",
+      updatedAt: new Date("2026-04-12T10:00:00.000Z"),
+      organizationRuleId: null,
+      emailAccount: {
+        rulesRevision: 3,
+      },
+    } as never);
+
+    const toolInstance = updateLearnedPatternsTool({
+      email: "user@example.com",
+      emailAccountId: "email-account-1",
+      logger,
+      getRuleReadState: () => ({
+        readAt: Date.now(),
+        rulesRevision: 3,
+        ruleUpdatedAtByName: new Map([
+          ["VIP senders", "2026-04-12T10:00:00.000Z"],
+        ]),
+      }),
+    });
+
+    const result = await toolInstance.execute({
+      ruleName: "VIP senders",
+      learnedPatterns: [
+        {
+          include: {
+            from: fromPattern,
+          },
+        },
+      ],
+    });
+
+    expect(saveLearnedPatterns).not.toHaveBeenCalled();
+    expect(result).toEqual({
+      success: false,
+      error: expect.stringContaining("own email address (user@example.com)"),
+      toolErrorVisibility: "hidden",
+    });
+  });
+
+  it("still allows excluding the account's own email or including its domain", async () => {
+    prisma.rule.findUnique.mockResolvedValue({
+      id: "rule-1",
+      name: "Team mail",
+      updatedAt: new Date("2026-04-12T10:00:00.000Z"),
+      organizationRuleId: null,
+      emailAccount: {
+        rulesRevision: 3,
+      },
+    } as never);
+    vi.mocked(saveLearnedPatterns).mockResolvedValue({ success: true });
+
+    const toolInstance = updateLearnedPatternsTool({
+      email: "user@example.com",
+      emailAccountId: "email-account-1",
+      logger,
+      getRuleReadState: () => ({
+        readAt: Date.now(),
+        rulesRevision: 3,
+        ruleUpdatedAtByName: new Map([
+          ["Team mail", "2026-04-12T10:00:00.000Z"],
+        ]),
+      }),
+    });
+
+    const result = await toolInstance.execute({
+      ruleName: "Team mail",
+      learnedPatterns: [
+        {
+          include: { from: "@example.com" },
+          exclude: { from: "user@example.com" },
+        },
+        {
+          include: {
+            from: '"user@example.com, Billing" <billing@vendor.com>',
+          },
+        },
+      ],
+    });
+
+    expect(saveLearnedPatterns).toHaveBeenCalledWith(
+      expect.objectContaining({
+        patterns: [
+          { type: "FROM", value: "@example.com", exclude: false },
+          { type: "FROM", value: "user@example.com", exclude: true },
+          {
+            type: "FROM",
+            value: '"user@example.com, Billing" <billing@vendor.com>',
+            exclude: false,
+          },
+        ],
+      }),
+    );
+    expect(result).toMatchObject({ success: true, ruleId: "rule-1" });
+  });
+
+  it("blocks own email even when local part is a split keyword like or@example.com", async () => {
+    prisma.rule.findUnique.mockResolvedValue({
+      id: "rule-1",
+      name: "VIP senders",
+      updatedAt: new Date("2026-04-12T10:00:00.000Z"),
+      organizationRuleId: null,
+      emailAccount: {
+        rulesRevision: 3,
+      },
+    } as never);
+
+    const toolInstance = updateLearnedPatternsTool({
+      email: "or@example.com",
+      emailAccountId: "email-account-1",
+      logger,
+      getRuleReadState: () => ({
+        readAt: Date.now(),
+        rulesRevision: 3,
+        ruleUpdatedAtByName: new Map([
+          ["VIP senders", "2026-04-12T10:00:00.000Z"],
+        ]),
+      }),
+    });
+
+    const result = await toolInstance.execute({
+      ruleName: "VIP senders",
+      learnedPatterns: [{ include: { from: "or@example.com" } }],
+    });
+
+    expect(saveLearnedPatterns).not.toHaveBeenCalled();
+    expect(result).toEqual({
+      success: false,
+      error: expect.stringContaining("own email address (or@example.com)"),
+      toolErrorVisibility: "hidden",
+    });
+  });
+
+  it("rejects whitespace-only learned patterns before calling saveLearnedPatterns", async () => {
+    prisma.rule.findUnique.mockResolvedValue({
+      id: "rule-1",
+      name: "VIP senders",
+      updatedAt: new Date("2026-04-12T10:00:00.000Z"),
+      organizationRuleId: null,
+      emailAccount: {
+        rulesRevision: 3,
+      },
+    } as never);
+
+    const toolInstance = updateLearnedPatternsTool({
+      email: "user@example.com",
+      emailAccountId: "email-account-1",
+      logger,
+      getRuleReadState: () => ({
+        readAt: Date.now(),
+        rulesRevision: 3,
+        ruleUpdatedAtByName: new Map([
+          ["VIP senders", "2026-04-12T10:00:00.000Z"],
+        ]),
+      }),
+    });
+
+    const result = await toolInstance.execute({
+      ruleName: "VIP senders",
+      learnedPatterns: [{ include: { from: "   " } }],
+    });
+
+    expect(saveLearnedPatterns).not.toHaveBeenCalled();
+    expect(result).toEqual({
+      success: false,
+      error:
+        "No learned patterns were saved because no sender or subject pattern was provided.",
+      toolErrorVisibility: "hidden",
+    });
+  });
+
+  it("does not advance ruleReadState if another rule changed externally during the write", async () => {
+    const initialUpdatedAt = new Date("2026-04-12T10:00:00.000Z");
+    const externallyUpdatedAt = new Date("2026-04-12T10:02:00.000Z");
+    prisma.rule.findUnique.mockResolvedValue({
+      id: "rule-1",
+      name: "VIP senders",
+      updatedAt: initialUpdatedAt,
+      organizationRuleId: null,
+      emailAccount: {
+        rulesRevision: 3,
+      },
+    } as never);
+    prisma.emailAccount.findUnique.mockResolvedValue({
+      about: null,
+      rulesRevision: 5,
+      rules: [
+        {
+          name: "VIP senders",
+          instructions: "VIPs",
+          updatedAt: initialUpdatedAt,
+          from: null,
+          to: null,
+          subject: null,
+          conditionalOperator: "AND",
+          enabled: true,
+          runOnThreads: true,
+          actions: [],
+        },
+        {
+          name: "Billing",
+          instructions: "Invoices",
+          updatedAt: externallyUpdatedAt,
+          from: null,
+          to: null,
+          subject: null,
+          conditionalOperator: "AND",
+          enabled: true,
+          runOnThreads: true,
+          actions: [],
+        },
+      ],
+      messagingChannels: [],
+    } as never);
+    vi.mocked(saveLearnedPatterns).mockResolvedValue({ success: true });
+
+    const setRuleReadState = vi.fn();
+    const onRulesStateExposed = vi.fn();
+
+    const toolInstance = updateLearnedPatternsTool({
+      email: "user@example.com",
+      emailAccountId: "email-account-1",
+      logger,
+      getRuleReadState: () => ({
+        readAt: Date.now(),
+        rulesRevision: 3,
+        ruleUpdatedAtByName: new Map([
+          ["VIP senders", initialUpdatedAt.toISOString()],
+          ["Billing", initialUpdatedAt.toISOString()],
+        ]),
+      }),
+      setRuleReadState,
+      onRulesStateExposed,
+    });
+
+    const result = await toolInstance.execute({
+      ruleName: "VIP senders",
+      learnedPatterns: [{ include: { from: "vip@vendor.com" } }],
+    });
+
+    expect(result).toMatchObject({ success: true });
+    expect(setRuleReadState).not.toHaveBeenCalled();
+    expect(onRulesStateExposed).not.toHaveBeenCalled();
+  });
+
+  it("refreshes ruleReadState after saving learned patterns", async () => {
+    const initialUpdatedAt = new Date("2026-04-12T10:00:00.000Z");
+    const refreshedUpdatedAt = new Date("2026-04-12T10:01:00.000Z");
+    prisma.rule.findUnique.mockResolvedValue({
+      id: "rule-1",
+      name: "VIP senders",
+      updatedAt: initialUpdatedAt,
+      organizationRuleId: null,
+      emailAccount: {
+        rulesRevision: 3,
+      },
+    } as never);
+    prisma.emailAccount.findUnique.mockResolvedValue({
+      about: null,
+      rulesRevision: 4,
+      rules: [
+        {
+          name: "VIP senders",
+          instructions: "VIPs",
+          updatedAt: refreshedUpdatedAt,
+          from: null,
+          to: null,
+          subject: null,
+          conditionalOperator: "AND",
+          enabled: true,
+          runOnThreads: true,
+          actions: [],
+        },
+      ],
+      messagingChannels: [],
+    } as never);
+    vi.mocked(saveLearnedPatterns).mockResolvedValue({ success: true });
+
+    const setRuleReadState = vi.fn();
+    const onRulesStateExposed = vi.fn();
+
+    const toolInstance = updateLearnedPatternsTool({
+      email: "user@example.com",
+      emailAccountId: "email-account-1",
+      logger,
+      getRuleReadState: () => ({
+        readAt: Date.now(),
+        rulesRevision: 3,
+        ruleUpdatedAtByName: new Map([
+          ["VIP senders", initialUpdatedAt.toISOString()],
+        ]),
+      }),
+      setRuleReadState,
+      onRulesStateExposed,
+    });
+
+    const result = await toolInstance.execute({
+      ruleName: "VIP senders",
+      learnedPatterns: [{ include: { from: "vip@vendor.com" } }],
+    });
+
+    expect(result).toMatchObject({ success: true });
+    expect(onRulesStateExposed).toHaveBeenCalledWith(4);
+    expect(setRuleReadState).toHaveBeenCalledWith(
+      expect.objectContaining({
+        rulesRevision: 4,
+        ruleUpdatedAtByName: new Map([
+          ["VIP senders", refreshedUpdatedAt.toISOString()],
+        ]),
+      }),
+    );
+  });
 });

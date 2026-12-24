@@ -411,4 +411,58 @@ describe("saveLearnedPatterns", () => {
       }),
     );
   });
+
+  it("refuses saving the account's own email as an INCLUDE FROM pattern", async () => {
+    vi.mocked(prisma.rule.findUnique).mockResolvedValue({
+      id: "rule-id",
+      groupId: "group-id",
+      emailAccount: { email: "owner@example.com" },
+    } as any);
+
+    const result = await saveLearnedPatterns({
+      emailAccountId: "email-account-id",
+      ruleName: "Test Rule",
+      patterns: [
+        {
+          type: GroupItemType.FROM,
+          value: "Owner <owner@example.com>",
+          exclude: false,
+        },
+      ],
+      logger: createTestLogger(),
+    });
+
+    expect(result).toEqual({
+      error: expect.stringContaining("own email address (owner@example.com)"),
+    });
+    expect(prisma.groupItem.create).not.toHaveBeenCalled();
+  });
+
+  it("skips saveLearnedPattern for own email INCLUDE but allows EXCLUDE", async () => {
+    vi.mocked(prisma.rule.findUnique).mockResolvedValue({
+      id: "rule-id",
+      name: "Test Rule",
+      groupId: "group-id",
+      emailAccount: { email: "owner@example.com" },
+    } as any);
+
+    await saveLearnedPattern({
+      emailAccountId: "email-account-id",
+      from: "owner@example.com",
+      ruleId: "rule-id",
+      source: GroupItemSource.AI,
+      logger: createTestLogger(),
+    });
+    expect(prisma.groupItem.create).not.toHaveBeenCalled();
+
+    await saveLearnedPattern({
+      emailAccountId: "email-account-id",
+      from: "owner@example.com",
+      ruleId: "rule-id",
+      exclude: true,
+      source: GroupItemSource.USER,
+      logger: createTestLogger(),
+    });
+    expect(prisma.groupItem.create).toHaveBeenCalledTimes(1);
+  });
 });

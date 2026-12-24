@@ -17,6 +17,29 @@ import {
 
 export const emptyInputSchema = z.object({});
 
+export type RunSerializedRuleOperation = <T>(
+  operation: () => Promise<T>,
+) => Promise<T>;
+
+export function createRuleOperationSerializer(): RunSerializedRuleOperation {
+  let queue = Promise.resolve();
+
+  return async <T>(operation: () => Promise<T>): Promise<T> => {
+    const previous = queue;
+    let release!: () => void;
+    queue = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+
+    await previous;
+    try {
+      return await operation();
+    } finally {
+      release();
+    }
+  };
+}
+
 const RULE_READ_FRESHNESS_WINDOW_MS = 2 * 60 * 1000;
 const RULE_NOT_FOUND_ERROR =
   "Rule not found. Try listing the rules again. The user may have made changes since you last checked.";
@@ -89,16 +112,34 @@ export async function trackRuleToolCall({
 export async function loadRuleSnapshotAfterWrite({
   emailAccountId,
   logger,
+  getRuleReadState,
   setRuleReadState,
   onRulesStateExposed,
+  expectedMutatedRuleNames,
 }: {
   emailAccountId: string;
   logger: Logger;
+  getRuleReadState?: () => RuleReadState | null;
   setRuleReadState?: (state: RuleReadState) => void;
   onRulesStateExposed?: (rulesRevision: number) => void;
+  expectedMutatedRuleNames?: string[];
 }): Promise<AssistantRuleSnapshot | null> {
   try {
     const snapshot = await loadAssistantRuleSnapshot({ emailAccountId });
+    const previousState = getRuleReadState?.() ?? null;
+
+    if (
+      previousState &&
+      expectedMutatedRuleNames &&
+      hasUnexpectedRuleChanges({
+        previousState,
+        snapshot,
+        expectedMutatedRuleNames,
+      })
+    ) {
+      return snapshot;
+    }
+
     setRuleReadState?.(buildRuleReadState(snapshot));
     onRulesStateExposed?.(snapshot.rulesRevision);
     return snapshot;
@@ -108,6 +149,30 @@ export async function loadRuleSnapshotAfterWrite({
     });
     return null;
   }
+}
+
+function hasUnexpectedRuleChanges({
+  previousState,
+  snapshot,
+  expectedMutatedRuleNames,
+}: {
+  previousState: RuleReadState;
+  snapshot: AssistantRuleSnapshot;
+  expectedMutatedRuleNames: string[];
+}) {
+  const allowed = new Set(expectedMutatedRuleNames);
+  if (snapshot.rules.length !== previousState.ruleUpdatedAtByName.size) {
+    return true;
+  }
+
+  for (const rule of snapshot.rules) {
+    if (allowed.has(rule.name)) continue;
+    if (previousState.ruleUpdatedAtByName.get(rule.name) !== rule.updatedAt) {
+      return true;
+    }
+  }
+
+  return false;
 }
 
 export function validateRuleWasReadRecently({

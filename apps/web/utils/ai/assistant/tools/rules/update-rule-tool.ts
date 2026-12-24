@@ -29,7 +29,9 @@ import {
   buildProviderRuleActionFields,
   buildHiddenRuleNotFoundError,
   buildVisibleOrgManagedRuleError,
+  createRuleOperationSerializer,
   loadRuleSnapshotAfterWrite,
+  type RunSerializedRuleOperation,
   trackRuleToolCall,
   validateRuleWasReadRecently,
 } from "./shared";
@@ -44,6 +46,7 @@ export const updateRuleTool = ({
   getRuleReadState,
   onRulesStateExposed,
   hasPendingRuleDeletion,
+  runSerializedRuleOperation = createRuleOperationSerializer(),
 }: {
   email: string;
   emailAccountId: string;
@@ -54,10 +57,9 @@ export const updateRuleTool = ({
   getRuleReadState?: () => RuleReadState | null;
   onRulesStateExposed?: (rulesRevision: number) => void;
   hasPendingRuleDeletion?: (ruleName: string) => boolean;
-}) => {
-  let updateQueue = Promise.resolve();
-
-  return tool({
+  runSerializedRuleOperation?: RunSerializedRuleOperation;
+}) =>
+  tool({
     description:
       "Update an existing rule after reading the user's current rules. Use this for direct requests to change rule name, enabled state, conditions, or actions; no capabilities lookup is needed before editing an existing rule. This is a patch: include only the fields being changed, and omitted fields are preserved. Use updates.name to rename a rule. Use updates.condition to change conditions; omit condition fields that should stay unchanged, and set a static field to null only when the user explicitly asks to clear it. Do not set aiInstructions to null to preserve instructions; omit it instead. Use clearAiInstructions only when the user explicitly asks to remove semantic instructions. Use DRAFT_EMAIL for draft reply actions; do not use SEND_EMAIL or REPLY when the user asks to draft. Never use this tool to add/remove a sender or domain from an existing category rule, or to exclude a sender from any rule by naming it in aiInstructions; use updateLearnedPatterns for recurring sender/domain includes and excludes instead. Direct requests to change existing rule behavior are already confirmed; do not create a replacement rule for edits.",
     inputSchema: z
@@ -93,242 +95,240 @@ export const updateRuleTool = ({
           }),
       })
       .describe("Patch update for an existing rule."),
-    execute: async ({ ruleName, updates }) => {
-      const previousUpdate = updateQueue;
-      let releaseNextUpdate!: () => void;
-      updateQueue = new Promise<void>((resolve) => {
-        releaseNextUpdate = resolve;
-      });
-
-      await previousUpdate;
-      trackRuleToolCall({ tool: "update_rule", email, logger });
-      try {
-        const readValidationError = validateRuleWasReadRecently({
-          ruleName,
-          getRuleReadState,
-        });
-
-        if (readValidationError) {
-          return hideToolErrorFromUser({
-            success: false,
-            error: readValidationError,
+    execute: async ({ ruleName, updates }) =>
+      runSerializedRuleOperation(async () => {
+        trackRuleToolCall({ tool: "update_rule", email, logger });
+        try {
+          const readValidationError = validateRuleWasReadRecently({
+            ruleName,
+            getRuleReadState,
           });
-        }
 
-        const rule = await prisma.rule.findUnique({
-          where: { name_emailAccountId: { name: ruleName, emailAccountId } },
-          select: {
-            id: true,
-            name: true,
-            enabled: true,
-            updatedAt: true,
-            organizationRuleId: true,
-            instructions: true,
-            from: true,
-            to: true,
-            subject: true,
-            conditionalOperator: true,
-            emailAccount: {
-              select: {
-                rulesRevision: true,
+          if (readValidationError) {
+            return hideToolErrorFromUser({
+              success: false,
+              error: readValidationError,
+            });
+          }
+
+          const rule = await prisma.rule.findUnique({
+            where: { name_emailAccountId: { name: ruleName, emailAccountId } },
+            select: {
+              id: true,
+              name: true,
+              enabled: true,
+              updatedAt: true,
+              organizationRuleId: true,
+              instructions: true,
+              from: true,
+              to: true,
+              subject: true,
+              conditionalOperator: true,
+              emailAccount: {
+                select: {
+                  rulesRevision: true,
+                },
+              },
+              actions: {
+                select: {
+                  type: true,
+                  content: true,
+                  label: true,
+                  to: true,
+                  cc: true,
+                  bcc: true,
+                  subject: true,
+                  url: true,
+                  folderName: true,
+                  delayInMinutes: true,
+                },
               },
             },
-            actions: {
-              select: {
-                type: true,
-                content: true,
-                label: true,
-                to: true,
-                cc: true,
-                bcc: true,
-                subject: true,
-                url: true,
-                folderName: true,
-                delayInMinutes: true,
-              },
-            },
-          },
-        });
-
-        if (!rule) {
-          return buildHiddenRuleNotFoundError();
-        }
-
-        if (rule.organizationRuleId) {
-          return buildVisibleOrgManagedRuleError();
-        }
-
-        const staleReadError = validateRuleWasReadRecently({
-          ruleName,
-          getRuleReadState,
-          currentRulesRevision: rule.emailAccount.rulesRevision,
-          currentRuleUpdatedAt: rule.updatedAt,
-        });
-        if (staleReadError) {
-          return hideToolErrorFromUser({
-            success: false,
-            error: staleReadError,
           });
-        }
 
-        if (hasPendingRuleDeletion?.(rule.name)) {
-          return hideToolErrorFromUser({
-            success: false,
-            error:
-              "Deletion is already pending for this rule. Do not update or disable the same rule after requesting deletion.",
+          if (!rule) {
+            return buildHiddenRuleNotFoundError();
+          }
+
+          if (rule.organizationRuleId) {
+            return buildVisibleOrgManagedRuleError();
+          }
+
+          const staleReadError = validateRuleWasReadRecently({
+            ruleName,
+            getRuleReadState,
+            currentRulesRevision: rule.emailAccount.rulesRevision,
+            currentRuleUpdatedAt: rule.updatedAt,
           });
-        }
+          if (staleReadError) {
+            return hideToolErrorFromUser({
+              success: false,
+              error: staleReadError,
+            });
+          }
 
-        const originalConditions = {
-          aiInstructions: rule.instructions,
-          static: filterNullProperties({
-            from: rule.from,
-            to: rule.to,
-            subject: rule.subject,
-          }),
-          conditionalOperator: rule.conditionalOperator,
-        };
-        const originalActions = rule.actions.map((action) => ({
-          type: action.type,
-          fields: filterNullProperties(
-            buildProviderRuleActionFields({
-              provider,
-              fields: {
-                label: action.label,
-                content: action.content,
-                to: action.to,
-                cc: action.cc,
-                bcc: action.bcc,
-                subject: action.subject,
-                webhookUrl: action.url,
-                folderName: action.folderName,
-              },
+          if (hasPendingRuleDeletion?.(rule.name)) {
+            return hideToolErrorFromUser({
+              success: false,
+              error:
+                "Deletion is already pending for this rule. Do not update or disable the same rule after requesting deletion.",
+            });
+          }
+
+          const originalConditions = {
+            aiInstructions: rule.instructions,
+            static: filterNullProperties({
+              from: rule.from,
+              to: rule.to,
+              subject: rule.subject,
             }),
-          ),
-          delayInMinutes: action.delayInMinutes,
-        }));
-        const requestedChangesAlreadyMatchRule = !ruleUpdateHasChanges({
-          updates,
-          rule,
-          originalActions,
-        });
-        const effectiveUpdates = normalizeRuleUpdates({
-          updates,
-          rule,
-          originalActions,
-        });
-        if (requestedChangesAlreadyMatchRule) {
+            conditionalOperator: rule.conditionalOperator,
+          };
+          const originalActions = rule.actions.map((action) => ({
+            type: action.type,
+            fields: filterNullProperties(
+              buildProviderRuleActionFields({
+                provider,
+                fields: {
+                  label: action.label,
+                  content: action.content,
+                  to: action.to,
+                  cc: action.cc,
+                  bcc: action.bcc,
+                  subject: action.subject,
+                  webhookUrl: action.url,
+                  folderName: action.folderName,
+                },
+              }),
+            ),
+            delayInMinutes: action.delayInMinutes,
+          }));
+          const requestedChangesAlreadyMatchRule = !ruleUpdateHasChanges({
+            updates,
+            rule,
+            originalActions,
+          });
+          const effectiveUpdates = normalizeRuleUpdates({
+            updates,
+            rule,
+            originalActions,
+          });
+          if (requestedChangesAlreadyMatchRule) {
+            const snapshot = await loadRuleSnapshotAfterWrite({
+              emailAccountId,
+              logger,
+              getRuleReadState,
+              setRuleReadState,
+              onRulesStateExposed,
+              expectedMutatedRuleNames: [rule.name],
+            });
+            const currentRule = snapshot?.rules.find(
+              (snapshotRule) => snapshotRule.name === rule.name,
+            );
+
+            return {
+              success: true,
+              alreadyApplied: true,
+              message:
+                "The requested update already matches the current rule, so no write was applied.",
+              ruleId: rule.id,
+              originalName: rule.name,
+              updatedName: rule.name,
+              originalEnabled: rule.enabled,
+              updatedEnabled: rule.enabled,
+              originalConditions,
+              originalActions,
+              currentRule,
+            };
+          }
+
+          if (effectiveUpdates.name || effectiveUpdates.condition) {
+            await partialUpdateRule({
+              ruleId: rule.id,
+              emailAccountId,
+              data: {
+                ...(effectiveUpdates.name && { name: effectiveUpdates.name }),
+                ...(effectiveUpdates.condition &&
+                  buildConditionUpdateData(effectiveUpdates.condition)),
+              },
+            });
+          }
+
+          if (effectiveUpdates.actions) {
+            await updateRuleActions({
+              ruleId: rule.id,
+              actions: effectiveUpdates.actions.map((action) => ({
+                type: action.type,
+                fields: buildProviderRuleActionFields({
+                  provider,
+                  fields: action.fields ?? {},
+                }),
+                delayInMinutes: action.delayInMinutes ?? null,
+              })),
+              provider,
+              emailAccountId,
+              logger,
+            });
+          }
+
+          if (
+            effectiveUpdates.enabled !== undefined &&
+            effectiveUpdates.enabled !== rule.enabled
+          ) {
+            await setRuleEnabled({
+              ruleId: rule.id,
+              emailAccountId,
+              enabled: effectiveUpdates.enabled,
+            });
+          }
+
           const snapshot = await loadRuleSnapshotAfterWrite({
             emailAccountId,
             logger,
+            getRuleReadState,
             setRuleReadState,
             onRulesStateExposed,
+            expectedMutatedRuleNames: [
+              rule.name,
+              ...(effectiveUpdates.name ? [effectiveUpdates.name] : []),
+            ],
           });
           const currentRule = snapshot?.rules.find(
-            (snapshotRule) => snapshotRule.name === rule.name,
+            (snapshotRule) =>
+              snapshotRule.name === (effectiveUpdates.name ?? rule.name),
           );
 
           return {
             success: true,
-            alreadyApplied: true,
-            message:
-              "The requested update already matches the current rule, so no write was applied.",
             ruleId: rule.id,
             originalName: rule.name,
-            updatedName: rule.name,
+            updatedName: effectiveUpdates.name ?? rule.name,
             originalEnabled: rule.enabled,
-            updatedEnabled: rule.enabled,
+            updatedEnabled: effectiveUpdates.enabled ?? rule.enabled,
             originalConditions,
+            updatedConditions: effectiveUpdates.condition,
             originalActions,
+            updatedActions: effectiveUpdates.actions,
             currentRule,
           };
-        }
+        } catch (error) {
+          logger.error("Failed to update rule", { error, ruleName });
 
-        if (effectiveUpdates.name || effectiveUpdates.condition) {
-          await partialUpdateRule({
-            ruleId: rule.id,
-            emailAccountId,
-            data: {
-              ...(effectiveUpdates.name && { name: effectiveUpdates.name }),
-              ...(effectiveUpdates.condition &&
-                buildConditionUpdateData(effectiveUpdates.condition)),
-            },
-          });
-        }
+          if (isDuplicateError(error, "name")) {
+            return {
+              success: false,
+              error:
+                "No rule was updated. Another rule already uses that name. Ask the user for a different name.",
+            };
+          }
 
-        if (effectiveUpdates.actions) {
-          await updateRuleActions({
-            ruleId: rule.id,
-            actions: effectiveUpdates.actions.map((action) => ({
-              type: action.type,
-              fields: buildProviderRuleActionFields({
-                provider,
-                fields: action.fields ?? {},
-              }),
-              delayInMinutes: action.delayInMinutes ?? null,
-            })),
-            provider,
-            emailAccountId,
-            logger,
-          });
-        }
-
-        if (
-          effectiveUpdates.enabled !== undefined &&
-          effectiveUpdates.enabled !== rule.enabled
-        ) {
-          await setRuleEnabled({
-            ruleId: rule.id,
-            emailAccountId,
-            enabled: effectiveUpdates.enabled,
-          });
-        }
-
-        const snapshot = await loadRuleSnapshotAfterWrite({
-          emailAccountId,
-          logger,
-          setRuleReadState,
-          onRulesStateExposed,
-        });
-        const currentRule = snapshot?.rules.find(
-          (snapshotRule) =>
-            snapshotRule.name === (effectiveUpdates.name ?? rule.name),
-        );
-
-        return {
-          success: true,
-          ruleId: rule.id,
-          originalName: rule.name,
-          updatedName: effectiveUpdates.name ?? rule.name,
-          originalEnabled: rule.enabled,
-          updatedEnabled: effectiveUpdates.enabled ?? rule.enabled,
-          originalConditions,
-          updatedConditions: effectiveUpdates.condition,
-          originalActions,
-          updatedActions: effectiveUpdates.actions,
-          currentRule,
-        };
-      } catch (error) {
-        logger.error("Failed to update rule", { error, ruleName });
-
-        if (isDuplicateError(error, "name")) {
           return {
             success: false,
-            error:
-              "No rule was updated. Another rule already uses that name. Ask the user for a different name.",
+            error: "Failed to update rule",
           };
         }
-
-        return {
-          success: false,
-          error: "Failed to update rule",
-        };
-      } finally {
-        releaseNextUpdate();
-      }
-    },
+      }),
   });
-};
 
 export type UpdateRuleTool = InferUITool<ReturnType<typeof updateRuleTool>>;
 
