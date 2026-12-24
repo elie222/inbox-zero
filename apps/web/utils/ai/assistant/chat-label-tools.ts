@@ -90,8 +90,8 @@ function buildCreateOrGetTool({
   return tool({
     description:
       terms.resource === "label"
-        ? `Reuse an existing Gmail label by exact path. A leaf name also reuses a uniquely matching nested label; if multiple nested labels share that leaf, this returns their full paths instead of creating a root label. Create the label only when no match exists. Do not call ${listToolName} first — this tool handles resolution and creation in one step.`
-        : `Reuse an existing ${terms.resource} by exact name or create it if it does not exist yet. Do not call ${listToolName} first — this tool handles the check-and-create in one step.`,
+        ? `Reuse an existing Gmail label by exact path, or create it if no match exists. A leaf name also reuses a uniquely matching nested label; if multiple nested labels share that leaf, this returns their full paths instead of creating a root label. Only call this directly when you already know the exact label name or the user asked to create a new label; if an existing label might use a prefix, symbol, or different spelling, call ${listToolName} first to avoid creating a duplicate.`
+        : `Reuse an existing ${terms.resource} by exact name, or create it if it does not exist yet. Only call this directly when you already know the exact ${terms.resource} name or the user asked to create a new ${terms.resource}; if an existing ${terms.resource} might use a prefix, symbol, or different spelling, call ${listToolName} first to avoid creating a duplicate.`,
     inputSchema,
     execute: async (input) => {
       trackToolCall({ tool: terms.createToolName, email, logger });

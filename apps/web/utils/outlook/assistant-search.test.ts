@@ -25,6 +25,41 @@ describe("normalizeOutlookSearchInput folder scope", () => {
     });
   });
 
+  it("extracts from:email when combined only with date comparisons and read state", () => {
+    expect(
+      normalizeOutlookSearchInput({
+        query: "from:alice@example.com received>=2026-04-01 unread",
+        folderName: "Inbox",
+      }),
+    ).toEqual({
+      query: "received>=2026-04-01",
+      fromEmail: "alice@example.com",
+      readState: "unread",
+      categoryName: undefined,
+      folderName: "Inbox",
+    });
+
+    expect(
+      normalizeOutlookSearchInput({
+        query: "received>=2026-04-01 AND from:alice@example.com",
+      }),
+    ).toMatchObject({
+      query: "received>=2026-04-01",
+      fromEmail: "alice@example.com",
+    });
+  });
+
+  it("keeps from:email in query when combined with keyword or subject clauses", () => {
+    expect(
+      normalizeOutlookSearchInput({
+        query: 'from:alice@example.com subject:"weekly report"',
+      }),
+    ).toMatchObject({
+      query: 'from:alice@example.com subject:"weekly report"',
+      fromEmail: null,
+    });
+  });
+
   it("stops at the first repeated cursor across empty search pages", async () => {
     const searchMessages = vi
       .fn<EmailProvider["searchMessages"]>()

@@ -15,6 +15,9 @@ const EMAIL_ID_FIELDS = ["threadId", "threadIds", "messageId", "messageIds"];
 const EMAIL_ID_KEY = /(?:thread|message)Ids?$/i;
 const THREAD_ID_KEY = /threadIds?$/i;
 const TEXT_TOKEN_SEPARATOR = /[\s"'`<>,;:()[\]{}|]+/;
+const GMAIL_MAIL_URL_PATTERN =
+  /https?:\/\/mail\.google\.com\/mail\/[^\s"'`<>,;()[\]{}|]+/gi;
+const EMBEDDED_EMAIL_BLOCK_PATTERN = /<email>[\s\S]*?<\/email>/gi;
 
 // Wraps every chat tool so that mistakes the model can fix come back as
 // readable tool results instead of opaque SDK errors or repeated side effects.
@@ -198,6 +201,14 @@ function collectSeenIds(messages: ModelMessage[]) {
       seenIds.add(token);
       seenIds.add(token.replace(/\.+$/, ""));
     }
+    const textWithoutEmailBody = text.replace(
+      EMBEDDED_EMAIL_BLOCK_PATTERN,
+      " ",
+    );
+    for (const match of textWithoutEmailBody.matchAll(GMAIL_MAIL_URL_PATTERN)) {
+      const id = extractGmailUrlId(match[0]);
+      if (id) seenIds.add(id);
+    }
   };
   const addId = (key: string, id: string) => {
     seenIds.add(id);
@@ -352,4 +363,18 @@ function formatValidationIssue(issue: ValidationIssue) {
 
   const field = (issue.path ?? []).map(String).join(".");
   return field ? `${field} ${issue.message}` : (issue.message ?? "invalid");
+}
+
+function extractGmailUrlId(rawUrl: string): string | null {
+  const hashIndex = rawUrl.indexOf("#");
+  if (hashIndex === -1) return null;
+
+  const fragment = rawUrl
+    .slice(hashIndex + 1)
+    .split(/[?&]/)[0]
+    .replace(/\.+$/, "");
+  const segments = fragment.split("/").filter(Boolean);
+  if (segments.length < 2) return null;
+
+  return segments.at(-1) ?? null;
 }

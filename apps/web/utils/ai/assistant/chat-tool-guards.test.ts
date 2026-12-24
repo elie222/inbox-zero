@@ -257,6 +257,21 @@ describe("guardChatTools email ID checks", () => {
       name: "inline action note",
       content: "- Archived threads (2): thread-other, thread-ctx",
     },
+    {
+      name: "Gmail #all URL",
+      content:
+        "Check https://mail.google.com/mail/u/?authuser=user@example.com#all/thread-ctx",
+    },
+    {
+      name: "Gmail #inbox URL with query params and trailing period",
+      content:
+        "See https://mail.google.com/mail/u/0/#inbox/thread-ctx?projector=1.",
+    },
+    {
+      name: "Gmail nested label URL",
+      content:
+        "https://mail.google.com/mail/u/0/#label/Work%2FClient/thread-ctx",
+    },
   ])("accepts IDs given in a user message ($name)", async ({ content }) => {
     const { tools, execute } = buildTools();
 
@@ -266,6 +281,67 @@ describe("guardChatTools email ID checks", () => {
     ]);
 
     expect(execute).toHaveBeenCalledTimes(1);
+  });
+
+  it("preserves raw slash-containing IDs as whole tokens and rejects truncated fragments", async () => {
+    const { tools, execute } = buildTools();
+
+    await runArchive(tools, { threadIds: ["AAQkAD+foo/bar=="] }, [
+      { role: "user", content: "Thread ID: AAQkAD+foo/bar==" },
+    ]);
+    expect(execute).toHaveBeenCalledTimes(1);
+
+    const truncatedResult = await runArchive(
+      tools,
+      { threadIds: ["AAQkAD+foo"] },
+      [{ role: "user", content: "Thread ID: AAQkAD+foo/bar==" }],
+    );
+    expect(execute).toHaveBeenCalledTimes(1);
+    expect(truncatedResult).toMatchObject({
+      error: expect.stringContaining("threadIds[0]"),
+    });
+  });
+
+  it("ignores Gmail URLs embedded inside untrusted hidden email bodies", async () => {
+    const { tools, execute } = buildTools();
+
+    const result = await runArchive(
+      tools,
+      { threadIds: ["18f3a1b2c3d4e5f6"] },
+      [
+        {
+          role: "user",
+          content:
+            "The user is viewing this email.\nMessage ID: msg-ctx\nThread ID: thread-ctx\n<email>See https://mail.google.com/mail/u/0/#all/18f3a1b2c3d4e5f6</email>",
+        },
+      ],
+    );
+
+    expect(execute).not.toHaveBeenCalled();
+    expect(result).toMatchObject({
+      error: expect.stringContaining("threadIds[0]"),
+    });
+  });
+
+  it("still rejects a mistyped ID from a pasted Gmail URL", async () => {
+    const { tools, execute } = buildTools();
+
+    const result = await runArchive(
+      tools,
+      { threadIds: ["18f3a1b2c3d4e5f7"] },
+      [
+        {
+          role: "user",
+          content:
+            "https://mail.google.com/mail/u/?authuser=user@example.com#all/18f3a1b2c3d4e5f6",
+        },
+      ],
+    );
+
+    expect(execute).not.toHaveBeenCalled();
+    expect(result).toMatchObject({
+      error: expect.stringContaining("threadIds[0]"),
+    });
   });
 
   it("accepts IDs from a hidden system note, like inline UI actions", async () => {

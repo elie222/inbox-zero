@@ -797,6 +797,82 @@ describe("queryBatchMessages", () => {
     expect(request.filter).not.toHaveBeenCalled();
   });
 
+  it("routes pure date-comparison queries through OData $filter instead of $search", async () => {
+    const request = createMockMessagesRequest();
+    const api = vi.fn().mockReturnValue(request);
+
+    await queryBatchMessages(
+      createCachedOutlookClient(api),
+      {
+        searchQuery: "received>=2026-04-01 received<=2026-04-07",
+        fromEmail: "alice@example.com",
+        folderId: "inbox",
+        readState: "unread",
+      },
+      createTestLogger(),
+    );
+
+    expect(api).toHaveBeenCalledWith("/me/mailFolders/inbox/messages");
+    expect(request.search).not.toHaveBeenCalled();
+    expect(decodeURIComponent(request.filter.mock.calls[0][0])).toBe(
+      "isRead eq false and from/emailAddress/address eq 'alice@example.com' and receivedDateTime ge 2026-04-01T00:00:00.000Z and receivedDateTime lt 2026-04-08T00:00:00.000Z",
+    );
+    expect(request.orderby).not.toHaveBeenCalled();
+  });
+
+  it("applies receivedDateTime DESC ordering for standalone received date filters", async () => {
+    const request = createMockMessagesRequest();
+    const api = vi.fn().mockReturnValue(request);
+
+    await queryBatchMessages(
+      createCachedOutlookClient(api),
+      { searchQuery: "received>=2026-04-01" },
+      createTestLogger(),
+    );
+
+    expect(request.search).not.toHaveBeenCalled();
+    expect(decodeURIComponent(request.filter.mock.calls[0][0])).toBe(
+      "receivedDateTime ge 2026-04-01T00:00:00.000Z",
+    );
+    expect(request.orderby).toHaveBeenCalledWith("receivedDateTime DESC");
+  });
+
+  it("keeps mixed date + keyword queries on the $search path", async () => {
+    const request = createMockMessagesRequest();
+    const api = vi.fn().mockReturnValue(request);
+
+    await queryBatchMessages(
+      createCachedOutlookClient(api),
+      { searchQuery: "received>=2026-04-01 invoice" },
+      createTestLogger(),
+    );
+
+    expect(request.search).toHaveBeenCalled();
+    expect(request.filter).not.toHaveBeenCalled();
+  });
+
+  it("rejects impossible calendar dates in timestamps and preserves sub-millisecond precision", async () => {
+    const invalidRequest = createMockMessagesRequest();
+    await queryBatchMessages(
+      createCachedOutlookClient(vi.fn().mockReturnValue(invalidRequest)),
+      { searchQuery: "received>=2026-02-30T00:00:00Z" },
+      createTestLogger(),
+    );
+    expect(invalidRequest.search).toHaveBeenCalled();
+    expect(invalidRequest.filter).not.toHaveBeenCalled();
+
+    const preciseRequest = createMockMessagesRequest();
+    await queryBatchMessages(
+      createCachedOutlookClient(vi.fn().mockReturnValue(preciseRequest)),
+      { searchQuery: "received>=2026-04-01T00:00:00.0001Z" },
+      createTestLogger(),
+    );
+    expect(preciseRequest.search).not.toHaveBeenCalled();
+    expect(decodeURIComponent(preciseRequest.filter.mock.calls[0][0])).toBe(
+      "receivedDateTime ge 2026-04-01T00:00:00.0001Z",
+    );
+  });
+
   it("preserves folder scope on continuation pages", async () => {
     const request = createMockMessagesRequest();
     request.get.mockResolvedValue({
