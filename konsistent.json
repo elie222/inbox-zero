@@ -13,6 +13,27 @@
       }
     },
     {
+      "name": "tab-session-policy-is-independent",
+      "description": "Keep the verified multi-tab and worker session decisions independent of UI and service modules.",
+      "paths": "apps/web/utils/mail-engine/tab-session-policy.ts",
+      "must": {
+        "importValuesFromCurrentDir": false,
+        "importValuesFromParents": false,
+        "importValuesFromExternals": false
+      }
+    },
+    {
+      "name": "tab-session-uses-verified-decisions",
+      "description": "Keep tab-channel and worker-session connected to the decisions exercised by the mail models.",
+      "paths": [
+        "apps/web/utils/mail-engine/tab-channel.ts",
+        "apps/web/utils/mail-engine/worker-session.ts"
+      ],
+      "must": {
+        "importValuesFrom": "@/utils/mail-engine/tab-session-policy"
+      }
+    },
+    {
       "name": "compose-uses-verified-decisions",
       "description": "Keep the composer connected to the decisions exercised by the mail models.",
       "paths": [

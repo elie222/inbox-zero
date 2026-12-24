@@ -1,8 +1,12 @@
 import { MailEngineStartupError } from "./startup-error";
 import type { MailEngine } from "@inboxzero/mail-core/engine";
 import {
+  shouldWorkerHandleRequest,
+  shouldWorkerPostSnapshot,
+  workerStartAction,
+} from "@/utils/mail-engine/tab-session-policy";
+import {
   observeByKind,
-  workerStartFence,
   type BrowserEngineStart,
   type WorkerRequest,
   type WorkerResponse,
@@ -50,7 +54,7 @@ export function createMailWorkerHost(hooks: {
         await enqueueLifecycle(() => close(message));
         return;
       }
-      if (state.kind !== "running") {
+      if (!shouldWorkerHandleRequest(state.kind) || state.kind !== "running") {
         hooks.post({
           id: message.id,
           type: "error",
@@ -74,19 +78,35 @@ export function createMailWorkerHost(hooks: {
       }
       if (message.type === "observe") {
         const observed = observeByKind(engine, message.kind, message.args);
+        handles.get(message.handleId)?.close();
         handles.set(message.handleId, observed);
         observed.subscribe(() => {
+          if (
+            !shouldWorkerPostSnapshot(
+              state.kind,
+              handles.get(message.handleId) === observed,
+            )
+          ) {
+            return;
+          }
           hooks.post({
             type: "snapshot",
             handleId: message.handleId,
             snapshot: observed.getSnapshot(),
           });
         });
-        hooks.post({
-          type: "snapshot",
-          handleId: message.handleId,
-          snapshot: observed.getSnapshot(),
-        });
+        if (
+          shouldWorkerPostSnapshot(
+            state.kind,
+            handles.get(message.handleId) === observed,
+          )
+        ) {
+          hooks.post({
+            type: "snapshot",
+            handleId: message.handleId,
+            snapshot: observed.getSnapshot(),
+          });
+        }
         hooks.post({ id: message.id, type: "ok" });
         return;
       }
@@ -117,16 +137,20 @@ export function createMailWorkerHost(hooks: {
 
   async function start(message: Extract<WorkerRequest, { type: "start" }>) {
     const activeAccount = state.kind === "idle" ? undefined : state.accountId;
-    const fence = workerStartFence(activeAccount, message.input.accountId);
-    if (fence) {
+    const action = workerStartAction(
+      state.kind,
+      activeAccount,
+      message.input.accountId,
+    );
+    if (action === "reject_mismatch") {
       hooks.post({
         id: message.id,
         type: "error",
-        message: fence,
+        message: "account_mismatch",
       });
       return;
     }
-    if (state.kind === "running") {
+    if (action === "reuse") {
       hooks.post({ id: message.id, type: "ok" });
       return;
     }

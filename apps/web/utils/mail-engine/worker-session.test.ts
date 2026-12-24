@@ -220,4 +220,80 @@ describe("worker startup diagnostics", () => {
       { id: "start-2", type: "ok" },
     ]);
   });
+
+  it("closes a replaced handle on duplicate observe and suppresses late snapshots after unobserve or close", async () => {
+    const posts: WorkerResponse[] = [];
+    const closedHandles: string[] = [];
+    const listeners = new Map<string, () => void>();
+    let observeCount = 0;
+    const host = createMailWorkerHost({
+      async createEngine() {
+        return {
+          observeMailboxCounts() {
+            const label = `obs-${++observeCount}`;
+            return {
+              getSnapshot: () => ({
+                status: "ready",
+                revision: { databaseEpoch: "e", sequence: observeCount },
+                data: { label },
+                refreshing: false,
+                error: null,
+              }),
+              subscribe: (listener: () => void) => {
+                listeners.set(label, listener);
+                return () => {};
+              },
+              close: () => {
+                closedHandles.push(label);
+              },
+            };
+          },
+          async close() {},
+        } as unknown as MailEngine;
+      },
+      post: (message) => posts.push(message),
+    });
+
+    await host.handle({
+      id: "start-1",
+      type: "start",
+      input: { accountId: "acc-1", provider: "google" },
+    });
+    await host.handle({
+      id: "obs-1",
+      type: "observe",
+      handleId: "h-1",
+      kind: "mailboxCounts",
+      args: [{}],
+    });
+    await host.handle({
+      id: "obs-2",
+      type: "observe",
+      handleId: "h-1",
+      kind: "mailboxCounts",
+      args: [{}],
+    });
+
+    expect(closedHandles).toEqual(["obs-1"]);
+    const snapshotCountBeforeLate = posts.filter(
+      (post) => post.type === "snapshot",
+    ).length;
+    listeners.get("obs-1")?.();
+    expect(posts.filter((post) => post.type === "snapshot")).toHaveLength(
+      snapshotCountBeforeLate,
+    );
+
+    await host.handle({ id: "unobs-1", type: "unobserve", handleId: "h-1" });
+    expect(closedHandles).toEqual(["obs-1", "obs-2"]);
+    listeners.get("obs-2")?.();
+    expect(posts.filter((post) => post.type === "snapshot")).toHaveLength(
+      snapshotCountBeforeLate,
+    );
+
+    await host.handle({ id: "close-1", type: "close" });
+    listeners.get("obs-2")?.();
+    expect(posts.filter((post) => post.type === "snapshot")).toHaveLength(
+      snapshotCountBeforeLate,
+    );
+  });
 });

@@ -5,6 +5,11 @@ import type {
   QuerySnapshot,
 } from "@inboxzero/mail-core/queries";
 import {
+  shouldFollowerAcceptTabMessage,
+  shouldOwnerHandleTabMessage,
+  tabFollowerOnOwner,
+} from "@/utils/mail-engine/tab-session-policy";
+import {
   observeByKind,
   pageConnectivityOnline,
   requestSyncUnlessOffline,
@@ -21,11 +26,12 @@ export type TabMailMessage =
       provider?: "google" | "microsoft";
     }
   | { type: "ready" }
-  | { type: "owner"; accountId: string; ownerId: string }
+  | { type: "owner"; accountId: string; ownerId: string; fenced?: true }
   | {
       type: "call";
       id: string;
       accountId: string;
+      ownerId?: string;
       method: string;
       args: unknown[];
     }
@@ -33,15 +39,21 @@ export type TabMailMessage =
       type: "observe";
       id: string;
       accountId: string;
+      ownerId: string;
       handleId: string;
       kind: WorkerObserveKind;
       args: unknown[];
     }
-  | { type: "loadMore"; id: string; handleId: string }
-  | { type: "unobserve"; id: string; handleId: string }
-  | { type: "ok"; id: string; value?: unknown }
-  | { type: "error"; id: string; message: string }
-  | { type: "snapshot"; handleId: string; snapshot: QuerySnapshot<unknown> };
+  | { type: "loadMore"; id: string; ownerId?: string; handleId: string }
+  | { type: "unobserve"; id: string; ownerId: string; handleId: string }
+  | { type: "ok"; id: string; ownerId: string; value?: unknown }
+  | { type: "error"; id: string; ownerId: string; message: string }
+  | {
+      type: "snapshot";
+      ownerId: string;
+      handleId: string;
+      snapshot: QuerySnapshot<unknown>;
+    };
 
 export type TabMailBus = {
   post(message: TabMailMessage): void;
@@ -101,13 +113,14 @@ type TabFollowerState =
   | {
       status: "connected";
       ownerId: string;
+      ownerFenced: boolean;
       pending: Map<string, PendingWaiter>;
       observations: Map<string, FollowerObservation>;
     }
   | { status: "disposed" };
 
 type TabFollowerEvent =
-  | { type: "owner"; ownerId: string }
+  | { type: "owner"; ownerId: string; fenced: boolean }
   | { type: "dispose" };
 
 export function bindTabMailOwner(input: {
@@ -140,69 +153,84 @@ export function bindTabMailOwner(input: {
       return;
     }
     if (message.type === "loadMore") {
+      if (!shouldOwnerHandleTabMessage(state.ownerId, message.ownerId)) return;
+      const ownerId = state.ownerId;
       const handle = state.handles.get(message.handleId);
       if (!handle?.loadMore) {
         postIfActive({
           type: "error",
           id: message.id,
+          ownerId,
           message: "mailbox_window_unavailable",
         });
         return;
       }
       handle
         .loadMore()
-        .then(() => postIfActive({ type: "ok", id: message.id }))
+        .then(() => postIfActive({ type: "ok", id: message.id, ownerId }))
         .catch((error) =>
           postIfActive({
             type: "error",
             id: message.id,
+            ownerId,
             message: error instanceof Error ? error.message : "owner_error",
           }),
         );
       return;
     }
     if (message.type === "unobserve") {
+      if (!shouldOwnerHandleTabMessage(state.ownerId, message.ownerId)) return;
       state.handles.get(message.handleId)?.close();
       state.handles.delete(message.handleId);
-      postIfActive({ type: "ok", id: message.id });
+      postIfActive({ type: "ok", id: message.id, ownerId: state.ownerId });
       return;
     }
     if (message.type === "observe") {
+      if (!shouldOwnerHandleTabMessage(state.ownerId, message.ownerId)) return;
+      const ownerId = state.ownerId;
       state.handles.get(message.handleId)?.close();
       const observed = observeByKind(input.client, message.kind, message.args);
       state.handles.set(message.handleId, observed);
       observed.subscribe(() => {
         postIfActive({
           type: "snapshot",
+          ownerId,
           handleId: message.handleId,
           snapshot: observed.getSnapshot(),
         });
       });
       postIfActive({
         type: "snapshot",
+        ownerId,
         handleId: message.handleId,
         snapshot: observed.getSnapshot(),
       });
-      postIfActive({ type: "ok", id: message.id });
+      postIfActive({ type: "ok", id: message.id, ownerId });
       return;
     }
     if (message.type !== "call") return;
+    if (!shouldOwnerHandleTabMessage(state.ownerId, message.ownerId)) return;
+    const ownerId = state.ownerId;
     const method = input.client[message.method as keyof MailClient];
     if (typeof method !== "function") {
       postIfActive({
         type: "error",
         id: message.id,
+        ownerId,
         message: `unsupported method ${message.method}`,
       });
       return;
     }
     (method as (...args: unknown[]) => Promise<unknown>)
       .apply(input.client, message.args)
-      .then((value) => postIfActive({ type: "ok", id: message.id, value }))
+      .then((value) =>
+        postIfActive({ type: "ok", id: message.id, ownerId, value }),
+      )
       .catch((error) =>
         postIfActive({
           type: "error",
           id: message.id,
+          ownerId,
           message: error instanceof Error ? error.message : "owner_error",
         }),
       );
@@ -244,11 +272,16 @@ export function createTabFollowerClient(input: {
     });
   };
 
-  function postObserve(handleId: string, observation: FollowerObservation) {
+  function postObserve(
+    ownerId: string,
+    handleId: string,
+    observation: FollowerObservation,
+  ) {
     input.bus.post({
       type: "observe",
       id: crypto.randomUUID(),
       accountId: input.accountId,
+      ownerId,
       handleId,
       kind: observation.kind,
       args: observation.args,
@@ -261,12 +294,15 @@ export function createTabFollowerClient(input: {
       const previous = state;
       state = { status: "disposed" };
       unsubscribe();
-      for (const handleId of previous.observations.keys()) {
-        input.bus.post({
-          type: "unobserve",
-          id: crypto.randomUUID(),
-          handleId,
-        });
+      if (previous.status === "connected") {
+        for (const handleId of previous.observations.keys()) {
+          input.bus.post({
+            type: "unobserve",
+            id: crypto.randomUUID(),
+            ownerId: previous.ownerId,
+            handleId,
+          });
+        }
       }
       previous.observations.clear();
       const closedError = new Error("channel_closed");
@@ -284,8 +320,14 @@ export function createTabFollowerClient(input: {
       return;
     }
 
-    if (state.status === "connected") {
-      if (state.ownerId === event.ownerId) return;
+    const decision = tabFollowerOnOwner(
+      state.status,
+      state.status === "connected" ? state.ownerId : null,
+      event.ownerId,
+    );
+    if (decision === "ignore") return;
+
+    if (decision === "handover" && state.status === "connected") {
       const handoverError = new Error("owner_changed");
       for (const waiter of state.pending.values()) {
         waiter.reject(handoverError);
@@ -295,29 +337,32 @@ export function createTabFollowerClient(input: {
       state = {
         status: "connected",
         ownerId: event.ownerId,
+        ownerFenced: event.fenced,
         pending: new Map(),
         observations,
       };
       for (const [handleId, observation] of observations) {
-        postObserve(handleId, observation);
+        postObserve(event.ownerId, handleId, observation);
       }
       return;
     }
 
+    if (state.status !== "connecting") return;
     const { queued, observations } = state;
     const pending = new Map<string, PendingWaiter>();
     state = {
       status: "connected",
       ownerId: event.ownerId,
+      ownerFenced: event.fenced,
       pending,
       observations,
     };
     for (const [handleId, observation] of observations) {
-      postObserve(handleId, observation);
+      postObserve(event.ownerId, handleId, observation);
     }
     for (const request of queued) {
       pending.set(request.id, request.waiter);
-      input.bus.post(request.message);
+      input.bus.post({ ...request.message, ownerId: event.ownerId });
     }
   }
 
@@ -328,10 +373,26 @@ export function createTabFollowerClient(input: {
       return;
     }
     if (message.type === "owner" && message.accountId === input.accountId) {
-      transition({ type: "owner", ownerId: message.ownerId });
+      transition({
+        type: "owner",
+        ownerId: message.ownerId,
+        fenced: message.fenced === true,
+      });
       return;
     }
+    const connectedOwnerId =
+      state.status === "connected" ? state.ownerId : null;
+    const ownerFenced =
+      state.status === "connected" ? state.ownerFenced : false;
     if (message.type === "snapshot") {
+      if (
+        !shouldFollowerAcceptTabMessage(
+          connectedOwnerId,
+          ownerFenced,
+          message.ownerId,
+        )
+      )
+        return;
       const observation = state.observations.get(message.handleId);
       if (!observation) return;
       observation.snapshot = message.snapshot;
@@ -339,6 +400,14 @@ export function createTabFollowerClient(input: {
       return;
     }
     if (message.type !== "ok" && message.type !== "error") return;
+    if (
+      !shouldFollowerAcceptTabMessage(
+        connectedOwnerId,
+        ownerFenced,
+        message.ownerId,
+      )
+    )
+      return;
     if (state.status !== "connected") return;
     const waiter = state.pending.get(message.id);
     if (!waiter) return;
@@ -362,7 +431,7 @@ export function createTabFollowerClient(input: {
       }
       if (state.status === "connected") {
         state.pending.set(message.id, waiter);
-        input.bus.post(message);
+        input.bus.post({ ...message, ownerId: state.ownerId });
         return;
       }
       reject(new Error("channel_closed"));
@@ -415,7 +484,7 @@ export function createTabFollowerClient(input: {
     };
     state.observations.set(handleId, observation);
     if (state.status === "connected") {
-      postObserve(handleId, observation);
+      postObserve(state.ownerId, handleId, observation);
     }
     return {
       handleId,
@@ -432,6 +501,7 @@ export function createTabFollowerClient(input: {
           input.bus.post({
             type: "unobserve",
             id: crypto.randomUUID(),
+            ownerId: state.ownerId,
             handleId,
           });
         }
@@ -519,7 +589,12 @@ function announceOwner(
 ) {
   const postOwner = () => {
     if (!isActive()) return;
-    input.bus.post({ type: "owner", accountId: message.accountId, ownerId });
+    input.bus.post({
+      type: "owner",
+      accountId: message.accountId,
+      ownerId,
+      fenced: true,
+    });
   };
   if (!message.provider || !input.ensureAccount) {
     postOwner();
