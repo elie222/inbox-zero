@@ -190,6 +190,51 @@ describe("conversationSummaryToListThread", () => {
     ).toEqual(["Reminder"]);
   });
 
+  it("handles messages with missing from or to headers without throwing", () => {
+    const thread = {
+      hasDraft: true,
+      participantMessages: [
+        {
+          headers: {
+            from: undefined as unknown as string,
+            to: "Jordan <jordan@example.com>",
+          },
+          labelIds: ["INBOX"],
+        },
+        {
+          headers: {
+            from: "",
+            to: undefined as unknown as string,
+          },
+          labelIds: ["INBOX"],
+        },
+      ],
+      messages: [
+        {
+          id: "m-1",
+          threadId: "c-1",
+          snippet: "",
+          subject: "Hello",
+          date: "2026-12-24T00:00:00.000Z",
+          internalDate: "1798070400000",
+          labelIds: ["INBOX"],
+          hasAttachment: false,
+          headers: {
+            from: "Ada <ada@example.com>",
+            to: undefined as unknown as string,
+            date: "2026-12-24T00:00:00.000Z",
+            subject: "Hello",
+          },
+        },
+      ],
+    };
+
+    const participants = getListParticipantMessages(thread);
+    expect(
+      getThreadParticipantNames(participants, "me@example.com", "me"),
+    ).toEqual(["Ada"]);
+  });
+
   it("reads a snapshot from an engine without per-message participants", () => {
     const thread = conversationSummaryToListThread(
       summary({

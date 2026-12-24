@@ -24,7 +24,12 @@ export function getThreadParticipantNames(
   );
 
   for (const message of nonDraftMessages) {
-    addParticipant(senders, message.headers.from, normalizedUserEmail, meLabel);
+    addParticipant(
+      senders,
+      message.headers?.from,
+      normalizedUserEmail,
+      meLabel,
+    );
   }
 
   const hasOnlyAccountOwnerAsSender =
@@ -36,7 +41,7 @@ export function getThreadParticipantNames(
   const recipients = new Map<string, string>();
   const recipientMessages = senders.size > 0 ? nonDraftMessages : messages;
   for (const message of recipientMessages) {
-    for (const recipient of splitRecipientList(message.headers.to)) {
+    for (const recipient of splitRecipientList(message.headers?.to ?? "")) {
       addParticipant(recipients, recipient, normalizedUserEmail, meLabel);
     }
   }
@@ -48,10 +53,11 @@ export function getThreadParticipantNames(
 
 function addParticipant(
   participants: Map<string, string>,
-  header: string,
+  header: string | undefined,
   normalizedUserEmail: string,
   meLabel: string,
 ) {
+  if (!header) return;
   const email = canonicalizeEmailAddress(header);
   const key = email || header.trim().toLowerCase();
   if (!key || participants.has(key)) return;
