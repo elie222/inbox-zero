@@ -97,6 +97,31 @@ describe("getToolFailureWarning", () => {
       }),
     ).toBeNull();
   });
+  it("includes concrete failure details when the assistant produced no text", () => {
+    expect(
+      getToolFailureWarning({
+        parts: [
+          {
+            type: "tool-manageInbox",
+            state: "output-available",
+            output: {
+              success: false,
+              failedSenderDetails: [
+                {
+                  senderEmail: "news@example.com",
+                  reason: "no_unsubscribe_url",
+                  detail:
+                    "No List-Unsubscribe header or unsubscribe link found in recent emails from this sender.",
+                },
+              ],
+            },
+          },
+        ],
+      }),
+    ).toBe(
+      "Some tool calls failed during this request: news@example.com: No List-Unsubscribe header or unsubscribe link found in recent emails from this sender.",
+    );
+  });
 });
 
 describe("getUserVisibleToolFailureMessage", () => {

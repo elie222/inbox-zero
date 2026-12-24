@@ -285,6 +285,13 @@ export function ManageInboxResult({
   const requestedCount = getOutputField<number>(output, "requestedCount");
   const sendersCount = getOutputField<number>(output, "sendersCount");
   const failedCount = getOutputField<number>(output, "failedCount");
+  const failedSenderDetails = getOutputField<
+    Array<{
+      senderEmail: string;
+      reason?: string | null;
+      detail?: string | null;
+    }>
+  >(output, "failedSenderDetails");
   const senders = getOutputField<string[]>(output, "senders");
   const read =
     input?.action === "mark_read_threads"
@@ -359,20 +366,37 @@ export function ManageInboxResult({
 
       {typeof failedCount === "number" && failedCount > 0 && (
         <ToolPanel className="border-red-200 bg-red-50/60 text-red-700 dark:border-red-900 dark:bg-red-950/20 dark:text-red-200">
-          <div className="text-sm">
-            {isSenderAction ? (
-              <Plural
-                value={failedCount}
-                one="Failed on # sender."
-                other="Failed on # senders."
-              />
-            ) : (
-              <Plural
-                value={failedCount}
-                one="Failed on # item."
-                other="Failed on # items."
-              />
-            )}
+          <div className="space-y-1 text-sm">
+            <div>
+              {isSenderAction ? (
+                <Plural
+                  value={failedCount}
+                  one="Failed on # sender."
+                  other="Failed on # senders."
+                />
+              ) : (
+                <Plural
+                  value={failedCount}
+                  one="Failed on # item."
+                  other="Failed on # items."
+                />
+              )}
+            </div>
+            {isSenderAction &&
+              failedSenderDetails &&
+              failedSenderDetails.length > 0 && (
+                <ul className="space-y-0.5 text-xs">
+                  {failedSenderDetails.map((item) => {
+                    const explanation = item.detail || item.reason;
+                    return (
+                      <li key={item.senderEmail}>
+                        <span className="font-medium">{item.senderEmail}</span>
+                        {explanation ? `: ${explanation}` : null}
+                      </li>
+                    );
+                  })}
+                </ul>
+              )}
           </div>
         </ToolPanel>
       )}

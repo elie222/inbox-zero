@@ -2771,19 +2771,30 @@ describe("chat inbox tools - sender categories", () => {
 
     mockUnsubscribeSenderAndMark
       .mockResolvedValueOnce({
-        unsubscribe: { attempted: true, success: true },
+        unsubscribe: { attempted: true, success: true, method: "post" },
       })
       .mockResolvedValueOnce({
         unsubscribe: {
           attempted: true,
           success: false,
-          reason: "manual_confirmation_required",
+          reason: "needs_user",
+          method: "browser",
+        },
+      })
+      .mockResolvedValueOnce({
+        unsubscribe: {
+          attempted: true,
+          success: false,
+          reason: "request_rejected",
+          method: "get",
+          statusCode: 403,
         },
       })
       .mockResolvedValueOnce({
         unsubscribe: {
           attempted: false,
           success: false,
+          reason: "no_unsubscribe_url",
         },
       });
 
@@ -2799,28 +2810,57 @@ describe("chat inbox tools - sender categories", () => {
       fromEmails: [
         "ok@example.com",
         "manual@example.com",
-        "unknown@example.com",
+        "rejected@example.com",
+        "nolink@example.com",
       ],
     });
 
     expect(result).toMatchObject({
       success: false,
       action: "unsubscribe_senders",
-      sendersCount: 3,
+      sendersCount: 4,
       successCount: 1,
-      failedCount: 2,
-      failedSenders: ["manual@example.com", "unknown@example.com"],
+      failedCount: 3,
+      unsubscribedSenders: ["ok@example.com"],
+      archivedSenders: [
+        "ok@example.com",
+        "manual@example.com",
+        "rejected@example.com",
+        "nolink@example.com",
+      ],
+      failedSenders: [
+        "manual@example.com",
+        "rejected@example.com",
+        "nolink@example.com",
+      ],
       failedSenderDetails: [
         {
           senderEmail: "manual@example.com",
-          reason: "manual_confirmation_required",
+          reason: "needs_user",
+          method: "browser",
+          detail:
+            "Requires manual opt-out on the sender's website (for example, login, CAPTCHA, or preference confirmation).",
         },
         {
-          senderEmail: "unknown@example.com",
-          reason: null,
+          senderEmail: "rejected@example.com",
+          reason: "request_rejected",
+          method: "get",
+          statusCode: 403,
+          detail:
+            "The sender's unsubscribe endpoint rejected the request (HTTP 403).",
+        },
+        {
+          senderEmail: "nolink@example.com",
+          reason: "no_unsubscribe_url",
+          detail:
+            "No List-Unsubscribe header or unsubscribe link found in recent emails from this sender.",
         },
       ],
       archivedMessagesCount: 4,
     });
+    expect(result.message).toContain("manual@example.com");
+    expect(result.message).toContain("HTTP 403");
+    expect(result.message).toContain("No List-Unsubscribe header");
+    expect(result.message).toContain("Existing messages were still archived");
   });
 });
