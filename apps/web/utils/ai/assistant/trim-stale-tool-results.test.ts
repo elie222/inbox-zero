@@ -131,6 +131,36 @@ describe("trimStaleToolResults", () => {
     expect(getToolCallIds(trimmed)).toEqual(getToolCallIds(messages));
   });
 
+  it("removes an assistant message left empty by dropping its reasoning", () => {
+    const [request, ...rounds] = buildLargeTurn();
+    const reasoningOnly: ModelMessage = {
+      role: "assistant",
+      content: [
+        {
+          type: "reasoning",
+          text: "only-reasoning",
+          providerOptions: { anthropic: { signature: "signature" } },
+        },
+      ],
+    };
+    const messages = [
+      request,
+      ...rounds.slice(0, 4),
+      reasoningOnly,
+      ...rounds.slice(4),
+    ];
+
+    const trimmed = trimStaleToolResults(messages);
+
+    expect(trimmed).toHaveLength(messages.length - 1);
+    expect(
+      trimmed.every(
+        (message) =>
+          typeof message.content === "string" || message.content.length > 0,
+      ),
+    ).toBe(true);
+  });
+
   it("leaves small stale results unchanged", () => {
     const messages = [
       userMessage("Clean up my inbox"),

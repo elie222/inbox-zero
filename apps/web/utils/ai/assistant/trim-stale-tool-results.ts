@@ -40,34 +40,35 @@ export function trimStaleToolResults(messages: ModelMessage[]) {
 
   let passedTrimmedResult = false;
 
-  return messages.map((message): ModelMessage => {
+  return messages.flatMap((message): ModelMessage[] => {
     if (message.role === "assistant" && passedTrimmedResult) {
       return withoutReasoning(message);
     }
-    if (message.role !== "tool") return message;
+    if (message.role !== "tool") return [message];
 
-    return {
-      ...message,
-      content: message.content.map((part) => {
-        if (part.type !== "tool-result" || !staleResults.has(part)) return part;
+    return [
+      {
+        ...message,
+        content: message.content.map((part) => {
+          if (part.type !== "tool-result" || !staleResults.has(part))
+            return part;
 
-        passedTrimmedResult = true;
-        return { ...part, output: trimOutput(part.toolName, part.output) };
-      }),
-    };
+          passedTrimmedResult = true;
+          return { ...part, output: trimOutput(part.toolName, part.output) };
+        }),
+      },
+    ];
   });
 }
 
 // Anthropic binds each reasoning signature to the exact content before it, so reasoning that followed a shortened result would be rejected.
 function withoutReasoning(
   message: AssistantModelMessage,
-): AssistantModelMessage {
-  if (typeof message.content === "string") return message;
+): AssistantModelMessage[] {
+  if (typeof message.content === "string") return [message];
 
-  return {
-    ...message,
-    content: message.content.filter((part) => part.type !== "reasoning"),
-  };
+  const content = message.content.filter((part) => part.type !== "reasoning");
+  return content.length > 0 ? [{ ...message, content }] : [];
 }
 
 function isTrimmable(part: ToolResultPart) {
