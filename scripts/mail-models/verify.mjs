@@ -11,6 +11,7 @@ const composePolicy = "../../apps/web/utils/mail-engine/compose-policy.ts";
 const previewPolicy = "../../apps/web/utils/mail-engine/preview-policy.ts";
 const tabSessionPolicy =
   "../../apps/web/utils/mail-engine/tab-session-policy.ts";
+const mailUiPolicy = "../../apps/web/utils/mail-engine/mail-ui-policy.ts";
 const cases = [];
 for (const inbox of [false, true]) {
   for (const archived of [false, true]) {
@@ -60,6 +61,9 @@ const models = {
   downloads: 32,
   tabHandover: 12,
   workerSession: 9,
+  optimisticArchive: 7,
+  readerAdvance: 17,
+  listSelectionFocus: 8,
 };
 const files = (await readdir(import.meta.dirname)).filter((file) =>
   file.endsWith(".tla.ts"),
@@ -177,6 +181,27 @@ try {
       "fencedWorkerSession",
       tabSessionPolicy,
       "workerSession",
+    ],
+    optimisticArchiveFlash: [
+      'return event.stillInSource ? "awaiting_snapshot" : "visible";',
+      'return "visible";',
+      "noFlashBackAndUndoVisible",
+      mailUiPolicy,
+      "optimisticArchive",
+    ],
+    readerAdvanceHijack: [
+      "if (input.advancedThreadSettled) return false;",
+      "if (false) return false;",
+      "neverHijackSettledReader",
+      mailUiPolicy,
+      "readerAdvance",
+    ],
+    listSelectionFocusDrift: [
+      "if (retainedIndex >= 0) {",
+      "if (false && retainedIndex >= 0) {",
+      "focusAndAnchorStable",
+      mailUiPolicy,
+      "listSelectionFocus",
     ],
   };
   for (const [

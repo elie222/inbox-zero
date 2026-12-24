@@ -68,7 +68,6 @@ import {
 import {
   getComposeTargetMessageId,
   getActiveThreadIndex,
-  getSearchFocus,
   getNextThreadAfterRemoval,
   resolveThreadActionTargets,
 } from "@/app/(app)/[emailAccountId]/mail/thread-list-behavior";
@@ -86,6 +85,10 @@ import {
   type ThreadActionTarget,
   useThreadActions,
 } from "@/app/(app)/[emailAccountId]/mail/use-thread-actions";
+import {
+  reconcileFocusedIndex,
+  shouldRollbackReaderAfterFailedRemoval,
+} from "@/utils/mail-engine/mail-ui-policy";
 import { recordMailStateTransition } from "@/app/(app)/[emailAccountId]/mail/mail-debug-log";
 import { useOptimisticArchive } from "@/app/(app)/[emailAccountId]/mail/use-optimistic-archive";
 import { useOptionalMailClient } from "@inboxzero/mail-react/MailEngineProvider";
@@ -568,12 +571,15 @@ export function MailShell() {
   const { isSyncing } = isAllAccounts
     ? combinedThreadState
     : accountThreadState;
-  const { threads: listedThreads, archive: optimisticArchive } =
-    useOptimisticArchive(
-      searchSettled ? remoteThreads : EMPTY_SEARCH_THREADS,
-      isAllAccounts ? !searchQuery : threadListQueryRequiresInbox(query),
-      JSON.stringify([emailAccountId, isAllAccounts]),
-    );
+  const {
+    threads: listedThreads,
+    archive: optimisticArchive,
+    clearPending: clearOptimisticArchive,
+  } = useOptimisticArchive(
+    searchSettled ? remoteThreads : EMPTY_SEARCH_THREADS,
+    isAllAccounts ? !searchQuery : threadListQueryRequiresInbox(query),
+    JSON.stringify([emailAccountId, isAllAccounts]),
+  );
   // Bundles fold the inbox's tabs. Search, the combined inbox and other
   // mailboxes like Sent or Archive list mail as it is.
   const viewedSplit =
@@ -670,19 +676,29 @@ export function MailShell() {
       }),
     [],
   );
-  const previousSearchFocus = useRef<
-    ReturnType<typeof getSearchFocus> | undefined
+  const previousFocus = useRef<
+    { view: string; key: string | undefined; index: number } | undefined
   >(undefined);
   useLayoutEffect(() => {
-    const next = getSearchFocus({
-      previous: previousSearchFocus.current,
-      view: searchQuery ? searchViewIdentity : null,
-      focusedIndex,
-      orderedIds,
-    });
-    previousSearchFocus.current = next;
+    const prev = previousFocus.current;
+    const sameView = prev?.view === searchViewIdentity;
+    // Keep focus pinned to the same thread key across list insertions/removals
+    // whenever the user didn't explicitly change focusedIndex themselves.
+    const next =
+      sameView && prev.index === focusedIndex && prev.key
+        ? reconcileFocusedIndex({
+            previousKey: prev.key,
+            focusedIndex,
+            orderedIds,
+          })
+        : { key: orderedIds[focusedIndex], index: focusedIndex };
+    previousFocus.current = {
+      view: searchViewIdentity,
+      key: next.key,
+      index: next.index,
+    };
     if (next.index !== focusedIndex) setFocusedIndex(next.index);
-  }, [orderedIds, focusedIndex, searchQuery, searchViewIdentity]);
+  }, [orderedIds, focusedIndex, searchViewIdentity]);
   let emptyListMessage: ReactNode;
   if (isSyncing) {
     emptyListMessage = (
@@ -1015,6 +1031,7 @@ export function MailShell() {
   const removedOpenThreadKeyRef = useRef<string | null>(null);
   const focusRestoredThread = useStableCallback(
     (targets: ThreadActionTarget[]) => {
+      clearOptimisticArchive(targets.map((target) => target.key));
       const wasOpen = targets.find(
         (target) => target.key === removedOpenThreadKeyRef.current,
       );
@@ -1153,6 +1170,9 @@ export function MailShell() {
 
   const getOpenThreadKey = useStableCallback(() => openThreadKey);
   const getFocusedIndex = useStableCallback(() => focusedIndex);
+  const getVisibleReaderThreadKey = useStableCallback(
+    () => visibleReaderThreadKey,
+  );
   /** Where the reader landed: an opened row, a bundle row it closed on, or nothing. */
   const advanceReaderPast = useStableCallback(
     (
@@ -1222,20 +1242,33 @@ export function MailShell() {
         removedOpenThreadKey && autoAdvanceReader
           ? advanceReaderPast(removedOpenThreadKey, ids)
           : null;
+      const actionStartedAt = performance.now();
       const queuedThreadKeys = await action(ids);
       const queuedOpenThread =
         removedOpenThreadKey !== null &&
         queuedThreadKeys.includes(removedOpenThreadKey);
-      // If it didn't queue, go back, unless the user has since moved on.
-      // A reader closed on a bundle row has stayed put while focus has too;
-      // one closed for any other reason can't tell staying from leaving.
+      // If it didn't queue, go back only if the user hasn't moved on and the
+      // advanced thread hasn't already settled on screen.
       const stayedWhereAdvanced =
         advancedTo !== null &&
         ("openedKey" in advancedTo
           ? getOpenThreadKey() === advancedTo.openedKey
           : getOpenThreadKey() === null &&
             getFocusedIndex() === advancedTo.bundleIndex);
-      if (removedOpenThreadKey && !queuedOpenThread && stayedWhereAdvanced) {
+      const advancedThreadSettled = Boolean(
+        advancedTo &&
+          "openedKey" in advancedTo &&
+          getVisibleReaderThreadKey() === advancedTo.openedKey,
+      );
+      if (
+        shouldRollbackReaderAfterFailedRemoval({
+          removedOpenKey: removedOpenThreadKey,
+          queuedOpenThread,
+          stayedWhereAdvanced,
+          advancedThreadSettled,
+          elapsedMs: performance.now() - actionStartedAt,
+        })
+      ) {
         recordMailStateTransition("reader:rollback", {
           restoredKey: removedOpenThreadKey,
           stayedWhereAdvanced,

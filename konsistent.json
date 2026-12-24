@@ -51,6 +51,28 @@
       }
     },
     {
+      "name": "mail-ui-policy-is-independent",
+      "description": "Keep the verified mail UI list and reader decisions independent of React, browser, and service modules.",
+      "paths": "apps/web/utils/mail-engine/mail-ui-policy.ts",
+      "must": {
+        "importValuesFromCurrentDir": false,
+        "importValuesFromParents": false,
+        "importValuesFromExternals": false
+      }
+    },
+    {
+      "name": "mail-ui-uses-verified-decisions",
+      "description": "Keep mail list optimistic archive, selection, and reader advance connected to the decisions exercised by the mail models.",
+      "paths": [
+        "apps/web/app/\\(app\\)/*/mail/use-optimistic-archive.ts",
+        "apps/web/app/\\(app\\)/*/mail/use-thread-selection.ts",
+        "apps/web/app/\\(app\\)/*/mail/MailShell.tsx"
+      ],
+      "must": {
+        "importValuesFrom": "@/utils/mail-engine/mail-ui-policy"
+      }
+    },
+    {
       "name": "workspace-packages-required-files",
       "description": "Workspace packages must include package.json and tsconfig.json.",
       "paths": ["packages/{packageName}", "!packages/tsconfig"],

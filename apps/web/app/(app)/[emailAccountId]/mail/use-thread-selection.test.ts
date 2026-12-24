@@ -149,4 +149,18 @@ describe("useThreadSelection", () => {
     act(() => result.current.toggle(99));
     expect(result.current.hasSelection).toBe(false);
   });
+
+  it("preserves shift-click and shift-extend anchors when rows insert above", () => {
+    const { result, rerender } = renderHook(
+      ({ ids }) => useThreadSelection(ids),
+      { initialProps: { ids: ["a", "b", "c", "d"] } },
+    );
+
+    act(() => result.current.toggle(1)); // selects "b"
+    // Two rows pop in above "b"
+    rerender({ ids: ["x", "y", "a", "b", "c", "d"] });
+    // Shift-click on "d" (now index 5) selects "b", "c", "d" (not "x"/"y"/"a")
+    act(() => result.current.selectRangeTo(5));
+    expect([...result.current.selectedIds].sort()).toEqual(["b", "c", "d"]);
+  });
 });
