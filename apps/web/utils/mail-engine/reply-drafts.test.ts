@@ -2806,6 +2806,33 @@ describe("drafts still saving when the page is left", () => {
     });
   });
 
+  it("keeps a queued writer backup when a prior writer flushes unchanged text offline", async () => {
+    const page = await loadPage({
+      saveDraft: async () => {
+        throw new Error("offline");
+      },
+      readDraft: async () => ({ status: "missing" }),
+    });
+    const writerA = page.drafts.createReplyDraftWriter(replyIdentity);
+    await writerA.save(content);
+    const writerB = page.drafts.createReplyDraftWriter(replyIdentity, 1);
+
+    const sameFlush = writerA.save(content);
+    const newerEdit = writerB.save({
+      ...content,
+      draft: { ...content.draft, editableHtml: "<p>Queued B edit</p>" },
+    });
+    await sameFlush;
+    await newerEdit;
+
+    window.dispatchEvent(new Event("pagehide"));
+    vi.resetModules();
+    const reloaded = await loadPage(createRevisionCheckingClient());
+    expect(await reloaded.drafts.getReplyDraft(replyIdentity)).toMatchObject({
+      content: { draft: { editableHtml: "<p>Queued B edit</p>" } },
+    });
+  });
+
   it.each([
     "edit",
     "reopen",

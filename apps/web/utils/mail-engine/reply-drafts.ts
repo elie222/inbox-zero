@@ -643,7 +643,7 @@ export function createReplyDraftWriter(
         drafts.set(key, next);
       }
       if (unsaved) {
-        acceptPendingBackup(key, writerId);
+        acceptPendingBackup(key, unsaved);
         const current = drafts.get(key);
         if (current) recordDraftWriter(current, previous, unsaved);
       }
@@ -1059,7 +1059,7 @@ function recoveryForClearedDraft(
       if (hasPendingBackup(key)) return false;
       draftWriters.set(cleared, { writerId: backup.writerId });
       stagePendingBackup(key, backup);
-      acceptPendingBackup(key, backup.writerId);
+      acceptPendingBackup(key, backup);
       keepReplyDraftBackup(key, backup);
       if (failedClear) {
         const storageKey = SENT_CLEAR_PREFIX + key;

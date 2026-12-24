@@ -43,13 +43,17 @@ export function stagePendingBackup(key: string, edit: UnsavedReplyDraft) {
   slot.edits.set(edit.writerId, edit);
 }
 
-export function acceptPendingBackup(key: string, writerId: string) {
-  const slot = backupSlots.get(key);
-  if (!slot) return;
-  for (const otherWriterId of [...slot.edits.keys()]) {
-    if (otherWriterId !== writerId) slot.edits.delete(otherWriterId);
+export function acceptPendingBackup(key: string, edit: UnsavedReplyDraft) {
+  let slot = backupSlots.get(key);
+  if (!slot) {
+    slot = { acceptedWriterId: null, edits: new Map() };
+    backupSlots.set(key, slot);
   }
-  slot.acceptedWriterId = writerId;
+  if (slot.acceptedWriterId && slot.acceptedWriterId !== edit.writerId) {
+    slot.edits.delete(slot.acceptedWriterId);
+  }
+  if (!slot.edits.has(edit.writerId)) slot.edits.set(edit.writerId, edit);
+  slot.acceptedWriterId = edit.writerId;
 }
 
 export function resolvePendingBackup(
