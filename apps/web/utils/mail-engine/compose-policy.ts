@@ -67,6 +67,35 @@ export function keepDraftBackup(
   return !recovery || sameEdit;
 }
 
+export type BackupResolution = "saved" | "rejected";
+
+// A committed save supersedes older page-exit backups; a rejected (stale)
+// write may only retire its own exact edit.
+export function shouldForgetKeptBackup(
+  keptEditId: string,
+  keptUpdatedAt: number,
+  editId: string,
+  updatedAt: number,
+  resolution: BackupResolution,
+) {
+  if (keptEditId === editId) return true;
+  return resolution === "saved" && keptUpdatedAt < updatedAt;
+}
+
+export function selectBackupToPersist<
+  T extends { writerId: string; editId: string; updatedAt: number },
+>(edits: readonly T[], acceptedWriterId: string | null): T | undefined {
+  if (acceptedWriterId !== null) {
+    const accepted = edits.find((edit) => edit.writerId === acceptedWriterId);
+    if (accepted) return accepted;
+  }
+  let newest: T | undefined;
+  for (const edit of edits) {
+    if (!newest || edit.updatedAt > newest.updatedAt) newest = edit;
+  }
+  return newest;
+}
+
 // The server keeps at most 50 IDs. The opened message can still be visible
 // after reload even when Gmail has rotated it through many autosaves.
 export function draftMessageIdsForDelivery(ids: string[], openedId?: string) {

@@ -17,6 +17,7 @@
       "description": "Keep the composer connected to the decisions exercised by the mail models.",
       "paths": [
         "apps/web/utils/mail-engine/reply-drafts.ts",
+        "apps/web/utils/mail-engine/reply-draft-backups.ts",
         "apps/web/utils/mail-engine/draft-content.ts",
         "apps/web/app/\\(app\\)/*/compose/useComposeAction.ts",
         "apps/web/app/\\(app\\)/*/compose/useComposeSend.ts",
