@@ -4,9 +4,10 @@ import type { QueryHandle, QuerySnapshot } from "@inboxzero/mail-core/queries";
 import {
   bindTabMailOwner,
   createBroadcastTabBus,
-  createMemoryTabBus,
   createTabFollowerClient,
   disposeTabFollowerClient,
+  type TabMailBus,
+  type TabMailMessage,
 } from "./tab-channel";
 
 describe("mail engine tab channel", () => {
@@ -297,8 +298,10 @@ describe("mail engine tab channel", () => {
   it("ignores delayed snapshots from a previous owner after handover", async () => {
     const bus = createMemoryTabBus();
     let oldOwnerId = "";
+    let handleId = "";
     const unsubscribeSpy = bus.subscribe((message) => {
       if (message.type === "owner" && !oldOwnerId) oldOwnerId = message.ownerId;
+      if (message.type === "observe" && !handleId) handleId = message.handleId;
     });
     const stopFirst = bindTabMailOwner({ client: stubClient({}), bus });
     const follower = createTabFollowerClient({ accountId: "acc-1", bus });
@@ -336,7 +339,6 @@ describe("mail engine tab channel", () => {
       () => handle.getSnapshot().data?.counts.matchingConversations === 9,
     );
 
-    const handleId = (handle as unknown as { handleId: string }).handleId;
     bus.post({
       type: "snapshot",
       ownerId: oldOwnerId,
@@ -433,6 +435,10 @@ describe("mail engine tab channel", () => {
 
   it("ignores delayed unfenced snapshots from a retiring legacy owner after handover to a fenced owner", async () => {
     const bus = createMemoryTabBus();
+    let handleId = "";
+    const unsubscribeSpy = bus.subscribe((message) => {
+      if (message.type === "observe" && !handleId) handleId = message.handleId;
+    });
     const stopNext = bindTabMailOwner({ client: stubClient({}), bus });
     const follower = createTabFollowerClient({ accountId: "acc-1", bus });
     const handle = follower.observeMailbox({
@@ -443,7 +449,6 @@ describe("mail engine tab channel", () => {
       after: null,
     });
     await waitFor(() => handle.getSnapshot().status === "ready");
-    const handleId = (handle as unknown as { handleId: string }).handleId;
     bus.post({
       type: "snapshot",
       ownerId: undefined as unknown as string,
@@ -462,11 +467,25 @@ describe("mail engine tab channel", () => {
       },
     });
     expect(handle.getSnapshot().data?.counts.matchingConversations).toBe(1);
+    unsubscribeSpy();
     handle.close();
     disposeTabFollowerClient(follower);
     stopNext();
   });
 });
+
+function createMemoryTabBus(): TabMailBus {
+  const listeners = new Set<(message: TabMailMessage) => void>();
+  return {
+    post(message) {
+      for (const listener of [...listeners]) listener(message);
+    },
+    subscribe(listener) {
+      listeners.add(listener);
+      return () => listeners.delete(listener);
+    },
+  };
+}
 
 function stubClient(input: {
   onSubmit?: (commandId: string) => void;

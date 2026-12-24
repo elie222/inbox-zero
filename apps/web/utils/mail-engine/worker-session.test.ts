@@ -8,10 +8,7 @@ describe("mail worker account fencing", () => {
   it("rejects a second account while the first engine is still starting", async () => {
     const posts: WorkerResponse[] = [];
     let createCount = 0;
-    let release!: () => void;
-    const gate = new Promise<void>((resolve) => {
-      release = resolve;
-    });
+    const { promise: gate, resolve: release } = Promise.withResolvers<void>();
     const host = createMailWorkerHost({
       async createEngine() {
         createCount += 1;
@@ -139,10 +136,8 @@ describe("worker startup diagnostics", () => {
   it("serializes close behind an in-flight start so the created engine is closed", async () => {
     const posts: WorkerResponse[] = [];
     let closedCount = 0;
-    let releaseStart!: () => void;
-    const startGate = new Promise<void>((resolve) => {
-      releaseStart = resolve;
-    });
+    const { promise: startGate, resolve: releaseStart } =
+      Promise.withResolvers<void>();
     const host = createMailWorkerHost({
       async createEngine() {
         await startGate;
@@ -174,10 +169,8 @@ describe("worker startup diagnostics", () => {
   it("queues start and rejects observe while close is in flight", async () => {
     const posts: WorkerResponse[] = [];
     let createCount = 0;
-    let releaseClose!: () => void;
-    const closeGate = new Promise<void>((resolve) => {
-      releaseClose = resolve;
-    });
+    const { promise: closeGate, resolve: releaseClose } =
+      Promise.withResolvers<void>();
     const host = createMailWorkerHost({
       async createEngine() {
         createCount += 1;
@@ -290,10 +283,22 @@ describe("worker startup diagnostics", () => {
       snapshotCountBeforeLate,
     );
 
+    await host.handle({
+      id: "obs-3",
+      type: "observe",
+      handleId: "h-2",
+      kind: "mailboxCounts",
+      args: [{}],
+    });
+    const snapshotCountBeforeClose = posts.filter(
+      (post) => post.type === "snapshot",
+    ).length;
+
     await host.handle({ id: "close-1", type: "close" });
-    listeners.get("obs-2")?.();
+    expect(closedHandles).toEqual(["obs-1", "obs-2", "obs-3"]);
+    listeners.get("obs-3")?.();
     expect(posts.filter((post) => post.type === "snapshot")).toHaveLength(
-      snapshotCountBeforeLate,
+      snapshotCountBeforeClose,
     );
   });
 });

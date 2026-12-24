@@ -125,7 +125,7 @@ export function createMailWorkerHost(hooks: {
       hooks.post({ id: message.id, type: "ok", value });
     } catch (error) {
       hooks.post({
-        id: "id" in message ? message.id : "worker",
+        id: message.id,
         type: "error",
         message: error instanceof Error ? error.message : "worker_error",
         ...(error instanceof MailEngineStartupError
