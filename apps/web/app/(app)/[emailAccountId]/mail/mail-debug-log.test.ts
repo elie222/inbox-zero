@@ -44,4 +44,19 @@ describe("mail-debug-log", () => {
     clearMailStateTransitions();
     expect(getMailStateTransitions()).toEqual([]);
   });
+
+  it("skips recording and global attachment in production without desktop or opt-in", () => {
+    const previousEnv = process.env.NODE_ENV;
+    window.__inboxZeroMailDebug = undefined;
+    try {
+      (process.env as Record<string, string | undefined>).NODE_ENV =
+        "production";
+      recordMailStateTransition("reader:open_thread", { nextKey: "t-9" });
+      expect(getMailStateTransitions()).toEqual([]);
+      expect(window.__inboxZeroMailDebug).toBeUndefined();
+    } finally {
+      (process.env as Record<string, string | undefined>).NODE_ENV =
+        previousEnv;
+    }
+  });
 });

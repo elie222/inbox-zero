@@ -176,7 +176,8 @@ export function createSlowSqliteQueryLogger(
       }
       const info = await stat(logFile).catch(() => null);
       if (info && info.size >= maxBytes) {
-        await rename(logFile, prevLogFile).catch(() => undefined);
+        // Let rotation failures abort this append so the log stays bounded.
+        await rename(logFile, prevLogFile);
       }
       await appendFile(logFile, line, "utf8");
     } catch {
@@ -191,6 +192,9 @@ export function createSlowSqliteQueryLogger(
       recent.push(entry);
       const line = `${JSON.stringify(entry)}\n`;
       writeChain = writeChain.then(() => appendEntry(line));
+    },
+    recent(): SlowSqliteQuery[] {
+      return [...recent];
     },
     drain(): SlowSqliteQuery[] {
       return recent.splice(0, recent.length);

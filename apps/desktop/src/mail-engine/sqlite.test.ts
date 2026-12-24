@@ -94,6 +94,10 @@ describe("desktop sqlite slow query instrumentation", () => {
     logger.record(entry("SELECT 3", 360));
     await logger.flush();
 
+    expect(logger.recent().map((item) => item.sql)).toEqual([
+      "SELECT 2",
+      "SELECT 3",
+    ]);
     expect(logger.drain().map((item) => item.sql)).toEqual([
       "SELECT 2",
       "SELECT 3",

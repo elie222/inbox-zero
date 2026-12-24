@@ -15,6 +15,7 @@ import { createSlowSqliteQueryLogger, type SlowSqliteQuery } from "./sqlite";
 
 // Under the host's health timeout, leaving room for the reply.
 const SYNC_FRESHNESS_TIMEOUT_MS = 1000;
+const SLOW_QUERY_FLUSH_TIMEOUT_MS = 500;
 
 export type MainToChildMessage =
   | {
@@ -49,7 +50,7 @@ export type ChildHealth = {
   mailCommandMs: DurationSummary | null;
   /** One entry per local account, with no account ids. Null before the engine starts. */
   mailSync: MailSyncFreshness[] | null;
-  /** SQLite statements that exceeded the slow-query threshold since the last drain. */
+  /** Recent SQLite statements that exceeded the slow-query threshold. */
   slowSqliteQueries: SlowSqliteQuery[];
 };
 
@@ -140,8 +141,21 @@ export function createUtilityChildRuntime(
       sqliteWriteMs: sqliteWrites.drain(),
       mailCommandMs: mailCommands.drain(),
       mailSync,
-      slowSqliteQueries: slowSqliteQueries?.drain() ?? [],
+      slowSqliteQueries: slowSqliteQueries?.recent() ?? [],
     };
+  }
+
+  async function flushSlowSqliteQueries() {
+    if (!slowSqliteQueries) return;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    await Promise.race([
+      slowSqliteQueries.flush(),
+      new Promise<void>((resolve) => {
+        timer = setTimeout(resolve, SLOW_QUERY_FLUSH_TIMEOUT_MS);
+      }),
+    ])
+      .catch(() => undefined)
+      .finally(() => clearTimeout(timer));
   }
 
   async function start(
@@ -198,6 +212,7 @@ export function createUtilityChildRuntime(
           }),
       });
     } catch (error) {
+      await flushSlowSqliteQueries();
       if (state === starting) {
         if (starting.closeRequested) {
           state = { kind: "closed" };
@@ -212,10 +227,13 @@ export function createUtilityChildRuntime(
     if (starting.closeRequested) {
       clearSubscriptions();
       rejectPendingCookieRequests();
-      const done = createdOwner.close().finally(() => {
-        state = { kind: "closed" };
-        starting.resolveCloseDone?.();
-      });
+      const done = createdOwner
+        .close()
+        .finally(() => flushSlowSqliteQueries())
+        .finally(() => {
+          state = { kind: "closed" };
+          starting.resolveCloseDone?.();
+        });
       state = { kind: "closing", done };
       await done;
       throw new Error("mail engine is closed");
@@ -255,9 +273,12 @@ export function createUtilityChildRuntime(
         const closingOwner = state.owner;
         clearSubscriptions();
         rejectPendingCookieRequests();
-        const done = closingOwner.close().finally(() => {
-          state = { kind: "closed" };
-        });
+        const done = closingOwner
+          .close()
+          .finally(() => flushSlowSqliteQueries())
+          .finally(() => {
+            state = { kind: "closed" };
+          });
         state = { kind: "closing", done };
         await done;
         return null;

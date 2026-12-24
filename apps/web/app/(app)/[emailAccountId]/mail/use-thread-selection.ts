@@ -15,6 +15,8 @@ export function useThreadSelection(orderedIds: string[]) {
   const [selectedIds, setSelectedIds] = useState<ReadonlySet<string>>(
     () => new Set(),
   );
+  const selectedIdsRef = useRef(selectedIds);
+  selectedIdsRef.current = selectedIds;
   const anchorIndex = useRef<number | null>(null);
   const baseSelection = useRef<ReadonlySet<string> | null>(null);
   const lastToggledIndex = useRef<number | null>(null);
@@ -41,21 +43,24 @@ export function useThreadSelection(orderedIds: string[]) {
     const hadLastToggled = lastToggledIndex.current !== null;
     resetAnchor();
     lastToggledIndex.current = null;
+    const currentSelection = selectedIdsRef.current;
+    const selectedAfter = [...currentSelection].filter((id) =>
+      visibleIds.has(id),
+    ).length;
+    if (currentSelection.size > 0 || hadAnchor || hadLastToggled) {
+      recordMailStateTransition("selection:list_changed", {
+        prevCount: previousIds.length,
+        nextCount: orderedIds.length,
+        selectedBefore: currentSelection.size,
+        selectedAfter,
+        hadAnchor,
+        hadLastToggled,
+      });
+    }
     setSelectedIds((current) => {
-      const pruned = [...current].filter((id) => visibleIds.has(id));
-      if (current.size > 0 || hadAnchor || hadLastToggled) {
-        recordMailStateTransition("selection:list_changed", {
-          prevCount: previousIds.length,
-          nextCount: orderedIds.length,
-          selectedBefore: current.size,
-          selectedAfter: pruned.length,
-          hadAnchor,
-          hadLastToggled,
-        });
-      }
-      if (pruned.length === current.size) return current;
+      if ([...current].every((id) => visibleIds.has(id))) return current;
 
-      return new Set(pruned);
+      return new Set([...current].filter((id) => visibleIds.has(id)));
     });
   }, [orderedIds, resetAnchor]);
 

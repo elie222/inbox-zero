@@ -277,9 +277,19 @@ export function MailShell() {
       const changesThread =
         threadId !== openThreadId || threadAccountId !== openThreadAccountId;
       if (changesThread) {
+        const prevKey = isAllAccounts
+          ? openThreadId && openThreadAccountId
+            ? `${openThreadAccountId}:${openThreadId}`
+            : null
+          : openThreadId;
+        const nextKey = isAllAccounts
+          ? threadId && threadAccountId
+            ? `${threadAccountId}:${threadId}`
+            : null
+          : threadId;
         recordMailStateTransition("reader:open_thread", {
-          prevKey: openThreadId,
-          nextKey: threadId,
+          prevKey,
+          nextKey,
           history,
         });
       }

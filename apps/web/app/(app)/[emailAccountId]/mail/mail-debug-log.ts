@@ -17,6 +17,8 @@ export type MailStateTransitionEvent = {
 
 export const MAX_MAIL_DEBUG_EVENTS = 500;
 
+export const MAIL_DEBUG_STORAGE_KEY = "inbox-zero:mail-debug";
+
 type MailDebugGlobal = {
   getEvents: () => MailStateTransitionEvent[];
   clear: () => void;
@@ -35,12 +37,12 @@ const buffer: Array<MailStateTransitionEvent | undefined> = new Array(
 let writeIndex = 0;
 let count = 0;
 let nextSeq = 0;
-let globalAttached = false;
 
 export function recordMailStateTransition(
   type: MailStateTransitionType,
   details?: Record<string, unknown>,
 ): void {
+  if (!isMailDebugEnabled()) return;
   attachDebugGlobal();
   const event: MailStateTransitionEvent = {
     seq: ++nextSeq,
@@ -71,9 +73,21 @@ export function clearMailStateTransitions(): void {
   count = 0;
 }
 
+function isMailDebugEnabled(): boolean {
+  if (process.env.NODE_ENV !== "production") return true;
+  if (typeof window === "undefined") return false;
+  if ((window as { inboxZeroDesktop?: unknown }).inboxZeroDesktop) {
+    return true;
+  }
+  try {
+    return window.localStorage?.getItem(MAIL_DEBUG_STORAGE_KEY) === "1";
+  } catch {
+    return false;
+  }
+}
+
 function attachDebugGlobal(): void {
-  if (globalAttached || typeof window === "undefined") return;
-  globalAttached = true;
+  if (typeof window === "undefined" || window.__inboxZeroMailDebug) return;
   window.__inboxZeroMailDebug = {
     getEvents: getMailStateTransitions,
     clear: clearMailStateTransitions,
