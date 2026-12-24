@@ -189,6 +189,13 @@ try {
       mailUiPolicy,
       "optimisticArchive",
     ],
+    optimisticArchiveNewMail: [
+      'if (phase === "hiding" && !event.inSource) return "hiding_dropped";',
+      'if (false) return "hiding_dropped";',
+      "noFlashBackAndUndoVisible",
+      mailUiPolicy,
+      "optimisticArchive",
+    ],
     readerAdvanceHijack: [
       "if (input.advancedThreadSettled) return false;",
       "if (false) return false;",

@@ -2,7 +2,11 @@
 // Kept independent of React, browser, and Node globals so scripts/mail-models/
 // can exhaustively verify them with TLA-ts.
 
-export type OptimisticArchivePhase = "visible" | "hiding" | "awaiting_snapshot";
+export type OptimisticArchivePhase =
+  | "visible"
+  | "hiding"
+  | "hiding_dropped"
+  | "awaiting_snapshot";
 
 export type OptimisticArchiveEvent =
   | { type: "submit" }
@@ -17,6 +21,9 @@ export type OptimisticArchiveEvent =
  * pushed mailbox snapshots. Once admitted, the row stays hidden until the
  * source list actually drops it (or an explicit undo restores it), preventing
  * a brief flash-back when the IPC reply resolves ahead of the pushed snapshot.
+ * If the source already dropped the row during `"hiding"`, that observation is
+ * remembered in `"hiding_dropped"` so new mail returning the thread before
+ * admission settles is never hidden.
  */
 export function nextOptimisticArchivePhase(
   phase: OptimisticArchivePhase,
@@ -26,11 +33,15 @@ export function nextOptimisticArchivePhase(
     case "submit":
       return "hiding";
     case "admitted":
+      if (phase === "hiding_dropped") return "visible";
       if (phase !== "hiding") return phase;
       return event.stillInSource ? "awaiting_snapshot" : "visible";
     case "rejected":
-      return phase === "hiding" ? "visible" : phase;
+      return phase === "hiding" || phase === "hiding_dropped"
+        ? "visible"
+        : phase;
     case "source_updated":
+      if (phase === "hiding" && !event.inSource) return "hiding_dropped";
       if (phase === "awaiting_snapshot" && !event.inSource) return "visible";
       return phase;
     case "restored":
@@ -67,7 +78,8 @@ export function shouldRollbackReaderAfterFailedRemoval(input: {
 /**
  * Keeps list focus attached to the same thread key across list insertions and
  * removals, only falling back to a clamped index when the focused thread itself
- * disappears.
+ * disappears. A momentarily empty list preserves the previous focus so a
+ * refresh or search debounce does not reset the cursor to row 0.
  */
 export function reconcileFocusedIndex(input: {
   previousKey: string | undefined;
@@ -75,7 +87,7 @@ export function reconcileFocusedIndex(input: {
   orderedIds: readonly string[];
 }): { key: string | undefined; index: number } {
   if (input.orderedIds.length === 0) {
-    return { key: undefined, index: 0 };
+    return { key: input.previousKey, index: input.focusedIndex };
   }
   if (input.previousKey) {
     const retainedIndex = input.orderedIds.indexOf(input.previousKey);

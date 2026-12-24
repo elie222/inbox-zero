@@ -9,7 +9,7 @@ import { recordMailStateTransition } from "./mail-debug-log";
 import { useStableCallback } from "./use-stable-callback";
 import { getListThreadKey, type ListThread } from "./types";
 
-const AWAITING_SNAPSHOT_FALLBACK_MS = 15_000;
+const AWAITING_SNAPSHOT_FALLBACK_MS = 3000;
 
 export function useOptimisticArchive(
   threads: ListThread[],

@@ -152,15 +152,28 @@ describe("useThreadSelection", () => {
 
   it("preserves shift-click and shift-extend anchors when rows insert above", () => {
     const { result, rerender } = renderHook(
-      ({ ids }) => useThreadSelection(ids),
-      { initialProps: { ids: ["a", "b", "c", "d"] } },
+      ({ ids, view }) => useThreadSelection(ids, view),
+      { initialProps: { ids: ["a", "b", "c", "d"], view: "inbox" } },
     );
 
     act(() => result.current.toggle(1)); // selects "b"
-    // Two rows pop in above "b"
-    rerender({ ids: ["x", "y", "a", "b", "c", "d"] });
+    // Two rows pop in above "b" in the same view
+    rerender({ ids: ["x", "y", "a", "b", "c", "d"], view: "inbox" });
     // Shift-click on "d" (now index 5) selects "b", "c", "d" (not "x"/"y"/"a")
     act(() => result.current.selectRangeTo(5));
     expect([...result.current.selectedIds].sort()).toEqual(["b", "c", "d"]);
+  });
+
+  it("clears shift-click anchors when switching views even if the row exists in both", () => {
+    const { result, rerender } = renderHook(
+      ({ ids, view }) => useThreadSelection(ids, view),
+      { initialProps: { ids: ["a", "b", "c"], view: "inbox:all" } },
+    );
+
+    act(() => result.current.toggle(0)); // selects "a"
+    rerender({ ids: ["a", "b", "c"], view: "inbox:split-1" });
+    // Shift-click on index 2 ("c") must toggle only "c", not range from "a".
+    act(() => result.current.selectRangeTo(2));
+    expect([...result.current.selectedIds].sort()).toEqual(["a", "c"]);
   });
 });

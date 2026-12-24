@@ -620,9 +620,13 @@ export function MailShell() {
       userLabels,
     ],
   );
-  const searchViewIdentity = JSON.stringify([
+  const listViewIdentity = JSON.stringify([
     emailAccountId,
     isAllAccounts,
+    activeSplit?.id ?? null,
+    scopeType ?? null,
+    scopeLabelId ?? null,
+    scopeFolderId ?? null,
     searchQuery,
   ]);
   const orderedIds = useStableOrderedIds(threads);
@@ -681,9 +685,9 @@ export function MailShell() {
   >(undefined);
   useLayoutEffect(() => {
     const prev = previousFocus.current;
-    const sameView = prev?.view === searchViewIdentity;
+    const sameView = prev?.view === listViewIdentity;
     // Keep focus pinned to the same thread key across list insertions/removals
-    // whenever the user didn't explicitly change focusedIndex themselves.
+    // within the same view whenever the user didn't change focusedIndex.
     const next =
       sameView && prev.index === focusedIndex && prev.key
         ? reconcileFocusedIndex({
@@ -693,12 +697,12 @@ export function MailShell() {
           })
         : { key: orderedIds[focusedIndex], index: focusedIndex };
     previousFocus.current = {
-      view: searchViewIdentity,
+      view: listViewIdentity,
       key: next.key,
       index: next.index,
     };
     if (next.index !== focusedIndex) setFocusedIndex(next.index);
-  }, [orderedIds, focusedIndex, searchViewIdentity]);
+  }, [orderedIds, focusedIndex, listViewIdentity]);
   let emptyListMessage: ReactNode;
   if (isSyncing) {
     emptyListMessage = (
@@ -717,7 +721,7 @@ export function MailShell() {
     );
   }
 
-  const selection = useThreadSelection(orderedIds);
+  const selection = useThreadSelection(orderedIds, listViewIdentity);
 
   const clampIndex = useCallback(
     (index: number) =>
@@ -1178,7 +1182,10 @@ export function MailShell() {
     (
       currentThreadKey: string,
       removedThreadKeys: string[],
-    ): { openedKey: string } | { bundleIndex: number } | null => {
+    ):
+      | { openedKey: string; openedReaderKey: string | null }
+      | { bundleIndex: number }
+      | null => {
       const nextThread = getNextThreadAfterRemoval({
         threadIds: orderedIds,
         currentThreadId: currentThreadKey,
@@ -1193,17 +1200,21 @@ export function MailShell() {
       const opensRow =
         nextRow &&
         rowBundles?.get(getListThreadKey(nextRow))?.kind !== "collapsed";
+      const nextSelection = opensRow
+        ? getListThreadSelection(nextRow, emailAccountId)
+        : null;
       // The removed email is leaving the list, and a failed action rolls back
       // by replacing too, so the history never holds it twice.
-      setOpenThread(
-        opensRow ? getListThreadSelection(nextRow, emailAccountId) : null,
-        { history: "replace" },
-      );
-      const outcome = opensRow
-        ? { openedKey: getListThreadKey(nextRow) }
-        : nextRow && nextThread
-          ? { bundleIndex: nextThread.index }
-          : null;
+      setOpenThread(nextSelection, { history: "replace" });
+      const outcome =
+        opensRow && nextSelection
+          ? {
+              openedKey: getListThreadKey(nextRow),
+              openedReaderKey: getThreadSelectionKey(nextSelection),
+            }
+          : nextRow && nextThread
+            ? { bundleIndex: nextThread.index }
+            : null;
       recordMailStateTransition("reader:advance_past", {
         fromKey: currentThreadKey,
         removedCount: removedThreadKeys.length,
@@ -1257,8 +1268,9 @@ export function MailShell() {
             getFocusedIndex() === advancedTo.bundleIndex);
       const advancedThreadSettled = Boolean(
         advancedTo &&
-          "openedKey" in advancedTo &&
-          getVisibleReaderThreadKey() === advancedTo.openedKey,
+          "openedReaderKey" in advancedTo &&
+          advancedTo.openedReaderKey !== null &&
+          getVisibleReaderThreadKey() === advancedTo.openedReaderKey,
       );
       if (
         shouldRollbackReaderAfterFailedRemoval({

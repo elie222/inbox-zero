@@ -11,7 +11,10 @@ import { recordMailStateTransition } from "./mail-debug-log";
  * appearing or disappearing above the selection never corrupt an active
  * `Shift+J/K` or `Shift+Click` range.
  */
-export function useThreadSelection(orderedIds: string[]) {
+export function useThreadSelection(
+  orderedIds: string[],
+  viewIdentity?: string,
+) {
   const [selectedIds, setSelectedIds] = useState<ReadonlySet<string>>(
     () => new Set(),
   );
@@ -21,6 +24,7 @@ export function useThreadSelection(orderedIds: string[]) {
   const baseSelection = useRef<ReadonlySet<string> | null>(null);
   const lastToggledKey = useRef<string | null>(null);
   const previousOrderedIds = useRef(orderedIds);
+  const previousViewIdentity = useRef(viewIdentity);
 
   const resetAnchor = useCallback(() => {
     anchorKey.current = null;
@@ -34,9 +38,11 @@ export function useThreadSelection(orderedIds: string[]) {
   }, [resetAnchor]);
 
   useEffect(() => {
+    const viewChanged = previousViewIdentity.current !== viewIdentity;
+    previousViewIdentity.current = viewIdentity;
     const previousIds = previousOrderedIds.current;
     previousOrderedIds.current = orderedIds;
-    if (hasSameOrder(previousIds, orderedIds)) return;
+    if (!viewChanged && hasSameOrder(previousIds, orderedIds)) return;
 
     const currentSelection = selectedIdsRef.current;
     const hadAnchor = anchorKey.current !== null;
@@ -44,9 +50,12 @@ export function useThreadSelection(orderedIds: string[]) {
     const reconciled = reconcileSelectionAnchors({
       orderedIds,
       selectedIds: [...currentSelection],
-      anchorKey: anchorKey.current,
-      baseSelection: baseSelection.current ? [...baseSelection.current] : null,
-      lastToggledKey: lastToggledKey.current,
+      anchorKey: viewChanged ? null : anchorKey.current,
+      baseSelection:
+        !viewChanged && baseSelection.current
+          ? [...baseSelection.current]
+          : null,
+      lastToggledKey: viewChanged ? null : lastToggledKey.current,
     });
     anchorKey.current = reconciled.anchorKey;
     baseSelection.current = reconciled.baseSelection
@@ -75,7 +84,7 @@ export function useThreadSelection(orderedIds: string[]) {
       }
       return new Set(reconciled.selectedIds);
     });
-  }, [orderedIds]);
+  }, [orderedIds, viewIdentity]);
 
   const toggle = useCallback(
     (index: number) => {

@@ -30,6 +30,35 @@ describe("mail-ui-policy", () => {
     expect(phase).toBe("visible");
   });
 
+  it("remembers source removal during hiding so new mail before admission is not hidden", () => {
+    let phase = nextOptimisticArchivePhase("visible", { type: "submit" });
+    phase = nextOptimisticArchivePhase(phase, {
+      type: "source_updated",
+      inSource: false,
+    });
+    expect(phase).toBe("hiding_dropped");
+    // New mail brings the thread back before admission resolves.
+    phase = nextOptimisticArchivePhase(phase, {
+      type: "source_updated",
+      inSource: true,
+    });
+    phase = nextOptimisticArchivePhase(phase, {
+      type: "admitted",
+      stillInSource: true,
+    });
+    expect(phase).toBe("visible");
+  });
+
+  it("preserves focus key across a momentarily empty list", () => {
+    expect(
+      reconcileFocusedIndex({
+        previousKey: "b",
+        focusedIndex: 2,
+        orderedIds: [],
+      }),
+    ).toEqual({ key: "b", index: 2 });
+  });
+
   it("never rolls back the reader once the advanced thread settled or elapsed time exceeded the threshold", () => {
     expect(
       shouldRollbackReaderAfterFailedRemoval({
