@@ -1,6 +1,7 @@
 import { useLingui } from "@lingui/react/macro";
 import { useLayoutEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
+import { recordMailStateTransition } from "./mail-debug-log";
 import { useStableCallback } from "./use-stable-callback";
 import { getListThreadKey, type ListThread } from "./types";
 
@@ -12,6 +13,8 @@ export function useOptimisticArchive(
   const { t } = useLingui();
   const [pending, setPending] = useState(new Set<string>());
   const rowPositions = useRef<Map<string, number> | undefined>(undefined);
+  const latestThreads = useRef(threads);
+  latestThreads.current = threads;
   const visibleThreads = useMemo(
     () =>
       enabled && pending.size > 0
@@ -59,17 +62,43 @@ export function useOptimisticArchive(
   const archive = useStableCallback(
     async (keys: string[], submit: (keys: string[]) => Promise<string[]>) => {
       const scopedKeys = keys.map((key) => JSON.stringify([scope, key]));
+      const startedAt = performance.now();
       if (enabled) {
         if (keys.length === 1)
           rowPositions.current = animateArchiveRow(keys[0]);
         setPending((current) => new Set([...current, ...scopedKeys]));
       }
+      recordMailStateTransition("optimistic_archive:hide", {
+        count: keys.length,
+        keys: keys.slice(0, 10),
+        enabled,
+      });
+      let queued: string[] | null = null;
       try {
-        return await submit(keys);
+        queued = await submit(keys);
+        return queued;
       } catch {
+        recordMailStateTransition("optimistic_archive:error", {
+          count: keys.length,
+          durationMs: Math.round(performance.now() - startedAt),
+        });
         toast.error(t`Couldn't queue archiving`);
         return [];
       } finally {
+        if (queued !== null) {
+          const sourceKeys = new Set(
+            latestThreads.current.map(getListThreadKey),
+          );
+          const stillInSourceCount = queued.filter((key) =>
+            sourceKeys.has(key),
+          ).length;
+          recordMailStateTransition("optimistic_archive:settled", {
+            count: keys.length,
+            queuedCount: queued.length,
+            stillInSourceCount,
+            durationMs: Math.round(performance.now() - startedAt),
+          });
+        }
         setPending((current) => {
           if (!scopedKeys.some((key) => current.has(key))) return current;
           const next = new Set(current);
