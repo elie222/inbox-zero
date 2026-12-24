@@ -17,6 +17,7 @@ import {
 import {
   createDesktopMailStore,
   nodeMailCrypto,
+  type SlowSqliteQueryObserver,
   type SqliteTransactionTimer,
 } from "./sqlite";
 import { desktopStoragePressure } from "./storage-pressure";
@@ -111,6 +112,7 @@ type OwnedEngineInput = {
   /** The loop keeps retrying after a failed run; the host decides whether to report it. */
   onEngineError?: (error: unknown) => void;
   onSqliteTransaction?: SqliteTransactionTimer;
+  onSlowSqliteQuery?: SlowSqliteQueryObserver;
   followMailboxSignal?: (
     accountId: string,
     signal: AbortSignal,
@@ -126,6 +128,9 @@ async function createOwnedEngine(input: OwnedEngineInput): Promise<{
   const store = await createDesktopMailStore(
     input.databasePath,
     input.onSqliteTransaction,
+    input.onSlowSqliteQuery
+      ? { onSlowQuery: input.onSlowSqliteQuery }
+      : undefined,
   );
   const engine = createMailEngine({
     store,

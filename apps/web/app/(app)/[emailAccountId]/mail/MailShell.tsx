@@ -86,6 +86,7 @@ import {
   type ThreadActionTarget,
   useThreadActions,
 } from "@/app/(app)/[emailAccountId]/mail/use-thread-actions";
+import { recordMailStateTransition } from "@/app/(app)/[emailAccountId]/mail/mail-debug-log";
 import { useOptimisticArchive } from "@/app/(app)/[emailAccountId]/mail/use-optimistic-archive";
 import { useOptionalMailClient } from "@inboxzero/mail-react/MailEngineProvider";
 import { MailProductFrame } from "@inboxzero/mail-ui/MailProductFrame";
@@ -275,6 +276,13 @@ export function MailShell() {
         isAllAccounts && selection ? selection.emailAccountId : null;
       const changesThread =
         threadId !== openThreadId || threadAccountId !== openThreadAccountId;
+      if (changesThread) {
+        recordMailStateTransition("reader:open_thread", {
+          prevKey: openThreadId,
+          nextKey: threadId,
+          history,
+        });
+      }
       return setOpenThreadQuery(
         { "thread-id": threadId, "thread-account-id": threadAccountId },
         { history: changesThread ? history : "replace" },
@@ -1011,7 +1019,15 @@ export function MailShell() {
           ? (getThreadSelectionKey(selection) ?? undefined)
           : selection.threadId,
       );
-      if (wasOpen || layout === "split" || openThreadId) {
+      const opensReader = Boolean(
+        wasOpen || layout === "split" || openThreadId,
+      );
+      recordMailStateTransition("reader:restore_undo", {
+        restoredKey: target.key,
+        count: targets.length,
+        openedReader: opensReader,
+      });
+      if (opensReader) {
         setReplyToMessageId(undefined);
         setForwardToMessageId(undefined);
         setOpenThread(selection);
@@ -1153,8 +1169,19 @@ export function MailShell() {
         opensRow ? getListThreadSelection(nextRow, emailAccountId) : null,
         { history: "replace" },
       );
-      if (opensRow) return { openedKey: getListThreadKey(nextRow) };
-      return nextRow && nextThread ? { bundleIndex: nextThread.index } : null;
+      const outcome = opensRow
+        ? { openedKey: getListThreadKey(nextRow) }
+        : nextRow && nextThread
+          ? { bundleIndex: nextThread.index }
+          : null;
+      recordMailStateTransition("reader:advance_past", {
+        fromKey: currentThreadKey,
+        removedCount: removedThreadKeys.length,
+        openedKey: outcome && "openedKey" in outcome ? outcome.openedKey : null,
+        bundleIndex:
+          outcome && "bundleIndex" in outcome ? outcome.bundleIndex : null,
+      });
+      return outcome;
     },
   );
   const runOn = useStableCallback(
@@ -1199,6 +1226,11 @@ export function MailShell() {
           : getOpenThreadKey() === null &&
             getFocusedIndex() === advancedTo.bundleIndex);
       if (removedOpenThreadKey && !queuedOpenThread && stayedWhereAdvanced) {
+        recordMailStateTransition("reader:rollback", {
+          restoredKey: removedOpenThreadKey,
+          stayedWhereAdvanced,
+          queuedCount: queuedThreadKeys.length,
+        });
         setFocusedIndex(focusedIndex);
         setOpenThread(openThreadSelection, { history: "replace" });
       }

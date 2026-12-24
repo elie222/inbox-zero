@@ -11,6 +11,7 @@ import { createRoutedBackendPorts } from "./backend";
 import { followMailboxSignal } from "./mailbox-signals";
 import { createDesktopMailOwner, type DesktopMailOwner } from "./owner";
 import { createOriginMailRequest } from "./request";
+import { createSlowSqliteQueryLogger, type SlowSqliteQuery } from "./sqlite";
 
 // Under the host's health timeout, leaving room for the reply.
 const SYNC_FRESHNESS_TIMEOUT_MS = 1000;
@@ -48,6 +49,8 @@ export type ChildHealth = {
   mailCommandMs: DurationSummary | null;
   /** One entry per local account, with no account ids. Null before the engine starts. */
   mailSync: MailSyncFreshness[] | null;
+  /** SQLite statements that exceeded the slow-query threshold since the last drain. */
+  slowSqliteQueries: SlowSqliteQuery[];
 };
 
 type RuntimeState =
@@ -82,6 +85,8 @@ export function createUtilityChildRuntime(
   const sqliteReads = createDurationRecorder();
   const sqliteWrites = createDurationRecorder();
   const mailCommands = createDurationRecorder();
+  let slowSqliteQueries: ReturnType<typeof createSlowSqliteQueryLogger> | null =
+    null;
 
   // Session cookies stay in the main process; it answers per request.
   function requestCookieHeader(url: string) {
@@ -135,6 +140,7 @@ export function createUtilityChildRuntime(
       sqliteWriteMs: sqliteWrites.drain(),
       mailCommandMs: mailCommands.drain(),
       mailSync,
+      slowSqliteQueries: slowSqliteQueries?.drain() ?? [],
     };
   }
 
@@ -154,6 +160,9 @@ export function createUtilityChildRuntime(
       closeDone: null,
     };
     state = starting;
+
+    const slowQueryLogger = createSlowSqliteQueryLogger(message.databasePath);
+    slowSqliteQueries = slowQueryLogger;
 
     let createdOwner: DesktopMailOwner;
     try {
@@ -178,6 +187,7 @@ export function createUtilityChildRuntime(
         },
         onSqliteTransaction: (kind, durationMs) =>
           (kind === "read" ? sqliteReads : sqliteWrites).record(durationMs),
+        onSlowSqliteQuery: (entry) => slowQueryLogger.record(entry),
         followMailboxSignal: (accountId, signal, onChange) =>
           followMailboxSignal({
             origin: message.origin,

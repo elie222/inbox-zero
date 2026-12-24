@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { recordMailStateTransition } from "./mail-debug-log";
 
 /**
  * Row selection for the mail list.
@@ -36,12 +37,25 @@ export function useThreadSelection(orderedIds: string[]) {
     if (hasSameOrder(previousIds, orderedIds)) return;
 
     const visibleIds = new Set(orderedIds);
+    const hadAnchor = anchorIndex.current !== null;
+    const hadLastToggled = lastToggledIndex.current !== null;
     resetAnchor();
     lastToggledIndex.current = null;
     setSelectedIds((current) => {
-      if ([...current].every((id) => visibleIds.has(id))) return current;
+      const pruned = [...current].filter((id) => visibleIds.has(id));
+      if (current.size > 0 || hadAnchor || hadLastToggled) {
+        recordMailStateTransition("selection:list_changed", {
+          prevCount: previousIds.length,
+          nextCount: orderedIds.length,
+          selectedBefore: current.size,
+          selectedAfter: pruned.length,
+          hadAnchor,
+          hadLastToggled,
+        });
+      }
+      if (pruned.length === current.size) return current;
 
-      return new Set([...current].filter((id) => visibleIds.has(id)));
+      return new Set(pruned);
     });
   }, [orderedIds, resetAnchor]);
 
