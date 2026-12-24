@@ -220,8 +220,9 @@ export function normalizeOutlookSearchInput({
     ? stripStandaloneOutlookStateTerms(normalizedQuery).trim()
     : normalizedQuery;
   const explicitFromEmail = fromEmail?.trim() || null;
-  const queryFromEmail =
-    getStandaloneSenderEmailFromOutlookQuery(queryWithoutState);
+  const extractedSender =
+    extractSenderEmailFromFilterOnlyOutlookQuery(queryWithoutState);
+  const queryFromEmail = extractedSender?.fromEmail ?? null;
   if (
     explicitFromEmail &&
     queryFromEmail &&
@@ -230,7 +231,10 @@ export function normalizeOutlookSearchInput({
     throw new Error("Sender filters conflict. Use one exact sender address.");
   }
   const effectiveFromEmail = explicitFromEmail ?? queryFromEmail;
-  const scopeCandidate = getOutlookFieldScopeCandidate(queryWithoutState);
+  const remainingAfterSender = extractedSender
+    ? extractedSender.remainingQuery
+    : queryWithoutState;
+  const scopeCandidate = getOutlookFieldScopeCandidate(remainingAfterSender);
   if (scopeCandidate) {
     const explicitScope =
       scopeCandidate.field === "folder" ? folderName : categoryName;
@@ -242,7 +246,7 @@ export function normalizeOutlookSearchInput({
   }
 
   return {
-    query: scopeCandidate || queryFromEmail ? "" : queryWithoutState,
+    query: scopeCandidate ? "" : remainingAfterSender,
     fromEmail: effectiveFromEmail,
     readState: inferredReadState,
     categoryName:
@@ -252,11 +256,40 @@ export function normalizeOutlookSearchInput({
   };
 }
 
-function getStandaloneSenderEmailFromOutlookQuery(query: string) {
-  const match = query
-    .trim()
-    .match(/^from\s*:\s*["']?([A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,})["']?$/i);
-  return match?.[1] ?? null;
+function extractSenderEmailFromFilterOnlyOutlookQuery(query: string) {
+  const trimmed = query.trim();
+  const standaloneMatch = trimmed.match(
+    /^from\s*:\s*["']?([A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,})["']?$/i,
+  );
+  if (standaloneMatch?.[1]) {
+    return { fromEmail: standaloneMatch[1], remainingQuery: "" };
+  }
+
+  // Also lift `from:email` when the only other clauses are date comparisons so
+  // the query can execute through native OData $filter instead of $search.
+  const senderMatches = Array.from(
+    trimmed.matchAll(
+      /\bfrom\s*:\s*["']?([A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,})["']?/gi,
+    ),
+  );
+  if (senderMatches.length !== 1 || !senderMatches[0][1]) return null;
+
+  const withoutSender = trimmed
+    .replace(senderMatches[0][0], " ")
+    .replace(/\bAND\s+AND\b/gi, "AND")
+    .replace(/^\s*AND\b|\bAND\s*$/gi, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+  const withoutSenderAndDates = stripOutlookComparisonFilters(withoutSender)
+    .replace(/\bAND\b/gi, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+  if (withoutSenderAndDates.length > 0) return null;
+
+  return {
+    fromEmail: senderMatches[0][1],
+    remainingQuery: withoutSender,
+  };
 }
 
 function formatQueryWithFromEmail(

@@ -15,6 +15,7 @@ const EMAIL_ID_FIELDS = ["threadId", "threadIds", "messageId", "messageIds"];
 const EMAIL_ID_KEY = /(?:thread|message)Ids?$/i;
 const THREAD_ID_KEY = /threadIds?$/i;
 const TEXT_TOKEN_SEPARATOR = /[\s"'`<>,;:()[\]{}|]+/;
+const URL_SEGMENT_SEPARATOR = /[/#?&]+/;
 
 // Wraps every chat tool so that mistakes the model can fix come back as
 // readable tool results instead of opaque SDK errors or repeated side effects.
@@ -195,8 +196,22 @@ function collectSeenIds(messages: ModelMessage[]) {
   const addText = (text: string) => {
     for (const token of text.split(TEXT_TOKEN_SEPARATOR)) {
       if (!token) continue;
+      const trimmed = token.replace(/\.+$/, "");
       seenIds.add(token);
-      seenIds.add(token.replace(/\.+$/, ""));
+      seenIds.add(trimmed);
+      if (URL_SEGMENT_SEPARATOR.test(trimmed)) {
+        for (const segment of trimmed.split(URL_SEGMENT_SEPARATOR)) {
+          if (!segment) continue;
+          seenIds.add(segment);
+          if (segment.includes("%")) {
+            try {
+              seenIds.add(decodeURIComponent(segment));
+            } catch {
+              // Ignore malformed percent-encoding in free text.
+            }
+          }
+        }
+      }
     }
   };
   const addId = (key: string, id: string) => {

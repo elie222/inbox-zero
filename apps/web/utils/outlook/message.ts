@@ -660,15 +660,24 @@ export async function queryBatchMessages(
   const rawSearchQuery = options.mailboxSearch
     ? outlookMailboxText(options.mailboxSearch)
     : stripStandaloneOutlookStateTerms(searchQuery?.trim() || "").trim();
+  const parsedQueryDateFilters = options.mailboxSearch
+    ? null
+    : parsePureOutlookDateFilters(rawSearchQuery);
+  const effectiveDateFilters = [
+    ...(dateFilters ?? []),
+    ...(parsedQueryDateFilters ?? []),
+  ];
   const { sanitized: cleanedSearchQuery, wasSanitized } = options.mailboxSearch
     ? { sanitized: rawSearchQuery, wasSanitized: false }
-    : sanitizeOutlookSearchQuery(rawSearchQuery);
+    : parsedQueryDateFilters
+      ? { sanitized: "", wasSanitized: false }
+      : sanitizeOutlookSearchQuery(rawSearchQuery);
   const effectiveSearchQuery = cleanedSearchQuery || undefined;
 
   logger.info("Building Outlook request", {
     maxResults,
     hasSearchQuery: !!effectiveSearchQuery,
-    hasDateFilters: !!(dateFilters && dateFilters.length > 0),
+    hasDateFilters: effectiveDateFilters.length > 0,
     pageToken,
     folderId,
     hasMetadataFilters: metadataSearch.odataFilters.length > 0,
@@ -682,7 +691,7 @@ export async function queryBatchMessages(
 
   // Determine if we have a search query vs pure filters
   const hasSearchQuery = !!effectiveSearchQuery;
-  const hasDateFilters = !!(dateFilters && dateFilters.length > 0);
+  const hasDateFilters = effectiveDateFilters.length > 0;
 
   // Only apply folder filtering if a specific folderId is requested
   // API already excludes Junk/Deleted by default, and drafts are filtered in convertMessages
@@ -771,7 +780,7 @@ export async function queryBatchMessages(
 
     // Add date filters if provided
     if (hasDateFilters) {
-      filters.push(...dateFilters!);
+      filters.push(...effectiveDateFilters);
     }
 
     const combinedFilter =
@@ -780,7 +789,7 @@ export async function queryBatchMessages(
     logger.info("Using filter path", {
       folderFilter,
       metadataFilters: metadataSearch.odataFilters,
-      dateFilters: dateFilters || [],
+      dateFilters: effectiveDateFilters,
       hasSenderFilter: !!normalizedFromEmail,
     });
 
@@ -789,9 +798,15 @@ export async function queryBatchMessages(
       request = request.filter(encodeODataFilter(combinedFilter));
     }
 
-    // Graph rejects $orderby combined with $filter on sender or metadata
-    // properties (InefficientFilter), so only sort when those are absent
-    if (!metadataSearch.odataFilters.length && !options.fromEmail) {
+    // Graph rejects $orderby combined with $filter on sender, metadata,
+    // or non-receivedDateTime properties (InefficientFilter), so only sort when those are absent
+    if (
+      !metadataSearch.odataFilters.length &&
+      !options.fromEmail &&
+      !effectiveDateFilters.some(
+        (filter) => !filter.startsWith("receivedDateTime "),
+      )
+    ) {
       request = request.orderby("receivedDateTime DESC");
     }
 
@@ -1534,4 +1549,80 @@ function nextMessagePage(
   if (!next)
     logger.warn("Stopping Outlook pagination on a non-advancing next link");
   return next;
+}
+
+const PURE_OUTLOOK_DATE_CLAUSE_PATTERN =
+  /^(received(?:DateTime)?|sent(?:DateTime)?)\s*(>=|<=|>|<)\s*(\S+)(?:\s+(?:AND\s+)?)?/i;
+const ISO_DATE_ONLY_PATTERN = /^(\d{4})-(\d{2})-(\d{2})$/;
+const ISO_DATE_TIME_PATTERN =
+  /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:\d{2})$/i;
+
+// Converts a query composed solely of received/sent date comparisons (e.g.
+// `received>=2026-04-01`) into OData $filter clauses so Graph can evaluate them
+// alongside sender/folder/read-state filters without fragile KQL $search.
+function parsePureOutlookDateFilters(query: string): string[] | null {
+  let remaining = query.trim();
+  if (!remaining) return null;
+
+  const filters: string[] = [];
+  while (remaining.length > 0) {
+    const match = remaining.match(PURE_OUTLOOK_DATE_CLAUSE_PATTERN);
+    if (!match) return null;
+
+    const [, rawField, operator, rawDate] = match;
+    const clause = toODataDateFilter(rawField, operator, rawDate);
+    if (!clause) return null;
+
+    filters.push(clause);
+    remaining = remaining.slice(match[0].length);
+  }
+
+  return filters.length > 0 ? filters : null;
+}
+
+function toODataDateFilter(
+  rawField: string,
+  operator: string,
+  rawDate: string,
+): string | null {
+  const field = rawField.toLowerCase().startsWith("sent")
+    ? "sentDateTime"
+    : "receivedDateTime";
+  const dateOnlyMatch = rawDate.match(ISO_DATE_ONLY_PATTERN);
+  if (dateOnlyMatch) {
+    const [, yearStr, monthStr, dayStr] = dateOnlyMatch;
+    const year = Number(yearStr);
+    const month = Number(monthStr);
+    const day = Number(dayStr);
+    const startOfDay = new Date(Date.UTC(year, month - 1, day));
+    if (
+      startOfDay.getUTCFullYear() !== year ||
+      startOfDay.getUTCMonth() + 1 !== month ||
+      startOfDay.getUTCDate() !== day
+    ) {
+      return null;
+    }
+
+    if (operator === ">=") return `${field} ge ${startOfDay.toISOString()}`;
+    if (operator === "<") return `${field} lt ${startOfDay.toISOString()}`;
+
+    const nextDay = new Date(Date.UTC(year, month - 1, day + 1));
+    if (operator === "<=") return `${field} lt ${nextDay.toISOString()}`;
+    if (operator === ">") return `${field} ge ${nextDay.toISOString()}`;
+    return null;
+  }
+
+  if (!ISO_DATE_TIME_PATTERN.test(rawDate)) return null;
+  const parsed = new Date(rawDate);
+  if (Number.isNaN(parsed.getTime())) return null;
+
+  const odataOperator =
+    operator === ">="
+      ? "ge"
+      : operator === ">"
+        ? "gt"
+        : operator === "<="
+          ? "le"
+          : "lt";
+  return `${field} ${odataOperator} ${parsed.toISOString()}`;
 }
