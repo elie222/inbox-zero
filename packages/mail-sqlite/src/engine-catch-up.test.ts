@@ -8,6 +8,7 @@ import type { ProviderChange } from "@inboxzero/mail-core/sync";
 import { createNodeSqliteDriver } from "./node-sqlite";
 import { createSqliteMailStore } from "./store";
 
+const initialTimeMs = 1000;
 const session = { accountId: "acc-1", generation: "g1" };
 
 describe("engine catch-up after a long gap", () => {
@@ -18,18 +19,18 @@ describe("engine catch-up after a long gap", () => {
       store,
       source: source.port,
       executor: idleExecutor(),
-      runtime: createHostRuntime({ nowMs: () => 1000 }),
+      runtime: createHostRuntime({ nowMs: () => initialTimeMs }),
     });
 
     for (let run = 0; run < 3; run += 1) {
-      await engine.runUntil(Date.now() + 2000);
+      await engine.runUntil(initialTimeMs + 2000);
     }
 
     expect(await inboxSubjects(store)).toContain("newest");
     expect(source.historyReads()).toBeLessThan(40);
 
     for (let run = 0; run < 45; run += 1) {
-      await engine.runUntil(Date.now() + 2000);
+      await engine.runUntil(initialTimeMs + 2000);
     }
 
     // The newest page does not move the checkpoint, so the replay still
@@ -53,7 +54,7 @@ describe("engine catch-up after a long gap", () => {
       failedNewestReads: 1,
       failure,
     });
-    let nowMs = 1000;
+    let nowMs = initialTimeMs;
     const engine = createMailEngine({
       store,
       source: source.port,
@@ -65,7 +66,7 @@ describe("engine catch-up after a long gap", () => {
     for (let run = 0; run < 6; run += 1) {
       // A thrown read fails the sync lane, which retries after a backoff.
       nowMs += 60_000;
-      await engine.runUntil(Date.now() + 2000).catch((error) => {
+      await engine.runUntil(nowMs + 2000).catch((error) => {
         errors.push(error);
       });
     }
@@ -87,11 +88,11 @@ describe("engine catch-up after a long gap", () => {
       store,
       source: source.port,
       executor: idleExecutor(),
-      runtime: createHostRuntime({ nowMs: () => 1000 }),
+      runtime: createHostRuntime({ nowMs: () => initialTimeMs }),
     });
 
     for (let run = 0; run < 4; run += 1) {
-      await engine.runUntil(Date.now() + 2000);
+      await engine.runUntil(initialTimeMs + 2000);
     }
 
     expect(await streamCheckpoint(store)).toBe("h-2");
@@ -128,7 +129,7 @@ describe("engine catch-up after a long gap", () => {
       },
     ]);
 
-    await engine.runUntil(Date.now() + 2000);
+    await engine.runUntil(nowMs + 2000);
     nowMs += 30_000;
 
     expect(await engine.getSyncFreshness()).toEqual([
@@ -141,7 +142,7 @@ describe("engine catch-up after a long gap", () => {
     ]);
 
     for (let run = 0; run < 4; run += 1) {
-      await engine.runUntil(Date.now() + 2000);
+      await engine.runUntil(nowMs + 2000);
     }
     nowMs += 1000;
 
@@ -164,13 +165,13 @@ describe("engine catch-up after a long gap", () => {
       store,
       source: deletionSource("deleted-during-catch-up"),
       executor: idleExecutor(),
-      runtime: createHostRuntime({ nowMs: () => 1000 }),
+      runtime: createHostRuntime({ nowMs: () => initialTimeMs }),
     });
 
     expect(await inboxSubjects(store)).toContain("deleted-during-catch-up");
 
     for (let run = 0; run < 3; run += 1) {
-      await engine.runUntil(Date.now() + 2000);
+      await engine.runUntil(initialTimeMs + 2000);
     }
 
     expect(await inboxSubjects(store)).not.toContain("deleted-during-catch-up");
