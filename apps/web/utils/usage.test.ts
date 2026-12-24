@@ -347,6 +347,44 @@ describe("calculateUsageCost", () => {
     ).toBeCloseTo(0.6 * readPerM + 0.4 * writePerM, 12);
   });
 
+  it.each([
+    ["global.anthropic.claude-sonnet-5-6", 1, 0.1],
+    ["anthropic.claude-sonnet-5-5", 1, 0.1],
+    ["us.anthropic.claude-sonnet-5-6", 1.1, 0.1],
+    ["eu.anthropic.claude-sonnet-5", 1.1, 0.2],
+  ])("prices Bedrock %s at %sx Anthropic's rates", (model, multiplier, cachedInputPerM) => {
+    const usage = languageModelUsage({
+      inputTokens: 1_000_000,
+      cachedInputTokens: 600_000,
+      cacheWriteTokens: 200_000,
+      outputTokens: 1_000_000,
+      totalTokens: 2_000_000,
+    });
+
+    expect(
+      calculateUsageCost({ provider: "bedrock", model, usage }),
+    ).toBeCloseTo(
+      multiplier * (0.2 * 2 + 0.6 * cachedInputPerM + 0.2 * 2.5 + 10),
+      12,
+    );
+  });
+
+  it("applies the Bedrock regional premium to Haiku 5.5 long-context rates", () => {
+    const usage = languageModelUsage({
+      inputTokens: 100_000,
+      outputTokens: 1000,
+      totalTokens: 101_000,
+    });
+
+    expect(
+      calculateUsageCost({
+        provider: "bedrock",
+        model: "us.anthropic.claude-haiku-5-5",
+        usage,
+      }),
+    ).toBeCloseTo((100_000 * 0.55 + 1000 * 2.75) / 1_000_000, 12);
+  });
+
   it("applies Haiku 5.5 long-context rates from 100k prompt tokens", () => {
     const usage = languageModelUsage({
       inputTokens: 100_000,
