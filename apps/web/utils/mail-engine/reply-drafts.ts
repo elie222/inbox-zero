@@ -356,7 +356,13 @@ export async function getReplyDraftForSession(
   if (current || !legacyIdentity || !mode) return current;
   const legacy = await getReplyDraft(legacyIdentity);
   if (!legacy?.content || getReplyDraftMode(legacy) !== mode) return;
-  return migrateLegacyReplyDraft(identity, legacyIdentity, legacy, mode);
+  return migrateLegacyReplyDraft(
+    identity,
+    legacyIdentity,
+    legacy,
+    legacy.content,
+    mode,
+  );
 }
 
 export function getReplyDraftMode(draft: StoredReplyDraft) {
@@ -465,12 +471,19 @@ export async function getReplyDrafts(
       if (!legacy?.content) return;
       const mode = getReplyDraftMode(legacy);
       if (mode === "reply" && !reply) {
-        await migrateLegacyReplyDraft(replyId, legacyIdentity, legacy, "reply");
+        await migrateLegacyReplyDraft(
+          replyId,
+          legacyIdentity,
+          legacy,
+          legacy.content,
+          "reply",
+        );
       } else if (mode === "forward" && !forward) {
         await migrateLegacyReplyDraft(
           forwardId,
           legacyIdentity,
           legacy,
+          legacy.content,
           "forward",
         );
       }
@@ -1937,10 +1950,10 @@ function withProviderReferences(
 function migrateLegacyReplyDraft(
   identity: ReplyDraftIdentity,
   legacyIdentity: ReplyDraftIdentity,
-  legacy: StoredReplyDraft & { content: ReplyDraftContent },
+  legacy: StoredReplyDraft,
+  legacyContent: ReplyDraftContent,
   mode: ReplyDraftMode,
 ) {
-  const legacyContent = legacy.content;
   const epoch = currentEpoch(identity.emailAccountId);
   return enqueueDraftWrite(identity, async () => {
     if (currentEpoch(identity.emailAccountId) !== epoch) return;
