@@ -2,6 +2,7 @@ import type {
   AssistantModelMessage,
   JSONValue,
   ModelMessage,
+  ReasoningPart,
   ToolResultPart,
 } from "ai";
 import {
@@ -42,7 +43,7 @@ export function trimStaleToolResults(messages: ModelMessage[]) {
 
   return messages.flatMap((message): ModelMessage[] => {
     if (message.role === "assistant" && passedTrimmedResult) {
-      return withoutReasoning(message);
+      return withoutSignedReasoning(message);
     }
     if (message.role !== "tool") return [message];
 
@@ -61,15 +62,26 @@ export function trimStaleToolResults(messages: ModelMessage[]) {
   });
 }
 
-// Anthropic binds each reasoning signature to the exact content before it, so reasoning that followed a shortened result would be rejected.
-function withoutReasoning(
+// A reasoning signature is bound to the exact content before it, so signed reasoning that followed a shortened result would be rejected.
+function withoutSignedReasoning(
   message: AssistantModelMessage,
 ): AssistantModelMessage[] {
   if (typeof message.content === "string") return [message];
 
-  const content = message.content.filter((part) => part.type !== "reasoning");
+  const content = message.content.filter(
+    (part) => part.type !== "reasoning" || !isSigned(part.providerOptions),
+  );
   return content.length > 0 ? [{ ...message, content }] : [];
 }
+
+function isSigned(providerOptions: ReasoningPart["providerOptions"]) {
+  return SIGNED_REASONING_PROVIDERS.some((provider) => {
+    const metadata = providerOptions?.[provider];
+    return metadata?.signature != null || metadata?.redactedData != null;
+  });
+}
+
+const SIGNED_REASONING_PROVIDERS = ["anthropic", "bedrock", "amazonBedrock"];
 
 function isTrimmable(part: ToolResultPart) {
   const { output } = part;

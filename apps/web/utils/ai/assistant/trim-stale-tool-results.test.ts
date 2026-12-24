@@ -1,4 +1,4 @@
-import type { ModelMessage } from "ai";
+import type { JSONValue, ModelMessage } from "ai";
 import { describe, expect, it } from "vitest";
 import {
   RECENT_TOOL_RESULTS_TO_KEEP,
@@ -115,13 +115,17 @@ describe("trimStaleToolResults", () => {
     expect(trimStaleToolResults(messages)).toBe(messages);
   });
 
-  it("drops reasoning that followed a result it shortened", () => {
+  it.each([
+    ["an Anthropic signature", { anthropic: { signature: "sig" } }],
+    ["Anthropic redacted data", { anthropic: { redactedData: "data" } }],
+    ["a Bedrock signature", { bedrock: { signature: "sig" } }],
+  ])("drops reasoning with %s that followed a result it shortened", (_, providerOptions) => {
     const [request, ...rounds] = buildLargeTurn();
     const messages = [
       request,
-      withReasoning(rounds[0], "before-trim"),
+      withReasoning(rounds[0], "before-trim", providerOptions),
       ...rounds.slice(1, 4),
-      withReasoning(rounds[4], "after-trim"),
+      withReasoning(rounds[4], "after-trim", providerOptions),
       ...rounds.slice(5),
     ];
 
@@ -129,6 +133,20 @@ describe("trimStaleToolResults", () => {
 
     expect(getReasoningTexts(trimmed)).toEqual(["before-trim"]);
     expect(getToolCallIds(trimmed)).toEqual(getToolCallIds(messages));
+  });
+
+  it("keeps unsigned reasoning after a result it shortened", () => {
+    const [request, ...rounds] = buildLargeTurn();
+    const messages = [
+      request,
+      ...rounds.slice(0, 4),
+      withReasoning(rounds[4], "unsigned", undefined),
+      ...rounds.slice(5),
+    ];
+
+    const trimmed = trimStaleToolResults(messages);
+
+    expect(getReasoningTexts(trimmed)).toEqual(["unsigned"]);
   });
 
   it("removes an assistant message left empty by dropping its reasoning", () => {
@@ -326,7 +344,11 @@ function readEmailRound(callId: string, content: string): ModelMessage[] {
   ];
 }
 
-function withReasoning(message: ModelMessage, text: string): ModelMessage {
+function withReasoning(
+  message: ModelMessage,
+  text: string,
+  providerOptions: Record<string, Record<string, JSONValue>> | undefined,
+): ModelMessage {
   if (message.role !== "assistant" || typeof message.content === "string") {
     throw new Error("Expected an assistant message with content parts");
   }
@@ -337,7 +359,7 @@ function withReasoning(message: ModelMessage, text: string): ModelMessage {
       {
         type: "reasoning",
         text,
-        providerOptions: { anthropic: { signature: `signature-${text}` } },
+        providerOptions,
       },
       ...message.content,
     ],
