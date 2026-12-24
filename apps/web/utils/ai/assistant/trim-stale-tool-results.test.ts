@@ -115,6 +115,22 @@ describe("trimStaleToolResults", () => {
     expect(trimStaleToolResults(messages)).toBe(messages);
   });
 
+  it("drops reasoning that followed a result it shortened", () => {
+    const [request, ...rounds] = buildLargeTurn();
+    const messages = [
+      request,
+      withReasoning(rounds[0], "before-trim"),
+      ...rounds.slice(1, 4),
+      withReasoning(rounds[4], "after-trim"),
+      ...rounds.slice(5),
+    ];
+
+    const trimmed = trimStaleToolResults(messages);
+
+    expect(getReasoningTexts(trimmed)).toEqual(["before-trim"]);
+    expect(getToolCallIds(trimmed)).toEqual(getToolCallIds(messages));
+  });
+
   it("leaves small stale results unchanged", () => {
     const messages = [
       userMessage("Clean up my inbox"),
@@ -278,6 +294,44 @@ function readEmailRound(callId: string, content: string): ModelMessage[] {
       ],
     },
   ];
+}
+
+function withReasoning(message: ModelMessage, text: string): ModelMessage {
+  if (message.role !== "assistant" || typeof message.content === "string") {
+    throw new Error("Expected an assistant message with content parts");
+  }
+
+  return {
+    ...message,
+    content: [
+      {
+        type: "reasoning",
+        text,
+        providerOptions: { anthropic: { signature: `signature-${text}` } },
+      },
+      ...message.content,
+    ],
+  };
+}
+
+function getReasoningTexts(messages: ModelMessage[]) {
+  return messages.flatMap((message) =>
+    message.role === "assistant" && typeof message.content !== "string"
+      ? message.content.flatMap((part) =>
+          part.type === "reasoning" ? [part.text] : [],
+        )
+      : [],
+  );
+}
+
+function getToolCallIds(messages: ModelMessage[]) {
+  return messages.flatMap((message) =>
+    message.role === "assistant" && typeof message.content !== "string"
+      ? message.content.flatMap((part) =>
+          part.type === "tool-call" ? [part.toolCallId] : [],
+        )
+      : [],
+  );
 }
 
 function getToolOutputValue(messages: ModelMessage[], toolCallId: string) {
