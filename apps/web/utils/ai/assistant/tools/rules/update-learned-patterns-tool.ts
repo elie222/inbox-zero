@@ -137,8 +137,9 @@ export const updateLearnedPatternsTool = ({
           }> = [];
 
           for (const pattern of learnedPatterns) {
-            if (pattern.include?.from) {
-              if (isOwnEmailIncludePattern(pattern.include.from, email)) {
+            const includeFrom = pattern.include?.from?.trim();
+            if (includeFrom) {
+              if (isOwnEmailIncludePattern(includeFrom, email)) {
                 return hideToolErrorFromUser({
                   success: false,
                   error: formatOwnEmailIncludePatternError(email),
@@ -147,31 +148,34 @@ export const updateLearnedPatternsTool = ({
 
               patternsToSave.push({
                 type: GroupItemType.FROM,
-                value: pattern.include.from,
+                value: includeFrom,
                 exclude: false,
               });
             }
 
-            if (pattern.include?.subject) {
+            const includeSubject = pattern.include?.subject?.trim();
+            if (includeSubject) {
               patternsToSave.push({
                 type: GroupItemType.SUBJECT,
-                value: pattern.include.subject,
+                value: includeSubject,
                 exclude: false,
               });
             }
 
-            if (pattern.exclude?.from) {
+            const excludeFrom = pattern.exclude?.from?.trim();
+            if (excludeFrom) {
               patternsToSave.push({
                 type: GroupItemType.FROM,
-                value: pattern.exclude.from,
+                value: excludeFrom,
                 exclude: true,
               });
             }
 
-            if (pattern.exclude?.subject) {
+            const excludeSubject = pattern.exclude?.subject?.trim();
+            if (excludeSubject) {
               patternsToSave.push({
                 type: GroupItemType.SUBJECT,
-                value: pattern.exclude.subject,
+                value: excludeSubject,
                 exclude: true,
               });
             }
@@ -203,8 +207,10 @@ export const updateLearnedPatternsTool = ({
             await loadRuleSnapshotAfterWrite({
               emailAccountId,
               logger,
+              getRuleReadState,
               setRuleReadState,
               onRulesStateExposed,
+              expectedMutatedRuleNames: [rule.name],
             });
           }
 

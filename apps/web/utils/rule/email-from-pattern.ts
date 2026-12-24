@@ -48,18 +48,17 @@ export function isOwnEmailIncludePattern(
   const canonicalAccountEmail = canonicalizeEmailAddress(accountEmail);
   if (!canonicalAccountEmail) return false;
 
-  const candidates = new Set([
-    ...extractEmailAddresses(patternValue),
-    ...splitEmailPatterns(patternValue),
-  ]);
+  const headerAddresses = patternValue.includes("<")
+    ? extractEmailAddresses(patternValue)
+    : [];
+  const candidates = headerAddresses.length
+    ? headerAddresses
+    : splitEmailPatterns(patternValue);
 
-  for (const candidate of candidates) {
-    if (canonicalizeEmailAddress(candidate) === canonicalAccountEmail) {
-      return true;
-    }
-  }
-
-  return false;
+  return candidates.some(
+    (candidate) =>
+      canonicalizeEmailAddress(candidate) === canonicalAccountEmail,
+  );
 }
 
 export function formatOwnEmailIncludePatternError(accountEmail: string) {

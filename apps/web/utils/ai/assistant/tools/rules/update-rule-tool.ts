@@ -217,8 +217,10 @@ export const updateRuleTool = ({
             const snapshot = await loadRuleSnapshotAfterWrite({
               emailAccountId,
               logger,
+              getRuleReadState,
               setRuleReadState,
               onRulesStateExposed,
+              expectedMutatedRuleNames: [rule.name],
             });
             const currentRule = snapshot?.rules.find(
               (snapshotRule) => snapshotRule.name === rule.name,
@@ -283,8 +285,13 @@ export const updateRuleTool = ({
           const snapshot = await loadRuleSnapshotAfterWrite({
             emailAccountId,
             logger,
+            getRuleReadState,
             setRuleReadState,
             onRulesStateExposed,
+            expectedMutatedRuleNames: [
+              rule.name,
+              ...(effectiveUpdates.name ? [effectiveUpdates.name] : []),
+            ],
           });
           const currentRule = snapshot?.rules.find(
             (snapshotRule) =>
