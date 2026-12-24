@@ -13,6 +13,7 @@ import { getEmailAccount, createTestLogger } from "@/__tests__/helpers";
 import { createEmailProvider } from "@/utils/email/provider";
 import { handleOutboundMessage } from "@/utils/reply-tracker/handle-outbound";
 import { handleLabelRemovedEvent } from "@/utils/webhook/google/process-label-removed-event";
+import prisma from "@/utils/prisma";
 
 const logger = createTestLogger();
 
@@ -105,6 +106,7 @@ vi.mock("@/utils/webhook/google/process-label-removed-event", () => ({
 describe("processHistoryItem", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    vi.mocked(prisma.newsletter.findMany).mockResolvedValue([]);
     const locks = new Map<string, unknown>();
     vi.mocked(redis.set).mockImplementation(async (key, value) => {
       if (locks.has(key)) return null;
@@ -350,19 +352,20 @@ describe("processHistoryItem", () => {
   });
 
   it("should skip if email is unsubscribed", async () => {
-    const mockPrisma = await import("@/utils/prisma");
-    vi.mocked(mockPrisma.default.newsletter.findFirst).mockResolvedValueOnce({
-      id: "newsletter-123",
-      email: "sender@example.com",
-      name: null,
-      status: NewsletterStatus.UNSUBSCRIBED,
-      emailAccountId: "email-account-id",
-      createdAt: new Date(),
-      updatedAt: new Date(),
-      patternAnalyzed: false,
-      lastAnalyzedAt: null,
-      categoryId: null,
-    });
+    vi.mocked(prisma.newsletter.findMany).mockResolvedValueOnce([
+      {
+        id: "newsletter-123",
+        email: "sender@example.com",
+        name: null,
+        status: NewsletterStatus.UNSUBSCRIBED,
+        emailAccountId: "email-account-id",
+        createdAt: new Date(),
+        updatedAt: new Date(),
+        patternAnalyzed: false,
+        lastAnalyzedAt: null,
+        categoryId: null,
+      },
+    ]);
 
     const mockProvider = {
       getMessage: vi.fn().mockResolvedValue({

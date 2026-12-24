@@ -90,21 +90,6 @@ export async function processHistoryItem(
     // Get threadId from message if not provided
     const actualThreadId = threadId || parsedMessage.threadId;
 
-    const hasExistingRule = actualThreadId
-      ? await prisma.executedRule.findFirst({
-          where: {
-            emailAccountId,
-            threadId: actualThreadId,
-            messageId,
-          },
-          select: { id: true },
-        })
-      : null;
-
-    if (hasExistingRule) {
-      logger.info("Skipping rules. Rule already exists.");
-    }
-
     const isForFilebot = isFilebotEmail({
       userEmail,
       emailToCheck: parsedMessage.headers.to,
@@ -164,20 +149,43 @@ export async function processHistoryItem(
       return;
     }
 
-    // check if unsubscribed
+    // Fetch sender newsletter records (used for both unsubscribe blocking and
+    // auto-categorization) and existing rule execution in parallel.
     const email = canonicalizeEmailAddress(parsedMessage.headers.from);
-    const sender = await prisma.newsletter.findFirst({
-      where: {
-        emailAccountId,
-        email: { equals: email, mode: "insensitive" },
-        status: NewsletterStatus.UNSUBSCRIBED,
-      },
-    });
+    const [senderRecords, hasExistingRule] = await Promise.all([
+      email
+        ? prisma.newsletter.findMany({
+            where: {
+              emailAccountId,
+              email: { equals: email, mode: "insensitive" },
+            },
+            select: {
+              id: true,
+              status: true,
+              categoryId: true,
+            },
+          })
+        : [],
+      actualThreadId && hasAutomationRules && hasAiAccess
+        ? prisma.executedRule.findFirst({
+            where: {
+              emailAccountId,
+              threadId: actualThreadId,
+              messageId,
+            },
+            select: { id: true },
+          })
+        : null,
+    ]);
 
-    if (sender) {
+    const unsubscribedSender = senderRecords.find(
+      (record) => record.status === NewsletterStatus.UNSUBSCRIBED,
+    );
+
+    if (unsubscribedSender) {
       await provider.blockUnsubscribedEmail(messageId);
       logger.info("Skipping. Blocked unsubscribed email.", {
-        senderId: sender.id,
+        senderId: unsubscribedSender.id,
         receivedAt: Number.isFinite(receivedAt.getTime())
           ? receivedAt.toISOString()
           : null,
@@ -204,31 +212,25 @@ export async function processHistoryItem(
     // categorize a sender if we haven't already
     // this is used for category filters in ai rules
     if (emailAccount.autoCategorizeSenders && email) {
-      const sender = email;
       const senderName = extractNameFromEmail(parsedMessage.headers.from);
       const displayName =
-        canonicalizeEmailAddress(senderName) === sender
-          ? undefined
-          : senderName;
-      const existingSenders = await prisma.newsletter.findMany({
-        where: {
-          emailAccountId,
-          email: { equals: sender, mode: "insensitive" },
-        },
-        select: { categoryId: true },
-      });
+        canonicalizeEmailAddress(senderName) === email ? undefined : senderName;
       if (
-        existingSenders.length === 0 ||
-        existingSenders.some(({ categoryId }) => !categoryId)
+        senderRecords.length === 0 ||
+        senderRecords.some(({ categoryId }) => !categoryId)
       ) {
         await categorizeSender(
-          sender,
+          email,
           emailAccount,
           provider,
           undefined,
           displayName,
         );
       }
+    }
+
+    if (hasExistingRule) {
+      logger.info("Skipping rules. Rule already exists.");
     }
 
     logger.info("Pre-rules check", { hasAutomationRules, hasAiAccess });

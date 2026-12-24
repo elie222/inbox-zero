@@ -425,9 +425,13 @@ describe("Provider Edge Cases", () => {
 
   describe("Message processing", () => {
     it("blocks unsubscribed senders when the provider changes address casing", async () => {
-      vi.mocked(prisma.newsletter.findFirst).mockResolvedValueOnce({
-        id: "newsletter-1",
-      } as any);
+      vi.mocked(prisma.newsletter.findMany).mockResolvedValueOnce([
+        {
+          id: "newsletter-1",
+          status: NewsletterStatus.UNSUBSCRIBED,
+          categoryId: null,
+        },
+      ] as any);
       const provider = createMockEmailProvider({
         getMessage: vi.fn().mockResolvedValue(
           getMockParsedMessage({
@@ -448,14 +452,18 @@ describe("Provider Edge Cases", () => {
         { ...baseOptions, provider },
       );
 
-      expect(prisma.newsletter.findFirst).toHaveBeenCalledWith({
+      expect(prisma.newsletter.findMany).toHaveBeenCalledWith({
         where: {
           emailAccountId: baseOptions.emailAccount.id,
           email: {
             equals: "sender@example.com",
             mode: "insensitive",
           },
-          status: NewsletterStatus.UNSUBSCRIBED,
+        },
+        select: {
+          id: true,
+          status: true,
+          categoryId: true,
         },
       });
       expect(provider.blockUnsubscribedEmail).toHaveBeenCalledWith("msg-123");
@@ -587,15 +595,15 @@ describe("Provider Edge Cases", () => {
         },
       );
 
+      expect(prisma.newsletter.findMany).not.toHaveBeenCalled();
       expect(categorizeSender).not.toHaveBeenCalled();
       expect(runRules).toHaveBeenCalledOnce();
     });
 
     it("categorizes when any sender casing variant has no category", async () => {
-      vi.mocked(prisma.newsletter.findFirst).mockResolvedValueOnce(null);
-      vi.mocked(prisma.newsletter.findMany).mockResolvedValue([
-        { categoryId: "category-1" },
-        { categoryId: null },
+      vi.mocked(prisma.newsletter.findMany).mockResolvedValueOnce([
+        { id: "newsletter-1", status: null, categoryId: "category-1" },
+        { id: "newsletter-2", status: null, categoryId: null },
       ] as any);
       const provider = createMockEmailProvider({
         getMessage: vi.fn().mockResolvedValue(
@@ -625,8 +633,185 @@ describe("Provider Edge Cases", () => {
         },
       );
 
+      expect(prisma.newsletter.findFirst).not.toHaveBeenCalled();
       expect(prisma.newsletter.findMany).toHaveBeenCalledOnce();
       expect(categorizeSender).toHaveBeenCalledOnce();
+    });
+
+    it("reuses the single newsletter lookup and skips categorization when all variants are categorized", async () => {
+      vi.mocked(prisma.newsletter.findMany).mockResolvedValueOnce([
+        {
+          id: "newsletter-1",
+          status: NewsletterStatus.APPROVED,
+          categoryId: "category-1",
+        },
+      ] as any);
+      const provider = createMockEmailProvider({
+        getMessage: vi.fn().mockResolvedValue(
+          getMockParsedMessage({
+            labelIds: ["INBOX"],
+            headers: {
+              from: "Sender <sender@example.com>",
+              to: "user@test.com",
+              subject: "Test",
+              date: "2024-01-01",
+            },
+          }),
+        ),
+        isSentMessage: vi.fn().mockReturnValue(false),
+      });
+
+      await processHistoryItem(
+        { messageId: "msg-123", threadId: "thread-123" },
+        {
+          ...baseOptions,
+          emailAccount: {
+            ...getDefaultEmailAccount(),
+            autoCategorizeSenders: true,
+          },
+          hasAiAccess: true,
+          hasAutomationRules: true,
+          provider,
+        },
+      );
+
+      expect(prisma.newsletter.findFirst).not.toHaveBeenCalled();
+      expect(prisma.newsletter.findMany).toHaveBeenCalledOnce();
+      expect(prisma.executedRule.findFirst).toHaveBeenCalledOnce();
+      expect(categorizeSender).not.toHaveBeenCalled();
+      expect(runRules).toHaveBeenCalledOnce();
+    });
+
+    it("fetches newsletter and executedRule concurrently on inbound messages", async () => {
+      let resolveNewsletter!: (value: any) => void;
+      let resolveExecutedRule!: (value: any) => void;
+      const newsletterPromise = new Promise((resolve) => {
+        resolveNewsletter = resolve;
+      });
+      const executedRulePromise = new Promise((resolve) => {
+        resolveExecutedRule = resolve;
+      });
+
+      vi.mocked(prisma.newsletter.findMany).mockReturnValueOnce(
+        newsletterPromise as any,
+      );
+      vi.mocked(prisma.executedRule.findFirst).mockReturnValueOnce(
+        executedRulePromise as any,
+      );
+
+      const message = getMockParsedMessage({
+        id: "msg-parallel",
+        threadId: "thread-parallel",
+        labelIds: ["INBOX"],
+      });
+      const provider = createMockEmailProvider({
+        isSentMessage: vi.fn().mockReturnValue(false),
+      });
+
+      const runPromise = processHistoryItem(
+        { messageId: message.id, threadId: message.threadId, message },
+        {
+          ...baseOptions,
+          hasAiAccess: true,
+          hasAutomationRules: true,
+          provider,
+        },
+      );
+
+      // Both queries should be in flight before either resolves
+      expect(prisma.newsletter.findMany).toHaveBeenCalledOnce();
+      expect(prisma.executedRule.findFirst).toHaveBeenCalledOnce();
+
+      resolveNewsletter([]);
+      resolveExecutedRule(null);
+      await runPromise;
+
+      expect(runRules).toHaveBeenCalledOnce();
+    });
+
+    it("skips DB lookups on outbound, filebot, and stale messages", async () => {
+      const sentMessage = getMockParsedMessage({
+        id: "msg-sent",
+        threadId: "thread-sent",
+        labelIds: ["SENT"],
+      });
+      await processHistoryItem(
+        { messageId: sentMessage.id, message: sentMessage },
+        {
+          ...baseOptions,
+          hasAiAccess: true,
+          hasAutomationRules: true,
+          provider: createMockEmailProvider({
+            isSentMessage: vi.fn().mockReturnValue(true),
+          }),
+        },
+      );
+
+      const filebotMessage = getMockParsedMessage({
+        id: "msg-filebot",
+        threadId: "thread-filebot",
+      });
+      filebotMessage.headers.to = getFilebotEmail({
+        userEmail: baseOptions.emailAccount.email,
+      });
+      await processHistoryItem(
+        { messageId: filebotMessage.id, message: filebotMessage },
+        {
+          ...baseOptions,
+          hasAiAccess: true,
+          hasAutomationRules: true,
+          provider: createMockEmailProvider(),
+        },
+      );
+
+      const staleMessage = getMockParsedMessage({
+        id: "msg-stale",
+        threadId: "thread-stale",
+        internalDate: String(Date.now() - 48 * 60 * 60 * 1000),
+      });
+      await processHistoryItem(
+        { messageId: staleMessage.id, message: staleMessage },
+        {
+          ...baseOptions,
+          hasAiAccess: true,
+          hasAutomationRules: true,
+          provider: createMockEmailProvider(),
+        },
+      );
+
+      expect(prisma.executedRule.findFirst).not.toHaveBeenCalled();
+      expect(prisma.newsletter.findMany).not.toHaveBeenCalled();
+      expect(prisma.newsletter.findFirst).not.toHaveBeenCalled();
+    });
+
+    it("skips executedRule lookup when automation rules or AI access are disabled", async () => {
+      const message = getMockParsedMessage({
+        id: "msg-no-rules",
+        threadId: "thread-no-rules",
+      });
+
+      await processHistoryItem(
+        { messageId: message.id, message },
+        {
+          ...baseOptions,
+          hasAiAccess: false,
+          hasAutomationRules: true,
+          provider: createMockEmailProvider(),
+        },
+      );
+
+      await processHistoryItem(
+        { messageId: message.id, message },
+        {
+          ...baseOptions,
+          hasAiAccess: true,
+          hasAutomationRules: false,
+          provider: createMockEmailProvider(),
+        },
+      );
+
+      expect(prisma.executedRule.findFirst).not.toHaveBeenCalled();
+      expect(prisma.newsletter.findMany).toHaveBeenCalledTimes(2);
     });
 
     it("processes inbox messages correctly", async () => {
