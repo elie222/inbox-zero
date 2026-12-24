@@ -307,8 +307,57 @@ describe("updateLearnedPatternsTool", () => {
       ],
     });
 
-    expect(saveLearnedPatterns).toHaveBeenCalledTimes(1);
+    expect(saveLearnedPatterns).toHaveBeenCalledWith(
+      expect.objectContaining({
+        patterns: [
+          { type: "FROM", value: "@example.com", exclude: false },
+          { type: "FROM", value: "user@example.com", exclude: true },
+          {
+            type: "FROM",
+            value: '"user@example.com, Billing" <billing@vendor.com>',
+            exclude: false,
+          },
+        ],
+      }),
+    );
     expect(result).toMatchObject({ success: true, ruleId: "rule-1" });
+  });
+
+  it("blocks own email even when local part is a split keyword like or@example.com", async () => {
+    prisma.rule.findUnique.mockResolvedValue({
+      id: "rule-1",
+      name: "VIP senders",
+      updatedAt: new Date("2026-04-12T10:00:00.000Z"),
+      organizationRuleId: null,
+      emailAccount: {
+        rulesRevision: 3,
+      },
+    } as never);
+
+    const toolInstance = updateLearnedPatternsTool({
+      email: "or@example.com",
+      emailAccountId: "email-account-1",
+      logger,
+      getRuleReadState: () => ({
+        readAt: Date.now(),
+        rulesRevision: 3,
+        ruleUpdatedAtByName: new Map([
+          ["VIP senders", "2026-04-12T10:00:00.000Z"],
+        ]),
+      }),
+    });
+
+    const result = await toolInstance.execute({
+      ruleName: "VIP senders",
+      learnedPatterns: [{ include: { from: "or@example.com" } }],
+    });
+
+    expect(saveLearnedPatterns).not.toHaveBeenCalled();
+    expect(result).toEqual({
+      success: false,
+      error: expect.stringContaining("own email address (or@example.com)"),
+      toolErrorVisibility: "hidden",
+    });
   });
 
   it("rejects whitespace-only learned patterns before calling saveLearnedPatterns", async () => {

@@ -1,4 +1,8 @@
-import { canonicalizeEmailAddress, extractEmailAddresses } from "@/utils/email";
+import {
+  canonicalizeEmailAddress,
+  extractEmailAddresses,
+  isValidEmail,
+} from "@/utils/email";
 
 /**
  * Split email rule patterns by pipe, comma, or " OR " separator.
@@ -48,12 +52,17 @@ export function isOwnEmailIncludePattern(
   const canonicalAccountEmail = canonicalizeEmailAddress(accountEmail);
   if (!canonicalAccountEmail) return false;
 
-  const headerAddresses = patternValue.includes("<")
-    ? extractEmailAddresses(patternValue)
+  const trimmed = patternValue.trim();
+  if (isValidEmail(trimmed)) {
+    return trimmed.toLowerCase() === canonicalAccountEmail;
+  }
+
+  const headerAddresses = trimmed.includes("<")
+    ? extractEmailAddresses(trimmed)
     : [];
   const candidates = headerAddresses.length
     ? headerAddresses
-    : splitEmailPatterns(patternValue);
+    : splitEmailPatterns(trimmed);
 
   return candidates.some(
     (candidate) =>
