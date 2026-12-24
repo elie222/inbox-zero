@@ -36,7 +36,7 @@ const haiku5_5 = {
   cachedInput: 0.01 / 1_000_000,
   cacheWrite: 0.125 / 1_000_000,
   longContext: {
-    minInputTokens: 100_000,
+    minInputTokens: 100_001,
     input: 0.5 / 1_000_000,
     output: 2.5 / 1_000_000,
     cachedInput: 0.05 / 1_000_000,

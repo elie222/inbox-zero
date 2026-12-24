@@ -371,9 +371,9 @@ describe("calculateUsageCost", () => {
 
   it("applies the Bedrock regional premium to Haiku 5.5 long-context rates", () => {
     const usage = languageModelUsage({
-      inputTokens: 100_000,
+      inputTokens: 100_001,
       outputTokens: 1000,
-      totalTokens: 101_000,
+      totalTokens: 101_001,
     });
 
     expect(
@@ -382,14 +382,17 @@ describe("calculateUsageCost", () => {
         model: "us.anthropic.claude-haiku-5-5",
         usage,
       }),
-    ).toBeCloseTo((100_000 * 0.55 + 1000 * 2.75) / 1_000_000, 12);
+    ).toBeCloseTo((100_001 * 0.55 + 1000 * 2.75) / 1_000_000, 12);
   });
 
-  it("applies Haiku 5.5 long-context rates from 100k prompt tokens", () => {
+  it.each([
+    [100_000, 0.1, 0.5],
+    [100_001, 0.5, 2.5],
+  ])("prices a %s-token Haiku 5.5 prompt at $%s input and $%s output per million", (inputTokens, inputPerM, outputPerM) => {
     const usage = languageModelUsage({
-      inputTokens: 100_000,
+      inputTokens,
       outputTokens: 1000,
-      totalTokens: 101_000,
+      totalTokens: inputTokens + 1000,
     });
 
     expect(
@@ -398,7 +401,10 @@ describe("calculateUsageCost", () => {
         model: "claude-haiku-5-5",
         usage,
       }),
-    ).toBeCloseTo((100_000 * 0.5 + 1000 * 2.5) / 1_000_000, 12);
+    ).toBeCloseTo(
+      (inputTokens * inputPerM + 1000 * outputPerM) / 1_000_000,
+      12,
+    );
   });
 
   it("resolves prefixed OpenRouter pricing for non-prefixed model names", () => {
