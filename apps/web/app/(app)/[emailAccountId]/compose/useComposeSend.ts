@@ -28,6 +28,7 @@ import {
 import {
   getDraftSessionMessageIds,
   getReplyDraft,
+  SentDraftCleanupError,
   type ReplyDraftIdentity,
 } from "@/utils/mail-engine/reply-drafts";
 import {
@@ -505,12 +506,13 @@ export function useComposeSend({
           forgetAttachedComposeFiles();
           try {
             return await clearLocalDraft("sent");
-          } catch {
+          } catch (error) {
             toastError({
               description: isInlineReply
                 ? t`Reply queued, but its local draft copy could not be cleared.`
                 : t`Email queued, but its local draft copy could not be cleared.`,
             });
+            if (error instanceof SentDraftCleanupError) return error.recover;
           }
         };
         if (outcome.status === "held") {

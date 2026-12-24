@@ -1906,6 +1906,64 @@ describe("drafts still saving when the page is left", () => {
     );
   });
 
+  it.each([
+    "open",
+    "hydrate",
+  ])("loads the reply written during deferred cleanup (%s)", async (mode) => {
+    const engine = createRevisionCheckingClient();
+    const page = await loadPage(engine);
+    const writer = page.drafts.createReplyDraftWriter(replyIdentity);
+    await writer.save({ ...content, requestId: "sent" });
+    engine.saveDraft.mockRejectedValueOnce(new Error("offline"));
+    await expect(writer.clear("sent")).rejects.toThrow();
+    const [row] = await engine.listDrafts("account");
+    const save = engine.saveDraft.getMockImplementation()!;
+    engine.saveDraft.mockImplementationOnce(async (input) => {
+      const state = JSON.parse(String(row.content.clientState));
+      state.values.subject = "New reply";
+      await save({
+        ...input,
+        content: { ...row.content, clientState: JSON.stringify(state) },
+      });
+      return save(input);
+    });
+    vi.resetModules();
+    const reload = await loadPage(engine);
+    if (mode === "hydrate") {
+      await reload.drafts.hydrateReplyDrafts("account");
+      expect(reload.drafts.getReplyDraftThreadKeys()).toBe("account:thread");
+    }
+    expect(
+      (await reload.drafts.getReplyDraft(replyIdentity))?.content?.values
+        .subject,
+    ).toBe("New reply");
+    expect(localStorage.length).toBe(0);
+  });
+
+  it.each([
+    "offline",
+    "lost",
+  ])("restores a late Undo after a failed sent clear (%s)", async (mode) => {
+    const engine = createRevisionCheckingClient();
+    const page = await loadPage(engine);
+    const writer = page.drafts.createReplyDraftWriter(replyIdentity);
+    await writer.save({ ...content, requestId: "sent" });
+    const save = engine.saveDraft.getMockImplementation()!;
+    engine.saveDraft.mockImplementationOnce(async (input) => {
+      if (mode === "lost") await save(input);
+      throw new Error("offline");
+    });
+    vi.spyOn(engine, "readDraft").mockRejectedValueOnce(new Error("offline"));
+    const failure = await writer.clear("sent").catch((error) => error);
+    expect(await failure.recover()).toBe(true);
+    expect(localStorage.length).toBe(0);
+    vi.resetModules();
+    const reload = await loadPage(engine);
+    expect(
+      (await reload.drafts.getReplyDraft(replyIdentity))?.content?.requestId,
+    ).toBe("sent");
+  });
+
   it("keeps mailbox copies added between a failed edit and an uncertain discard", async () => {
     const engine = createRevisionCheckingClient();
     const page = await loadPage(engine);

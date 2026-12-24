@@ -1,4 +1,5 @@
 import {
+  afterSentClearRetry,
   retrySentClear,
   afterUndoSave,
   confirmedClear,
@@ -81,6 +82,17 @@ type KeptReplyDraft = UnsavedReplyDraft & {
   /** The engine revision this edit was made on; null when it had none. */
   engineRevision: number | null;
 };
+
+type SentClear = { clearId: string; revision: number | undefined };
+
+export class SentDraftCleanupError extends Error {
+  readonly recover: () => Promise<boolean>;
+
+  constructor(recover: () => Promise<boolean>) {
+    super("Could not discard this draft.");
+    this.recover = recover;
+  }
+}
 
 class DraftSaveError extends Error {}
 class UnconfirmedClearError extends Error {}
@@ -289,7 +301,7 @@ export async function hydrateReplyDrafts(emailAccountId: string) {
     getActiveMailClient() !== client
   )
     return;
-  const cleanups: Promise<void>[] = [];
+  const cleanups: Promise<unknown>[] = [];
   for (const { key, draftRevision, content } of stored) {
     const state = parseReplyDraftState(content);
     const threadId =
@@ -624,15 +636,43 @@ export function createReplyDraftWriter(
         if (result === "saved" && unsaved) forgetUnsavedReplyDraft(unsaved);
         return;
       }
+      const sentClear: SentClear | undefined =
+        reason === "sent"
+          ? { clearId: randomUuid(), revision: engineRevisions.get(key) }
+          : undefined;
       try {
         await clearEngineReplyDraft(
           identity,
           previous?.content,
           epoch,
           discarded,
-          reason === "sent",
+          sentClear,
         );
       } catch (error) {
+        if (sentClear && cleared && previous?.content) {
+          if (
+            currentEpoch(identity.emailAccountId) === epoch &&
+            sentClear.revision !== undefined
+          ) {
+            try {
+              localStorage.setItem(
+                SENT_CLEAR_PREFIX + key,
+                JSON.stringify({
+                  ...sentClear,
+                  requestId: previous.content.requestId,
+                }),
+              );
+            } catch {}
+          }
+          throw new SentDraftCleanupError(
+            recoveryForClearedDraft(
+              cleared,
+              previous.content,
+              previous.updatedAt,
+              sentClear,
+            ),
+          );
+        }
         const decision = afterClearFailure(
           drafts.get(key) === cleared,
           currentEpoch(identity.emailAccountId) === epoch,
@@ -912,14 +952,45 @@ function recoveryForClearedDraft(
   cleared: StoredReplyDraft,
   content: ReplyDraftContent,
   updatedAt: number,
+  failedClear?: SentClear,
 ) {
   const key = draftKey(cleared);
-  const expectedRevision = engineRevisions.get(key) ?? null;
+  const originalRevision =
+    failedClear?.revision ?? engineRevisions.get(key) ?? null;
   return () =>
     enqueueDraftWrite(cleared, async () => {
       if (drafts.get(key) !== cleared || claimedClears.has(cleared))
         return false;
       const client = getActiveMailClient();
+      let expectedRevision = originalRevision;
+      if (failedClear) {
+        const storageKey = SENT_CLEAR_PREFIX + key;
+        try {
+          const marker = localStorage.getItem(storageKey);
+          if (marker && JSON.parse(marker).clearId === failedClear.clearId)
+            localStorage.removeItem(storageKey);
+        } catch {}
+        // If only the acknowledgement was lost, Undo owns the marked empty row.
+        const stored = await client
+          ?.readDraft({
+            accountId: cleared.emailAccountId,
+            draftId: engineDraftId(cleared),
+          })
+          .catch(() => undefined);
+        if (
+          drafts.get(key) !== cleared ||
+          claimedClears.has(cleared) ||
+          client !== getActiveMailClient()
+        )
+          return false;
+        if (
+          stored?.status === "found" &&
+          isClearedReply(stored.content) &&
+          stored.content.clientState ===
+            JSON.stringify({ clearId: failedClear.clearId })
+        )
+          expectedRevision = stored.draftRevision;
+      }
       const backup: UnsavedReplyDraft = {
         identity: pickIdentity(cleared),
         content,
@@ -1060,26 +1131,13 @@ async function clearEngineReplyDraft(
   previous: ReplyDraftContent | null | undefined,
   epoch: number,
   discarded?: UnsavedReplyDraft,
-  sent = false,
+  sentClear?: SentClear,
 ) {
   const client = getActiveMailClient();
   const expectedRevision = engineRevisions.get(draftKey(identity));
   if (currentEpoch(identity.emailAccountId) !== epoch) return;
-  const rememberFailure = (revision: number) => {
-    if (!sent || !previous || currentEpoch(identity.emailAccountId) !== epoch)
-      return;
-    try {
-      localStorage.setItem(
-        SENT_CLEAR_PREFIX + draftKey(identity),
-        JSON.stringify({ revision, requestId: previous.requestId }),
-      );
-    } catch {}
-  };
   if (!client) {
-    if (expectedRevision !== undefined) {
-      rememberFailure(expectedRevision);
-      throw new UnconfirmedClearError();
-    }
+    if (expectedRevision !== undefined) throw new UnconfirmedClearError();
     return;
   }
   const key = {
@@ -1088,9 +1146,12 @@ async function clearEngineReplyDraft(
   };
   const empty = {
     ...EMPTY_DRAFT,
-    clientState: JSON.stringify({ clearId: randomUuid() }),
+    clientState: JSON.stringify({
+      clearId: sentClear?.clearId ?? randomUuid(),
+    }),
   };
-  const attemptClear = async (revision: number) => {
+  const clear = async (revision: number) => {
+    if (sentClear) sentClear.revision = revision;
     try {
       return await client.saveDraft({
         key,
@@ -1114,16 +1175,6 @@ async function clearEngineReplyDraft(
         throw new UnconfirmedClearError();
       }
       return { status: "saved" as const, draftRevision: stored.draftRevision };
-    }
-  };
-  const clear = async (revision: number) => {
-    try {
-      const result = await attemptClear(revision);
-      if (result.status === "rejected") rememberFailure(revision);
-      return result;
-    } catch (error) {
-      rememberFailure(revision);
-      throw error;
     }
   };
   const stillActive = () =>
@@ -1334,7 +1385,10 @@ function retryableReplyContent(
     : withProviderReferences(incoming, state.content);
 }
 
-async function loadEngineReplyDraft(identity: ReplyDraftIdentity) {
+async function loadEngineReplyDraft(
+  identity: ReplyDraftIdentity,
+  afterConflict = false,
+): Promise<StoredReplyDraft | undefined> {
   const client = getActiveMailClient();
   if (!client) return;
   const epoch = currentEpoch(identity.emailAccountId);
@@ -1352,16 +1406,15 @@ async function loadEngineReplyDraft(identity: ReplyDraftIdentity) {
     return;
   const state = parseReplyDraftState(stored.content);
   if (!state) return;
-  const cleanup = retrySentDraftCleanup(
-    client,
-    identity,
-    stored.draftRevision,
-    state.content.requestId,
-  );
-  if (cleanup) {
-    await cleanup;
-    return;
-  }
+  const cleanup =
+    !afterConflict &&
+    retrySentDraftCleanup(
+      client,
+      identity,
+      stored.draftRevision,
+      state.content.requestId,
+    );
+  if (cleanup) return cleanup;
   return restoreReplyDraft(identity, stored.draftRevision, state);
 }
 
@@ -1383,6 +1436,7 @@ function retrySentDraftCleanup(
       if (sent.revision <= revision) localStorage.removeItem(storageKey);
       return;
     }
+    const epoch = currentEpoch(identity.emailAccountId);
     return client
       .saveDraft({
         key: {
@@ -1390,16 +1444,25 @@ function retrySentDraftCleanup(
           draftId: engineDraftId(identity),
         },
         expectedRevision: revision,
-        content: EMPTY_DRAFT,
+        content: {
+          ...EMPTY_DRAFT,
+          clientState: JSON.stringify({ clearId: sent.clearId }),
+        },
       })
       .then((result) => {
         if (
-          result.status === "saved" &&
-          localStorage.getItem(storageKey) === marker
+          epoch !== currentEpoch(identity.emailAccountId) ||
+          client !== getActiveMailClient()
         )
-          localStorage.removeItem(storageKey);
+          return;
+        const action = afterSentClearRetry(result.status);
+        if (action === "pending") return;
+        const current = localStorage.getItem(storageKey);
+        if (current && current !== marker) return;
+        if (current === marker) localStorage.removeItem(storageKey);
+        if (action === "reload") return loadEngineReplyDraft(identity, true);
       })
-      .catch(() => {});
+      .catch(() => undefined);
   } catch {
     return;
   }

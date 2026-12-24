@@ -159,3 +159,8 @@ export function retrySentClear(
 ) {
   return sameRequest && sentRevision === currentRevision;
 }
+
+export function afterSentClearRetry(status: "saved" | "conflict" | "rejected") {
+  if (status === "conflict") return "reload";
+  return status === "saved" ? "done" : "pending";
+}

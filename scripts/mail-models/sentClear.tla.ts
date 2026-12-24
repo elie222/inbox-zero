@@ -1,8 +1,9 @@
-import { retrySentClear } from "../../apps/web/utils/mail-engine/compose-policy.ts";
+import { afterSentClearRetry, retrySentClear } from "../../apps/web/utils/mail-engine/compose-policy.ts";
 
 let pending = false;
 let revision = 1;
 let same = true;
+let selected = false;
 let checked = false;
 let hidden = false;
 
@@ -17,7 +18,13 @@ export function recreate() {
 }
 export function reload() {
   if (!pending || checked) return;
-  hidden = retrySentClear(same, 1, revision);
+  if (selected) return;
+  selected = retrySentClear(same, 1, revision);
+  if (!selected) checked = true;
+}
+export function complete() {
+  if (!selected || checked) return;
+  hidden = afterSentClearRetry(same && revision === 1 ? "saved" : "conflict") !== "reload";
   checked = true;
 }
 export function hideOnlySentRevision() {
