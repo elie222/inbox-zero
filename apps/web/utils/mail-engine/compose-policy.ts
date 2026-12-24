@@ -105,14 +105,83 @@ export function lateDraftCopiesToHide(
   );
 }
 
-export function canRetryReplyEdit(
+export function replyEditRetry(
   storedTime: number,
   editTime: number,
   sameWriter: boolean,
+  source: "live" | "backup",
 ) {
-  return editTime > storedTime || (editTime === storedTime && sameWriter);
+  if (editTime > storedTime || (editTime === storedTime && sameWriter))
+    return sameWriter && source === "live" ? "incoming" : "merge";
+  return "refuse";
+}
+
+export function confirmedClear(
+  empty: boolean,
+  expected: number,
+  stored: number,
+) {
+  return empty && stored === expected + 1;
 }
 
 export function invalidateDiscardedSlot(sameEntry: boolean, empty: boolean) {
   return sameEntry && empty;
+}
+
+export function replySaveConflict(attempt: number, missing: boolean) {
+  if (attempt >= 2) return "refuse";
+  return missing ? "create" : "compare";
+}
+
+export function afterClearFailure(
+  sameEntry: boolean,
+  sameAccount: boolean,
+  uncertain: boolean,
+  sent: boolean,
+) {
+  if (sent || !sameEntry || !sameAccount) return "ignore";
+  return uncertain ? "reload" : "restore";
+}
+
+export function canResumeReplyWriter(
+  sameSnapshot: boolean,
+  sameRevision: boolean,
+  owner: string | undefined,
+  writer: string,
+) {
+  return sameSnapshot && (owner ? owner === writer : sameRevision);
+}
+
+export function retrySentClear(
+  sameRequest: boolean,
+  sentRevision: number,
+  currentRevision: number,
+) {
+  return sameRequest && sentRevision === currentRevision;
+}
+
+export function afterSentClearRetry(status: "saved" | "conflict" | "rejected") {
+  if (status === "conflict") return "reload";
+  return status === "saved" ? "done" : "pending";
+}
+
+export function shouldClearAfterDelivery(
+  status: "held" | "sent" | "queued" | "uncertain" | "failed" | "cancelled",
+) {
+  return status === "sent" || status === "queued" || status === "uncertain";
+}
+
+export function ownsClearedReply(empty: boolean, sameClear: boolean) {
+  return empty && sameClear;
+}
+
+export function deferredCleanupAction(status: string | undefined) {
+  if (status === "succeeded") return "clear";
+  if (
+    status === "cancelled" ||
+    status === "failed" ||
+    status === "needs_attention"
+  )
+    return "restore";
+  return "wait";
 }

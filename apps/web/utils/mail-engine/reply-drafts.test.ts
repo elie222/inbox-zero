@@ -9,6 +9,7 @@ import {
   clearLocalReplyDrafts,
   createReplyDraftWriter,
   dropReplyDraftDeletedFromMailbox,
+  forgetReplyDraftProvider,
   getDraftSessionMessageIds,
   getReplyDraftThreadKeys,
   hydrateReplyDrafts,
@@ -392,6 +393,143 @@ describe("local reply drafts", () => {
     }
   });
 
+  it.each([
+    "edit",
+    "discard",
+    "other tab",
+  ])("handles %s in the same composer after a failed clear and reload", async (action) => {
+    const client = createRevisionCheckingClient();
+    setActiveMailClient(client as never);
+    const writer = createReplyDraftWriter(replyIdentity);
+    await writer.save(content);
+    if (action === "other tab") {
+      const input = client.saveDraft.mock.calls[0][0];
+      const values = { ...content.values, subject: "Other" };
+      await client.saveDraft({
+        ...input,
+        expectedRevision: 1,
+        content: {
+          ...input.content,
+          subject: "Other",
+          clientState: JSON.stringify({ ...content, values }),
+        },
+      });
+    }
+    client.saveDraft.mockRejectedValueOnce(new Error("offline"));
+    vi.spyOn(client, "readDraft").mockRejectedValueOnce(new Error("offline"));
+    await expect(writer.clear()).rejects.toThrow();
+    expect((await getReplyDraft(replyIdentity))?.content).toBeDefined();
+    if (action === "other tab") await expect(writer.clear()).rejects.toThrow();
+    if (action === "edit")
+      await writer.save({
+        ...content,
+        values: { ...content.values, subject: "Edited" },
+      });
+    if (action === "discard") await writer.clear();
+    clearLocalReplyDrafts();
+    const stored = await getReplyDraft(replyIdentity);
+    if (action === "discard") expect(stored?.content).toBeFalsy();
+    else
+      expect(stored?.content?.values.subject).toBe(
+        action === "edit" ? "Edited" : "Other",
+      );
+  });
+
+  it.each([
+    "conflict",
+    "other clear",
+    "sent",
+  ])("does not restore cleared text after %s", async (outcome) => {
+    const client = createRevisionCheckingClient();
+    setActiveMailClient(client as never);
+    const writer = createReplyDraftWriter(replyIdentity);
+    await writer.save(content);
+    const save = client.saveDraft.getMockImplementation()!;
+    client.saveDraft.mockImplementationOnce(async (input) => {
+      if (outcome === "sent") throw new Error("offline");
+      await save({
+        ...input,
+        content: { ...input.content, clientState: undefined },
+      });
+      if (outcome === "conflict") {
+        vi.spyOn(client, "readDraft").mockRejectedValueOnce(
+          new Error("offline"),
+        );
+        return save(input);
+      }
+      throw new Error("lost response");
+    });
+    await expect(
+      writer.clear(outcome === "sent" ? "sent" : "discard"),
+    ).rejects.toThrow();
+    expect((await getReplyDraft(replyIdentity))?.content).toBeFalsy();
+  });
+
+  it("keeps a committed clear hidden when the acknowledgement and read both fail", async () => {
+    const client = createRevisionCheckingClient();
+    setActiveMailClient(client as never);
+    const writer = createReplyDraftWriter(replyIdentity);
+    await writer.save(content);
+    const save = client.saveDraft.getMockImplementation()!;
+    client.saveDraft.mockImplementationOnce(async (input) => {
+      await save(input);
+      throw new Error("lost response");
+    });
+    vi.spyOn(client, "readDraft").mockRejectedValueOnce(new Error("offline"));
+    await expect(writer.clear()).rejects.toThrow();
+    const local = await getReplyDraft(replyIdentity);
+    expect(local?.content).toBeFalsy();
+    const next = createReplyDraftWriter(replyIdentity, local?.revision);
+    await next.save({ ...content, requestId: "next" });
+    clearLocalReplyDrafts();
+    expect((await getReplyDraft(replyIdentity))?.content?.requestId).toBe(
+      "next",
+    );
+  });
+
+  it("hydrates earlier compact drafts from both engine HTML fields", async () => {
+    const client = createRevisionCheckingClient();
+    setActiveMailClient(client as never);
+    await client.saveDraft({
+      key: { accountId: "account", draftId: replyIdentity.messageId },
+      expectedRevision: null,
+      content: {
+        ...content.draft,
+        quotedHtml: "quote",
+        clientState: JSON.stringify({
+          ...content,
+          draft: { mode: "original", signatureHtml: "" },
+        }),
+      },
+    });
+    expect((await getReplyDraft(replyIdentity))?.content?.draft).toEqual({
+      ...content.draft,
+      quotedHtml: "quote",
+    });
+  });
+
+  it.each([
+    "rejected",
+    "thrown",
+  ])("keeps a persisted reply available for retry after a %s clear", async (outcome) => {
+    const client = createRevisionCheckingClient();
+    setActiveMailClient(client as never);
+    const writer = createReplyDraftWriter(replyIdentity);
+    await writer.save(content);
+    if (outcome === "thrown")
+      client.saveDraft.mockRejectedValueOnce(new Error("offline"));
+    else
+      client.saveDraft.mockResolvedValueOnce({
+        status: "rejected",
+        code: "storage_unavailable",
+      } as never);
+    await expect(writer.clear()).rejects.toThrow();
+    expect((await getReplyDraft(replyIdentity))?.content).toEqual(content);
+    await writer.clear();
+    clearLocalReplyDrafts();
+    expect((await getReplyDraft(replyIdentity))?.content).toBeUndefined();
+  });
+
   it("reopens a large reply after Undo without truncating the stored JSON", async () => {
     const client = createRevisionCheckingClient();
     setActiveMailClient(client as never);
@@ -399,15 +537,37 @@ describe("local reply drafts", () => {
     const draft = {
       ...content.draft,
       editableHtml: "x".repeat(750_000),
-      quotedHtml: "y".repeat(300_000),
+      quotedHtml: '"'.repeat(600_000),
     };
-    await writer.save({ ...content, draft });
+    const preservedBlocks = [
+      { id: "quote", kind: "quote" as const, html: draft.quotedHtml },
+    ];
+    await writer.save({ ...content, draft, preservedBlocks });
     const recover = await writer.clear();
     expect(await recover!()).toBe(true);
     clearLocalReplyDrafts();
     const reopened = await getReplyDraft(replyIdentity);
     expect(reopened?.content?.draft.editableHtml.length).toBe(750_000);
     expect(reopened?.content?.draft).toEqual(draft);
+    expect(reopened?.content?.preservedBlocks).toEqual(preservedBlocks);
+    for (const [input] of client.saveDraft.mock.calls) {
+      expect(String(input.content.clientState).length).toBeLessThanOrEqual(
+        1_000_000,
+      );
+    }
+  });
+
+  it("refuses oversized metadata without writing a broken snapshot", async () => {
+    const client = createRevisionCheckingClient();
+    setActiveMailClient(client as never);
+    const writer = createReplyDraftWriter(replyIdentity);
+    await expect(
+      writer.save({
+        ...content,
+        draft: { ...content.draft, signatureHtml: "x".repeat(1_000_000) },
+      }),
+    ).rejects.toThrow("Could not save draft");
+    expect(client.saveDraft).not.toHaveBeenCalled();
   });
 
   it("shows a recovered reply when another tab resaves the same content before readback", async () => {
@@ -462,8 +622,10 @@ describe("local reply drafts", () => {
         content: {
           ...input.content,
           subject: values.subject,
+          providerDraftId: "mailbox",
           clientState: JSON.stringify({
             ...content,
+            providerDraftId: "mailbox",
             values,
             updatedAt,
             sessionMessageId: replyIdentity.messageId,
@@ -481,7 +643,21 @@ describe("local reply drafts", () => {
     });
     clock.mockRestore();
     resume.resolve();
-    await Promise.all([recovery, edit]);
+    if (expected === "Other tab") {
+      await expect(edit).rejects.toThrow("Could not save draft");
+      await expect(
+        next.save({
+          ...content,
+          values: { ...content.values, subject: "Queued" },
+        }),
+      ).rejects.toThrow("Could not save draft");
+    } else {
+      await edit;
+      expect(
+        (await getReplyDraft(replyIdentity))?.content?.providerDraftId,
+      ).toBe("mailbox");
+    }
+    await recovery;
     expect((await getReplyDraft(replyIdentity))?.content?.values.subject).toBe(
       "Queued",
     );
@@ -1066,6 +1242,77 @@ describe("local reply drafts", () => {
     expect((await getReplyDraft(identity))?.content).toBeNull();
   });
 
+  it.each([
+    "clear",
+    "undo",
+    "copy",
+    "remove",
+  ])("persists the next operation after a lost %s acknowledgement", async (step) => {
+    const client = createRevisionCheckingClient();
+    setActiveMailClient(client as never);
+    const writer = createReplyDraftWriter(replyIdentity);
+    await writer.save({
+      ...content,
+      requestId: "request",
+      providerDraftId: "provider",
+    });
+    const save = client.saveDraft.getMockImplementation()!;
+    const loseResponse = () =>
+      client.saveDraft.mockImplementationOnce(async (input) => {
+        await save(input);
+        throw new Error("lost response");
+      });
+    if (step === "clear") {
+      loseResponse();
+      await writer.clear();
+      const next = createReplyDraftWriter(
+        replyIdentity,
+        (await getReplyDraft(replyIdentity))!.revision,
+      );
+      await next.save({ ...content, requestId: "next" });
+    } else {
+      if (step === "undo") {
+        const recover = await writer.clear();
+        loseResponse();
+        vi.spyOn(client, "readDraft").mockRejectedValueOnce(
+          new Error("offline"),
+        );
+        expect(await recover!()).toBe(true);
+      } else {
+        loseResponse();
+        await rememberProviderDraftMessage(replyIdentity, "request", "A");
+      }
+      if (step === "remove")
+        await forgetReplyDraftProvider(replyIdentity, "provider");
+      else await rememberProviderDraftMessage(replyIdentity, "request", "B");
+    }
+    clearLocalReplyDrafts();
+    const restored = (await getReplyDraft(replyIdentity))?.content;
+    expect(restored?.requestId).toBe(step === "clear" ? "next" : "request");
+    if (step === "remove") expect(restored?.providerDraftId).toBeUndefined();
+    if (step === "copy")
+      expect(restored?.providerDraftMessageIds).toEqual(["A", "B"]);
+    if (step === "undo")
+      expect(restored?.providerDraftMessageIds).toEqual(["B"]);
+  });
+
+  it("recreates a missing reply row and saves subsequent edits", async () => {
+    const writer = createReplyDraftWriter(replyIdentity);
+    setActiveMailClient(createRevisionCheckingClient() as never);
+    await writer.save(content);
+    const empty = createRevisionCheckingClient();
+    setActiveMailClient(empty as never);
+    for (const subject of ["New", "Latest"]) {
+      await writer.save({ ...content, values: { ...content.values, subject } });
+      const stored = await empty.readDraft({
+        accountId: "account",
+        draftId: replyIdentity.messageId,
+      });
+      expect(stored.content?.subject).toBe(subject);
+    }
+    expect(empty.conflicts).toBe(1);
+  });
+
   it("saves edits after the first save without a revision conflict", async () => {
     const { setActiveMailClient } = await import("./active-client");
     const client = createRevisionCheckingClient();
@@ -1581,6 +1828,442 @@ describe("drafts still saving when the page is left", () => {
   });
 
   it.each([
+    "stored",
+    "pending",
+    "cleared",
+  ])("rechecks the surviving draft after an unconfirmed clear (%s)", async (outcome) => {
+    const engine = createRevisionCheckingClient();
+    const page = await loadPage(engine);
+    const writer = page.drafts.createReplyDraftWriter(replyIdentity);
+    await writer.save(content);
+    if (outcome !== "stored") {
+      engine.saveDraft.mockRejectedValueOnce(new Error("offline"));
+      await writer.save({
+        ...content,
+        values: { ...content.values, subject: "Latest" },
+      });
+      window.dispatchEvent(new Event("pagehide"));
+    }
+    const save = engine.saveDraft.getMockImplementation()!;
+    engine.saveDraft.mockImplementationOnce(async (input) => {
+      if (outcome === "cleared") await save(input);
+      throw new Error("offline");
+    });
+    vi.spyOn(engine, "readDraft").mockRejectedValueOnce(new Error("offline"));
+    await expect(writer.clear()).rejects.toThrow();
+    const restored = await page.drafts.getReplyDraft(replyIdentity);
+    if (outcome === "cleared") expect(restored?.content).toBeFalsy();
+    else
+      expect(restored?.content?.values.subject).toBe(
+        outcome === "pending" ? "Latest" : "Reply",
+      );
+    expect(localStorage.length).toBe(0);
+    if (outcome === "pending") {
+      await writer.save({
+        ...content,
+        values: { ...content.values, subject: "Continued" },
+      });
+      expect(
+        (await page.drafts.getReplyDraft(replyIdentity))?.content?.values
+          .subject,
+      ).toBe("Continued");
+    }
+  });
+
+  it.each([
+    "open",
+    "hydrate",
+    "newer",
+  ])("retries only the sent revision after failed cleanup (%s)", async (mode) => {
+    const engine = createRevisionCheckingClient();
+    const page = await loadPage(engine);
+    const writer = page.drafts.createReplyDraftWriter(replyIdentity);
+    await writer.save({ ...content, requestId: "sent" });
+    vi.resetModules();
+    const other = await loadPage(engine);
+    const opened = await other.drafts.getReplyDraft(replyIdentity);
+    engine.saveDraft.mockRejectedValueOnce(new Error("offline"));
+    await expect(writer.clear("sent")).rejects.toThrow();
+    if (mode === "newer") {
+      const next = other.drafts.createReplyDraftWriter(
+        replyIdentity,
+        opened?.revision,
+      );
+      await next.save({ ...content, requestId: "next" });
+    }
+    vi.resetModules();
+    const reload = await loadPage(engine);
+    if (mode === "hydrate") {
+      await reload.drafts.hydrateReplyDrafts("account");
+      expect(reload.drafts.getReplyDraftThreadKeys()).toBe("");
+    }
+    const restored = await reload.drafts.getReplyDraft(replyIdentity);
+    if (mode === "newer") expect(restored?.content?.requestId).toBe("next");
+    else expect(restored?.content).toBeFalsy();
+    expect(localStorage.length).toBe(0);
+    expect((await engine.listDrafts("account"))[0].content.subject).toBe(
+      mode === "newer" ? "Reply" : "",
+    );
+  });
+
+  it.each([
+    "open",
+    "hydrate",
+  ])("loads the reply written during deferred cleanup (%s)", async (mode) => {
+    const engine = createRevisionCheckingClient();
+    const page = await loadPage(engine);
+    const writer = page.drafts.createReplyDraftWriter(replyIdentity);
+    await writer.save({ ...content, requestId: "sent" });
+    engine.saveDraft.mockRejectedValueOnce(new Error("offline"));
+    await expect(writer.clear("sent")).rejects.toThrow();
+    const [row] = await engine.listDrafts("account");
+    const save = engine.saveDraft.getMockImplementation()!;
+    engine.saveDraft.mockImplementationOnce(async (input) => {
+      const state = JSON.parse(String(row.content.clientState));
+      state.values.subject = "New reply";
+      await save({
+        ...input,
+        content: { ...row.content, clientState: JSON.stringify(state) },
+      });
+      return save(input);
+    });
+    vi.resetModules();
+    const reload = await loadPage(engine);
+    if (mode === "hydrate") {
+      await reload.drafts.hydrateReplyDrafts("account");
+      expect(reload.drafts.getReplyDraftThreadKeys()).toBe("account:thread");
+    }
+    expect(
+      (await reload.drafts.getReplyDraft(replyIdentity))?.content?.values
+        .subject,
+    ).toBe("New reply");
+    expect(localStorage.length).toBe(0);
+  });
+
+  it.each([
+    "offline",
+    "lost",
+    "unreadable",
+  ])("restores a late Undo after a failed sent clear (%s)", async (mode) => {
+    const engine = createRevisionCheckingClient();
+    const page = await loadPage(engine);
+    const writer = page.drafts.createReplyDraftWriter(replyIdentity);
+    await writer.save({ ...content, requestId: "sent" });
+    const save = engine.saveDraft.getMockImplementation()!;
+    engine.saveDraft.mockImplementationOnce(async (input) => {
+      if (mode !== "offline") await save(input);
+      throw new Error("offline");
+    });
+    vi.spyOn(engine, "readDraft").mockRejectedValueOnce(new Error("offline"));
+    const failure = await writer.clear("sent").catch((error) => error);
+    if (mode === "unreadable")
+      vi.mocked(engine.readDraft).mockRejectedValueOnce(
+        new Error("still offline"),
+      );
+    expect(await failure.recover()).toBe(mode !== "unreadable");
+    expect(localStorage.length).toBe(mode === "unreadable" ? 1 : 0);
+    vi.resetModules();
+    const reload = await loadPage(engine);
+    expect(
+      (await reload.drafts.getReplyDraft(replyIdentity))?.content?.requestId,
+    ).toBe("sent");
+  });
+
+  it("retries a late Undo when the same cleanup wins during the recovery save", async () => {
+    const engine = createRevisionCheckingClient();
+    const page = await loadPage(engine);
+    const writer = page.drafts.createReplyDraftWriter(replyIdentity);
+    await writer.save(content);
+    engine.saveDraft.mockRejectedValueOnce(new Error("offline"));
+    const failure = await writer.clear("sent").catch((error) => error);
+    const cleanup = engine.saveDraft.mock.calls[1][0];
+    const save = engine.saveDraft.getMockImplementation()!;
+    engine.saveDraft.mockImplementationOnce(async (input) => {
+      await save(cleanup);
+      return save(input);
+    });
+    expect(await failure.recover()).toBe(true);
+    expect(
+      (await page.drafts.getReplyDraft(replyIdentity))?.content?.values.subject,
+    ).toBe("Reply");
+  });
+
+  it("replaces a failed sent clear with the other tab's newer reply on hydration", async () => {
+    const engine = createRevisionCheckingClient();
+    const page = await loadPage(engine);
+    const writer = page.drafts.createReplyDraftWriter(replyIdentity);
+    await writer.save(content);
+    engine.saveDraft.mockRejectedValueOnce(new Error("offline"));
+    await expect(writer.clear("sent")).rejects.toThrow();
+    const [row] = await engine.listDrafts("account");
+    const state = JSON.parse(String(row.content.clientState));
+    state.values.subject = "Updated";
+    await engine.saveDraft({
+      key: row.key,
+      expectedRevision: 1,
+      content: { ...row.content, clientState: JSON.stringify(state) },
+    });
+    await page.drafts.hydrateReplyDrafts("account");
+    expect(
+      (await page.drafts.getReplyDraft(replyIdentity))?.content?.values.subject,
+    ).toBe("Updated");
+  });
+
+  it("does not resume an uncertain discard over another tab's clear", async () => {
+    const engine = createRevisionCheckingClient();
+    const page = await loadPage(engine);
+    const writer = page.drafts.createReplyDraftWriter(replyIdentity);
+    await writer.save(content);
+    const save = engine.saveDraft.getMockImplementation()!;
+    engine.saveDraft.mockImplementationOnce(async (input) => {
+      await save({
+        ...input,
+        content: {
+          ...input.content,
+          clientState: JSON.stringify({ clearId: "foreign" }),
+        },
+      });
+      throw new Error("offline");
+    });
+    vi.spyOn(engine, "readDraft").mockRejectedValueOnce(new Error("offline"));
+    await expect(writer.clear()).rejects.toThrow();
+    await expect(writer.save(content)).rejects.toThrow();
+    expect((await engine.listDrafts("account"))[0].content.subject).toBe("");
+  });
+
+  it("keeps a cancelled outbox payload editable when another tab wins persistence", async () => {
+    const engine = createRevisionCheckingClient();
+    const page = await loadPage(engine);
+    await engine.saveDraft({
+      key: { accountId: "account", draftId: "send-1" },
+      expectedRevision: null,
+      content: {
+        to: [],
+        cc: [],
+        bcc: [],
+        subject: "Cancelled",
+        editableHtml: "<p>Reply</p>",
+        quotedHtml: "",
+      },
+    });
+    const save = engine.saveDraft.getMockImplementation()!;
+    engine.saveDraft.mockImplementationOnce(async (input) => {
+      await save({
+        ...input,
+        content: {
+          ...input.content,
+          subject: "Other",
+          clientState: JSON.stringify({
+            ...content,
+            updatedAt: Date.now() + 60_000,
+          }),
+        },
+      });
+      return save(input);
+    });
+    await page.drafts.restoreUnsentReplyDraft({
+      ...identity,
+      operationId: "send-1",
+    });
+    expect(
+      (await page.drafts.getReplyDraft(replyIdentity))?.content?.values.subject,
+    ).toBe("Cancelled");
+    expect(
+      (
+        await engine.readDraft({
+          accountId: "account",
+          draftId: replyIdentity.messageId,
+        })
+      ).content?.subject,
+    ).toBe("Other");
+  });
+
+  it("creates a missing engine row when replaying the last unsaved edit", async () => {
+    const engine = createRevisionCheckingClient();
+    const page = await loadPage(engine);
+    const writer = page.drafts.createReplyDraftWriter(replyIdentity);
+    await writer.save(content);
+    engine.saveDraft.mockRejectedValueOnce(new Error("offline"));
+    await writer.save({
+      ...content,
+      values: { ...content.values, subject: "Only copy" },
+    });
+    window.dispatchEvent(new Event("pagehide"));
+    vi.resetModules();
+    const empty = createRevisionCheckingClient();
+    const reload = await loadPage(empty);
+    const restored = await reload.drafts.getReplyDraft(replyIdentity);
+    expect(restored?.content?.values.subject).toBe("Only copy");
+    expect((await empty.listDrafts("account"))[0].content.subject).toBe(
+      "Only copy",
+    );
+  });
+
+  it("retains an edit when the uncertain discard ownership read fails", async () => {
+    const engine = createRevisionCheckingClient();
+    const page = await loadPage(engine);
+    const writer = page.drafts.createReplyDraftWriter(replyIdentity);
+    await writer.save(content);
+    engine.saveDraft.mockRejectedValueOnce(new Error("offline"));
+    vi.spyOn(engine, "readDraft").mockRejectedValue(new Error("offline"));
+    await expect(writer.clear()).rejects.toThrow();
+    await expect(
+      writer.save({
+        ...content,
+        values: { ...content.values, subject: "Pending" },
+      }),
+    ).rejects.toThrow();
+    window.dispatchEvent(new Event("pagehide"));
+    expect(localStorage.length).toBe(1);
+    vi.resetModules();
+    const reload = await loadPage(engine);
+    expect(
+      (await reload.drafts.getReplyDraft(replyIdentity))?.content?.values
+        .subject,
+    ).toBe("Pending");
+  });
+
+  it.each([
+    "cancelled",
+    "succeeded",
+    "verifying",
+  ])("checks %s before replaying a timed-out send cleanup", async (status) => {
+    const engine = Object.assign(createRevisionCheckingClient(), {
+      getDiagnostics: async () => ({
+        commands: [{ operationId: "send-1", status }],
+      }),
+    });
+    const page = await loadPage(engine);
+    const writer = page.drafts.createReplyDraftWriter(replyIdentity);
+    await writer.save(content);
+    engine.saveDraft.mockRejectedValueOnce(new Error("offline"));
+    await expect(writer.clear("sent", "send-1")).rejects.toThrow();
+    vi.resetModules();
+    const reload = await loadPage(engine);
+    const restored = await reload.drafts.getReplyDraft(replyIdentity);
+    expect(Boolean(restored?.content)).toBe(status === "cancelled");
+    expect((await engine.listDrafts("account"))[0].content.subject).toBe(
+      status === "succeeded" ? "" : "Reply",
+    );
+    expect(localStorage.length).toBe(status === "verifying" ? 1 : 0);
+  });
+
+  it("recovers Undo across reload while the failed clear is being checked", async () => {
+    const engine = createRevisionCheckingClient();
+    const page = await loadPage(engine);
+    const writer = page.drafts.createReplyDraftWriter(replyIdentity);
+    await writer.save({ ...content, requestId: "sent" });
+    const save = engine.saveDraft.getMockImplementation()!;
+    engine.saveDraft.mockImplementationOnce(async (input) => {
+      await save(input);
+      throw new Error("offline");
+    });
+    const read = vi
+      .spyOn(engine, "readDraft")
+      .mockRejectedValueOnce(new Error("offline"));
+    const failure = await writer.clear("sent").catch((error) => error);
+    const started = Promise.withResolvers<void>();
+    const resume = Promise.withResolvers<void>();
+    read.mockImplementationOnce(async (key) => {
+      started.resolve();
+      await resume.promise;
+      return engine.readDraft(key);
+    });
+    const recovery = failure.recover();
+    await started.promise;
+    vi.resetModules();
+    const reload = await loadPage(engine);
+    const current = await reload.drafts.getReplyDraft(replyIdentity);
+    resume.resolve();
+    await recovery;
+    expect(current?.content?.requestId).toBe("sent");
+    expect(localStorage.length).toBe(0);
+  });
+
+  it("keeps mailbox copies added between a failed edit and an uncertain discard", async () => {
+    const engine = createRevisionCheckingClient();
+    const page = await loadPage(engine);
+    const writer = page.drafts.createReplyDraftWriter(replyIdentity);
+    const edit = {
+      ...content,
+      requestId: "request",
+      providerDraftId: "provider",
+    };
+    await writer.save(edit);
+    engine.saveDraft.mockRejectedValueOnce(new Error("offline"));
+    await writer.save({
+      ...edit,
+      values: { ...edit.values, subject: "Latest" },
+    });
+    await page.drafts.rememberProviderDraftMessage(
+      replyIdentity,
+      "request",
+      "copy",
+    );
+    engine.saveDraft.mockRejectedValueOnce(new Error("offline"));
+    vi.spyOn(engine, "readDraft").mockRejectedValueOnce(new Error("offline"));
+    await expect(writer.clear()).rejects.toThrow();
+    const restored = await page.drafts.getReplyDraft(replyIdentity);
+    expect(restored?.content?.providerDraftMessageIds).toEqual(["copy"]);
+  });
+
+  it("keeps mailbox copies saved after the page captured its backup", async () => {
+    const engine = createRevisionCheckingClient();
+    const page = await loadPage(engine);
+    const writer = page.drafts.createReplyDraftWriter(replyIdentity);
+    const edit = {
+      ...content,
+      requestId: "request",
+      providerDraftId: "provider",
+    };
+    await writer.save(edit);
+    engine.saveDraft.mockRejectedValueOnce(new Error("offline"));
+    await writer.save({
+      ...edit,
+      values: { ...edit.values, subject: "Latest" },
+    });
+    window.dispatchEvent(new Event("pagehide"));
+    await page.drafts.rememberProviderDraftMessage(
+      replyIdentity,
+      "request",
+      "copy",
+    );
+    vi.resetModules();
+    const reload = await loadPage(engine);
+    expect(
+      (await reload.drafts.getReplyDraft(replyIdentity))?.content
+        ?.providerDraftMessageIds,
+    ).toEqual(["copy"]);
+  });
+
+  it("keeps the refused edit for page exit until the composer discards it", async () => {
+    const engine = createRevisionCheckingClient();
+    const page = await loadPage(engine);
+    const writer = page.drafts.createReplyDraftWriter(replyIdentity);
+    await writer.save(content);
+    await engine.saveDraft({
+      key: { accountId: "account", draftId: replyIdentity.messageId },
+      expectedRevision: 1,
+      content: {
+        clientState: JSON.stringify({
+          ...content,
+          updatedAt: Date.now() + 60_000,
+        }),
+      },
+    });
+    await expect(
+      writer.save({
+        ...content,
+        values: { ...content.values, subject: "Local" },
+      }),
+    ).rejects.toThrow();
+    window.dispatchEvent(new Event("pagehide"));
+    expect(localStorage.length).toBe(1);
+    await writer.clear();
+    expect(localStorage.length).toBe(0);
+  });
+
+  it.each([
     "pending",
     "failed",
     "conflict",
@@ -1667,6 +2350,7 @@ describe("drafts still saving when the page is left", () => {
     "provider metadata",
   ])("discards the current offline backup after %s", async (change) => {
     const page = await loadPage({
+      readDraft: async () => ({ status: "missing" }),
       saveDraft: async () => {
         throw new Error("offline");
       },
@@ -2095,7 +2779,8 @@ describe("drafts still saving when the page is left", () => {
         draftId: replyIdentity.messageId,
       });
       expect(stored.status).toBe("found");
-      expect(stored.content?.clientState).toBeUndefined();
+      expect(stored.content?.editableHtml).toBe("");
+      expect(stored.content?.providerDraftId).toBeUndefined();
     } finally {
       setActiveMailClient(null);
     }

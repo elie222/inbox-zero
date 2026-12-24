@@ -24,10 +24,12 @@ import { getActionErrorMessage } from "@/utils/error";
 import {
   draftMessageIdsForDelivery,
   lateDraftCopiesToHide,
+  shouldClearAfterDelivery,
 } from "@/utils/mail-engine/compose-policy";
 import {
   getDraftSessionMessageIds,
   getReplyDraft,
+  SentDraftCleanupError,
   type ReplyDraftIdentity,
 } from "@/utils/mail-engine/reply-drafts";
 import {
@@ -384,7 +386,7 @@ export function useComposeSend({
           deliveryAccepted = true;
           forgetAttachedComposeFiles();
           try {
-            await clearLocalDraft();
+            await clearLocalDraft("sent");
           } catch {
             toastError({
               description: t`Reply scheduled, but its local draft copy could not be cleared.`,
@@ -501,16 +503,17 @@ export function useComposeSend({
           toastError({ description });
           return;
         }
-        const discardLocalDraft = async () => {
+        const discardLocalDraft = async (pendingOperationId?: string) => {
           forgetAttachedComposeFiles();
           try {
-            return await clearLocalDraft();
-          } catch {
+            return await clearLocalDraft("sent", pendingOperationId);
+          } catch (error) {
             toastError({
               description: isInlineReply
                 ? t`Reply queued, but its local draft copy could not be cleared.`
                 : t`Email queued, but its local draft copy could not be cleared.`,
             });
+            if (error instanceof SentDraftCleanupError) return error.recover;
           }
         };
         if (outcome.status === "held") {
@@ -556,11 +559,14 @@ export function useComposeSend({
                   : delivery,
               );
               if (result !== "complete" || draftShownAgain) return;
-              if (settled.status === "cancelled" || settled.status === "failed")
+              if (shouldClearAfterDelivery(settled.status)) {
+                cleanup = discardLocalDraft(
+                  settled.status === "sent" ? undefined : outcome.mutationId,
+                );
+                await cleanup;
+              } else {
                 showDraftAgain();
-              if (settled.status === "cancelled") return;
-              cleanup = discardLocalDraft();
-              await cleanup;
+              }
               if (settled.status === "sent") {
                 if (markDoneAfterSend) onMarkDone?.();
                 onSuccess?.(settled.messageId, settled.threadId);
@@ -576,9 +582,8 @@ export function useComposeSend({
             .catch(() => undo.finish({ status: "pending" }));
           return;
         }
-        if (outcome.status === "failed" || outcome.status === "cancelled")
-          showDraftAgain();
-        await discardLocalDraft();
+        if (shouldClearAfterDelivery(outcome.status)) await discardLocalDraft();
+        else showDraftAgain();
         if (outcome.status === "sent") {
           if (!isInlineReply) {
             const viewSentEmail = getViewSentEmail(
