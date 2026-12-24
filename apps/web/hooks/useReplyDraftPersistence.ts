@@ -111,11 +111,14 @@ export function useReplyDraftPersistence({
   );
 
   const clear = useCallback(
-    async (reason: "sent" | "discard" = "discard") => {
+    async (
+      reason: "sent" | "discard" = "discard",
+      pendingOperationId?: string,
+    ) => {
       stopped.current = true;
       clearTimeout(timer.current);
       try {
-        return await writer?.clear(reason);
+        return await writer?.clear(reason, pendingOperationId);
       } catch (error) {
         stopped.current = reason === "sent";
         if (mounted.current) {

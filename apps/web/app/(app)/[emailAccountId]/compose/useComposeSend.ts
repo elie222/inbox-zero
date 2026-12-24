@@ -503,10 +503,10 @@ export function useComposeSend({
           toastError({ description });
           return;
         }
-        const discardLocalDraft = async () => {
+        const discardLocalDraft = async (pendingOperationId?: string) => {
           forgetAttachedComposeFiles();
           try {
-            return await clearLocalDraft("sent");
+            return await clearLocalDraft("sent", pendingOperationId);
           } catch (error) {
             toastError({
               description: isInlineReply
@@ -560,7 +560,9 @@ export function useComposeSend({
               );
               if (result !== "complete" || draftShownAgain) return;
               if (shouldClearAfterDelivery(settled.status)) {
-                cleanup = discardLocalDraft();
+                cleanup = discardLocalDraft(
+                  settled.status === "sent" ? undefined : outcome.mutationId,
+                );
                 await cleanup;
               } else {
                 showDraftAgain();

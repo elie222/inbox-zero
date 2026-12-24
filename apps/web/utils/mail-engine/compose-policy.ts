@@ -174,3 +174,14 @@ export function shouldClearAfterDelivery(
 export function ownsClearedReply(empty: boolean, sameClear: boolean) {
   return empty && sameClear;
 }
+
+export function deferredCleanupAction(status: string | undefined) {
+  if (status === "succeeded") return "clear";
+  if (
+    status === "cancelled" ||
+    status === "failed" ||
+    status === "needs_attention"
+  )
+    return "restore";
+  return "wait";
+}
