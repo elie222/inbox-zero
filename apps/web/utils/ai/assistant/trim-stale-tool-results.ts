@@ -2,7 +2,6 @@ import type {
   AssistantModelMessage,
   JSONValue,
   ModelMessage,
-  ReasoningPart,
   ToolResultPart,
 } from "ai";
 import {
@@ -82,6 +81,11 @@ function isSigned(providerOptions: ReasoningPart["providerOptions"]) {
 }
 
 const SIGNED_REASONING_PROVIDERS = ["anthropic", "bedrock", "amazonBedrock"];
+
+type ReasoningPart = Extract<
+  Exclude<AssistantModelMessage["content"], string>[number],
+  { type: "reasoning" }
+>;
 
 function isTrimmable(part: ToolResultPart) {
   const { output } = part;
