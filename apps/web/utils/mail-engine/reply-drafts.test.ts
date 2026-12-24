@@ -2885,6 +2885,33 @@ describe("drafts still saving when the page is left", () => {
     });
   });
 
+  it("keeps a writer's newer queued edit when another writer flushes unchanged text in between", async () => {
+    const page = await loadPage({
+      saveDraft: async () => {
+        throw new Error("offline");
+      },
+      readDraft: async () => ({ status: "missing" }),
+    });
+    const writerA = page.drafts.createReplyDraftWriter(replyIdentity);
+    await writerA.save(content);
+    const writerB = page.drafts.createReplyDraftWriter(replyIdentity, 1);
+
+    const sameFlushB = writerB.save(content);
+    const newerEditA = writerA.save({
+      ...content,
+      draft: { ...content.draft, editableHtml: "<p>Newer A edit</p>" },
+    });
+    await sameFlushB;
+    await newerEditA;
+
+    window.dispatchEvent(new Event("pagehide"));
+    vi.resetModules();
+    const reloaded = await loadPage(createRevisionCheckingClient());
+    expect(await reloaded.drafts.getReplyDraft(replyIdentity)).toMatchObject({
+      content: { draft: { editableHtml: "<p>Newer A edit</p>" } },
+    });
+  });
+
   it("allows Undo after a new writer supersedes a retained recovery-writer error", async () => {
     const engine = createRevisionCheckingClient();
     const page = await loadPage(engine);
