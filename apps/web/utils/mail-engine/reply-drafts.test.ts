@@ -2199,6 +2199,58 @@ describe("drafts still saving when the page is left", () => {
     });
   });
 
+  it("does not clear a newer offline reply when a watched verifying send later succeeds", async () => {
+    let operationStatus: "verifying" | "succeeded" = "verifying";
+    const listeners = new Set<() => void>();
+    const engine = Object.assign(createRevisionCheckingClient(), {
+      observeOperation: vi.fn(() => ({
+        getSnapshot: () => ({
+          status: "ready" as const,
+          revision: 1,
+          data: { status: operationStatus },
+        }),
+        subscribe: (listener: () => void) => {
+          listeners.add(listener);
+          return () => listeners.delete(listener);
+        },
+        close: vi.fn(),
+      })),
+    });
+    const page = await loadPage(engine);
+    const writer = page.drafts.createReplyDraftWriter(replyIdentity);
+    await writer.save(content);
+    engine.saveDraft.mockRejectedValueOnce(new Error("offline"));
+    await expect(writer.clear("sent", "send-1")).rejects.toThrow();
+    vi.resetModules();
+
+    const reload = await loadPage(engine);
+    expect(await reload.drafts.getReplyDraft(replyIdentity)).toBeUndefined();
+
+    engine.saveDraft.mockRejectedValueOnce(new Error("offline"));
+    const nextWriter = reload.drafts.createReplyDraftWriter(replyIdentity);
+    await nextWriter.save({
+      ...content,
+      requestId: "new-reply",
+      draft: { ...content.draft, editableHtml: "<p>New offline reply</p>" },
+    });
+
+    operationStatus = "succeeded";
+    for (const listener of [...listeners]) listener();
+    await Promise.resolve();
+
+    window.dispatchEvent(new Event("pagehide"));
+    vi.resetModules();
+    const afterReload = await loadPage(engine);
+    expect(await afterReload.drafts.getReplyDraft(replyIdentity)).toMatchObject(
+      {
+        content: {
+          requestId: "new-reply",
+          draft: { editableHtml: "<p>New offline reply</p>" },
+        },
+      },
+    );
+  });
+
   it("does not hang draft reads when observeOperation stays loading", async () => {
     vi.useFakeTimers();
     try {

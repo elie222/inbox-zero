@@ -25,6 +25,7 @@ import {
   forgetAllPendingBackups,
   forgetKeptReplyDraft,
   hasPendingBackup,
+  hasPendingBackupForWriter,
   keepUnsavedReplyDraft,
   readKeptReplyDraft,
   readKeptReplyDrafts,
@@ -644,7 +645,7 @@ export function createReplyDraftWriter(
         drafts.set(key, next);
       }
       if (unsaved) {
-        acceptPendingBackup(key, unsaved);
+        acceptPendingBackup(key, writerId);
         const current = drafts.get(key);
         if (current) recordDraftWriter(current, previous, unsaved);
       }
@@ -719,7 +720,7 @@ export function createReplyDraftWriter(
         const pending = discarded ?? pendingDiscard;
         if (decision === "reload") {
           // Replay the pending edit only if the clear did not move the row.
-          if (pending && !hasPendingBackup(key)) {
+          if (pending && !hasPendingBackupForWriter(key, pending.writerId)) {
             const recovered: UnsavedReplyDraft = {
               ...pending,
               content: withProviderReferences(
@@ -746,7 +747,7 @@ export function createReplyDraftWriter(
           drafts.set(key, restored);
           const owner = draftWriters.get(previous);
           if (owner) draftWriters.set(restored, owner);
-          if (pending && !hasPendingBackup(key)) {
+          if (pending && !hasPendingBackupForWriter(key, pending.writerId)) {
             restorePendingBackup(
               key,
               pending,
@@ -1061,14 +1062,16 @@ function recoveryForClearedDraft(
       if (hasPendingBackup(key)) return false;
       draftWriters.set(cleared, { writerId: backup.writerId });
       stagePendingBackup(key, backup);
-      acceptPendingBackup(key, backup);
+      acceptPendingBackup(key, backup.writerId);
       keepReplyDraftBackup(key, backup);
       if (failedClear) {
         const storageKey = SENT_CLEAR_PREFIX + key;
         try {
           const marker = localStorage.getItem(storageKey);
-          if (marker && JSON.parse(marker).clearId === failedClear.clearId)
+          if (marker && JSON.parse(marker).clearId === failedClear.clearId) {
+            deferredCleanupWatchers.get(key)?.stop();
             localStorage.removeItem(storageKey);
+          }
         } catch {}
       }
       if (client) {
@@ -1531,7 +1534,10 @@ function retrySentDraftCleanup(
     if (
       !retrySentClear(sent.requestId === requestId, sent.revision, revision)
     ) {
-      if (sent.revision <= revision) localStorage.removeItem(storageKey);
+      if (sent.revision <= revision) {
+        deferredCleanupWatchers.get(key)?.stop();
+        localStorage.removeItem(storageKey);
+      }
       return;
     }
     const epoch = currentEpoch(identity.emailAccountId);
@@ -1551,6 +1557,7 @@ function retrySentDraftCleanup(
     };
     const executeClear = async () => {
       if (!isStillCurrent()) return;
+      if (drafts.get(key)?.content || hasPendingBackup(key)) return;
       const result = await client.saveDraft({
         key: {
           accountId: identity.emailAccountId,

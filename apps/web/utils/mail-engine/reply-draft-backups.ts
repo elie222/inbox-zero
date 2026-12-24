@@ -48,24 +48,18 @@ export function stagePendingBackup(key: string, edit: UnsavedReplyDraft) {
   slot.edits.set(edit.writerId, { edit, state: "queued" });
 }
 
-export function acceptPendingBackup(key: string, edit: UnsavedReplyDraft) {
-  let slot = backupSlots.get(key);
-  if (!slot) {
-    slot = { acceptedWriterId: null, edits: new Map() };
-    backupSlots.set(key, slot);
-  }
+export function acceptPendingBackup(key: string, writerId: string) {
+  const slot = backupSlots.get(key);
+  if (!slot) return;
   for (const [otherWriterId, entry] of [...slot.edits]) {
     if (
-      otherWriterId !== edit.writerId &&
+      otherWriterId !== writerId &&
       (entry.state === "retained" || otherWriterId === slot.acceptedWriterId)
     ) {
       slot.edits.delete(otherWriterId);
     }
   }
-  if (!slot.edits.has(edit.writerId)) {
-    slot.edits.set(edit.writerId, { edit, state: "queued" });
-  }
-  slot.acceptedWriterId = edit.writerId;
+  if (slot.edits.has(writerId)) slot.acceptedWriterId = writerId;
 }
 
 export function retainPendingBackup(key: string, edit: UnsavedReplyDraft) {
@@ -120,16 +114,23 @@ export function restorePendingBackup(
   resolveContent: (edit: UnsavedReplyDraft) => ReplyDraftContent,
   engineRevision: number | null,
 ) {
-  if (hasPendingBackup(key)) return;
-  backupSlots.set(key, {
-    acceptedWriterId: edit.writerId,
-    edits: new Map([[edit.writerId, { edit, state: "retained" }]]),
-  });
+  let slot = backupSlots.get(key);
+  if (slot?.edits.has(edit.writerId)) return;
+  if (!slot) {
+    slot = { acceptedWriterId: null, edits: new Map() };
+    backupSlots.set(key, slot);
+  }
+  slot.edits.set(edit.writerId, { edit, state: "retained" });
+  slot.acceptedWriterId = edit.writerId;
   keepUnsavedReplyDraft(key, edit, resolveContent(edit), engineRevision);
 }
 
 export function hasPendingBackup(key: string) {
   return (backupSlots.get(key)?.edits.size ?? 0) > 0;
+}
+
+export function hasPendingBackupForWriter(key: string, writerId: string) {
+  return backupSlots.get(key)?.edits.has(writerId) ?? false;
 }
 
 export function findPendingBackupByContent(
