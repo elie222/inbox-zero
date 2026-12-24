@@ -50,13 +50,15 @@ export function stagePendingBackup(key: string, edit: UnsavedReplyDraft) {
 
 export function acceptPendingBackup(key: string, writerId: string) {
   const slot = backupSlots.get(key);
-  if (!slot?.edits.has(writerId)) return;
+  if (!slot) return;
   for (const [otherWriterId, entry] of [...slot.edits]) {
     if (otherWriterId !== writerId && entry.state === "retained") {
       slot.edits.delete(otherWriterId);
+      if (slot.acceptedWriterId === otherWriterId) slot.acceptedWriterId = null;
     }
   }
-  slot.acceptedWriterId = writerId;
+  if (slot.edits.has(writerId)) slot.acceptedWriterId = writerId;
+  if (slot.edits.size === 0) backupSlots.delete(key);
 }
 
 export function retainPendingBackup(key: string, edit: UnsavedReplyDraft) {
