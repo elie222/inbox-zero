@@ -112,4 +112,55 @@ describe("optimistic archive", () => {
       await archive;
     });
   });
+
+  it("does not flash an admitted row back when the IPC reply arrives before the pushed snapshot", async () => {
+    const { result, rerender } = renderHook(
+      ({ rows }) => useOptimisticArchive(rows, true, "account"),
+      { initialProps: { rows: threads } },
+    );
+    const admission = Promise.withResolvers<string[]>();
+    let archive!: Promise<string[]>;
+    act(() => {
+      archive = result.current.archive(["one"], () => admission.promise);
+    });
+    expect(result.current.threads.map((thread) => thread.id)).toEqual([
+      "two",
+      "three",
+    ]);
+    // Admission resolves while the source list still contains "one".
+    await act(async () => {
+      admission.resolve(["one"]);
+      await archive;
+    });
+    expect(result.current.threads.map((thread) => thread.id)).toEqual([
+      "two",
+      "three",
+    ]);
+    // Once the pushed snapshot drops "one", overlay clears cleanly.
+    rerender({ rows: threads.slice(1) });
+    expect(result.current.threads.map((thread) => thread.id)).toEqual([
+      "two",
+      "three",
+    ]);
+    // Later Undo restores "one" immediately.
+    rerender({ rows: threads });
+    expect(result.current.threads).toEqual(threads);
+  });
+
+  it("releases awaiting_snapshot immediately when clearPending is called on Undo", async () => {
+    const { result } = renderHook(() =>
+      useOptimisticArchive(threads, true, "account"),
+    );
+    await act(async () => {
+      await result.current.archive(["one"], async () => ["one"]);
+    });
+    expect(result.current.threads.map((thread) => thread.id)).toEqual([
+      "two",
+      "three",
+    ]);
+    act(() => {
+      result.current.clearPending(["one"]);
+    });
+    expect(result.current.threads).toEqual(threads);
+  });
 });

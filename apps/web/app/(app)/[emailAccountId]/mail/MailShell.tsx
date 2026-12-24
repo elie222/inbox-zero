@@ -68,7 +68,6 @@ import {
 import {
   getComposeTargetMessageId,
   getActiveThreadIndex,
-  getSearchFocus,
   getNextThreadAfterRemoval,
   resolveThreadActionTargets,
 } from "@/app/(app)/[emailAccountId]/mail/thread-list-behavior";
@@ -86,6 +85,10 @@ import {
   type ThreadActionTarget,
   useThreadActions,
 } from "@/app/(app)/[emailAccountId]/mail/use-thread-actions";
+import {
+  reconcileFocusedIndex,
+  shouldRollbackReaderAfterFailedRemoval,
+} from "@/utils/mail-engine/mail-ui-policy";
 import { recordMailStateTransition } from "@/app/(app)/[emailAccountId]/mail/mail-debug-log";
 import { useOptimisticArchive } from "@/app/(app)/[emailAccountId]/mail/use-optimistic-archive";
 import { useOptionalMailClient } from "@inboxzero/mail-react/MailEngineProvider";
@@ -568,12 +571,15 @@ export function MailShell() {
   const { isSyncing } = isAllAccounts
     ? combinedThreadState
     : accountThreadState;
-  const { threads: listedThreads, archive: optimisticArchive } =
-    useOptimisticArchive(
-      searchSettled ? remoteThreads : EMPTY_SEARCH_THREADS,
-      isAllAccounts ? !searchQuery : threadListQueryRequiresInbox(query),
-      JSON.stringify([emailAccountId, isAllAccounts]),
-    );
+  const {
+    threads: listedThreads,
+    archive: optimisticArchive,
+    clearPending: clearOptimisticArchive,
+  } = useOptimisticArchive(
+    searchSettled ? remoteThreads : EMPTY_SEARCH_THREADS,
+    isAllAccounts ? !searchQuery : threadListQueryRequiresInbox(query),
+    JSON.stringify([emailAccountId, isAllAccounts]),
+  );
   // Bundles fold the inbox's tabs. Search, the combined inbox and other
   // mailboxes like Sent or Archive list mail as it is.
   const viewedSplit =
@@ -614,9 +620,13 @@ export function MailShell() {
       userLabels,
     ],
   );
-  const searchViewIdentity = JSON.stringify([
+  const listViewIdentity = JSON.stringify([
     emailAccountId,
     isAllAccounts,
+    activeSplit?.id ?? null,
+    scopeType ?? null,
+    scopeLabelId ?? null,
+    scopeFolderId ?? null,
     searchQuery,
   ]);
   const orderedIds = useStableOrderedIds(threads);
@@ -670,19 +680,32 @@ export function MailShell() {
       }),
     [],
   );
-  const previousSearchFocus = useRef<
-    ReturnType<typeof getSearchFocus> | undefined
+  const previousFocus = useRef<
+    { view: string; key: string | undefined; index: number } | undefined
   >(undefined);
   useLayoutEffect(() => {
-    const next = getSearchFocus({
-      previous: previousSearchFocus.current,
-      view: searchQuery ? searchViewIdentity : null,
-      focusedIndex,
-      orderedIds,
-    });
-    previousSearchFocus.current = next;
+    const prev = previousFocus.current;
+    const sameView = prev?.view === listViewIdentity;
+    // Reset focus to the top when switching views so a stale index from a
+    // longer list cannot linger past the end of a shorter or empty view.
+    // Within the same view, keep focus pinned to the same thread key across
+    // list insertions/removals whenever the user didn't move focusedIndex.
+    const next = !sameView
+      ? { key: orderedIds[0], index: 0 }
+      : prev.index === focusedIndex && prev.key
+        ? reconcileFocusedIndex({
+            previousKey: prev.key,
+            focusedIndex,
+            orderedIds,
+          })
+        : { key: orderedIds[focusedIndex], index: focusedIndex };
+    previousFocus.current = {
+      view: listViewIdentity,
+      key: next.key,
+      index: next.index,
+    };
     if (next.index !== focusedIndex) setFocusedIndex(next.index);
-  }, [orderedIds, focusedIndex, searchQuery, searchViewIdentity]);
+  }, [orderedIds, focusedIndex, listViewIdentity]);
   let emptyListMessage: ReactNode;
   if (isSyncing) {
     emptyListMessage = (
@@ -701,7 +724,7 @@ export function MailShell() {
     );
   }
 
-  const selection = useThreadSelection(orderedIds);
+  const selection = useThreadSelection(orderedIds, listViewIdentity);
 
   const clampIndex = useCallback(
     (index: number) =>
@@ -1015,6 +1038,7 @@ export function MailShell() {
   const removedOpenThreadKeyRef = useRef<string | null>(null);
   const focusRestoredThread = useStableCallback(
     (targets: ThreadActionTarget[]) => {
+      clearOptimisticArchive(targets.map((target) => target.key));
       const wasOpen = targets.find(
         (target) => target.key === removedOpenThreadKeyRef.current,
       );
@@ -1153,12 +1177,18 @@ export function MailShell() {
 
   const getOpenThreadKey = useStableCallback(() => openThreadKey);
   const getFocusedIndex = useStableCallback(() => focusedIndex);
+  const getVisibleReaderThreadKey = useStableCallback(
+    () => visibleReaderThreadKey,
+  );
   /** Where the reader landed: an opened row, a bundle row it closed on, or nothing. */
   const advanceReaderPast = useStableCallback(
     (
       currentThreadKey: string,
       removedThreadKeys: string[],
-    ): { openedKey: string } | { bundleIndex: number } | null => {
+    ):
+      | { openedKey: string; openedReaderKey: string | null }
+      | { bundleIndex: number }
+      | null => {
       const nextThread = getNextThreadAfterRemoval({
         threadIds: orderedIds,
         currentThreadId: currentThreadKey,
@@ -1173,17 +1203,21 @@ export function MailShell() {
       const opensRow =
         nextRow &&
         rowBundles?.get(getListThreadKey(nextRow))?.kind !== "collapsed";
+      const nextSelection = opensRow
+        ? getListThreadSelection(nextRow, emailAccountId)
+        : null;
       // The removed email is leaving the list, and a failed action rolls back
       // by replacing too, so the history never holds it twice.
-      setOpenThread(
-        opensRow ? getListThreadSelection(nextRow, emailAccountId) : null,
-        { history: "replace" },
-      );
-      const outcome = opensRow
-        ? { openedKey: getListThreadKey(nextRow) }
-        : nextRow && nextThread
-          ? { bundleIndex: nextThread.index }
-          : null;
+      setOpenThread(nextSelection, { history: "replace" });
+      const outcome =
+        opensRow && nextSelection
+          ? {
+              openedKey: getListThreadKey(nextRow),
+              openedReaderKey: getThreadSelectionKey(nextSelection),
+            }
+          : nextRow && nextThread
+            ? { bundleIndex: nextThread.index }
+            : null;
       recordMailStateTransition("reader:advance_past", {
         fromKey: currentThreadKey,
         removedCount: removedThreadKeys.length,
@@ -1222,20 +1256,34 @@ export function MailShell() {
         removedOpenThreadKey && autoAdvanceReader
           ? advanceReaderPast(removedOpenThreadKey, ids)
           : null;
+      const actionStartedAt = performance.now();
       const queuedThreadKeys = await action(ids);
       const queuedOpenThread =
         removedOpenThreadKey !== null &&
         queuedThreadKeys.includes(removedOpenThreadKey);
-      // If it didn't queue, go back, unless the user has since moved on.
-      // A reader closed on a bundle row has stayed put while focus has too;
-      // one closed for any other reason can't tell staying from leaving.
+      // If it didn't queue, go back only if the user hasn't moved on and the
+      // advanced thread hasn't already settled on screen.
       const stayedWhereAdvanced =
         advancedTo !== null &&
         ("openedKey" in advancedTo
           ? getOpenThreadKey() === advancedTo.openedKey
           : getOpenThreadKey() === null &&
             getFocusedIndex() === advancedTo.bundleIndex);
-      if (removedOpenThreadKey && !queuedOpenThread && stayedWhereAdvanced) {
+      const advancedThreadSettled = Boolean(
+        advancedTo &&
+          "openedReaderKey" in advancedTo &&
+          advancedTo.openedReaderKey !== null &&
+          getVisibleReaderThreadKey() === advancedTo.openedReaderKey,
+      );
+      if (
+        shouldRollbackReaderAfterFailedRemoval({
+          removedOpenKey: removedOpenThreadKey,
+          queuedOpenThread,
+          stayedWhereAdvanced,
+          advancedThreadSettled,
+          elapsedMs: performance.now() - actionStartedAt,
+        })
+      ) {
         recordMailStateTransition("reader:rollback", {
           restoredKey: removedOpenThreadKey,
           stayedWhereAdvanced,
