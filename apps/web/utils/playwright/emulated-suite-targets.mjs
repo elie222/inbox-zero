@@ -40,6 +40,9 @@ const featureGroups = [
   {
     name: "mail-desktop",
     specs: [
+      "mail/desktop-account-tabs.spec.ts",
+      "mail/desktop-history.spec.ts",
+      "mail/hosted-electron-account-switch.spec.ts",
       "mail/hosted-electron-archive.spec.ts",
       "mail/hosted-electron-send.spec.ts",
       "mail/mail-engine-inspect.spec.ts",
@@ -65,11 +68,21 @@ const featureGroups = [
     ],
   },
   {
+    name: "mail-compose-media",
+    specs: [
+      "mail/compose-attachment-send.spec.ts",
+      "mail/compose-send-warnings.spec.ts",
+      "mail/inline-image-send.spec.ts",
+      "mail/reply-typing-stability.spec.ts",
+    ],
+  },
+  {
     name: "mail-drafts",
     specs: [
       "mail/scheduled-replies.spec.ts",
       "mail/send-later/presets.spec.ts",
       "mail/compose-drafts.spec.ts",
+      "mail/local-draft-badge.spec.ts",
       "mail/server-drafts.spec.ts",
       "mail/message-actions.spec.ts",
     ],
@@ -92,6 +105,8 @@ const featureGroups = [
   {
     name: "mail-reader",
     specs: [
+      "mail/message-tools.spec.ts",
+      "mail/reader-unsubscribe.spec.ts",
       "mail/reader-visuals.spec.ts",
       "mail/thread-states.spec.ts",
       "mail/reader-transition.spec.ts",
@@ -100,6 +115,7 @@ const featureGroups = [
   {
     name: "mail-triage",
     specs: [
+      "mail/archive-feedback.spec.ts",
       "mail/archive-reconciliation.spec.ts",
       "mail/triage-actions.spec.ts",
       "mail/assistant-catch-up.spec.ts",
@@ -109,7 +125,9 @@ const featureGroups = [
   {
     name: "mail-threads",
     specs: [
+      "mail/group-by-sender.spec.ts",
       "mail/thread-navigation.spec.ts",
+      "mail/thread-select-all.spec.ts",
       "mail/manual-label.spec.ts",
       "mail/message-overflow.spec.ts",
       "mail/offline-loading.spec.ts",
@@ -122,7 +140,22 @@ const featureGroups = [
       "mail/cached-settings.spec.ts",
       "mail/desktop-update-toast.spec.ts",
       "mail/layout.spec.ts",
+      "mail/mail-engine-startup.spec.ts",
+      "mail/mail-setup.spec.ts",
       "mail/theme.spec.ts",
+    ],
+  },
+  {
+    name: "mail-team-comments",
+    specs: ["mail/team-comments.spec.ts", "mail/team-comments-access.spec.ts"],
+  },
+  {
+    name: "mail-latency",
+    specs: [
+      "mail/interaction-latency.spec.ts",
+      "mail/latency-compose.spec.ts",
+      "mail/latency-reading.spec.ts",
+      "mail/latency-triage.spec.ts",
     ],
   },
   {
