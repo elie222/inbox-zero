@@ -27,9 +27,14 @@ export type KeptReplyDraft = UnsavedReplyDraft & {
   engineRevision: number | null;
 };
 
+type PendingBackupEntry = {
+  edit: UnsavedReplyDraft;
+  state: "queued" | "retained";
+};
+
 type BackupSlot = {
   acceptedWriterId: string | null;
-  edits: Map<string, UnsavedReplyDraft>;
+  edits: Map<string, PendingBackupEntry>;
 };
 
 const backupSlots = new Map<string, BackupSlot>();
@@ -40,7 +45,7 @@ export function stagePendingBackup(key: string, edit: UnsavedReplyDraft) {
     slot = { acceptedWriterId: null, edits: new Map() };
     backupSlots.set(key, slot);
   }
-  slot.edits.set(edit.writerId, edit);
+  slot.edits.set(edit.writerId, { edit, state: "queued" });
 }
 
 export function acceptPendingBackup(key: string, edit: UnsavedReplyDraft) {
@@ -49,11 +54,24 @@ export function acceptPendingBackup(key: string, edit: UnsavedReplyDraft) {
     slot = { acceptedWriterId: null, edits: new Map() };
     backupSlots.set(key, slot);
   }
-  if (slot.acceptedWriterId && slot.acceptedWriterId !== edit.writerId) {
-    slot.edits.delete(slot.acceptedWriterId);
+  for (const [otherWriterId, entry] of [...slot.edits]) {
+    if (
+      otherWriterId !== edit.writerId &&
+      (entry.state === "retained" || otherWriterId === slot.acceptedWriterId)
+    ) {
+      slot.edits.delete(otherWriterId);
+    }
   }
-  if (!slot.edits.has(edit.writerId)) slot.edits.set(edit.writerId, edit);
+  if (!slot.edits.has(edit.writerId)) {
+    slot.edits.set(edit.writerId, { edit, state: "queued" });
+  }
   slot.acceptedWriterId = edit.writerId;
+}
+
+export function retainPendingBackup(key: string, edit: UnsavedReplyDraft) {
+  const slot = backupSlots.get(key);
+  const entry = slot?.edits.get(edit.writerId);
+  if (entry?.edit === edit) entry.state = "retained";
 }
 
 export function resolvePendingBackup(
@@ -62,7 +80,7 @@ export function resolvePendingBackup(
   resolution: BackupResolution,
 ) {
   const slot = backupSlots.get(key);
-  if (slot && slot.edits.get(edit.writerId) === edit) {
+  if (slot && slot.edits.get(edit.writerId)?.edit === edit) {
     slot.edits.delete(edit.writerId);
     if (slot.acceptedWriterId === edit.writerId) slot.acceptedWriterId = null;
     if (slot.edits.size === 0) backupSlots.delete(key);
@@ -84,7 +102,7 @@ export function resolvePendingBackup(
 
 export function discardPendingWriterBackup(key: string, writerId: string) {
   const slot = backupSlots.get(key);
-  const pending = slot?.edits.get(writerId);
+  const pending = slot?.edits.get(writerId)?.edit;
   if (slot && pending) {
     slot.edits.delete(writerId);
     if (slot.acceptedWriterId === writerId) slot.acceptedWriterId = null;
@@ -105,7 +123,7 @@ export function restorePendingBackup(
   if (hasPendingBackup(key)) return;
   backupSlots.set(key, {
     acceptedWriterId: edit.writerId,
-    edits: new Map([[edit.writerId, edit]]),
+    edits: new Map([[edit.writerId, { edit, state: "retained" }]]),
   });
   keepUnsavedReplyDraft(key, edit, resolveContent(edit), engineRevision);
 }
@@ -120,7 +138,7 @@ export function findPendingBackupByContent(
 ) {
   const slot = backupSlots.get(key);
   if (!slot) return;
-  for (const edit of slot.edits.values()) {
+  for (const { edit } of slot.edits.values()) {
     if (edit.content === content) return edit;
   }
   return;
@@ -129,7 +147,7 @@ export function findPendingBackupByContent(
 export function clearPendingBackupByEditId(key: string, editId: string) {
   const slot = backupSlots.get(key);
   if (!slot) return;
-  for (const [writerId, edit] of slot.edits) {
+  for (const [writerId, { edit }] of slot.edits) {
     if (edit.editId === editId) {
       slot.edits.delete(writerId);
       if (slot.acceptedWriterId === writerId) slot.acceptedWriterId = null;
@@ -144,7 +162,7 @@ export function flushPendingBackupsToStorage(
 ) {
   for (const [key, slot] of backupSlots) {
     const chosen = selectBackupToPersist(
-      [...slot.edits.values()],
+      [...slot.edits.values()].map((entry) => entry.edit),
       slot.acceptedWriterId,
     );
     if (chosen) persist(key, chosen);
@@ -224,11 +242,8 @@ export function forgetKeptReplyDraft(key: string, editId: string) {
 
 export function forgetAllPendingBackups(emailAccountId?: string) {
   for (const [key, slot] of backupSlots) {
-    for (const [writerId, unsaved] of slot.edits) {
-      if (
-        !emailAccountId ||
-        unsaved.identity.emailAccountId === emailAccountId
-      ) {
+    for (const [writerId, { edit }] of slot.edits) {
+      if (!emailAccountId || edit.identity.emailAccountId === emailAccountId) {
         slot.edits.delete(writerId);
         if (slot.acceptedWriterId === writerId) slot.acceptedWriterId = null;
       }

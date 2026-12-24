@@ -2833,6 +2833,39 @@ describe("drafts still saving when the page is left", () => {
     });
   });
 
+  it("allows Undo after a new writer supersedes a retained recovery-writer error", async () => {
+    const engine = createRevisionCheckingClient();
+    const page = await loadPage(engine);
+    const writerY = page.drafts.createReplyDraftWriter(replyIdentity);
+    await writerY.save(content);
+    const save = engine.saveDraft.getMockImplementation()!;
+    engine.saveDraft.mockImplementationOnce(async (input) => {
+      await save(input);
+      throw new Error("lost response");
+    });
+    vi.spyOn(engine, "readDraft").mockRejectedValueOnce(new Error("offline"));
+    await expect(writerY.clear()).rejects.toThrow();
+
+    vi.spyOn(engine, "readDraft").mockRejectedValueOnce(new Error("offline"));
+    await expect(
+      writerY.save({
+        ...content,
+        draft: { ...content.draft, editableHtml: "<p>Stale Y edit</p>" },
+      }),
+    ).rejects.toThrow();
+
+    const writerX = page.drafts.createReplyDraftWriter(replyIdentity, 0);
+    await writerX.save({
+      ...content,
+      draft: { ...content.draft, editableHtml: "<p>Writer X edit</p>" },
+    });
+    const recover = await writerX.clear();
+    expect(await recover?.()).toBe(true);
+    expect(await page.drafts.getReplyDraft(replyIdentity)).toMatchObject({
+      content: { draft: { editableHtml: "<p>Writer X edit</p>" } },
+    });
+  });
+
   it.each([
     "edit",
     "reopen",

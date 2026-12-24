@@ -30,6 +30,7 @@ import {
   readKeptReplyDrafts,
   resolvePendingBackup,
   restorePendingBackup,
+  retainPendingBackup,
   stagePendingBackup,
 } from "@/utils/mail-engine/reply-draft-backups";
 import isEqual from "lodash/isEqual";
@@ -667,6 +668,7 @@ export function createReplyDraftWriter(
         }
         if (result === "saved" && unsaved)
           resolvePendingBackup(key, unsaved, "saved");
+        else if (unsaved) retainPendingBackup(key, unsaved);
         return;
       }
       const attempt = {
@@ -773,8 +775,8 @@ export function createReplyDraftWriter(
     // Only stale local writers and cleared accounts lose backup ownership.
     if (unsaved)
       operation.catch((error) => {
-        if (!(error instanceof DraftSaveError))
-          resolvePendingBackup(key, unsaved, "rejected");
+        if (error instanceof DraftSaveError) retainPendingBackup(key, unsaved);
+        else resolvePendingBackup(key, unsaved, "rejected");
       });
     state = { ...state, pending: operation };
     return operation;
