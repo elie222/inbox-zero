@@ -37,6 +37,16 @@ describe("isTransientNetworkError", () => {
     expect(isTransientNetworkError(error)).toBe(true);
   });
 
+  it("should return true for UND_ERR_CONNECT_TIMEOUT error", () => {
+    // Outer message must not itself be transient, or this would pass
+    // without the UND_ERR_CONNECT_TIMEOUT code being recognized.
+    const error = new Error("request failed");
+    error.cause = Object.assign(new Error("Connect Timeout Error"), {
+      code: "UND_ERR_CONNECT_TIMEOUT",
+    });
+    expect(isTransientNetworkError(error)).toBe(true);
+  });
+
   it("should return true for 'fetch failed' error", () => {
     const error = {
       message: "fetch failed",
@@ -156,6 +166,18 @@ describe("withNetworkRetry", () => {
 
     // Initial attempt + MAX_RETRIES (2) = 3 total attempts
     expect(fn).toHaveBeenCalledTimes(3);
+  });
+
+  it("should not retry when canRetry vetoes replaying the operation", async () => {
+    const networkError = {
+      cause: { code: "UND_ERR_CONNECT_TIMEOUT" },
+    };
+    const fn = vi.fn().mockRejectedValue(networkError);
+
+    await expect(
+      withNetworkRetry(fn, { label: "test", canRetry: () => false }),
+    ).rejects.toEqual(networkError);
+    expect(fn).toHaveBeenCalledTimes(1);
   });
 
   it("should throw immediately on non-retryable errors", async () => {
