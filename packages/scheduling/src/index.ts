@@ -88,23 +88,22 @@ export function generateBookableSlots(
   for (const window of windows) {
     const windowStart = parseDate(window.startTime, "window.startTime");
     const windowEnd = parseDate(window.endTime, "window.endTime");
-    const rawFirst = new Date(
-      Math.max(windowStart.getTime(), rangeStart.getTime()),
+    const first = Math.max(
+      windowStart.getTime(),
+      rangeStart.getTime(),
+      earliestStart,
     );
-    const firstStart = roundUpToLocalIntervalGrid({
-      date: rawFirst,
-      timezone: input.timezone,
-      intervalMinutes: input.policy.slotIntervalMinutes,
-    }).getTime();
-    const lastEnd = Math.min(windowEnd.getTime(), rangeEnd.getTime());
+    const last = Math.min(
+      Math.min(windowEnd.getTime(), rangeEnd.getTime()) - durationMs,
+      latestStart,
+    );
 
-    for (
-      let slotStartMs = firstStart;
-      slotStartMs + durationMs <= lastEnd;
-      slotStartMs += intervalMs
-    ) {
-      if (slotStartMs < earliestStart || slotStartMs > latestStart) continue;
-
+    for (const slotStartMs of localGridStarts(
+      first,
+      last,
+      intervalMs,
+      input.timezone,
+    )) {
       const slotEndMs = slotStartMs + durationMs;
       slots.push({
         startTime: new Date(slotStartMs).toISOString(),
@@ -122,7 +121,11 @@ export function validateSelectedSlot(
   const selectedStart = parseDate(input.selectedStartTime, "selectedStartTime");
   const selectedEnd = addMinutes(selectedStart, input.policy.durationMinutes);
 
-  if (!isAlignedToAvailabilityGrid({ ...input, selectedStart, selectedEnd })) {
+  if (
+    selectedStart < parseDate(input.start, "start") ||
+    selectedEnd > parseDate(input.end, "end") ||
+    !isAlignedToAvailabilityGrid({ ...input, selectedStart, selectedEnd })
+  ) {
     return { valid: false, reason: "Selected slot is not available" };
   }
 
@@ -202,24 +205,18 @@ export function expandWeeklyAvailability(
       const weekday = getWeekdayFromDateKey(date);
       const rules = rulesByWeekday.get(weekday) ?? [];
 
-      for (const rule of rules) {
-        const startTime = zonedDateTimeToUtc(
-          date,
-          rule.startMinutes,
-          input.timezone,
-        );
-        const endTime = zonedDateTimeToUtc(
-          date,
-          rule.endMinutes,
-          input.timezone,
-        );
-
-        if (endTime > rangeStart && startTime < rangeEnd) {
-          windows.push({
-            date,
-            startTime: startTime.toISOString(),
-            endTime: endTime.toISOString(),
-          });
+      if (rules.length) {
+        const periods = localDayPeriods(date, input.timezone);
+        for (const rule of rules) {
+          for (const { start, end } of ruleRanges(rule, periods)) {
+            if (end > rangeStart.getTime() && start < rangeEnd.getTime()) {
+              windows.push({
+                date,
+                startTime: new Date(start).toISOString(),
+                endTime: new Date(end).toISOString(),
+              });
+            }
+          }
         }
       }
     }
@@ -308,26 +305,22 @@ function isAlignedToAvailabilityGrid({
   });
 }
 
-function roundUpToLocalIntervalGrid({
-  date,
-  timezone,
-  intervalMinutes,
-}: {
-  date: Date;
-  timezone: string;
-  intervalMinutes: number;
-}) {
-  const { dateKey, msAfterMidnight } = getLocalDayPosition(date, timezone);
-  const intervalMs = minutesToMs(intervalMinutes);
-  const nextMs = Math.ceil(msAfterMidnight / intervalMs) * intervalMs;
-  const dayOffset = Math.floor(nextMs / minutesToMs(24 * 60));
-  const minutesAfterMidnight = (nextMs % minutesToMs(24 * 60)) / minutesToMs(1);
+function* localGridStarts(
+  first: number,
+  last: number,
+  intervalMs: number,
+  timezone: string,
+): Generator<number> {
+  if (first > last) return;
 
-  return zonedDateTimeToUtc(
-    addDaysToDateKey(dateKey, dayOffset),
-    minutesAfterMidnight,
-    timezone,
-  );
+  for (const { start, end } of offsetPeriods(first, last + 1, timezone)) {
+    const origin = start - localTimeOfDayMs(new Date(start), timezone);
+    const aligned =
+      origin + Math.ceil((start - origin) / intervalMs) * intervalMs;
+    for (let time = aligned; time < end; time += intervalMs) {
+      yield time;
+    }
+  }
 }
 
 function isAlignedToLocalIntervalGrid({
@@ -339,18 +332,15 @@ function isAlignedToLocalIntervalGrid({
   timezone: string;
   intervalMinutes: number;
 }) {
-  const { msAfterMidnight } = getLocalDayPosition(date, timezone);
-  return msAfterMidnight % minutesToMs(intervalMinutes) === 0;
+  return localTimeOfDayMs(date, timezone) % minutesToMs(intervalMinutes) === 0;
 }
 
-function getLocalDayPosition(date: Date, timezone: string) {
+function localTimeOfDayMs(date: Date, timezone: string) {
   const parts = getZonedParts(date, timezone);
-  return {
-    dateKey: formatDateKey(parts.year, parts.month, parts.day),
-    msAfterMidnight:
-      ((parts.hour * 60 + parts.minute) * 60 + parts.second) * 1000 +
-      date.getUTCMilliseconds(),
-  };
+  return (
+    ((parts.hour * 60 + parts.minute) * 60 + parts.second) * 1000 +
+    date.getUTCMilliseconds()
+  );
 }
 
 function validatePolicy(policy: BookingPolicy) {
@@ -433,22 +423,50 @@ function addDays(date: Date, days: number) {
   return addMilliseconds(date, days * 24 * 60 * 60 * 1000);
 }
 
-function zonedDateTimeToUtc(
-  dateKey: string,
-  minutesAfterMidnight: number,
-  timezone: string,
-): Date {
-  const { year, month, day } = parseDateKey(dateKey);
-  const hour = Math.floor(minutesAfterMidnight / 60);
-  const minute = minutesAfterMidnight % 60;
-  const localTimeMs = Date.UTC(year, month - 1, day, hour, minute, 0, 0);
-  let utcMs = localTimeMs;
+function ruleRanges(
+  rule: AvailabilityRule,
+  periods: ReturnType<typeof localDayPeriods>,
+) {
+  const ranges: { start: number; end: number }[] = [];
+  for (const { start, end, origin } of periods) {
+    const from = Math.max(start, origin + minutesToMs(rule.startMinutes));
+    const to = Math.min(end, origin + minutesToMs(rule.endMinutes));
+    if (from >= to) continue;
 
-  for (let i = 0; i < 3; i++) {
-    utcMs = localTimeMs - getTimeZoneOffsetMs(new Date(utcMs), timezone);
+    // A meeting may cross the transition only if the rule covers both sides.
+    const previous = ranges.at(-1);
+    if (previous && previous.end === from) previous.end = to;
+    else ranges.push({ start: from, end: to });
   }
+  return ranges;
+}
 
-  return new Date(utcMs);
+function localDayPeriods(dateKey: string, timezone: string) {
+  const { year, month, day } = parseDateKey(dateKey);
+  const midnight = Date.UTC(year, month - 1, day);
+  const dayMs = minutesToMs(24 * 60);
+  // Include all UTC offsets that can map to this local date.
+  return offsetPeriods(midnight - dayMs, midnight + 2 * dayMs, timezone).map(
+    ({ start, end, offset }) => ({ start, end, origin: midnight - offset }),
+  );
+}
+
+function offsetPeriods(start: number, end: number, timezone: string) {
+  const offset = getTimeZoneOffsetMs(new Date(start), timezone);
+  const nextOffset = getTimeZoneOffsetMs(new Date(end - 1), timezone);
+  if (offset === nextOffset) return [{ start, end, offset }];
+
+  let low = start;
+  let high = end - 1;
+  while (high - low > 1) {
+    const mid = low + Math.floor((high - low) / 2);
+    if (getTimeZoneOffsetMs(new Date(mid), timezone) === offset) low = mid;
+    else high = mid;
+  }
+  return [
+    { start, end: high, offset },
+    { start: high, end, offset: nextOffset },
+  ];
 }
 
 function getTimeZoneOffsetMs(date: Date, timezone: string): number {
@@ -460,6 +478,7 @@ function getTimeZoneOffsetMs(date: Date, timezone: string): number {
     parts.hour,
     parts.minute,
     parts.second,
+    date.getUTCMilliseconds(),
   );
 
   return localAsUtcMs - date.getTime();

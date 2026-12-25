@@ -167,6 +167,100 @@ describe("generateBookableSlots", () => {
     ]);
   });
 
+  it.each([
+    [
+      "America/New_York",
+      "2026-11-01T06:10:00.000Z",
+      "2026-11-01T06:30:00.000Z",
+      "2026-11-01T07:00:00.000Z",
+    ],
+    [
+      "Europe/London",
+      "2026-10-25T00:10:00.000Z",
+      "2026-10-25T00:30:00.000Z",
+      "2026-10-25T01:00:00.000Z",
+    ],
+  ])("rounds forward in the requested occurrence of a repeated hour in %s", (timezone, start, startTime, end) => {
+    const slots = generateBookableSlots({
+      now: "2026-10-20T00:00:00.000Z",
+      timezone,
+      start,
+      end,
+      rules: [{ weekday: 0, startMinutes: 0, endMinutes: 3 * 60 }],
+      policy,
+    });
+
+    expect(slots).toEqual([{ startTime, endTime: end }]);
+  });
+
+  it.each([
+    ["2026-10-25", ["00:15", "00:40", "01:15", "01:40", "02:05", "02:30"]],
+    ["2026-03-29", ["00:25", "00:50", "01:05", "01:30", "01:55", "02:20"]],
+  ] as const)("keeps 25-minute slots bookable across the London clock change on %s", (day, expected) => {
+    const input = {
+      now: `${day}T00:00:00Z`,
+      timezone: "Europe/London",
+      start: `${day}T00:10:00Z`,
+      end: `${day}T03:00:00Z`,
+      rules: [{ weekday: 0, startMinutes: 0, endMinutes: 4 * 60 }],
+      policy: { ...policy, durationMinutes: 25, slotIntervalMinutes: 25 },
+    };
+
+    const slots = generateBookableSlots(input);
+    expect(slots.map((slot) => slot.startTime.slice(11, 16))).toEqual(expected);
+    for (const slot of slots) {
+      expect(
+        validateSelectedSlot({ ...input, selectedStartTime: slot.startTime }),
+      ).toEqual({ valid: true, slot });
+    }
+  });
+
+  it("excludes the gap between permitted occurrences of a repeated hour", () => {
+    const input = {
+      now: "2026-10-24T00:00:00Z",
+      timezone: "Europe/London",
+      start: "2026-10-25T00:00:00Z",
+      end: "2026-10-25T02:00:00Z",
+      rules: [{ weekday: 0, startMinutes: 0, endMinutes: 75 }],
+      policy: { ...policy, durationMinutes: 15, slotIntervalMinutes: 15 },
+    };
+    const slots = generateBookableSlots(input);
+    expect(slots.map((slot) => slot.startTime)).toEqual([
+      "2026-10-25T00:00:00.000Z",
+      "2026-10-25T01:00:00.000Z",
+    ]);
+  });
+
+  it("rejects a meeting outside host hours even when its own bounds are supplied", () => {
+    const start = "2026-10-25T00:30:00Z";
+    expect(
+      validateSelectedSlot({
+        now: "2026-10-24T00:00:00Z",
+        timezone: "Europe/London",
+        start,
+        end: "2026-10-25T00:45:00Z",
+        selectedStartTime: start,
+        rules: [{ weekday: 0, startMinutes: 0, endMinutes: 75 }],
+        policy: { ...policy, durationMinutes: 15, slotIntervalMinutes: 15 },
+      }).valid,
+    ).toBe(false);
+  });
+
+  it("starts at the first available instant when a rule starts in a skipped hour", () => {
+    const slots = generateBookableSlots({
+      now: "2026-03-28T00:00:00Z",
+      timezone: "Europe/London",
+      start: "2026-03-29T00:00:00Z",
+      end: "2026-03-29T02:00:00Z",
+      rules: [{ weekday: 0, startMinutes: 90, endMinutes: 180 }],
+      policy,
+    });
+    expect(slots.map((slot) => slot.startTime)).toEqual([
+      "2026-03-29T01:00:00.000Z",
+      "2026-03-29T01:30:00.000Z",
+    ]);
+  });
+
   it("uses timezone-local weekdays across DST changes", () => {
     const slots = generateBookableSlots({
       now: "2026-03-01T00:00:00.000Z",
@@ -262,6 +356,24 @@ describe("availability helpers", () => {
         endTime: "2026-05-04T10:00:00.000Z",
       },
     });
+  });
+
+  it.each([
+    ["2026-05-04T09:00:00.000Z", false],
+    ["2026-05-04T09:30:00.000Z", true],
+    ["2026-05-04T10:00:00.000Z", false],
+  ] as const)("checks the full slot at %s against the requested range", (selectedStartTime, valid) => {
+    const result = validateSelectedSlot({
+      now: "2026-05-04T00:00:00.000Z",
+      timezone: "UTC",
+      start: "2026-05-04T09:15:00.000Z",
+      end: "2026-05-04T10:15:00.000Z",
+      selectedStartTime,
+      rules: [{ weekday: 1, startMinutes: 9 * 60, endMinutes: 11 * 60 }],
+      policy,
+    });
+
+    expect(result.valid).toBe(valid);
   });
 
   it("rejects a selected slot that is not aligned to the interval grid", () => {
