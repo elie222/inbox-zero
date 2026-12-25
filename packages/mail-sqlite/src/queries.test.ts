@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { readMailboxCountsFromSql } from "./mailbox-view-readers";
 import { createNodeSqliteDriver } from "./node-sqlite";
 import { compilePredicate } from "./queries";
 import { createSqliteMailStore } from "./store";
@@ -64,37 +65,62 @@ describe("compilePredicate", () => {
   });
 
   it("pins effective_conversation in no_matching_message and role-scoped FTS plans", async () => {
-    const compiled = compilePredicate(
-      {
-        kind: "no_matching_message",
-        predicate: {
-          kind: "text",
-          field: "any",
-          value: "crisp",
-          match: "term",
-        },
-      },
-      { fts5: true, complete: true },
-    );
-    expect(compiled.sql).toContain(
-      "FROM effective_messages e_member INDEXED BY effective_conversation",
-    );
-
     const driver = createNodeSqliteDriver(":memory:");
     try {
       await createSqliteMailStore(driver);
+      const captured: Array<{ sql: string; bindings: readonly unknown[] }> = [];
+      await driver.read((tx) => {
+        const spyingTx = {
+          exec: (sql: string) => tx.exec(sql),
+          execute: (sql: string, bindings?: readonly never[]) =>
+            tx.execute(sql, bindings),
+          query: (sql: string, bindings?: readonly never[]) => {
+            if (sql.includes("effective_role_conversations")) {
+              captured.push({ sql, bindings: bindings ?? [] });
+            }
+            return tx.query(sql, bindings);
+          },
+        };
+        return readMailboxCountsFromSql(
+          spyingTx,
+          {
+            accountIds: ["acc-1"],
+            targets: [
+              {
+                id: "important",
+                predicate: {
+                  kind: "all",
+                  predicates: [
+                    { kind: "mailbox", mailbox: "inbox" },
+                    {
+                      kind: "no_matching_message",
+                      predicate: {
+                        kind: "text",
+                        field: "any",
+                        value: "crisp",
+                        match: "term",
+                      },
+                    },
+                  ],
+                },
+              },
+            ],
+          },
+          { fts5: true, complete: true },
+        );
+      });
+
+      expect(captured).toHaveLength(1);
+      const { sql, bindings } = captured[0]!;
+      expect(sql).toContain(
+        "CROSS JOIN effective_messages e INDEXED BY effective_conversation",
+      );
+      expect(sql).toContain(
+        "FROM effective_messages e_member INDEXED BY effective_conversation",
+      );
+
       const plan = await driver.read((tx) =>
-        tx.query(
-          `EXPLAIN QUERY PLAN
-           SELECT COUNT(*) AS n
-           FROM (SELECT account_id, conversation_id FROM effective_role_conversations
-                 WHERE account_id IN (?) AND role = ?) scoped
-           CROSS JOIN effective_messages e INDEXED BY effective_conversation
-             ON e.account_id = scoped.account_id AND e.conversation_id = scoped.conversation_id
-           WHERE e.in_inbox = 1 AND ${compiled.sql}
-           GROUP BY e.account_id, e.conversation_id`,
-          ["acc-1", "inbox", ...compiled.bindings],
-        ),
+        tx.query(`EXPLAIN QUERY PLAN ${sql}`, bindings as never[]),
       );
       const details = plan.map((row) => String(row.detail)).join("\n");
       expect(details).toContain("SEARCH e USING INDEX effective_conversation");
