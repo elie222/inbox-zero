@@ -37,9 +37,12 @@ export function compilePredicate(
     case "no_matching_message": {
       const member = `${alias}_member`;
       const inner = compilePredicate(predicate.predicate, search, member);
+      // Pin `effective_conversation` so SQLite does not pick
+      // `effective_inbox_order(account_id=?)` as a covering index and scan the
+      // whole account per message when `inner` references `message_id`.
       return {
         sql: `NOT EXISTS (
-          SELECT 1 FROM effective_messages ${member}
+          SELECT 1 FROM effective_messages ${member} INDEXED BY effective_conversation
           WHERE ${member}.account_id = ${alias}.account_id
             AND ${member}.conversation_id = ${alias}.conversation_id
             AND ${inner.sql}
