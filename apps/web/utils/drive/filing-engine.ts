@@ -6,6 +6,10 @@ import type { EmailAccountWithAI } from "@/utils/llms/types";
 import type { Logger } from "@/utils/logger";
 import { createDriveProviderWithRefresh } from "@/utils/drive/provider";
 import {
+  extractHtmlContentIds,
+  isEmbeddedInlineAttachment,
+} from "@/utils/attachments/inline";
+import {
   createAndSaveFilingFolder,
   type FolderPathParent,
   joinFolderPath,
@@ -400,6 +404,10 @@ export async function processAttachment({
  * itself rather than user documents.
  */
 export function getFilableAttachments(message: ParsedMessage): Attachment[] {
+  const htmlContentIds = message.textHtml
+    ? extractHtmlContentIds(message.textHtml)
+    : undefined;
+
   return (message.attachments || []).filter((attachment) => {
     const contentDispositionType = attachment.headers?.["content-disposition"]
       ?.split(";", 1)[0]
@@ -407,8 +415,14 @@ export function getFilableAttachments(message: ParsedMessage): Attachment[] {
       .toLowerCase();
 
     return (
-      contentDispositionType !== "inline" &&
-      !isCalendarInviteAttachment(attachment)
+      !isEmbeddedInlineAttachment({
+        inline: contentDispositionType === "inline",
+        mimeType: attachment.mimeType,
+        contentId: attachment.headers?.["content-id"],
+        html: message.textHtml,
+        text: message.textPlain,
+        htmlContentIds,
+      }) && !isCalendarInviteAttachment(attachment)
     );
   });
 }
