@@ -387,10 +387,13 @@ function roleDrivenSource(
   if (predicate.kind !== "all") return null;
   const role = predicate.predicates.map(clauseRole).find((value) => value);
   if (!role) return null;
+  // Pin `effective_conversation` so SQLite looks up each scoped conversation's
+  // messages directly instead of switching to the primary key and probing every
+  // FTS match per conversation when the WHERE clause includes a text predicate.
   return {
     from: `(SELECT account_id, conversation_id FROM effective_role_conversations
             WHERE account_id IN (${accountIds.map(() => "?").join(",")}) AND role = ?) scoped
-          CROSS JOIN effective_messages e
+          CROSS JOIN effective_messages e INDEXED BY effective_conversation
             ON e.account_id = scoped.account_id AND e.conversation_id = scoped.conversation_id`,
     bindings: [...accountIds, role],
   };
