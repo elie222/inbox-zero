@@ -1,4 +1,4 @@
-import type { ModelMessage } from "ai";
+import type { JSONValue, ModelMessage } from "ai";
 import { describe, expect, it } from "vitest";
 import {
   RECENT_TOOL_RESULTS_TO_KEEP,
@@ -113,6 +113,70 @@ describe("trimStaleToolResults", () => {
     ];
 
     expect(trimStaleToolResults(messages)).toBe(messages);
+  });
+
+  it.each([
+    ["an Anthropic signature", { anthropic: { signature: "sig" } }],
+    ["Anthropic redacted data", { anthropic: { redactedData: "data" } }],
+    ["a Bedrock signature", { bedrock: { signature: "sig" } }],
+  ])("drops reasoning with %s that followed a result it shortened", (_, providerOptions) => {
+    const [request, ...rounds] = buildLargeTurn();
+    const messages = [
+      request,
+      withReasoning(rounds[0], "before-trim", providerOptions),
+      ...rounds.slice(1, 4),
+      withReasoning(rounds[4], "after-trim", providerOptions),
+      ...rounds.slice(5),
+    ];
+
+    const trimmed = trimStaleToolResults(messages);
+
+    expect(getReasoningTexts(trimmed)).toEqual(["before-trim"]);
+    expect(getToolCallIds(trimmed)).toEqual(getToolCallIds(messages));
+  });
+
+  it("keeps unsigned reasoning after a result it shortened", () => {
+    const [request, ...rounds] = buildLargeTurn();
+    const messages = [
+      request,
+      ...rounds.slice(0, 4),
+      withReasoning(rounds[4], "unsigned", undefined),
+      ...rounds.slice(5),
+    ];
+
+    const trimmed = trimStaleToolResults(messages);
+
+    expect(getReasoningTexts(trimmed)).toEqual(["unsigned"]);
+  });
+
+  it("removes an assistant message left empty by dropping its reasoning", () => {
+    const [request, ...rounds] = buildLargeTurn();
+    const reasoningOnly: ModelMessage = {
+      role: "assistant",
+      content: [
+        {
+          type: "reasoning",
+          text: "only-reasoning",
+          providerOptions: { anthropic: { signature: "signature" } },
+        },
+      ],
+    };
+    const messages = [
+      request,
+      ...rounds.slice(0, 4),
+      reasoningOnly,
+      ...rounds.slice(4),
+    ];
+
+    const trimmed = trimStaleToolResults(messages);
+
+    expect(trimmed).toHaveLength(messages.length - 1);
+    expect(
+      trimmed.every(
+        (message) =>
+          typeof message.content === "string" || message.content.length > 0,
+      ),
+    ).toBe(true);
   });
 
   it("leaves small stale results unchanged", () => {
@@ -278,6 +342,48 @@ function readEmailRound(callId: string, content: string): ModelMessage[] {
       ],
     },
   ];
+}
+
+function withReasoning(
+  message: ModelMessage,
+  text: string,
+  providerOptions: Record<string, Record<string, JSONValue>> | undefined,
+): ModelMessage {
+  if (message.role !== "assistant" || typeof message.content === "string") {
+    throw new Error("Expected an assistant message with content parts");
+  }
+
+  return {
+    ...message,
+    content: [
+      {
+        type: "reasoning",
+        text,
+        providerOptions,
+      },
+      ...message.content,
+    ],
+  };
+}
+
+function getReasoningTexts(messages: ModelMessage[]) {
+  return messages.flatMap((message) =>
+    message.role === "assistant" && typeof message.content !== "string"
+      ? message.content.flatMap((part) =>
+          part.type === "reasoning" ? [part.text] : [],
+        )
+      : [],
+  );
+}
+
+function getToolCallIds(messages: ModelMessage[]) {
+  return messages.flatMap((message) =>
+    message.role === "assistant" && typeof message.content !== "string"
+      ? message.content.flatMap((part) =>
+          part.type === "tool-call" ? [part.toolCallId] : [],
+        )
+      : [],
+  );
 }
 
 function getToolOutputValue(messages: ModelMessage[], toolCallId: string) {
