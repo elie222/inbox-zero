@@ -27,7 +27,7 @@ export function inspectUnsubscribeHtml({
   recipientEmail?: string;
 }):
   | { kind: "simple_form"; pageText: string; form: SimpleUnsubscribeForm }
-  | { kind: "unsupported"; pageText: string } {
+  | { kind: "unsupported"; pageText: string; needsRecipient?: true } {
   const $ = cheerio.load(html);
   // Success copy often sits unused inside inline scripts or templates, so
   // reading it would describe a page state the user never saw.
@@ -72,6 +72,7 @@ export function inspectUnsubscribeHtml({
     return unsupported;
   }
 
+  let needsRecipient = false;
   for (const element of controls.toArray()) {
     const $control = $(element);
     const tag = element.tagName.toLowerCase();
@@ -94,12 +95,16 @@ export function inspectUnsubscribeHtml({
     const asksForRecipient =
       type === "email" || (type !== "hidden" && /e-?mail/i.test(name));
     if (asksForRecipient && !value) {
-      if (!recipientEmail) return unsupported;
-      fields.push({ name, value: recipientEmail });
+      if (recipientEmail) fields.push({ name, value: recipientEmail });
+      else needsRecipient = true;
       continue;
     }
     fields.push({ name, value });
   }
+
+  // Only reported once the rest of the form is known to be submittable, so the
+  // caller doesn't look up an address for a form it would reject anyway.
+  if (needsRecipient) return { ...unsupported, needsRecipient };
 
   return {
     kind: "simple_form",
