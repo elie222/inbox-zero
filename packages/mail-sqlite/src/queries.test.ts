@@ -71,7 +71,7 @@ describe("compilePredicate", () => {
           kind: "text",
           field: "any",
           value: "crisp",
-          match: "contains",
+          match: "term",
         },
       },
       { fts5: true, complete: true },
