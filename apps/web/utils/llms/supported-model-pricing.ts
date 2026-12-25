@@ -36,7 +36,7 @@ const haiku5_5 = {
   cachedInput: 0.01 / 1_000_000,
   cacheWrite: 0.125 / 1_000_000,
   longContext: {
-    minInputTokens: 100_000,
+    minInputTokens: 100_001,
     input: 0.5 / 1_000_000,
     output: 2.5 / 1_000_000,
     cachedInput: 0.05 / 1_000_000,
@@ -61,6 +61,35 @@ const opus5 = {
   cachedInput: 0.5 / 1_000_000,
   cacheWrite: 6.25 / 1_000_000,
 };
+const fable5_2 = {
+  input: 8 / 1_000_000,
+  output: 40 / 1_000_000,
+  cachedInput: 0.2 / 1_000_000,
+  cacheWrite: 10 / 1_000_000,
+};
+const fable5_1 = {
+  input: 10 / 1_000_000,
+  output: 50 / 1_000_000,
+  cachedInput: 0.25 / 1_000_000,
+  cacheWrite: 12.5 / 1_000_000,
+};
+const fable5 = {
+  input: 10 / 1_000_000,
+  output: 50 / 1_000_000,
+  cachedInput: 1 / 1_000_000,
+  cacheWrite: 12.5 / 1_000_000,
+};
+
+// From Claude 4.5 on, Bedrock charges Anthropic's rates on global inference profiles and 10% more on geographic profiles and in-Region (unprefixed) model IDs.
+const BEDROCK_REGIONAL_PREMIUM = 1.1;
+const sonnet4_6Regional = withBedrockRegionalPremium(sonnet);
+const sonnet5Regional = withBedrockRegionalPremium(sonnet5);
+const haiku5_5Regional = withBedrockRegionalPremium(haiku5_5);
+const sonnet5_5Regional = withBedrockRegionalPremium(sonnet5_5);
+const opus5_5Regional = withBedrockRegionalPremium(opus5_5);
+const fable5_2Regional = withBedrockRegionalPremium(fable5_2);
+const fable5_1Regional = withBedrockRegionalPremium(fable5_1);
+const fable5Regional = withBedrockRegionalPremium(fable5);
 
 const gemini2_0flash = {
   input: 0.1 / 1_000_000,
@@ -183,9 +212,19 @@ export const STATIC_MODEL_PRICING: Record<string, ModelPricing> = {
   "claude-haiku-5-5": haiku5_5,
   "claude-sonnet-5-5": sonnet5_5,
   "claude-opus-5-5": opus5_5,
+  "claude-sonnet-5-6": sonnet5_5,
+  "claude-opus-5-6": opus5_5,
+  "claude-fable-5": fable5,
+  "claude-fable-5-1": fable5_1,
+  "claude-fable-5-2": fable5_2,
   "anthropic/claude-haiku-5.5": haiku5_5,
   "anthropic/claude-sonnet-5.5": sonnet5_5,
   "anthropic/claude-opus-5.5": opus5_5,
+  "anthropic/claude-sonnet-5.6": sonnet5_5,
+  "anthropic/claude-opus-5.6": opus5_5,
+  "anthropic/claude-fable-5": fable5,
+  "anthropic/claude-fable-5.1": fable5_1,
+  "anthropic/claude-fable-5.2": fable5_2,
   "anthropic/claude-3.5-sonnet": sonnet,
   "anthropic/claude-3.7-sonnet": sonnet,
   "anthropic/claude-sonnet-4": sonnet,
@@ -200,15 +239,49 @@ export const STATIC_MODEL_PRICING: Record<string, ModelPricing> = {
   "us.anthropic.claude-3-5-sonnet-20241022-v2:0": sonnet,
   "us.anthropic.claude-3-7-sonnet-20250219-v1:0": sonnet,
   "us.anthropic.claude-sonnet-4-20250514-v1:0": sonnet,
-  "anthropic.claude-sonnet-4-6": sonnet,
+  "anthropic.claude-sonnet-4-6": sonnet4_6Regional,
   "global.anthropic.claude-sonnet-4-6": sonnet,
-  "us.anthropic.claude-sonnet-4-6": sonnet,
-  "eu.anthropic.claude-sonnet-4-6": sonnet,
-  "anthropic.claude-sonnet-5": sonnet5,
+  "us.anthropic.claude-sonnet-4-6": sonnet4_6Regional,
+  "eu.anthropic.claude-sonnet-4-6": sonnet4_6Regional,
+  "anthropic.claude-sonnet-5": sonnet5Regional,
   "global.anthropic.claude-sonnet-5": sonnet5,
-  "us.anthropic.claude-sonnet-5": sonnet5,
-  "eu.anthropic.claude-sonnet-5": sonnet5,
-  "au.anthropic.claude-sonnet-5": sonnet5,
+  "us.anthropic.claude-sonnet-5": sonnet5Regional,
+  "eu.anthropic.claude-sonnet-5": sonnet5Regional,
+  "au.anthropic.claude-sonnet-5": sonnet5Regional,
+  "in.anthropic.claude-sonnet-5": sonnet5Regional,
+  "anthropic.claude-haiku-5-5": haiku5_5Regional,
+  "global.anthropic.claude-haiku-5-5": haiku5_5,
+  "us.anthropic.claude-haiku-5-5": haiku5_5Regional,
+  "eu.anthropic.claude-haiku-5-5": haiku5_5Regional,
+  "jp.anthropic.claude-haiku-5-5": haiku5_5Regional,
+  "au.anthropic.claude-haiku-5-5": haiku5_5Regional,
+  "ca.anthropic.claude-haiku-5-5": haiku5_5Regional,
+  "in.anthropic.claude-haiku-5-5": haiku5_5Regional,
+  "anthropic.claude-sonnet-5-5": sonnet5_5Regional,
+  "global.anthropic.claude-sonnet-5-5": sonnet5_5,
+  "us.anthropic.claude-sonnet-5-5": sonnet5_5Regional,
+  "eu.anthropic.claude-sonnet-5-5": sonnet5_5Regional,
+  "jp.anthropic.claude-sonnet-5-5": sonnet5_5Regional,
+  "au.anthropic.claude-sonnet-5-5": sonnet5_5Regional,
+  "ca.anthropic.claude-sonnet-5-5": sonnet5_5Regional,
+  "anthropic.claude-opus-5-5": opus5_5Regional,
+  "global.anthropic.claude-opus-5-5": opus5_5,
+  "us.anthropic.claude-opus-5-5": opus5_5Regional,
+  "eu.anthropic.claude-opus-5-5": opus5_5Regional,
+  "jp.anthropic.claude-opus-5-5": opus5_5Regional,
+  "au.anthropic.claude-opus-5-5": opus5_5Regional,
+  "global.anthropic.claude-sonnet-5-6": sonnet5_5,
+  "us.anthropic.claude-sonnet-5-6": sonnet5_5Regional,
+  "in.anthropic.claude-sonnet-5-6": sonnet5_5Regional,
+  "global.anthropic.claude-opus-5-6": opus5_5,
+  "us.anthropic.claude-opus-5-6": opus5_5Regional,
+  "global.anthropic.claude-fable-5-2": fable5_2,
+  "us.anthropic.claude-fable-5-2": fable5_2Regional,
+  "eu.anthropic.claude-fable-5-2": fable5_2Regional,
+  "global.anthropic.claude-fable-5-1": fable5_1,
+  "us.anthropic.claude-fable-5-1": fable5_1Regional,
+  "global.anthropic.claude-fable-5": fable5,
+  "us.anthropic.claude-fable-5": fable5Regional,
   "global.anthropic.claude-sonnet-4-5-20250929-v1:0": sonnet,
   "global.anthropic.claude-haiku-4-5-20251001-v1:0": haiku,
   "anthropic.claude-3-5-haiku-20241022-v1:0": {
@@ -348,6 +421,11 @@ export const OPENROUTER_MODEL_ID_BY_SUPPORTED_MODEL: Partial<
   "claude-haiku-5-5": "anthropic/claude-haiku-5.5",
   "claude-sonnet-5-5": "anthropic/claude-sonnet-5.5",
   "claude-opus-5-5": "anthropic/claude-opus-5.5",
+  "claude-sonnet-5-6": "anthropic/claude-sonnet-5.6",
+  "claude-opus-5-6": "anthropic/claude-opus-5.6",
+  "claude-fable-5": "anthropic/claude-fable-5",
+  "claude-fable-5-1": "anthropic/claude-fable-5.1",
+  "claude-fable-5-2": "anthropic/claude-fable-5.2",
   "gemini-2.0-flash": "google/gemini-2.0-flash-001",
   "gemini-2.5-flash": "google/gemini-2.5-flash",
   "gemini-3-flash": "google/gemini-3-flash",
@@ -358,3 +436,32 @@ export const OPENROUTER_MODEL_ID_BY_SUPPORTED_MODEL: Partial<
   "~deepseek/deepseek-v4-flash-latest": "~deepseek/deepseek-v4-flash-latest",
   "sonar-pro": "perplexity/sonar-pro",
 };
+
+function withBedrockRegionalPremium(pricing: ModelPricing): ModelPricing {
+  const { longContext, ...rates } = pricing;
+
+  return {
+    ...scaleRates(rates),
+    ...(longContext
+      ? {
+          longContext: {
+            ...scaleRates(longContext),
+            minInputTokens: longContext.minInputTokens,
+          },
+        }
+      : {}),
+  };
+}
+
+function scaleRates({ input, output, cachedInput, cacheWrite }: TokenRates) {
+  return {
+    input: input * BEDROCK_REGIONAL_PREMIUM,
+    output: output * BEDROCK_REGIONAL_PREMIUM,
+    ...(cachedInput === undefined
+      ? {}
+      : { cachedInput: cachedInput * BEDROCK_REGIONAL_PREMIUM }),
+    ...(cacheWrite === undefined
+      ? {}
+      : { cacheWrite: cacheWrite * BEDROCK_REGIONAL_PREMIUM }),
+  };
+}
