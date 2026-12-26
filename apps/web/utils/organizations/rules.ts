@@ -402,13 +402,6 @@ export async function syncOrganizationRulesForNewMember({
         organizationRule,
         emailAccountId,
         actionsCreateData: mapOrganizationRuleActions(organizationRule.actions),
-        // Someone who has just joined has not seen these rules yet, so the
-        // ones that send their mail elsewhere wait for them to turn them on.
-        memberEnabled: !organizationRule.actions.some(
-          (action) =>
-            isSendingActionType(action.type) ||
-            action.type === ActionType.CALL_WEBHOOK,
-        ),
         logger,
       }),
   );
@@ -448,7 +441,6 @@ async function materializeMemberRuleCopy({
   organizationRule,
   emailAccountId,
   actionsCreateData,
-  memberEnabled = true,
   logger,
 }: {
   existing:
@@ -457,9 +449,16 @@ async function materializeMemberRuleCopy({
   organizationRule: OrganizationRule;
   emailAccountId: string;
   actionsCreateData: RuleActionCreateData[];
-  memberEnabled?: boolean;
   logger: Logger;
 }) {
+  // A member has not seen a new copy yet, so one that sends their mail
+  // elsewhere waits for them to turn it on.
+  const memberEnabled = !actionsCreateData.some(
+    (action) =>
+      isSendingActionType(action.type) ||
+      action.type === ActionType.CALL_WEBHOOK,
+  );
+
   const writeCopy = async (name: string) => {
     const data = {
       name,
