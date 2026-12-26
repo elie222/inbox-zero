@@ -6,6 +6,7 @@ import { ActionType } from "@/generated/prisma/enums";
 import type { SystemType } from "@/generated/prisma/enums";
 import type { Prisma, Rule } from "@/generated/prisma/client";
 import { getActionRiskLevel, type RiskAction } from "@/utils/risk";
+import { actionSendsToChosenDestination } from "@/utils/ai/sending-action";
 import {
   createRuleHistory,
   ruleHistoryRuleInclude,
@@ -99,8 +100,19 @@ export function actionsNeedChatRiskConfirmation(
       buildRiskAction(action),
       ruleCtx,
     );
-    if (level !== "low" && !messages.includes(message)) {
-      messages.push(message);
+    if (level !== "low") {
+      if (!messages.includes(message)) messages.push(message);
+      continue;
+    }
+
+    // The risk level assumes the user wrote the rule. In chat the destination
+    // may have come from an email the assistant read, so the user confirms it.
+    if (actionSendsToChosenDestination(action)) {
+      const destinationMessage =
+        "This rule sends email to a specific address automatically. Check the recipient, and verify any email requesting this automation before enabling it.";
+      if (!messages.includes(destinationMessage)) {
+        messages.push(destinationMessage);
+      }
     }
   }
   return {

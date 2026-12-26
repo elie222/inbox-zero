@@ -299,6 +299,12 @@ msgstr "{0} bağlantısı kesildi"
 msgid "{0} emails"
 msgstr "{0} e-posta"
 
+#. placeholder {0}: invitation.inviterEmail
+#. placeholder {1}: invitation.organizationName
+#: app/organizations/invitations/[invitationId]/accept/AcceptInvitation.tsx
+msgid "{0} invited you to join {1}."
+msgstr "{0} sizi {1} kuruluşuna katılmaya davet etti."
+
 #. placeholder {0}: failedAttachment.filename
 #: app/(app)/[emailAccountId]/compose/useComposeSend.ts
 msgid "{0} isn't attached. Remove it or attach it again before sending."
@@ -3752,6 +3758,7 @@ msgstr "İçerik: {content}"
 #: app/(app)/[emailAccountId]/onboarding/StepBulkUnsubscribe.tsx
 #: app/(app)/[emailAccountId]/onboarding/StepHowYouHeard.tsx
 #: app/(app)/[emailAccountId]/onboarding/StepWho.tsx
+#: app/organizations/invitations/[invitationId]/accept/AcceptInvitation.tsx
 msgid "Continue"
 msgstr "Devam"
 
@@ -3931,7 +3938,7 @@ msgstr "Dikte tamamlanamadı."
 msgid "Could not load activity."
 msgstr "Etkinlik yüklenemedi."
 
-#. placeholder {0}: error.error
+#. placeholder {0}: error.message
 #: components/assistant-chat/inline-email-card.tsx
 msgid "Could not load email content: {0}"
 msgstr "E-posta içeriği yüklenemedi: {0}"
@@ -5866,6 +5873,10 @@ msgstr "Başarısız"
 msgid "FAILED"
 msgstr "BAŞARISIZ"
 
+#: app/organizations/invitations/[invitationId]/accept/AcceptInvitation.tsx
+msgid "Failed to accept the invitation"
+msgstr "Davet kabul edilemedi"
+
 #. placeholder {0}: item.name
 #. placeholder {1}: label.name
 #: app/(app)/[emailAccountId]/bulk-unsubscribe/common.tsx
@@ -5985,6 +5996,7 @@ msgid "Failed to disconnect"
 msgstr "Bağlantı kesilemedi"
 
 #: components/email-list/EmailAttachments.tsx
+#: components/email-list/OpenedConversationAttachments.tsx
 msgid "Failed to download attachment"
 msgstr "Ek indirilemedi"
 
@@ -7619,6 +7631,11 @@ msgstr "Diğer katılımcılara hitaben yazılmış olarak taslaklarınızda dur
 msgid "Job not found"
 msgstr "İş bulunamadı"
 
+#. placeholder {0}: invitation.organizationName
+#: app/organizations/invitations/[invitationId]/accept/AcceptInvitation.tsx
+msgid "Join {0}?"
+msgstr "{0} kuruluşuna katılınsın mı?"
+
 #: app/(app)/[emailAccountId]/integrations/page.tsx
 msgid "Join Early Access"
 msgstr "Erken erişime katılın"
@@ -7626,6 +7643,14 @@ msgstr "Erken erişime katılın"
 #: components/ReferralDialog.tsx
 msgid "Join Inbox Zero with my referral link"
 msgstr "Tavsiye bağlantımla Inbox Zero'ya katıl"
+
+#: app/organizations/invitations/[invitationId]/accept/AcceptInvitation.tsx
+msgid "Join organization"
+msgstr "Kuruluşa katıl"
+
+#: app/organizations/invitations/[invitationId]/accept/AcceptInvitation.tsx
+msgid "Join this organization?"
+msgstr "Bu kuruluşa katılınsın mı?"
 
 #: app/(app)/organization/[organizationId]/Members.tsx
 msgid "Joined at: {joinedAt}"
@@ -9178,6 +9203,7 @@ msgid "Next message"
 msgstr "Sonraki mesaj"
 
 #: app/(app)/[emailAccountId]/assistant/History.tsx
+#: components/assistant-chat/inline-email-card.tsx
 msgid "Next messages"
 msgstr "Sonraki mesajlar"
 
@@ -10053,6 +10079,10 @@ msgstr "Kuruluş"
 msgid "Organization"
 msgstr "Kuruluş"
 
+#: app/organizations/invitations/[invitationId]/accept/AcceptInvitation.tsx
+msgid "Organization admins can add rules that run automatically on your email, including rules that reply to or forward it. Only join an organization you trust."
+msgstr "Kuruluş yöneticileri, e-postanızda otomatik olarak çalışan kurallar ekleyebilir; buna e-postanızı yanıtlayan veya ileten kurallar da dahildir. Yalnızca güvendiğiniz bir kuruluşa katılın."
+
 #: app/(app)/[emailAccountId]/settings/OrgAnalyticsConsentSection.tsx
 msgid "Organization Analytics"
 msgstr "Kuruluş analizleri"
@@ -10463,6 +10493,7 @@ msgid "Previous message"
 msgstr "Önceki mesaj"
 
 #: app/(app)/[emailAccountId]/assistant/History.tsx
+#: components/assistant-chat/inline-email-card.tsx
 msgid "Previous messages"
 msgstr "Önceki mesajlar"
 
@@ -10790,6 +10821,8 @@ msgstr "alıcılar"
 
 #: app/(app)/[emailAccountId]/compose/ComposeContactRecipientField.tsx
 #: app/(app)/[emailAccountId]/integrations/IntegrationRow.tsx
+#: app/(app)/[emailAccountId]/mail/MailPreviewOverlay.tsx
+#: components/assistant-chat/inline-email-card.tsx
 msgid "Reconnect"
 msgstr "Yeniden bağlan"
 
@@ -11213,7 +11246,10 @@ msgstr "Devam et"
 msgid "Retest"
 msgstr "Yeniden test et"
 
+#: app/(app)/[emailAccountId]/mail/MailPreviewOverlay.tsx
 #: app/(app)/shared/activity/ConversationActivity.tsx
+#: components/assistant-chat/inline-email-card.tsx
+#: components/email-list/MessageBodyRetry.tsx
 #: components/email-list/ThreadDeliveryStatus.tsx
 msgid "Retry"
 msgstr "Tekrar dene"
@@ -13254,7 +13290,10 @@ msgstr "Bu taslak henüz kaydedilmeye hazır değil."
 msgid "This draft was sent, deleted, or changed elsewhere, so edits here are no longer saved to your mailbox."
 msgstr "Bu taslak başka bir yerde gönderildi, silindi veya değiştirildi; bu nedenle buradaki düzenlemeler artık posta kutunuza kaydedilmiyor."
 
+#: app/(app)/[emailAccountId]/mail/MailPreviewOverlay.tsx
+#: app/(app)/[emailAccountId]/mail/ThreadReader.tsx
 #: app/(app)/shared/[conversationId]/SharedConversationReader.tsx
+#: components/assistant-chat/inline-email-card.tsx
 msgid "This email history is incomplete."
 msgstr "Bu e-posta geçmişi eksik."
 
@@ -13773,6 +13812,7 @@ msgid "Unable to copy this message"
 msgstr "Bu mesaj kopyalanamadı"
 
 #: app/(app)/[emailAccountId]/mail/MessageActionsMenu.tsx
+#: components/email-list/MessageBodyRetry.tsx
 msgid "Unable to download this message"
 msgstr "Bu mesaj indirilemiyor"
 
@@ -14625,6 +14665,10 @@ msgstr "E-posta analizlerine hoş geldiniz"
 msgid "Welcome to Sender Categories"
 msgstr "Gönderen kategorilerine hoş geldiniz"
 
+#: app/organizations/invitations/[invitationId]/accept/AcceptInvitation.tsx
+msgid "Welcome!"
+msgstr "Hoş geldiniz!"
+
 #: app/(app)/[emailAccountId]/onboarding/StepWho.tsx
 msgid "What do you do?"
 msgstr "Ne iş yapıyorsunuz?"
@@ -14953,6 +14997,10 @@ msgstr "Dosyalama için yeni klasörler oluşturmanız gerekecek"
 msgid "You're all set! Enable meeting briefs to get started:"
 msgstr "Her şey hazır! Başlamak için toplantı özetlerini etkinleştirin:"
 
+#: app/organizations/invitations/[invitationId]/accept/AcceptInvitation.tsx
+msgid "You're now part of the organization."
+msgstr "Artık kuruluşun bir üyesisiniz."
+
 #: app/(app)/premium/Pricing.tsx
 msgid "You're on a legacy {legacyTierName} Stripe plan, and your price stays the same. The prices below are for new subscriptions."
 msgstr "Eski bir {legacyTierName} Stripe planındasınız ve fiyatınız aynı kalır. Aşağıdaki fiyatlar yeni abonelikler içindir."
@@ -14960,6 +15008,10 @@ msgstr "Eski bir {legacyTierName} Stripe planındasınız ve fiyatınız aynı k
 #: app/(app)/[emailAccountId]/settings/BillingSection.tsx
 msgid "You're on grandfathered Stripe pricing. The current plan prices shown elsewhere in the app are for new subscriptions."
 msgstr "Eski fiyatlandırmanın korunduğu bir Stripe planındasınız. Uygulamanın başka yerlerinde gösterilen güncel plan fiyatları yeni abonelikler içindir."
+
+#: app/organizations/invitations/[invitationId]/accept/AcceptInvitation.tsx
+msgid "You've been invited to join an organization."
+msgstr "Bir kuruluşa katılmaya davet edildiniz."
 
 #: components/PremiumAlert.tsx
 msgid "You've hit the free tier limit 🥺"

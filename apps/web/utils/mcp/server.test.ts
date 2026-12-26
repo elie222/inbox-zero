@@ -316,6 +316,61 @@ describe("MCP tool permissions and rule writes", () => {
     expect(createRule).not.toHaveBeenCalled();
   });
 
+  it.each([
+    { type: "FORWARD", fields: { to: "someone@example.com" } },
+    { type: "SEND_EMAIL", fields: { to: "someone@example.com" } },
+    { type: "REPLY", fields: { content: "Thanks" } },
+    {
+      type: "CALL_WEBHOOK",
+      fields: { webhookUrl: "https://example.com/hook" },
+    },
+  ])("does not let a write-only grant save a rule with a $type action", async (action) => {
+    prisma.rule.findFirst.mockResolvedValue({
+      id: "rule_1",
+      actions: [],
+    } as never);
+    const rule = {
+      name: "Outbound",
+      condition: { aiInstructions: "Match receipts" },
+      actions: [action],
+    };
+    vi.mocked(toRuleWriteInput)
+      .mockReturnValueOnce({ actions: [action] } as never)
+      .mockReturnValueOnce({ actions: [action] } as never);
+
+    const create = await getTool("create_rule", ["mcp:read", "mcp:write"]);
+    await expect(create({ rule })).rejects.toThrow("mcp:send");
+    const update = await getTool("update_rule", ["mcp:read", "mcp:write"]);
+    await expect(update({ id: "rule_1", rule })).rejects.toThrow("mcp:send");
+
+    expect(createRule).not.toHaveBeenCalled();
+    expect(updateRule).not.toHaveBeenCalled();
+  });
+
+  it("lets a send grant save a rule that forwards", async () => {
+    vi.mocked(createRule).mockResolvedValueOnce({ id: "rule_1" } as never);
+    prisma.rule.findUnique.mockResolvedValueOnce(null);
+    vi.mocked(toRuleWriteInput).mockReturnValueOnce({
+      actions: [{ type: "FORWARD" }],
+    } as never);
+    vi.mocked(resolveMcpEmailAccount).mockResolvedValueOnce({
+      id: "account_1",
+      provider: "google",
+    } as never);
+    const tool = await getTool("create_rule", ["mcp:write", "mcp:send"]);
+
+    await expect(
+      tool({
+        rule: {
+          name: "Outbound",
+          condition: { aiInstructions: "Match receipts" },
+          actions: [{ type: "FORWARD", fields: { to: "someone@example.com" } }],
+        },
+      }),
+    ).rejects.toThrow("Created rule could not be loaded.");
+    expect(createRule).toHaveBeenCalled();
+  });
+
   it("passes existing actions to the digest check when replacing a rule", async () => {
     const actions = [{ type: "DIGEST" }];
     prisma.rule.findFirst.mockResolvedValueOnce({

@@ -66,6 +66,29 @@ describe("actionsNeedChatRiskConfirmation", () => {
     expect(result.needsConfirmation).toBe(false);
   });
 
+  it.each([
+    { type: ActionType.FORWARD, fields: { to: "someone@elsewhere.example" } },
+    {
+      type: ActionType.SEND_EMAIL,
+      fields: { to: "someone@elsewhere.example", content: "Static body" },
+    },
+    {
+      type: ActionType.REPLY,
+      fields: { content: "Static body", bcc: "someone@elsewhere.example" },
+    },
+  ])("needs confirmation when a $type action names a fixed recipient", (action) => {
+    const result = actionsNeedChatRiskConfirmation({
+      name: "x",
+      condition: {
+        aiInstructions: null,
+        conditionalOperator: null,
+        static: { from: "@vendor.com", to: null, subject: null },
+      },
+      actions: [{ ...action, delayInMinutes: null }],
+    });
+    expect(result.needsConfirmation).toBe(true);
+  });
+
   it("returns needsConfirmation true for webhook actions", () => {
     const result = actionsNeedChatRiskConfirmation({
       name: "x",

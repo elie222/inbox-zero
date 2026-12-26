@@ -7,6 +7,7 @@ import {
   endStripeTrialAction,
   generateCheckoutSessionAction,
   getBillingPortalUrlAction,
+  updateMultiAccountPremiumAction,
   updateStripeInvoiceEmailsAction,
 } from "./premium";
 
@@ -33,6 +34,10 @@ vi.mock("@/ee/billing/stripe", () => ({
       update: mocks.updateSubscription,
     },
   }),
+}));
+vi.mock("@/utils/premium/seats", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/utils/premium/seats")>()),
+  syncPremiumSeats: vi.fn(),
 }));
 vi.mock("next/headers", () => ({
   cookies: vi.fn(async () => ({ get: vi.fn() })),
@@ -98,6 +103,104 @@ describe("updateStripeInvoiceEmailsAction", () => {
 
     expect(result?.serverError).toBe("Stripe billing account not found");
     expect(prisma.premium.update).not.toHaveBeenCalled();
+  });
+});
+
+describe("updateMultiAccountPremiumAction", () => {
+  const ownPremium = {
+    id: "premium-1",
+    tier: "PROFESSIONAL_ANNUALLY",
+    stripeSubscriptionStatus: "trialing",
+    stripeSubscriptionItemId: "si_test",
+    emailAccountsAccess: 1,
+    admins: [{ id: "user-1" }],
+    pendingInvites: [],
+    users: [{ id: "user-1", email: "user@example.com" }],
+  };
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    prisma.user.findUnique.mockResolvedValue({
+      emailAccounts: [],
+      premium: ownPremium,
+    } as never);
+    prisma.premium.findUnique.mockResolvedValue({
+      users: ownPremium.users,
+    } as never);
+  });
+
+  it("refuses to take a user off a plan they are entitled to, even a lower one", async () => {
+    prisma.user.findMany.mockResolvedValue([
+      {
+        id: "victim",
+        email: "victim@example.com",
+        premium: {
+          id: "premium-victim",
+          tier: "STARTER_MONTHLY",
+          stripeSubscriptionStatus: "active",
+        },
+      },
+    ] as never);
+
+    const result = await updateMultiAccountPremiumAction({
+      emails: ["victim@example.com"],
+    });
+
+    expect(result?.serverError).toContain("already has premium");
+    expect(prisma.premium.deleteMany).not.toHaveBeenCalled();
+    expect(prisma.premium.update).not.toHaveBeenCalled();
+  });
+
+  it("adds a user whose own plan has lapsed and only removes rows nobody else uses", async () => {
+    prisma.user.findMany.mockResolvedValue([
+      {
+        id: "teammate",
+        email: "teammate@example.com",
+        premium: {
+          id: "premium-lapsed",
+          tier: "STARTER_MONTHLY",
+          stripeSubscriptionStatus: "canceled",
+        },
+      },
+    ] as never);
+
+    const result = await updateMultiAccountPremiumAction({
+      emails: ["teammate@example.com"],
+    });
+
+    expect(result?.serverError).toBeUndefined();
+    expect(prisma.premium.deleteMany).toHaveBeenCalledWith({
+      where: {
+        id: { not: "premium-1" },
+        users: {
+          some: { id: { in: ["teammate"] } },
+          every: { id: { in: ["teammate"] } },
+        },
+      },
+    });
+    expect(prisma.premium.update).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: {
+          users: { disconnect: [], connect: [{ id: "teammate" }] },
+        },
+      }),
+    );
+  });
+
+  it("keeps users who are already on this plan", async () => {
+    prisma.user.findMany.mockResolvedValue([
+      {
+        id: "teammate",
+        email: "teammate@example.com",
+        premium: ownPremium,
+      },
+    ] as never);
+
+    const result = await updateMultiAccountPremiumAction({
+      emails: ["teammate@example.com"],
+    });
+
+    expect(result?.serverError).toBeUndefined();
   });
 });
 

@@ -299,6 +299,12 @@ msgstr "{0} の接続が解除されました"
 msgid "{0} emails"
 msgstr "{0} のメール"
 
+#. placeholder {0}: invitation.inviterEmail
+#. placeholder {1}: invitation.organizationName
+#: app/organizations/invitations/[invitationId]/accept/AcceptInvitation.tsx
+msgid "{0} invited you to join {1}."
+msgstr "{0} さんから {1} への参加に招待されました。"
+
 #. placeholder {0}: failedAttachment.filename
 #: app/(app)/[emailAccountId]/compose/useComposeSend.ts
 msgid "{0} isn't attached. Remove it or attach it again before sending."
@@ -3752,6 +3758,7 @@ msgstr "内容：{content}"
 #: app/(app)/[emailAccountId]/onboarding/StepBulkUnsubscribe.tsx
 #: app/(app)/[emailAccountId]/onboarding/StepHowYouHeard.tsx
 #: app/(app)/[emailAccountId]/onboarding/StepWho.tsx
+#: app/organizations/invitations/[invitationId]/accept/AcceptInvitation.tsx
 msgid "Continue"
 msgstr "続ける"
 
@@ -3931,7 +3938,7 @@ msgstr "音声入力を完了できませんでした。"
 msgid "Could not load activity."
 msgstr "アクティビティを読み込めませんでした。"
 
-#. placeholder {0}: error.error
+#. placeholder {0}: error.message
 #: components/assistant-chat/inline-email-card.tsx
 msgid "Could not load email content: {0}"
 msgstr "メールの内容を読み込めませんでした：{0}"
@@ -5866,6 +5873,10 @@ msgstr "失敗"
 msgid "FAILED"
 msgstr "失敗"
 
+#: app/organizations/invitations/[invitationId]/accept/AcceptInvitation.tsx
+msgid "Failed to accept the invitation"
+msgstr "招待を承諾できませんでした"
+
 #. placeholder {0}: item.name
 #. placeholder {1}: label.name
 #: app/(app)/[emailAccountId]/bulk-unsubscribe/common.tsx
@@ -5985,6 +5996,7 @@ msgid "Failed to disconnect"
 msgstr "切断に失敗しました"
 
 #: components/email-list/EmailAttachments.tsx
+#: components/email-list/OpenedConversationAttachments.tsx
 msgid "Failed to download attachment"
 msgstr "添付ファイルのダウンロードに失敗しました"
 
@@ -7619,6 +7631,11 @@ msgstr "下書きに保存されており、他の参加者宛てになってい
 msgid "Job not found"
 msgstr "ジョブが見つかりません"
 
+#. placeholder {0}: invitation.organizationName
+#: app/organizations/invitations/[invitationId]/accept/AcceptInvitation.tsx
+msgid "Join {0}?"
+msgstr "{0} に参加しますか？"
+
 #: app/(app)/[emailAccountId]/integrations/page.tsx
 msgid "Join Early Access"
 msgstr "早期アクセスに参加"
@@ -7626,6 +7643,14 @@ msgstr "早期アクセスに参加"
 #: components/ReferralDialog.tsx
 msgid "Join Inbox Zero with my referral link"
 msgstr "私の紹介リンクからInbox Zeroに参加しよう"
+
+#: app/organizations/invitations/[invitationId]/accept/AcceptInvitation.tsx
+msgid "Join organization"
+msgstr "組織に参加"
+
+#: app/organizations/invitations/[invitationId]/accept/AcceptInvitation.tsx
+msgid "Join this organization?"
+msgstr "この組織に参加しますか？"
 
 #: app/(app)/organization/[organizationId]/Members.tsx
 msgid "Joined at: {joinedAt}"
@@ -9178,6 +9203,7 @@ msgid "Next message"
 msgstr "次のメッセージ"
 
 #: app/(app)/[emailAccountId]/assistant/History.tsx
+#: components/assistant-chat/inline-email-card.tsx
 msgid "Next messages"
 msgstr "次のメッセージ"
 
@@ -10053,6 +10079,10 @@ msgstr "組織"
 msgid "Organization"
 msgstr "組織"
 
+#: app/organizations/invitations/[invitationId]/accept/AcceptInvitation.tsx
+msgid "Organization admins can add rules that run automatically on your email, including rules that reply to or forward it. Only join an organization you trust."
+msgstr "組織の管理者は、あなたのメールに自動的に実行されるルール（返信や転送を行うルールを含む）を追加できます。信頼できる組織にのみ参加してください。"
+
 #: app/(app)/[emailAccountId]/settings/OrgAnalyticsConsentSection.tsx
 msgid "Organization Analytics"
 msgstr "組織の分析"
@@ -10463,6 +10493,7 @@ msgid "Previous message"
 msgstr "前のメッセージ"
 
 #: app/(app)/[emailAccountId]/assistant/History.tsx
+#: components/assistant-chat/inline-email-card.tsx
 msgid "Previous messages"
 msgstr "前のメッセージ"
 
@@ -10790,6 +10821,8 @@ msgstr "宛先"
 
 #: app/(app)/[emailAccountId]/compose/ComposeContactRecipientField.tsx
 #: app/(app)/[emailAccountId]/integrations/IntegrationRow.tsx
+#: app/(app)/[emailAccountId]/mail/MailPreviewOverlay.tsx
+#: components/assistant-chat/inline-email-card.tsx
 msgid "Reconnect"
 msgstr "再接続"
 
@@ -11213,7 +11246,10 @@ msgstr "再開"
 msgid "Retest"
 msgstr "再テスト"
 
+#: app/(app)/[emailAccountId]/mail/MailPreviewOverlay.tsx
 #: app/(app)/shared/activity/ConversationActivity.tsx
+#: components/assistant-chat/inline-email-card.tsx
+#: components/email-list/MessageBodyRetry.tsx
 #: components/email-list/ThreadDeliveryStatus.tsx
 msgid "Retry"
 msgstr "再試行"
@@ -13254,7 +13290,10 @@ msgstr "この下書きはまだ保存できる状態ではありません。"
 msgid "This draft was sent, deleted, or changed elsewhere, so edits here are no longer saved to your mailbox."
 msgstr "この下書きは別の場所で送信、削除、または変更されたため、ここでの編集はメールボックスに保存されなくなりました。"
 
+#: app/(app)/[emailAccountId]/mail/MailPreviewOverlay.tsx
+#: app/(app)/[emailAccountId]/mail/ThreadReader.tsx
 #: app/(app)/shared/[conversationId]/SharedConversationReader.tsx
+#: components/assistant-chat/inline-email-card.tsx
 msgid "This email history is incomplete."
 msgstr "このメール履歴は不完全です。"
 
@@ -13773,6 +13812,7 @@ msgid "Unable to copy this message"
 msgstr "このメッセージをコピーできませんでした"
 
 #: app/(app)/[emailAccountId]/mail/MessageActionsMenu.tsx
+#: components/email-list/MessageBodyRetry.tsx
 msgid "Unable to download this message"
 msgstr "このメッセージをダウンロードできません"
 
@@ -14625,6 +14665,10 @@ msgstr "メール分析へようこそ"
 msgid "Welcome to Sender Categories"
 msgstr "送信者カテゴリへようこそ"
 
+#: app/organizations/invitations/[invitationId]/accept/AcceptInvitation.tsx
+msgid "Welcome!"
+msgstr "ようこそ！"
+
 #: app/(app)/[emailAccountId]/onboarding/StepWho.tsx
 msgid "What do you do?"
 msgstr "お仕事は何ですか?"
@@ -14953,6 +14997,10 @@ msgstr "整理用に新しいフォルダを作成する必要があります"
 msgid "You're all set! Enable meeting briefs to get started:"
 msgstr "準備完了です!ミーティングブリーフを有効にして始めましょう:"
 
+#: app/organizations/invitations/[invitationId]/accept/AcceptInvitation.tsx
+msgid "You're now part of the organization."
+msgstr "組織に参加しました。"
+
 #: app/(app)/premium/Pricing.tsx
 msgid "You're on a legacy {legacyTierName} Stripe plan, and your price stays the same. The prices below are for new subscriptions."
 msgstr "レガシーの {legacyTierName} Stripe プランをご利用中のため、料金は変わりません。以下の料金は新規サブスクリプション向けです。"
@@ -14960,6 +15008,10 @@ msgstr "レガシーの {legacyTierName} Stripe プランをご利用中のた�
 #: app/(app)/[emailAccountId]/settings/BillingSection.tsx
 msgid "You're on grandfathered Stripe pricing. The current plan prices shown elsewhere in the app are for new subscriptions."
 msgstr "旧料金の Stripe プランをご利用中です。アプリ内の他の場所に表示されている現行のプラン料金は、新規サブスクリプション向けです。"
+
+#: app/organizations/invitations/[invitationId]/accept/AcceptInvitation.tsx
+msgid "You've been invited to join an organization."
+msgstr "組織への参加に招待されました。"
 
 #: components/PremiumAlert.tsx
 msgid "You've hit the free tier limit 🥺"

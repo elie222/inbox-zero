@@ -13,6 +13,8 @@ import { createEmailProvider } from "@/utils/email/provider";
 import { createScopedLogger } from "@/utils/logger";
 import prisma from "@/utils/prisma";
 import { createRule, deleteRule, updateRule } from "@/utils/rule/rule";
+import { ActionType } from "@/generated/prisma/enums";
+import { isSendingActionType } from "@/utils/ai/sending-action";
 import {
   listMcpEmailAccounts,
   resolveMcpEmailAccount,
@@ -832,6 +834,7 @@ export async function handleMcpServerRequest(
       const ruleInput = toRuleWriteInput(
         ruleRequestBodySchema.parse(args.rule),
       );
+      assertMcpScopeForRuleActions(session.scopes, ruleInput.actions);
       const scopedLogger = toolLogger.with({
         emailAccountId: emailAccount.id,
       });
@@ -895,6 +898,7 @@ export async function handleMcpServerRequest(
       const ruleInput = toRuleWriteInput(
         ruleRequestBodySchema.parse(args.rule),
       );
+      assertMcpScopeForRuleActions(session.scopes, ruleInput.actions);
       const scopedLogger = toolLogger.with({
         emailAccountId: emailAccount.id,
         ruleId: String(args.id),
@@ -1089,6 +1093,25 @@ function assertMcpScope(
 ) {
   if (!scopes.includes(required))
     throw new Error(`Missing required permission: ${required}`);
+}
+
+// A rule runs unattended on every matching email, so one that sends mail or
+// posts email data to a URL is a standing send grant, not just a write.
+function assertMcpScopeForRuleActions(
+  scopes: string[],
+  actions: { type: ActionType }[],
+) {
+  const sendsOutsideMailbox = actions.some(
+    (action) =>
+      isSendingActionType(action.type) ||
+      action.type === ActionType.CALL_WEBHOOK ||
+      action.type === ActionType.NOTIFY_SENDER,
+  );
+  if (sendsOutsideMailbox && !scopes.includes("mcp:send")) {
+    throw new Error(
+      "Rules that reply, send, forward, notify the sender, or call a webhook need the mcp:send permission.",
+    );
+  }
 }
 
 function accountSelector(args: Record<string, unknown>) {

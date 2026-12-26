@@ -11,7 +11,6 @@ import { env } from "@/env";
 import {
   getUserTier,
   isAdminForPremium,
-  isOnHigherTier,
   premiumEntitlementSelect,
 } from "@/utils/premium";
 import { consumeUnsubscribeCredit } from "@/utils/premium/unsubscribe-credits";
@@ -103,10 +102,13 @@ export const updateMultiAccountPremiumAction = actionClientUser
 
     const otherUsers = users.filter((u) => u.id !== userId);
 
-    // make sure that the users being added to this plan are not on higher tiers already
+    // Knowing someone's email must not be enough to take them off a plan they
+    // are entitled to, so only users without an active plan can be added.
     for (const userToAdd of otherUsers) {
       if (
-        isOnHigherTier(getUserTier(userToAdd.premium), getUserTier(premium))
+        userToAdd.premium &&
+        userToAdd.premium.id !== premium.id &&
+        getUserTier(userToAdd.premium)
       ) {
         throw new SafeError(
           "One of the users you are adding to your plan already has premium and cannot be added.",
@@ -138,12 +140,16 @@ export const updateMultiAccountPremiumAction = actionClientUser
       (u) => u.id !== userId && !uniqueEmails.includes(u.email),
     );
 
-    // delete premium for other users when adding them to this premium plan
-    // don't delete the premium for the current user
+    // Clean up the lapsed premium rows the added users leave behind. A row
+    // that still has other users belongs to them and must survive.
+    const addedUserIds = otherUsers.map((u) => u.id);
     await prisma.premium.deleteMany({
       where: {
         id: { not: premium.id },
-        users: { some: { id: { in: otherUsers.map((u) => u.id) } } },
+        users: {
+          some: { id: { in: addedUserIds } },
+          every: { id: { in: addedUserIds } },
+        },
       },
     });
 

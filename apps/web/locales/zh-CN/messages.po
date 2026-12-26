@@ -299,6 +299,12 @@ msgstr "{0} 已断开连接"
 msgid "{0} emails"
 msgstr "{0} 封邮件"
 
+#. placeholder {0}: invitation.inviterEmail
+#. placeholder {1}: invitation.organizationName
+#: app/organizations/invitations/[invitationId]/accept/AcceptInvitation.tsx
+msgid "{0} invited you to join {1}."
+msgstr "{0} 邀请你加入 {1}。"
+
 #. placeholder {0}: failedAttachment.filename
 #: app/(app)/[emailAccountId]/compose/useComposeSend.ts
 msgid "{0} isn't attached. Remove it or attach it again before sending."
@@ -3752,6 +3758,7 @@ msgstr "内容：{content}"
 #: app/(app)/[emailAccountId]/onboarding/StepBulkUnsubscribe.tsx
 #: app/(app)/[emailAccountId]/onboarding/StepHowYouHeard.tsx
 #: app/(app)/[emailAccountId]/onboarding/StepWho.tsx
+#: app/organizations/invitations/[invitationId]/accept/AcceptInvitation.tsx
 msgid "Continue"
 msgstr "继续"
 
@@ -3931,7 +3938,7 @@ msgstr "无法完成语音输入。"
 msgid "Could not load activity."
 msgstr "无法加载动态。"
 
-#. placeholder {0}: error.error
+#. placeholder {0}: error.message
 #: components/assistant-chat/inline-email-card.tsx
 msgid "Could not load email content: {0}"
 msgstr "无法加载邮件内容：{0}"
@@ -5866,6 +5873,10 @@ msgstr "失败"
 msgid "FAILED"
 msgstr "失败"
 
+#: app/organizations/invitations/[invitationId]/accept/AcceptInvitation.tsx
+msgid "Failed to accept the invitation"
+msgstr "无法接受邀请"
+
 #. placeholder {0}: item.name
 #. placeholder {1}: label.name
 #: app/(app)/[emailAccountId]/bulk-unsubscribe/common.tsx
@@ -5985,6 +5996,7 @@ msgid "Failed to disconnect"
 msgstr "断开连接失败"
 
 #: components/email-list/EmailAttachments.tsx
+#: components/email-list/OpenedConversationAttachments.tsx
 msgid "Failed to download attachment"
 msgstr "下载附件失败"
 
@@ -7619,6 +7631,11 @@ msgstr "它在你的草稿箱中，收件人是其他参会者。我们没有替
 msgid "Job not found"
 msgstr "未找到任务"
 
+#. placeholder {0}: invitation.organizationName
+#: app/organizations/invitations/[invitationId]/accept/AcceptInvitation.tsx
+msgid "Join {0}?"
+msgstr "加入 {0}？"
+
 #: app/(app)/[emailAccountId]/integrations/page.tsx
 msgid "Join Early Access"
 msgstr "加入抢先体验"
@@ -7626,6 +7643,14 @@ msgstr "加入抢先体验"
 #: components/ReferralDialog.tsx
 msgid "Join Inbox Zero with my referral link"
 msgstr "通过我的推荐链接加入 Inbox Zero"
+
+#: app/organizations/invitations/[invitationId]/accept/AcceptInvitation.tsx
+msgid "Join organization"
+msgstr "加入组织"
+
+#: app/organizations/invitations/[invitationId]/accept/AcceptInvitation.tsx
+msgid "Join this organization?"
+msgstr "加入此组织？"
 
 #: app/(app)/organization/[organizationId]/Members.tsx
 msgid "Joined at: {joinedAt}"
@@ -9178,6 +9203,7 @@ msgid "Next message"
 msgstr "下一条消息"
 
 #: app/(app)/[emailAccountId]/assistant/History.tsx
+#: components/assistant-chat/inline-email-card.tsx
 msgid "Next messages"
 msgstr "后续消息"
 
@@ -10053,6 +10079,10 @@ msgstr "组织"
 msgid "Organization"
 msgstr "组织"
 
+#: app/organizations/invitations/[invitationId]/accept/AcceptInvitation.tsx
+msgid "Organization admins can add rules that run automatically on your email, including rules that reply to or forward it. Only join an organization you trust."
+msgstr "组织管理员可以添加自动处理你邮件的规则，包括回复或转发邮件的规则。请只加入你信任的组织。"
+
 #: app/(app)/[emailAccountId]/settings/OrgAnalyticsConsentSection.tsx
 msgid "Organization Analytics"
 msgstr "组织分析"
@@ -10463,6 +10493,7 @@ msgid "Previous message"
 msgstr "上一条消息"
 
 #: app/(app)/[emailAccountId]/assistant/History.tsx
+#: components/assistant-chat/inline-email-card.tsx
 msgid "Previous messages"
 msgstr "之前的消息"
 
@@ -10790,6 +10821,8 @@ msgstr "收件人"
 
 #: app/(app)/[emailAccountId]/compose/ComposeContactRecipientField.tsx
 #: app/(app)/[emailAccountId]/integrations/IntegrationRow.tsx
+#: app/(app)/[emailAccountId]/mail/MailPreviewOverlay.tsx
+#: components/assistant-chat/inline-email-card.tsx
 msgid "Reconnect"
 msgstr "重新连接"
 
@@ -11213,7 +11246,10 @@ msgstr "继续"
 msgid "Retest"
 msgstr "重新测试"
 
+#: app/(app)/[emailAccountId]/mail/MailPreviewOverlay.tsx
 #: app/(app)/shared/activity/ConversationActivity.tsx
+#: components/assistant-chat/inline-email-card.tsx
+#: components/email-list/MessageBodyRetry.tsx
 #: components/email-list/ThreadDeliveryStatus.tsx
 msgid "Retry"
 msgstr "重试"
@@ -13254,7 +13290,10 @@ msgstr "此草稿尚未准备好保存。"
 msgid "This draft was sent, deleted, or changed elsewhere, so edits here are no longer saved to your mailbox."
 msgstr "此草稿已在别处被发送、删除或修改，因此在此处所做的编辑不会再保存到你的邮箱。"
 
+#: app/(app)/[emailAccountId]/mail/MailPreviewOverlay.tsx
+#: app/(app)/[emailAccountId]/mail/ThreadReader.tsx
 #: app/(app)/shared/[conversationId]/SharedConversationReader.tsx
+#: components/assistant-chat/inline-email-card.tsx
 msgid "This email history is incomplete."
 msgstr "此邮件历史记录不完整。"
 
@@ -13773,6 +13812,7 @@ msgid "Unable to copy this message"
 msgstr "无法复制此消息"
 
 #: app/(app)/[emailAccountId]/mail/MessageActionsMenu.tsx
+#: components/email-list/MessageBodyRetry.tsx
 msgid "Unable to download this message"
 msgstr "无法下载此邮件"
 
@@ -14625,6 +14665,10 @@ msgstr "欢迎使用邮件分析"
 msgid "Welcome to Sender Categories"
 msgstr "欢迎使用发件人类别"
 
+#: app/organizations/invitations/[invitationId]/accept/AcceptInvitation.tsx
+msgid "Welcome!"
+msgstr "欢迎！"
+
 #: app/(app)/[emailAccountId]/onboarding/StepWho.tsx
 msgid "What do you do?"
 msgstr "你从事什么工作？"
@@ -14953,6 +14997,10 @@ msgstr "你需要创建新的文件夹用于归档"
 msgid "You're all set! Enable meeting briefs to get started:"
 msgstr "一切就绪！启用会议简报即可开始："
 
+#: app/organizations/invitations/[invitationId]/accept/AcceptInvitation.tsx
+msgid "You're now part of the organization."
+msgstr "你现已加入该组织。"
+
 #: app/(app)/premium/Pricing.tsx
 msgid "You're on a legacy {legacyTierName} Stripe plan, and your price stays the same. The prices below are for new subscriptions."
 msgstr "你正在使用旧版 {legacyTierName} Stripe 套餐，价格保持不变。以下价格适用于新订阅。"
@@ -14960,6 +15008,10 @@ msgstr "你正在使用旧版 {legacyTierName} Stripe 套餐，价格保持不�
 #: app/(app)/[emailAccountId]/settings/BillingSection.tsx
 msgid "You're on grandfathered Stripe pricing. The current plan prices shown elsewhere in the app are for new subscriptions."
 msgstr "你正在使用保留的 Stripe 老价格。应用中其他位置显示的当前套餐价格适用于新订阅。"
+
+#: app/organizations/invitations/[invitationId]/accept/AcceptInvitation.tsx
+msgid "You've been invited to join an organization."
+msgstr "你已受邀加入一个组织。"
 
 #: components/PremiumAlert.tsx
 msgid "You've hit the free tier limit 🥺"

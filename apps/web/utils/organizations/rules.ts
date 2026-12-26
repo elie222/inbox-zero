@@ -10,6 +10,7 @@ import { SafeError } from "@/utils/error";
 import { isDuplicateError, isNotFoundError } from "@/utils/prisma-helpers";
 import type { Logger } from "@/utils/logger";
 import type { RuleActionCreateData } from "@/utils/rule/rule";
+import { isSendingActionType } from "@/utils/ai/sending-action";
 import {
   isOrganizationRuleActionTypeAvailable,
   ORGANIZATION_RULE_ACTION_DISABLED_MESSAGE,
@@ -450,6 +451,14 @@ async function materializeMemberRuleCopy({
   actionsCreateData: RuleActionCreateData[];
   logger: Logger;
 }) {
+  // A member has not seen a new copy yet, so one that sends their mail
+  // elsewhere waits for them to turn it on.
+  const memberEnabled = !actionsCreateData.some(
+    (action) =>
+      isSendingActionType(action.type) ||
+      action.type === ActionType.CALL_WEBHOOK,
+  );
+
   const writeCopy = async (name: string) => {
     const data = {
       name,
@@ -465,8 +474,11 @@ async function materializeMemberRuleCopy({
       return prisma.rule.create({
         data: {
           ...data,
-          enabled: organizationRule.enabled,
-          organizationRuleMemberEnabled: true,
+          enabled: computeMemberRuleEnabled({
+            orgEnabled: organizationRule.enabled,
+            memberEnabled,
+          }),
+          organizationRuleMemberEnabled: memberEnabled,
           emailAccountId,
           organizationRuleId: organizationRule.id,
           actions: { createMany: { data: actionsCreateData } },

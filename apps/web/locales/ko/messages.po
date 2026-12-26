@@ -299,6 +299,12 @@ msgstr "{0} 연결 해제됨"
 msgid "{0} emails"
 msgstr "{0} 이메일"
 
+#. placeholder {0}: invitation.inviterEmail
+#. placeholder {1}: invitation.organizationName
+#: app/organizations/invitations/[invitationId]/accept/AcceptInvitation.tsx
+msgid "{0} invited you to join {1}."
+msgstr "{0} 님이 {1}에 초대했습니다."
+
 #. placeholder {0}: failedAttachment.filename
 #: app/(app)/[emailAccountId]/compose/useComposeSend.ts
 msgid "{0} isn't attached. Remove it or attach it again before sending."
@@ -3752,6 +3758,7 @@ msgstr "내용: {content}"
 #: app/(app)/[emailAccountId]/onboarding/StepBulkUnsubscribe.tsx
 #: app/(app)/[emailAccountId]/onboarding/StepHowYouHeard.tsx
 #: app/(app)/[emailAccountId]/onboarding/StepWho.tsx
+#: app/organizations/invitations/[invitationId]/accept/AcceptInvitation.tsx
 msgid "Continue"
 msgstr "계속"
 
@@ -3931,7 +3938,7 @@ msgstr "음성 받아쓰기를 마치지 못했어요."
 msgid "Could not load activity."
 msgstr "활동을 불러오지 못했어요."
 
-#. placeholder {0}: error.error
+#. placeholder {0}: error.message
 #: components/assistant-chat/inline-email-card.tsx
 msgid "Could not load email content: {0}"
 msgstr "이메일 내용을 불러오지 못했어요: {0}"
@@ -5866,6 +5873,10 @@ msgstr "실패"
 msgid "FAILED"
 msgstr "실패"
 
+#: app/organizations/invitations/[invitationId]/accept/AcceptInvitation.tsx
+msgid "Failed to accept the invitation"
+msgstr "초대를 수락하지 못했습니다"
+
 #. placeholder {0}: item.name
 #. placeholder {1}: label.name
 #: app/(app)/[emailAccountId]/bulk-unsubscribe/common.tsx
@@ -5985,6 +5996,7 @@ msgid "Failed to disconnect"
 msgstr "연결을 해제하지 못했어요"
 
 #: components/email-list/EmailAttachments.tsx
+#: components/email-list/OpenedConversationAttachments.tsx
 msgid "Failed to download attachment"
 msgstr "첨부 파일을 다운로드하지 못했어요"
 
@@ -7619,6 +7631,11 @@ msgstr "다른 참석자 앞으로 작성된 초안이 임시 보관함에 있�
 msgid "Job not found"
 msgstr "작업을 찾을 수 없어요"
 
+#. placeholder {0}: invitation.organizationName
+#: app/organizations/invitations/[invitationId]/accept/AcceptInvitation.tsx
+msgid "Join {0}?"
+msgstr "{0}에 참여하시겠습니까?"
+
 #: app/(app)/[emailAccountId]/integrations/page.tsx
 msgid "Join Early Access"
 msgstr "얼리 액세스 신청하기"
@@ -7626,6 +7643,14 @@ msgstr "얼리 액세스 신청하기"
 #: components/ReferralDialog.tsx
 msgid "Join Inbox Zero with my referral link"
 msgstr "내 추천 링크로 Inbox Zero에 가입하세요"
+
+#: app/organizations/invitations/[invitationId]/accept/AcceptInvitation.tsx
+msgid "Join organization"
+msgstr "조직 참여"
+
+#: app/organizations/invitations/[invitationId]/accept/AcceptInvitation.tsx
+msgid "Join this organization?"
+msgstr "이 조직에 참여하시겠습니까?"
 
 #: app/(app)/organization/[organizationId]/Members.tsx
 msgid "Joined at: {joinedAt}"
@@ -9178,6 +9203,7 @@ msgid "Next message"
 msgstr "다음 메시지"
 
 #: app/(app)/[emailAccountId]/assistant/History.tsx
+#: components/assistant-chat/inline-email-card.tsx
 msgid "Next messages"
 msgstr "다음 메시지"
 
@@ -10053,6 +10079,10 @@ msgstr "조직"
 msgid "Organization"
 msgstr "조직"
 
+#: app/organizations/invitations/[invitationId]/accept/AcceptInvitation.tsx
+msgid "Organization admins can add rules that run automatically on your email, including rules that reply to or forward it. Only join an organization you trust."
+msgstr "조직 관리자는 회원님의 이메일에 자동으로 실행되는 규칙을 추가할 수 있으며, 여기에는 이메일에 답장하거나 전달하는 규칙이 포함됩니다. 신뢰하는 조직에만 참여하세요."
+
 #: app/(app)/[emailAccountId]/settings/OrgAnalyticsConsentSection.tsx
 msgid "Organization Analytics"
 msgstr "조직 분석"
@@ -10463,6 +10493,7 @@ msgid "Previous message"
 msgstr "이전 메시지"
 
 #: app/(app)/[emailAccountId]/assistant/History.tsx
+#: components/assistant-chat/inline-email-card.tsx
 msgid "Previous messages"
 msgstr "이전 메시지"
 
@@ -10790,6 +10821,8 @@ msgstr "수신자"
 
 #: app/(app)/[emailAccountId]/compose/ComposeContactRecipientField.tsx
 #: app/(app)/[emailAccountId]/integrations/IntegrationRow.tsx
+#: app/(app)/[emailAccountId]/mail/MailPreviewOverlay.tsx
+#: components/assistant-chat/inline-email-card.tsx
 msgid "Reconnect"
 msgstr "다시 연결"
 
@@ -11213,7 +11246,10 @@ msgstr "재개"
 msgid "Retest"
 msgstr "다시 테스트"
 
+#: app/(app)/[emailAccountId]/mail/MailPreviewOverlay.tsx
 #: app/(app)/shared/activity/ConversationActivity.tsx
+#: components/assistant-chat/inline-email-card.tsx
+#: components/email-list/MessageBodyRetry.tsx
 #: components/email-list/ThreadDeliveryStatus.tsx
 msgid "Retry"
 msgstr "다시 시도"
@@ -13254,7 +13290,10 @@ msgstr "이 초안은 아직 저장할 준비가 되지 않았어요."
 msgid "This draft was sent, deleted, or changed elsewhere, so edits here are no longer saved to your mailbox."
 msgstr "이 초안은 다른 곳에서 전송, 삭제 또는 변경되어 여기서 수정한 내용이 더 이상 메일함에 저장되지 않아요."
 
+#: app/(app)/[emailAccountId]/mail/MailPreviewOverlay.tsx
+#: app/(app)/[emailAccountId]/mail/ThreadReader.tsx
 #: app/(app)/shared/[conversationId]/SharedConversationReader.tsx
+#: components/assistant-chat/inline-email-card.tsx
 msgid "This email history is incomplete."
 msgstr "이 이메일 기록이 불완전해요."
 
@@ -13773,6 +13812,7 @@ msgid "Unable to copy this message"
 msgstr "이 메시지를 복사할 수 없습니다"
 
 #: app/(app)/[emailAccountId]/mail/MessageActionsMenu.tsx
+#: components/email-list/MessageBodyRetry.tsx
 msgid "Unable to download this message"
 msgstr "이 메시지를 다운로드할 수 없어요"
 
@@ -14625,6 +14665,10 @@ msgstr "이메일 분석에 오신 것을 환영해요"
 msgid "Welcome to Sender Categories"
 msgstr "발신자 카테고리에 오신 것을 환영해요"
 
+#: app/organizations/invitations/[invitationId]/accept/AcceptInvitation.tsx
+msgid "Welcome!"
+msgstr "환영합니다!"
+
 #: app/(app)/[emailAccountId]/onboarding/StepWho.tsx
 msgid "What do you do?"
 msgstr "어떤 일을 하세요?"
@@ -14953,6 +14997,10 @@ msgstr "파일 보관을 위해 새 폴더를 만들어야 해요"
 msgid "You're all set! Enable meeting briefs to get started:"
 msgstr "준비 완료! 회의 브리핑을 활성화하여 시작하세요:"
 
+#: app/organizations/invitations/[invitationId]/accept/AcceptInvitation.tsx
+msgid "You're now part of the organization."
+msgstr "이제 조직의 구성원입니다."
+
 #: app/(app)/premium/Pricing.tsx
 msgid "You're on a legacy {legacyTierName} Stripe plan, and your price stays the same. The prices below are for new subscriptions."
 msgstr "기존 {legacyTierName} Stripe 요금제를 사용 중이며 가격은 그대로 유지돼요. 아래 가격은 신규 구독에 적용돼요."
@@ -14960,6 +15008,10 @@ msgstr "기존 {legacyTierName} Stripe 요금제를 사용 중이며 가격은 �
 #: app/(app)/[emailAccountId]/settings/BillingSection.tsx
 msgid "You're on grandfathered Stripe pricing. The current plan prices shown elsewhere in the app are for new subscriptions."
 msgstr "기존 Stripe 요금이 유지되고 있어요. 앱의 다른 곳에 표시된 현재 요금제 가격은 신규 구독에 적용돼요."
+
+#: app/organizations/invitations/[invitationId]/accept/AcceptInvitation.tsx
+msgid "You've been invited to join an organization."
+msgstr "조직에 초대되었습니다."
 
 #: components/PremiumAlert.tsx
 msgid "You've hit the free tier limit 🥺"
