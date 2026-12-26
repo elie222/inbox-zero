@@ -10,6 +10,7 @@ import { SafeError } from "@/utils/error";
 import { isDuplicateError, isNotFoundError } from "@/utils/prisma-helpers";
 import type { Logger } from "@/utils/logger";
 import type { RuleActionCreateData } from "@/utils/rule/rule";
+import { isSendingActionType } from "@/utils/ai/sending-action";
 import {
   isOrganizationRuleActionTypeAvailable,
   ORGANIZATION_RULE_ACTION_DISABLED_MESSAGE,
@@ -401,6 +402,13 @@ export async function syncOrganizationRulesForNewMember({
         organizationRule,
         emailAccountId,
         actionsCreateData: mapOrganizationRuleActions(organizationRule.actions),
+        // Someone who has just joined has not seen these rules yet, so the
+        // ones that send their mail elsewhere wait for them to turn them on.
+        memberEnabled: !organizationRule.actions.some(
+          (action) =>
+            isSendingActionType(action.type) ||
+            action.type === ActionType.CALL_WEBHOOK,
+        ),
         logger,
       }),
   );
@@ -440,6 +448,7 @@ async function materializeMemberRuleCopy({
   organizationRule,
   emailAccountId,
   actionsCreateData,
+  memberEnabled = true,
   logger,
 }: {
   existing:
@@ -448,6 +457,7 @@ async function materializeMemberRuleCopy({
   organizationRule: OrganizationRule;
   emailAccountId: string;
   actionsCreateData: RuleActionCreateData[];
+  memberEnabled?: boolean;
   logger: Logger;
 }) {
   const writeCopy = async (name: string) => {
@@ -465,8 +475,11 @@ async function materializeMemberRuleCopy({
       return prisma.rule.create({
         data: {
           ...data,
-          enabled: organizationRule.enabled,
-          organizationRuleMemberEnabled: true,
+          enabled: computeMemberRuleEnabled({
+            orgEnabled: organizationRule.enabled,
+            memberEnabled,
+          }),
+          organizationRuleMemberEnabled: memberEnabled,
           emailAccountId,
           organizationRuleId: organizationRule.id,
           actions: { createMany: { data: actionsCreateData } },

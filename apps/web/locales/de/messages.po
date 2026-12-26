@@ -299,6 +299,12 @@ msgstr "{0} getrennt"
 msgid "{0} emails"
 msgstr "{0} E-Mails"
 
+#. placeholder {0}: invitation.inviterEmail
+#. placeholder {1}: invitation.organizationName
+#: app/organizations/invitations/[invitationId]/accept/AcceptInvitation.tsx
+msgid "{0} invited you to join {1}."
+msgstr "{0} hat Sie eingeladen, {1} beizutreten."
+
 #. placeholder {0}: failedAttachment.filename
 #: app/(app)/[emailAccountId]/compose/useComposeSend.ts
 msgid "{0} isn't attached. Remove it or attach it again before sending."
@@ -3752,6 +3758,7 @@ msgstr "Inhalt: {content}"
 #: app/(app)/[emailAccountId]/onboarding/StepBulkUnsubscribe.tsx
 #: app/(app)/[emailAccountId]/onboarding/StepHowYouHeard.tsx
 #: app/(app)/[emailAccountId]/onboarding/StepWho.tsx
+#: app/organizations/invitations/[invitationId]/accept/AcceptInvitation.tsx
 msgid "Continue"
 msgstr "Weiter"
 
@@ -3931,7 +3938,7 @@ msgstr "Diktat konnte nicht abgeschlossen werden."
 msgid "Could not load activity."
 msgstr "Aktivität konnte nicht geladen werden."
 
-#. placeholder {0}: error.error
+#. placeholder {0}: error.message
 #: components/assistant-chat/inline-email-card.tsx
 msgid "Could not load email content: {0}"
 msgstr "E-Mail-Inhalt konnte nicht geladen werden: {0}"
@@ -5866,6 +5873,10 @@ msgstr "Fehlgeschlagen"
 msgid "FAILED"
 msgstr "FEHLGESCHLAGEN"
 
+#: app/organizations/invitations/[invitationId]/accept/AcceptInvitation.tsx
+msgid "Failed to accept the invitation"
+msgstr "Die Einladung konnte nicht angenommen werden"
+
 #. placeholder {0}: item.name
 #. placeholder {1}: label.name
 #: app/(app)/[emailAccountId]/bulk-unsubscribe/common.tsx
@@ -5985,6 +5996,7 @@ msgid "Failed to disconnect"
 msgstr "Trennen fehlgeschlagen"
 
 #: components/email-list/EmailAttachments.tsx
+#: components/email-list/OpenedConversationAttachments.tsx
 msgid "Failed to download attachment"
 msgstr "Anhang konnte nicht heruntergeladen werden"
 
@@ -7619,6 +7631,11 @@ msgstr "Er liegt in deinen Entwürfen, adressiert an die anderen Teilnehmer. Es 
 msgid "Job not found"
 msgstr "Job nicht gefunden"
 
+#. placeholder {0}: invitation.organizationName
+#: app/organizations/invitations/[invitationId]/accept/AcceptInvitation.tsx
+msgid "Join {0}?"
+msgstr "{0} beitreten?"
+
 #: app/(app)/[emailAccountId]/integrations/page.tsx
 msgid "Join Early Access"
 msgstr "Early Access beitreten"
@@ -7626,6 +7643,14 @@ msgstr "Early Access beitreten"
 #: components/ReferralDialog.tsx
 msgid "Join Inbox Zero with my referral link"
 msgstr "Tritt Inbox Zero über meinen Empfehlungslink bei"
+
+#: app/organizations/invitations/[invitationId]/accept/AcceptInvitation.tsx
+msgid "Join organization"
+msgstr "Organisation beitreten"
+
+#: app/organizations/invitations/[invitationId]/accept/AcceptInvitation.tsx
+msgid "Join this organization?"
+msgstr "Dieser Organisation beitreten?"
 
 #: app/(app)/organization/[organizationId]/Members.tsx
 msgid "Joined at: {joinedAt}"
@@ -9178,6 +9203,7 @@ msgid "Next message"
 msgstr "Nächste Nachricht"
 
 #: app/(app)/[emailAccountId]/assistant/History.tsx
+#: components/assistant-chat/inline-email-card.tsx
 msgid "Next messages"
 msgstr "Nächste Nachrichten"
 
@@ -10053,6 +10079,10 @@ msgstr "Org."
 msgid "Organization"
 msgstr "Organisation"
 
+#: app/organizations/invitations/[invitationId]/accept/AcceptInvitation.tsx
+msgid "Organization admins can add rules that run automatically on your email, including rules that reply to or forward it. Only join an organization you trust."
+msgstr "Organisationsadministratoren können Regeln hinzufügen, die automatisch auf Ihre E-Mails angewendet werden, einschließlich Regeln, die darauf antworten oder sie weiterleiten. Treten Sie nur einer Organisation bei, der Sie vertrauen."
+
 #: app/(app)/[emailAccountId]/settings/OrgAnalyticsConsentSection.tsx
 msgid "Organization Analytics"
 msgstr "Organisationsstatistiken"
@@ -10463,6 +10493,7 @@ msgid "Previous message"
 msgstr "Vorherige Nachricht"
 
 #: app/(app)/[emailAccountId]/assistant/History.tsx
+#: components/assistant-chat/inline-email-card.tsx
 msgid "Previous messages"
 msgstr "Vorherige Nachrichten"
 
@@ -10790,6 +10821,8 @@ msgstr "Empfänger"
 
 #: app/(app)/[emailAccountId]/compose/ComposeContactRecipientField.tsx
 #: app/(app)/[emailAccountId]/integrations/IntegrationRow.tsx
+#: app/(app)/[emailAccountId]/mail/MailPreviewOverlay.tsx
+#: components/assistant-chat/inline-email-card.tsx
 msgid "Reconnect"
 msgstr "Erneut verbinden"
 
@@ -11213,7 +11246,10 @@ msgstr "Fortsetzen"
 msgid "Retest"
 msgstr "Erneut testen"
 
+#: app/(app)/[emailAccountId]/mail/MailPreviewOverlay.tsx
 #: app/(app)/shared/activity/ConversationActivity.tsx
+#: components/assistant-chat/inline-email-card.tsx
+#: components/email-list/MessageBodyRetry.tsx
 #: components/email-list/ThreadDeliveryStatus.tsx
 msgid "Retry"
 msgstr "Erneut versuchen"
@@ -13254,7 +13290,10 @@ msgstr "Dieser Entwurf kann noch nicht gespeichert werden."
 msgid "This draft was sent, deleted, or changed elsewhere, so edits here are no longer saved to your mailbox."
 msgstr "Dieser Entwurf wurde an anderer Stelle gesendet, gelöscht oder geändert, daher werden Änderungen hier nicht mehr in deinem Postfach gespeichert."
 
+#: app/(app)/[emailAccountId]/mail/MailPreviewOverlay.tsx
+#: app/(app)/[emailAccountId]/mail/ThreadReader.tsx
 #: app/(app)/shared/[conversationId]/SharedConversationReader.tsx
+#: components/assistant-chat/inline-email-card.tsx
 msgid "This email history is incomplete."
 msgstr "Dieser E-Mail-Verlauf ist unvollständig."
 
@@ -13773,6 +13812,7 @@ msgid "Unable to copy this message"
 msgstr "Diese Nachricht konnte nicht kopiert werden"
 
 #: app/(app)/[emailAccountId]/mail/MessageActionsMenu.tsx
+#: components/email-list/MessageBodyRetry.tsx
 msgid "Unable to download this message"
 msgstr "Diese Nachricht kann nicht heruntergeladen werden"
 
@@ -14625,6 +14665,10 @@ msgstr "Willkommen bei den E-Mail-Statistiken"
 msgid "Welcome to Sender Categories"
 msgstr "Willkommen bei den Absenderkategorien"
 
+#: app/organizations/invitations/[invitationId]/accept/AcceptInvitation.tsx
+msgid "Welcome!"
+msgstr "Willkommen!"
+
 #: app/(app)/[emailAccountId]/onboarding/StepWho.tsx
 msgid "What do you do?"
 msgstr "Was machst du beruflich?"
@@ -14953,6 +14997,10 @@ msgstr "Du musst neue Ordner für die Ablage erstellen"
 msgid "You're all set! Enable meeting briefs to get started:"
 msgstr "Alles bereit! Aktiviere Meeting-Briefings, um loszulegen:"
 
+#: app/organizations/invitations/[invitationId]/accept/AcceptInvitation.tsx
+msgid "You're now part of the organization. Its rules that send, reply to or forward your email are off until you turn them on in your assistant rules."
+msgstr "Sie sind jetzt Teil der Organisation. Regeln der Organisation, die E-Mails senden, beantworten oder weiterleiten, bleiben deaktiviert, bis Sie sie in Ihren Assistentenregeln aktivieren."
+
 #: app/(app)/premium/Pricing.tsx
 msgid "You're on a legacy {legacyTierName} Stripe plan, and your price stays the same. The prices below are for new subscriptions."
 msgstr "Du hast einen älteren {legacyTierName}-Stripe-Tarif, und dein Preis bleibt gleich. Die Preise unten gelten für neue Abos."
@@ -14960,6 +15008,10 @@ msgstr "Du hast einen älteren {legacyTierName}-Stripe-Tarif, und dein Preis ble
 #: app/(app)/[emailAccountId]/settings/BillingSection.tsx
 msgid "You're on grandfathered Stripe pricing. The current plan prices shown elsewhere in the app are for new subscriptions."
 msgstr "Für dich gelten ältere Stripe-Preise. Die aktuellen Tarifpreise an anderer Stelle in der App gelten für neue Abos."
+
+#: app/organizations/invitations/[invitationId]/accept/AcceptInvitation.tsx
+msgid "You've been invited to join an organization."
+msgstr "Sie wurden eingeladen, einer Organisation beizutreten."
 
 #: components/PremiumAlert.tsx
 msgid "You've hit the free tier limit 🥺"

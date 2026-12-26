@@ -403,6 +403,33 @@ describe("syncOrganizationRulesForNewMember", () => {
     );
     expect(ruleIds).toEqual(["org-rule-1", "org-rule-2"]);
   });
+
+  it("leaves rules that send the new member's mail elsewhere off until they opt in", async () => {
+    prisma.organizationRule.findMany.mockResolvedValue([
+      orgRule({ id: "org-rule-1", name: "Invoices" }),
+      {
+        ...orgRule({ id: "org-rule-2", name: "Archive copy" }),
+        actions: [{ type: "FORWARD", to: "archive@elsewhere.example" }],
+      },
+    ] as never);
+    prisma.rule.findMany.mockResolvedValueOnce([]);
+    prisma.rule.create.mockResolvedValue({} as never);
+
+    await syncOrganizationRulesForNewMember({
+      organizationId: "org-1",
+      emailAccountId: "ea-new",
+      logger,
+    });
+
+    const created = prisma.rule.create.mock.calls.map((call) => {
+      const data = call[0]?.data as Record<string, unknown>;
+      return [data.name, data.enabled, data.organizationRuleMemberEnabled];
+    });
+    expect(created).toEqual([
+      ["Invoices", true, true],
+      ["Archive copy", false, false],
+    ]);
+  });
 });
 
 describe("setOrganizationRuleEnabled", () => {
