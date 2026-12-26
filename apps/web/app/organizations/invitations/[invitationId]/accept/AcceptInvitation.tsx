@@ -88,11 +88,7 @@ export function AcceptInvitation({
             <Trans>Welcome!</Trans>
           </CardTitle>
           <CardDescription>
-            <Trans>
-              You're now part of the organization. Its rules that send, reply to
-              or forward your email are off until you turn them on in your
-              assistant rules.
-            </Trans>
+            <Trans>You're now part of the organization.</Trans>
           </CardDescription>
         </CardHeader>
         <CardContent>

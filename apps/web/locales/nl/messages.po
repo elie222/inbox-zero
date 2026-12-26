@@ -14998,8 +14998,8 @@ msgid "You're all set! Enable meeting briefs to get started:"
 msgstr "Alles is klaar! Schakel vergaderbriefings in om te beginnen:"
 
 #: app/organizations/invitations/[invitationId]/accept/AcceptInvitation.tsx
-msgid "You're now part of the organization. Its rules that send, reply to or forward your email are off until you turn them on in your assistant rules."
-msgstr "Je maakt nu deel uit van de organisatie. De regels van de organisatie die e-mail verzenden, beantwoorden of doorsturen staan uit totdat je ze inschakelt in je assistentregels."
+msgid "You're now part of the organization."
+msgstr "Je maakt nu deel uit van de organisatie."
 
 #: app/(app)/premium/Pricing.tsx
 msgid "You're on a legacy {legacyTierName} Stripe plan, and your price stays the same. The prices below are for new subscriptions."
