@@ -1,3 +1,4 @@
+import { acknowledgeDigestRetry } from "@/utils/digest/retry";
 import { getDigestCollectionSchedule } from "@/utils/digest/collection-schedule";
 import { NextResponse } from "next/server";
 import { digestBody } from "./validation";
@@ -65,6 +66,20 @@ export const POST = withError(
         action.createdAt <= schedule.createdAt
       ) {
         return new NextResponse("OK", { status: 200 });
+      }
+      if (
+        actionId &&
+        action?.executionStartedAt &&
+        action.executionStatus === "FAILED"
+      ) {
+        await acknowledgeDigestRetry(actionId, action.executionStartedAt).catch(
+          (error) => {
+            logger.error("Failed to record digest retry receipt", {
+              actionId,
+              error,
+            });
+          },
+        );
       }
       const ruleName = action?.executedRule.rule?.name;
       if (!ruleName) {
@@ -150,6 +165,8 @@ async function getDigestAction(actionId: string, emailAccountId: string) {
     },
     select: {
       createdAt: true,
+      executionStartedAt: true,
+      executionStatus: true,
       executedRule: {
         select: {
           rule: {

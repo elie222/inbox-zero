@@ -382,10 +382,12 @@ export async function checkAndCompleteExecutedRule(
         failedActions,
       });
     } else {
-      await prisma.executedRule.update({
-        where: { id: executedRuleId },
+      // A delayed success cannot resolve an earlier failure of an immediate action.
+      const completed = await prisma.executedRule.updateMany({
+        where: { id: executedRuleId, status: ExecutedRuleStatus.APPLYING },
         data: { status: ExecutedRuleStatus.APPLIED },
       });
+      if (!completed.count) return;
 
       log.info("Completed ExecutedRule - all scheduled actions finished", {
         executedRuleId,

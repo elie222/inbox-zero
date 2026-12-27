@@ -6,6 +6,9 @@ import {
   expect,
   test,
 } from "vitest";
+import { createTestLogger } from "@/__tests__/helpers";
+import { claimDigestRetry, acknowledgeDigestRetry } from "@/utils/digest/retry";
+import { checkAndCompleteExecutedRule } from "@/utils/scheduled-actions/executor";
 import { DigestStatus } from "@/generated/prisma/enums";
 
 const RUN_DB_TESTS = process.env.RUN_DB_TESTS;
@@ -84,6 +87,55 @@ describe.skipIf(!RUN_DB_TESTS)(
 
     afterAll(async () => {
       await prisma.user.deleteMany({ where: { email: accountEmail } });
+    });
+
+    test("a delayed success preserves the failed digest until a single retry reaches the worker", async () => {
+      const logger = createTestLogger();
+      const rule = await prisma.executedRule.create({
+        data: {
+          emailAccountId,
+          threadId: "thread",
+          messageId: "message",
+          automated: true,
+          status: "ERROR",
+          actionItems: {
+            create: {
+              type: "DIGEST",
+              executionStatus: "FAILED",
+              executionError: { code: "DIGEST_SCHEDULE_LOOKUP_FAILED" },
+            },
+          },
+        },
+        include: { actionItems: true },
+      });
+      await checkAndCompleteExecutedRule(rule.id, logger);
+      expect(
+        (
+          await prisma.executedRule.findUniqueOrThrow({
+            where: { id: rule.id },
+          })
+        ).status,
+      ).toBe("ERROR");
+      const id = rule.actionItems[0].id;
+      const claim = () => claimDigestRetry(id, logger);
+      expect((await Promise.all([claim(), claim()])).sort()).toEqual([
+        "claimed",
+        "unavailable",
+      ]);
+      // Simulate losing the producer's success write after dispatch.
+      const read = () =>
+        prisma.executedAction.findUniqueOrThrow({ where: { id } });
+      const pending = await read();
+      expect(pending.executionStatus).toBe("FAILED");
+      if (!pending.executionStartedAt)
+        throw new Error("Missing dispatch claim");
+      expect(await claim()).toBe("unavailable");
+      await acknowledgeDigestRetry(id, pending.executionStartedAt);
+      expect(await read()).toMatchObject({
+        executionStatus: "SUCCEEDED",
+        executionError: null,
+      });
+      expect(await claim()).toBe("completed");
     });
 
     test("claims pending and stale digests only once across concurrent workers", async () => {

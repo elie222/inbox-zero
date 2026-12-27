@@ -58,7 +58,7 @@ export async function persistExecutedActionOutcome({
           ...(sentMessageIds?.length ? { sentMessageIds } : {}),
         },
       });
-    if (isDigest && !error) await pRetry(save, { retries: 2, minTimeout: 100 });
+    if (isDigest) await pRetry(save, { retries: 2, minTimeout: 100 });
     else await save();
   } catch (persistenceError) {
     logger.error("Failed to persist executed action outcome", {

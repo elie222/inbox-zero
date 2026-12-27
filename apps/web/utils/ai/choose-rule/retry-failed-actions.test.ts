@@ -22,6 +22,7 @@ vi.mock("@/utils/ai/choose-rule/draft-management", () => ({
 vi.mock("@/utils/prisma", () => ({
   default: {
     executedAction: {
+      findUnique: vi.fn(),
       updateMany: vi.fn(),
       update: vi.fn(),
       findFirst: vi.fn(),
@@ -147,6 +148,30 @@ describe("retryFailedRuleActions", () => {
     expect(ranActionIds()).toEqual(["lookup"]);
   });
 
+  it.each([
+    ExecutedActionStatus.SUCCEEDED,
+    ExecutedActionStatus.SKIPPED,
+  ])("respects a concurrent digest completion (%s) while retrying another action", async (executionStatus) => {
+    const stale = {
+      ...action("digest", ActionType.DIGEST, ExecutedActionStatus.FAILED),
+      executionError: { code: "DIGEST_SCHEDULE_LOOKUP_FAILED" },
+    };
+    mockFindExecutedRule.mockResolvedValue(
+      buildExecutedRule([
+        stale,
+        action("archive", ActionType.ARCHIVE, ExecutedActionStatus.FAILED),
+      ]),
+    );
+    vi.mocked(prisma.executedAction.updateMany).mockResolvedValueOnce({
+      count: 0,
+    });
+    vi.mocked(prisma.executedAction.findUnique).mockResolvedValueOnce({
+      executionStatus,
+    } as never);
+    expect(await retry()).toBe(ExecutedRuleStatus.APPLIED);
+    expect(ranActionIds()).toEqual(["archive"]);
+  });
+
   it("allows another attempt if the retry failed before dispatch", async () => {
     const failed = {
       ...action("digest", ActionType.DIGEST, ExecutedActionStatus.FAILED),
@@ -157,7 +182,12 @@ describe("retryFailedRuleActions", () => {
       success: false,
       errorCode: "DIGEST_SCHEDULE_LOOKUP_FAILED",
     });
+    vi.mocked(prisma.executedAction.update).mockRejectedValueOnce(
+      new Error("transient write failure"),
+    );
     await retry();
+    expect(prisma.executedAction.update).toHaveBeenCalledTimes(2);
+    expect(ranActionIds()).toEqual(["digest"]);
     expect(prisma.executedAction.update).toHaveBeenCalledWith({
       where: { id: "digest" },
       data: expect.objectContaining({
@@ -167,35 +197,17 @@ describe("retryFailedRuleActions", () => {
     });
   });
 
-  it("does not replay a digest from a stale lookup failure after the outcome write fails", async () => {
+  it("retries a lost success write without dispatching again", async () => {
     const staleAction = {
       ...action("digest", ActionType.DIGEST, ExecutedActionStatus.FAILED),
       executionError: { code: "DIGEST_SCHEDULE_LOOKUP_FAILED" },
     };
     mockFindExecutedRule.mockResolvedValue(buildExecutedRule([staleAction]));
-    vi.mocked(prisma.executedAction.updateMany)
-      .mockResolvedValueOnce({ count: 1 })
-      .mockResolvedValueOnce({ count: 0 });
-    const failure = new Error("write failed");
-    vi.mocked(prisma.executedAction.update)
-      .mockRejectedValueOnce(failure)
-      .mockRejectedValueOnce(failure)
-      .mockRejectedValueOnce(failure);
+    vi.mocked(prisma.executedAction.update).mockRejectedValueOnce(
+      new Error("write failed"),
+    );
     await retry();
-    expect(prisma.executedAction.update).toHaveBeenCalledTimes(3);
-    expect(prisma.executedAction.updateMany).toHaveBeenCalledWith({
-      where: expect.objectContaining({
-        id: "digest",
-        executionStatus: "FAILED",
-        executionStartedAt: null,
-        executionError: {
-          path: ["code"],
-          equals: "DIGEST_SCHEDULE_LOOKUP_FAILED",
-        },
-      }),
-      data: { executionStartedAt: expect.any(Date) },
-    });
-    await retry();
+    expect(prisma.executedAction.update).toHaveBeenCalledTimes(2);
     expect(ranActionIds()).toEqual(["digest"]);
   });
 

@@ -1,3 +1,4 @@
+import { claimDigestRetry } from "@/utils/digest/retry";
 import { runActionFunction } from "@/utils/ai/actions";
 import prisma from "@/utils/prisma";
 import type { Prisma } from "@/generated/prisma/client";
@@ -82,29 +83,9 @@ export async function executeAct({
         action.type === ActionType.DIGEST &&
         action.executionStatus === ExecutedActionStatus.FAILED
       ) {
-        // Recheck after the rule claim. Keep evidence of an ambiguous
-        // handoff even if the process exits before recording the outcome.
-        const claim = await prisma.executedAction
-          .updateMany({
-            where: {
-              id: action.id,
-              executionStatus: ExecutedActionStatus.FAILED,
-              executionStartedAt: null,
-              executionError: {
-                path: ["code"],
-                equals: "DIGEST_SCHEDULE_LOOKUP_FAILED",
-              },
-            },
-            data: { executionStartedAt: new Date() },
-          })
-          .catch((error) => {
-            log.error("Failed to claim digest retry", {
-              error,
-              actionId: action.id,
-            });
-            return null;
-          });
-        if (!claim?.count) {
+        const claim = await claimDigestRetry(action.id, log);
+        if (claim === "completed") continue;
+        if (claim === "unavailable") {
           actionFailures.push({
             type: action.type,
             errorCode: "DIGEST_RETRY_NOT_CLAIMED",
