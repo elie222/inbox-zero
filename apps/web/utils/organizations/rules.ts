@@ -264,10 +264,7 @@ export async function setMemberOrganizationRuleEnabled({
 }) {
   const updated = await prisma.rule.updateMany({
     where: { id: ruleId, emailAccountId, organizationRuleId: { not: null } },
-    data: {
-      organizationRuleMemberEnabled: enabled,
-      ...(enabled && { organizationRuleAdminStopped: false }),
-    },
+    data: { organizationRuleMemberEnabled: enabled },
   });
   if (!updated.count) {
     throw new SafeError("This rule is not managed by your organization.");

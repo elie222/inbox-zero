@@ -53,6 +53,16 @@ describe.skipIf(!process.env.RUN_DB_TESTS)("managed rule enablement", () => {
     const read = () => prisma.rule.findUniqueOrThrow({ where });
     await admin(true);
     expect((await read()).enabled).toBe(true);
+    // The old pause writes copies in a separate statement, possibly after resume.
+    await admin(false);
+    await admin(true);
+    await prisma.rule.updateMany({
+      where: { organizationRuleId: id },
+      data: { enabled: false },
+    });
+    expect((await read()).organizationRuleAdminStopped).toBe(false);
+    await admin(true);
+    expect((await read()).enabled).toBe(true);
     // A platform admin on the previous app version writes only enabled.
     await prisma.rule.updateMany({
       where: { emailAccountId: id },
@@ -61,12 +71,23 @@ describe.skipIf(!process.env.RUN_DB_TESTS)("managed rule enablement", () => {
     expect(await read()).toMatchObject({
       enabled: false,
       organizationRuleMemberEnabled: true,
-      organizationRuleAdminStopped: true,
+      organizationRuleAdminStopped: false,
+    });
+    await prisma.rule.update({
+      where,
+      data: { organizationRuleAdminStopped: true },
     });
     await prisma.rule.update({ where, data: { enabled: true } });
     expect((await read()).enabled).toBe(false);
-    await member(true);
-    expect((await read()).enabled).toBe(true);
+    // An app-only rollback still sends both fields on an explicit member opt-in.
+    await prisma.rule.update({
+      where,
+      data: { organizationRuleMemberEnabled: true, enabled: true },
+    });
+    expect(await read()).toMatchObject({
+      enabled: true,
+      organizationRuleAdminStopped: false,
+    });
     await admin(false);
     await prisma.rule.updateMany({
       where: { emailAccountId: id, organizationRuleId: { not: null } },

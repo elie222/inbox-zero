@@ -17,13 +17,9 @@ BEGIN
     SELECT enabled INTO STRICT org_enabled FROM "OrganizationRule"
       WHERE id = NEW."organizationRuleId";
   END IF;
-  -- Older admin clients stop all rules by writing enabled alone. An
-  -- organization pause must never erase the member's preference.
-  IF TG_OP = 'UPDATE' AND OLD.enabled AND NOT NEW.enabled AND org_enabled
-     AND NEW."organizationRuleMemberEnabled" IS TRUE THEN
-    NEW."organizationRuleAdminStopped" := true;
-  END IF;
-  NEW.enabled := org_enabled AND NEW."organizationRuleMemberEnabled" IS TRUE
+  -- Legacy platform shutdown and delayed organization pause writes are
+  -- indistinguishable. Honor a disable without inferring a persistent stop.
+  NEW.enabled := NEW.enabled AND org_enabled AND NEW."organizationRuleMemberEnabled" IS TRUE
                  AND NOT NEW."organizationRuleAdminStopped";
   RETURN NEW;
 END;
@@ -46,7 +42,7 @@ $$ LANGUAGE plpgsql;
 
 CREATE TRIGGER refresh_managed_rule_copies
 AFTER UPDATE OF enabled ON "OrganizationRule"
-FOR EACH ROW WHEN (OLD.enabled IS DISTINCT FROM NEW.enabled)
+FOR EACH ROW
 EXECUTE FUNCTION refresh_managed_rule_copies();
 
 -- UPDATE OF enabled does not fire for a change made by a BEFORE trigger.
@@ -64,5 +60,21 @@ FROM "OrganizationRule" o
 WHERE r."organizationRuleId" = o.id
   AND (r."organizationRuleMemberEnabled" IS NULL
        OR r.enabled IS DISTINCT FROM (o.enabled AND r."organizationRuleMemberEnabled"));
+
+-- Install after reconciliation so backfilled choices never clear stops.
+-- PostgreSQL runs this before derive_managed_rule_enabled by name. Old
+-- member clients explicitly write the preference, even when already true.
+CREATE FUNCTION apply_managed_rule_opt_in() RETURNS trigger AS $$
+BEGIN
+  NEW."organizationRuleAdminStopped" := false;
+  NEW.enabled := true;
+  RETURN NEW;
+END;
+$$ LANGUAGE plpgsql;
+
+CREATE TRIGGER apply_managed_rule_opt_in
+BEFORE UPDATE OF "organizationRuleMemberEnabled" ON "Rule"
+FOR EACH ROW WHEN (NEW."organizationRuleId" IS NOT NULL AND NEW."organizationRuleMemberEnabled" IS TRUE)
+EXECUTE FUNCTION apply_managed_rule_opt_in();
 
 COMMIT;
