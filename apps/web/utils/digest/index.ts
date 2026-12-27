@@ -12,17 +12,27 @@ export async function enqueueDigestItem({
   email,
   emailAccountId,
   actionId,
+  actionCreatedAt,
   logger,
 }: {
   email: ParsedMessage | EmailForAction;
   emailAccountId: string;
-  actionId?: string;
+  actionId: string;
+  actionCreatedAt: Date;
   logger: Logger;
 }) {
+  let schedule: Awaited<ReturnType<typeof getDigestCollectionSchedule>>;
   try {
-    const schedule = await getDigestCollectionSchedule(emailAccountId);
-    if (!schedule) return { skipped: true };
+    schedule = await getDigestCollectionSchedule(emailAccountId);
+  } catch (error) {
+    logger.error("Failed to read digest schedule", { error });
+    return { success: false, errorCode: "DIGEST_SCHEDULE_LOOKUP_FAILED" };
+  }
+  if (!schedule || actionCreatedAt <= schedule.createdAt) {
+    return { skipped: true };
+  }
 
+  try {
     await enqueueBackgroundJob<DigestBody>({
       topic: AI_DIGEST_TOPIC,
       body: {

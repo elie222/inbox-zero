@@ -123,6 +123,22 @@ describe("retryFailedRuleActions", () => {
     );
   });
 
+  it("retries digest failures only when dispatch never started", async () => {
+    const digest = (id: string, code: string) => ({
+      ...action(id, ActionType.DIGEST, ExecutedActionStatus.FAILED),
+      executionError: { code },
+    });
+    mockFindExecutedRule.mockResolvedValue(
+      buildExecutedRule([
+        digest("lookup", "DIGEST_SCHEDULE_LOOKUP_FAILED"),
+        digest("ambiguous", "DIGEST_ENQUEUE_FAILED"),
+        action("unconfirmed", ActionType.DIGEST, null),
+      ]),
+    );
+    await retry();
+    expect(ranActionIds()).toEqual(["lookup"]);
+  });
+
   it("does nothing when only actions that are unsafe to repeat are left", async () => {
     mockFindExecutedRule.mockResolvedValue(
       buildExecutedRule([

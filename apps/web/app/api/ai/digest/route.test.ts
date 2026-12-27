@@ -92,9 +92,12 @@ describe("digest route action ownership", () => {
     expect(mockAiSummarizeEmailForDigest).not.toHaveBeenCalled();
   });
 
-  it("skips a legacy job whose action predates the current schedule", async () => {
+  it.each([
+    "2025-12-31",
+    "2026-01-01",
+  ])("skips legacy actions at or before schedule creation (%s)", async (date) => {
     prisma.executedAction.findFirst.mockResolvedValue({
-      createdAt: new Date("2025-12-31"),
+      createdAt: new Date(date),
       executedRule: { rule: { name: "Newsletters" } },
     } as never);
     const response = await POST(createRequest("legacy-action"));
@@ -152,9 +155,13 @@ describe("digest route action ownership", () => {
       items: [],
     } as unknown as Awaited<ReturnType<typeof prisma.digest.findFirst>>);
 
+    prisma.schedule.findUnique.mockRejectedValueOnce(
+      new Error("temporary failure"),
+    );
     const response = await POST(createRequest("owned-action-id", scheduleId));
 
     expect(response.status).toBe(200);
+    expect(mockAiSummarizeEmailForDigest).toHaveBeenCalledTimes(1);
     expect(mockAiSummarizeEmailForDigest).toHaveBeenCalledWith(
       expect.objectContaining({
         ruleName: "Newsletters",

@@ -66,6 +66,17 @@ export async function retryFailedRuleActions({
     if (ACTIONS_SAFE_TO_REPEAT.has(action.type)) {
       actionsToRetry.push(action);
     } else if (
+      // A failed schedule read precedes dispatch. A rejected queue request
+      // may already have delivered the item, so it cannot safely be replayed.
+      action.type === ActionType.DIGEST &&
+      action.executionStatus === ExecutedActionStatus.FAILED &&
+      action.executionError &&
+      typeof action.executionError === "object" &&
+      "code" in action.executionError &&
+      action.executionError.code === "DIGEST_SCHEDULE_LOOKUP_FAILED"
+    ) {
+      actionsToRetry.push(action);
+    } else if (
       action.type === ActionType.DRAFT_EMAIL &&
       !skipDraftReplies &&
       !(await hasDraftFromRuleInThread(executedRule))
