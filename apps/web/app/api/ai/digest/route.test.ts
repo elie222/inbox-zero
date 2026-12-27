@@ -77,6 +77,17 @@ describe("digest route action ownership", () => {
     });
   });
 
+  it("returns a retryable error before reserving quota when every schedule read fails", async () => {
+    prisma.schedule.findUnique.mockRejectedValue(
+      new Error("schedule unavailable"),
+    );
+    const response = await POST(createRequest("owned-action-id", "current"));
+    expect(response.status).toBe(500);
+    expect(prisma.schedule.findUnique).toHaveBeenCalledTimes(3);
+    expect(mockReserveDigestSummarySlot).not.toHaveBeenCalled();
+    expect(mockAiSummarizeEmailForDigest).not.toHaveBeenCalled();
+  });
+
   it.each([
     null,
     { id: "replacement" },

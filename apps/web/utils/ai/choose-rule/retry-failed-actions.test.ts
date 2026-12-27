@@ -126,19 +126,45 @@ describe("retryFailedRuleActions", () => {
   });
 
   it("retries digest failures only when dispatch never started", async () => {
-    const digest = (id: string, code: string) => ({
+    const digest = (
+      id: string,
+      code: string,
+      executionStartedAt: Date | null = null,
+    ) => ({
+      executionStartedAt,
       ...action(id, ActionType.DIGEST, ExecutedActionStatus.FAILED),
       executionError: { code },
     });
     mockFindExecutedRule.mockResolvedValue(
       buildExecutedRule([
         digest("lookup", "DIGEST_SCHEDULE_LOOKUP_FAILED"),
+        digest("claimed", "DIGEST_SCHEDULE_LOOKUP_FAILED", new Date()),
         digest("ambiguous", "DIGEST_ENQUEUE_FAILED"),
         action("unconfirmed", ActionType.DIGEST, null),
       ]),
     );
     await retry();
     expect(ranActionIds()).toEqual(["lookup"]);
+  });
+
+  it("allows another attempt if the retry failed before dispatch", async () => {
+    const failed = {
+      ...action("digest", ActionType.DIGEST, ExecutedActionStatus.FAILED),
+      executionError: { code: "DIGEST_SCHEDULE_LOOKUP_FAILED" },
+    };
+    mockFindExecutedRule.mockResolvedValue(buildExecutedRule([failed]));
+    mockRunActionFunction.mockResolvedValueOnce({
+      success: false,
+      errorCode: "DIGEST_SCHEDULE_LOOKUP_FAILED",
+    });
+    await retry();
+    expect(prisma.executedAction.update).toHaveBeenCalledWith({
+      where: { id: "digest" },
+      data: expect.objectContaining({
+        executionStatus: "FAILED",
+        executionStartedAt: null,
+      }),
+    });
   });
 
   it("does not replay a digest from a stale lookup failure after the outcome write fails", async () => {
@@ -150,10 +176,25 @@ describe("retryFailedRuleActions", () => {
     vi.mocked(prisma.executedAction.updateMany)
       .mockResolvedValueOnce({ count: 1 })
       .mockResolvedValueOnce({ count: 0 });
-    vi.mocked(prisma.executedAction.update).mockRejectedValueOnce(
-      new Error("write failed"),
-    );
+    const failure = new Error("write failed");
+    vi.mocked(prisma.executedAction.update)
+      .mockRejectedValueOnce(failure)
+      .mockRejectedValueOnce(failure)
+      .mockRejectedValueOnce(failure);
     await retry();
+    expect(prisma.executedAction.update).toHaveBeenCalledTimes(3);
+    expect(prisma.executedAction.updateMany).toHaveBeenCalledWith({
+      where: expect.objectContaining({
+        id: "digest",
+        executionStatus: "FAILED",
+        executionStartedAt: null,
+        executionError: {
+          path: ["code"],
+          equals: "DIGEST_SCHEDULE_LOOKUP_FAILED",
+        },
+      }),
+      data: { executionStartedAt: expect.any(Date) },
+    });
     await retry();
     expect(ranActionIds()).toEqual(["digest"]);
   });

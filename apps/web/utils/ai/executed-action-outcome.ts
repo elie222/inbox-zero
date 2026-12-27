@@ -1,3 +1,4 @@
+import pRetry from "p-retry";
 import { Prisma } from "@/generated/prisma/client";
 import {
   ActionType,
@@ -30,24 +31,35 @@ export async function persistExecutedActionOutcome({
   status,
   error,
   sentMessageIds,
+  actionType,
   logger,
 }: {
   actionId: string;
   status: ExecutedActionStatus;
   error: ActionExecutionError | null;
   sentMessageIds?: string[];
+  actionType?: ActionType;
   logger: Logger;
 }) {
   try {
-    await prisma.executedAction.update({
-      where: { id: actionId },
-      data: {
-        executionStatus: status,
-        executedAt: new Date(),
-        executionError: error ?? Prisma.DbNull,
-        ...(sentMessageIds?.length ? { sentMessageIds } : {}),
-      },
-    });
+    const isDigest = actionType === ActionType.DIGEST;
+    const executedAt = new Date();
+    const save = async () =>
+      prisma.executedAction.update({
+        where: { id: actionId },
+        data: {
+          executionStatus: status,
+          executedAt,
+          ...(isDigest &&
+            error?.code === "DIGEST_SCHEDULE_LOOKUP_FAILED" && {
+              executionStartedAt: null,
+            }),
+          executionError: error ?? Prisma.DbNull,
+          ...(sentMessageIds?.length ? { sentMessageIds } : {}),
+        },
+      });
+    if (isDigest && !error) await pRetry(save, { retries: 2, minTimeout: 100 });
+    else await save();
   } catch (persistenceError) {
     logger.error("Failed to persist executed action outcome", {
       actionId,

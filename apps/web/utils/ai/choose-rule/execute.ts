@@ -1,6 +1,6 @@
 import { runActionFunction } from "@/utils/ai/actions";
 import prisma from "@/utils/prisma";
-import { Prisma } from "@/generated/prisma/client";
+import type { Prisma } from "@/generated/prisma/client";
 import {
   ActionType,
   ExecutedActionStatus,
@@ -82,19 +82,20 @@ export async function executeAct({
         action.type === ActionType.DIGEST &&
         action.executionStatus === ExecutedActionStatus.FAILED
       ) {
-        // Consume the lookup failure before dispatch. A successful enqueue
-        // must not be replayable if saving its outcome later fails.
+        // Recheck after the rule claim. Keep evidence of an ambiguous
+        // handoff even if the process exits before recording the outcome.
         const claim = await prisma.executedAction
           .updateMany({
             where: {
               id: action.id,
               executionStatus: ExecutedActionStatus.FAILED,
+              executionStartedAt: null,
               executionError: {
                 path: ["code"],
                 equals: "DIGEST_SCHEDULE_LOOKUP_FAILED",
               },
             },
-            data: { executionError: Prisma.DbNull },
+            data: { executionStartedAt: new Date() },
           })
           .catch((error) => {
             log.error("Failed to claim digest retry", {
@@ -150,6 +151,7 @@ export async function executeAct({
           actionId: action.id,
           status: ExecutedActionStatus.FAILED,
           error: actionResultError,
+          actionType: action.type,
           logger: log,
         });
       } else {
@@ -158,6 +160,7 @@ export async function executeAct({
           status: ExecutedActionStatus.SUCCEEDED,
           error: null,
           sentMessageIds: getSentMessageIds(actionResult),
+          actionType: action.type,
           logger: log,
         });
       }

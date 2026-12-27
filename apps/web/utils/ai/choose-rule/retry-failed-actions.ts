@@ -70,6 +70,7 @@ export async function retryFailedRuleActions({
       // may already have delivered the item, so it cannot safely be replayed.
       action.type === ActionType.DIGEST &&
       action.executionStatus === ExecutedActionStatus.FAILED &&
+      !action.executionStartedAt &&
       action.executionError &&
       typeof action.executionError === "object" &&
       "code" in action.executionError &&
