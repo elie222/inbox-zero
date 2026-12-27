@@ -279,6 +279,42 @@ describe("executeAct", () => {
     });
   });
 
+  it("records a failed digest and still runs the next action", async () => {
+    mockRunActionFunction
+      .mockResolvedValueOnce({
+        success: false,
+        errorCode: "DIGEST_ENQUEUE_FAILED",
+      })
+      .mockResolvedValueOnce(undefined);
+    const status = await executeAct({
+      client: mockClient,
+      executedRule: {
+        ...baseExecutedRule,
+        actionItems: [
+          { id: "digest", type: ActionType.DIGEST },
+          { id: "label", type: ActionType.LABEL },
+        ],
+      } as Parameters<typeof executeAct>[0]["executedRule"],
+      message,
+      emailAccount,
+      logger,
+    });
+    expect(status).toBe(ExecutedRuleStatus.ERROR);
+    expect(mockExecutedActionUpdate).toHaveBeenCalledWith({
+      where: { id: "digest" },
+      data: expect.objectContaining({
+        executionStatus: "FAILED",
+        executionError: expect.objectContaining({
+          code: "DIGEST_ENQUEUE_FAILED",
+        }),
+      }),
+    });
+    expect(mockExecutedActionUpdate).toHaveBeenCalledWith({
+      where: { id: "label" },
+      data: expect.objectContaining({ executionStatus: "SUCCEEDED" }),
+    });
+  });
+
   it("continues later messaging notifications after one delivery failure", async () => {
     mockRunActionFunction
       .mockResolvedValueOnce({

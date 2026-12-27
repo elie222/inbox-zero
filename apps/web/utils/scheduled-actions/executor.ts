@@ -1,3 +1,4 @@
+import { scheduledCompletion } from "./completion";
 import {
   ExecutedActionStatus,
   ExecutedRuleStatus,
@@ -382,10 +383,11 @@ export async function checkAndCompleteExecutedRule(
         failedActions,
       });
     } else {
-      await prisma.executedRule.update({
-        where: { id: executedRuleId },
-        data: { status: ExecutedRuleStatus.APPLIED },
+      const completed = await prisma.executedRule.updateMany({
+        where: { id: executedRuleId, ...scheduledCompletion.where },
+        data: scheduledCompletion.data,
       });
+      if (!completed.count) return;
 
       log.info("Completed ExecutedRule - all scheduled actions finished", {
         executedRuleId,

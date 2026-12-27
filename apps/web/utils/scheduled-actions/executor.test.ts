@@ -498,6 +498,7 @@ describe("executor", () => {
 
       expect(result.success).toBe(true);
       expect(prisma.executedRule.update).not.toHaveBeenCalled();
+      expect(prisma.executedRule.updateMany).not.toHaveBeenCalled();
     });
   });
 });
@@ -609,6 +610,10 @@ function mockExecutedRuleUpdate(
   status: ExecutedRuleStatus,
   reason: string | null = null,
 ) {
+  if (status === ExecutedRuleStatus.APPLIED) {
+    prisma.executedRule.updateMany.mockResolvedValue({ count: 1 });
+    return;
+  }
   prisma.executedRule.update.mockResolvedValue({
     id: "rule-123",
     createdAt: new Date(),
@@ -625,6 +630,13 @@ function mockExecutedRuleUpdate(
 }
 
 function expectExecutedRuleStatus(status: ExecutedRuleStatus, reason?: string) {
+  if (status === ExecutedRuleStatus.APPLIED) {
+    expect(prisma.executedRule.updateMany).toHaveBeenCalledWith({
+      where: { id: "rule-123", status: ExecutedRuleStatus.APPLYING },
+      data: { status },
+    });
+    return;
+  }
   expect(prisma.executedRule.update).toHaveBeenCalledWith({
     where: { id: "rule-123" },
     data: reason ? { status, reason } : { status },

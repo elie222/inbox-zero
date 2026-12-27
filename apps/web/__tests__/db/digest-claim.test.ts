@@ -1,3 +1,5 @@
+import { createTestLogger } from "@/__tests__/helpers";
+import { checkAndCompleteExecutedRule } from "@/utils/scheduled-actions/executor";
 import {
   afterAll,
   beforeAll,
@@ -84,6 +86,43 @@ describe.skipIf(!RUN_DB_TESTS)(
 
     afterAll(async () => {
       await prisma.user.deleteMany({ where: { email: accountEmail } });
+    });
+
+    test.each([
+      ["ERROR", "COMPLETED"],
+      ["APPLIED", "FAILED"],
+      ["APPLYING", "FAILED"],
+    ] as const)("preserves failures when rule %s has a %s delayed action", async (status, scheduledStatus) => {
+      const message = {
+        emailAccountId,
+        threadId: "thread",
+        messageId: "message",
+      };
+      const rule = await prisma.executedRule.create({
+        data: {
+          ...message,
+          automated: true,
+          status,
+          actionItems: {
+            create: {
+              type: "DIGEST",
+              executionStatus: status === "ERROR" ? "FAILED" : null,
+            },
+          },
+          scheduledActions: {
+            create: {
+              ...message,
+              actionType: "ARCHIVE",
+              scheduledFor: now,
+              status: scheduledStatus,
+            },
+          },
+        },
+      });
+      await checkAndCompleteExecutedRule(rule.id, createTestLogger());
+      expect(
+        await prisma.executedRule.findUniqueOrThrow({ where: { id: rule.id } }),
+      ).toMatchObject({ status: "ERROR" });
     });
 
     test("claims pending and stale digests only once across concurrent workers", async () => {

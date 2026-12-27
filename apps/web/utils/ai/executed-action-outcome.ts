@@ -16,6 +16,7 @@ type ActionExecutionError = {
 };
 
 const ACTION_RESULT_FAILURE_TYPES = new Set<ActionType>([
+  ActionType.DIGEST,
   ActionType.DRAFT_MESSAGING_CHANNEL,
   ActionType.NOTIFY_MESSAGING_CHANNEL,
   ActionType.NOTIFY_SENDER,

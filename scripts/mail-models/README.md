@@ -69,3 +69,8 @@ These checks cover safety within the stated bounds. They do not prove eventual
 delivery, provider behavior, React scheduling, arbitrary numbers of writers,
 or process crashes at every instruction. SQLite reopen checks durable state
 after a clean close. The separate crash tests cover interrupted transactions.
+
+The scheduledCompletion model checks both orders of one immediate failure
+and the last delayed success on one rule. It assumes an atomic conditional
+update. Allowing completion from ERROR erases an earlier failure and violates
+preserveFailure. Provider delivery and process crashes are outside this model.

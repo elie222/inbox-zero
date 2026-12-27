@@ -554,7 +554,8 @@ const star: ActionFunction<Record<string, unknown>> = async ({
   await client.starMessage(email.id);
 };
 
-const digest: ActionFunction<{ id?: string }> = async ({
+const digest: ActionFunction<{ id?: string; createdAt?: Date }> = async ({
+  executedRule,
   email,
   emailAccount,
   args,
@@ -571,7 +572,8 @@ const digest: ActionFunction<{ id?: string }> = async ({
   }
 
   const actionId = args.id;
-  await enqueueDigestItem({
+  return enqueueDigestItem({
+    actionCreatedAt: args.createdAt ?? executedRule.createdAt,
     email,
     emailAccountId: emailAccount.id,
     actionId,
