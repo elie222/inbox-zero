@@ -60,22 +60,47 @@ describe.skipIf(!process.env.RUN_DB_TESTS)("managed rule enablement", () => {
       where: { organizationRuleId: id },
       data: { enabled: false },
     });
-    expect((await read()).organizationRuleAdminStopped).toBe(false);
+    expect(await read()).toMatchObject({
+      enabled: true,
+      organizationRuleAdminStopped: false,
+    });
     await admin(true);
     expect((await read()).enabled).toBe(true);
-    // A platform admin on the previous app version writes only enabled.
-    await prisma.rule.updateMany({
-      where: { emailAccountId: id },
-      data: { enabled: false },
+    // The previous platform shutdown also clears follow-ups in the same transaction.
+    const disableFollowUps = () =>
+      prisma.emailAccount.updateMany({
+        where: { id: { in: [id] } },
+        data: { followUpAwaitingReplyDays: null, followUpNeedsReplyDays: null },
+      });
+    await admin(false);
+    await disableFollowUps();
+    expect((await read()).organizationRuleAdminStopped).toBe(false);
+    await admin(true);
+    await prisma.rule.create({
+      data: { name: "Personal rule", emailAccountId: id },
     });
+    await prisma.$transaction([
+      prisma.rule.updateMany({
+        where: { emailAccountId: id, organizationRuleId: null },
+        data: { enabled: false },
+      }),
+      disableFollowUps(),
+    ]);
+    expect((await read()).enabled).toBe(true);
+    await prisma.$transaction([
+      prisma.rule.updateMany({
+        where: { emailAccountId: { in: [id] } },
+        data: { enabled: false },
+      }),
+      disableFollowUps(),
+    ]);
+    await admin(true);
+    await admin(false);
+    await admin(true);
     expect(await read()).toMatchObject({
       enabled: false,
       organizationRuleMemberEnabled: true,
-      organizationRuleAdminStopped: false,
-    });
-    await prisma.rule.update({
-      where,
-      data: { organizationRuleAdminStopped: true },
+      organizationRuleAdminStopped: true,
     });
     await prisma.rule.update({ where, data: { enabled: true } });
     expect((await read()).enabled).toBe(false);

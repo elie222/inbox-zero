@@ -17,9 +17,7 @@ BEGIN
     SELECT enabled INTO STRICT org_enabled FROM "OrganizationRule"
       WHERE id = NEW."organizationRuleId";
   END IF;
-  -- Legacy platform shutdown and delayed organization pause writes are
-  -- indistinguishable. Honor a disable without inferring a persistent stop.
-  NEW.enabled := NEW.enabled AND org_enabled AND NEW."organizationRuleMemberEnabled" IS TRUE
+  NEW.enabled := org_enabled AND NEW."organizationRuleMemberEnabled" IS TRUE
                  AND NOT NEW."organizationRuleAdminStopped";
   RETURN NEW;
 END;
@@ -42,7 +40,7 @@ $$ LANGUAGE plpgsql;
 
 CREATE TRIGGER refresh_managed_rule_copies
 AFTER UPDATE OF enabled ON "OrganizationRule"
-FOR EACH ROW
+FOR EACH ROW WHEN (OLD.enabled IS DISTINCT FROM NEW.enabled)
 EXECUTE FUNCTION refresh_managed_rule_copies();
 
 -- UPDATE OF enabled does not fire for a change made by a BEFORE trigger.
@@ -67,7 +65,6 @@ WHERE r."organizationRuleId" = o.id
 CREATE FUNCTION apply_managed_rule_opt_in() RETURNS trigger AS $$
 BEGIN
   NEW."organizationRuleAdminStopped" := false;
-  NEW.enabled := true;
   RETURN NEW;
 END;
 $$ LANGUAGE plpgsql;
@@ -76,5 +73,25 @@ CREATE TRIGGER apply_managed_rule_opt_in
 BEFORE UPDATE OF "organizationRuleMemberEnabled" ON "Rule"
 FOR EACH ROW WHEN (NEW."organizationRuleId" IS NOT NULL AND NEW."organizationRuleMemberEnabled" IS TRUE)
 EXECUTE FUNCTION apply_managed_rule_opt_in();
+
+-- During rollout the previous admin action updates all account rules and
+-- then clears both follow-up settings in one transaction. xmin limits the
+-- stop to copies that transaction wrote. A delayed organization pause only
+-- updates rules, and personal bulk toggles only touch personal rules.
+CREATE FUNCTION preserve_legacy_rule_shutdown() RETURNS trigger AS $$
+BEGIN
+  UPDATE "Rule" SET "organizationRuleAdminStopped" = true
+  WHERE "emailAccountId" = NEW.id
+    AND "organizationRuleId" IS NOT NULL
+    AND NOT "organizationRuleAdminStopped"
+    AND xmin = pg_current_xact_id()::xid;
+  RETURN NEW;
+END;
+$$ LANGUAGE plpgsql;
+
+CREATE TRIGGER preserve_legacy_rule_shutdown
+AFTER UPDATE OF "followUpAwaitingReplyDays", "followUpNeedsReplyDays" ON "EmailAccount"
+FOR EACH ROW WHEN (NEW."followUpAwaitingReplyDays" IS NULL AND NEW."followUpNeedsReplyDays" IS NULL)
+EXECUTE FUNCTION preserve_legacy_rule_shutdown();
 
 COMMIT;
