@@ -1,4 +1,3 @@
-import { claimDigestRetry } from "@/utils/digest/retry";
 import { runActionFunction } from "@/utils/ai/actions";
 import prisma from "@/utils/prisma";
 import type { Prisma } from "@/generated/prisma/client";
@@ -73,27 +72,10 @@ export async function executeAct({
         await persistExecutedActionOutcome({
           actionId: action.id,
           status: ExecutedActionStatus.SKIPPED,
-          actionType: action.type,
           error: null,
           logger: log,
         });
         continue;
-      }
-
-      if (
-        action.type === ActionType.DIGEST &&
-        action.executionStatus === ExecutedActionStatus.FAILED
-      ) {
-        const claim = await claimDigestRetry(action.id, log);
-        if (claim === "completed") continue;
-        if (claim === "unavailable") {
-          actionFailures.push({
-            type: action.type,
-            errorCode: "DIGEST_RETRY_NOT_CLAIMED",
-            errorMessage: "Digest retry no longer available",
-          });
-          continue;
-        }
       }
 
       if (isSendingActionType(action.type)) {
@@ -116,7 +98,6 @@ export async function executeAct({
         await persistExecutedActionOutcome({
           actionId: action.id,
           status: ExecutedActionStatus.SKIPPED,
-          actionType: action.type,
           error: null,
           logger: log,
         });
@@ -134,7 +115,6 @@ export async function executeAct({
           actionId: action.id,
           status: ExecutedActionStatus.FAILED,
           error: actionResultError,
-          actionType: action.type,
           logger: log,
         });
       } else {
@@ -143,7 +123,6 @@ export async function executeAct({
           status: ExecutedActionStatus.SUCCEEDED,
           error: null,
           sentMessageIds: getSentMessageIds(actionResult),
-          actionType: action.type,
           logger: log,
         });
       }

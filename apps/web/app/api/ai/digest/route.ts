@@ -1,4 +1,3 @@
-import { acknowledgeDigestRetry } from "@/utils/digest/retry";
 import { getDigestCollectionSchedule } from "@/utils/digest/collection-schedule";
 import { NextResponse } from "next/server";
 import { digestBody } from "./validation";
@@ -25,26 +24,6 @@ export const POST = withError(
       const { emailAccountId, actionId, message } = body;
 
       logger = logger.with({ emailAccountId, messageId: message.id });
-
-      const action = actionId
-        ? await getDigestAction(actionId, emailAccountId)
-        : null;
-
-      if (
-        body.scheduleId !== undefined &&
-        actionId &&
-        action?.executionStartedAt &&
-        action.executionStatus === "FAILED"
-      ) {
-        await acknowledgeDigestRetry(actionId, action.executionStartedAt).catch(
-          (error) => {
-            logger.error("Failed to record digest retry receipt", {
-              actionId,
-              error,
-            });
-          },
-        );
-      }
 
       const schedule = await getDigestCollectionSchedule(emailAccountId);
       if (
@@ -73,6 +52,10 @@ export const POST = withError(
         logger.info("Skipping digest item because it is from us");
         return new NextResponse("OK", { status: 200 });
       }
+
+      const action = actionId
+        ? await getDigestAction(actionId, emailAccountId)
+        : null;
 
       // Legacy jobs have no schedule ID. The original action must belong
       // to the current schedule's lifetime.
@@ -167,8 +150,6 @@ async function getDigestAction(actionId: string, emailAccountId: string) {
     },
     select: {
       createdAt: true,
-      executionStartedAt: true,
-      executionStatus: true,
       executedRule: {
         select: {
           rule: {

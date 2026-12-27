@@ -1,9 +1,3 @@
-import {
-  unfinishedImmediateActionFilter,
-  ruleClaimCutoff,
-} from "@/utils/ai/choose-rule/rule-claim";
-import prisma from "@/utils/prisma";
-import pRetry from "p-retry";
 import { Prisma } from "@/generated/prisma/client";
 import {
   ActionType,
@@ -11,18 +5,7 @@ import {
 } from "@/generated/prisma/enums";
 import { getErrorMessage } from "@/utils/error";
 import type { Logger } from "@/utils/logger";
-
-export function recoverAbandonedRule(executedRuleId: string) {
-  return prisma.executedRule.updateMany({
-    where: {
-      id: executedRuleId,
-      status: "APPLYING",
-      updatedAt: { lt: new Date(ruleClaimCutoff(Date.now())) },
-      actionItems: { some: unfinishedImmediateActionFilter },
-    },
-    data: { status: "ERROR" },
-  });
-}
+import prisma from "@/utils/prisma";
 
 type ActionExecutionError = {
   code: string;
@@ -47,35 +30,24 @@ export async function persistExecutedActionOutcome({
   status,
   error,
   sentMessageIds,
-  actionType,
   logger,
 }: {
   actionId: string;
   status: ExecutedActionStatus;
   error: ActionExecutionError | null;
   sentMessageIds?: string[];
-  actionType?: ActionType;
   logger: Logger;
 }) {
   try {
-    const isDigest = actionType === ActionType.DIGEST;
-    const executedAt = new Date();
-    const save = async () =>
-      prisma.executedAction.update({
-        where: { id: actionId },
-        data: {
-          executionStatus: status,
-          executedAt,
-          ...(isDigest &&
-            error?.code === "DIGEST_SCHEDULE_LOOKUP_FAILED" && {
-              executionStartedAt: null,
-            }),
-          executionError: error ?? Prisma.DbNull,
-          ...(sentMessageIds?.length ? { sentMessageIds } : {}),
-        },
-      });
-    if (isDigest) await pRetry(save, { retries: 2, minTimeout: 100 });
-    else await save();
+    await prisma.executedAction.update({
+      where: { id: actionId },
+      data: {
+        executionStatus: status,
+        executedAt: new Date(),
+        executionError: error ?? Prisma.DbNull,
+        ...(sentMessageIds?.length ? { sentMessageIds } : {}),
+      },
+    });
   } catch (persistenceError) {
     logger.error("Failed to persist executed action outcome", {
       actionId,

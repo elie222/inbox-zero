@@ -1,4 +1,5 @@
-import { unfinishedImmediateActionFilter } from "@/utils/ai/choose-rule/rule-claim";
+import { createTestLogger } from "@/__tests__/helpers";
+import { checkAndCompleteExecutedRule } from "@/utils/scheduled-actions/executor";
 import {
   afterAll,
   beforeAll,
@@ -7,10 +8,6 @@ import {
   expect,
   test,
 } from "vitest";
-import { recoverAbandonedRule } from "@/utils/ai/executed-action-outcome";
-import { createTestLogger } from "@/__tests__/helpers";
-import { claimDigestRetry, acknowledgeDigestRetry } from "@/utils/digest/retry";
-import { checkAndCompleteExecutedRule } from "@/utils/scheduled-actions/executor";
 import { DigestStatus } from "@/generated/prisma/enums";
 
 const RUN_DB_TESTS = process.env.RUN_DB_TESTS;
@@ -91,62 +88,11 @@ describe.skipIf(!RUN_DB_TESTS)(
       await prisma.user.deleteMany({ where: { email: accountEmail } });
     });
 
-    test("manual recovery leaves an old rule with scheduled work to its worker", async () => {
-      const old = new Date(Date.now() - 24 * 60 * 60_000);
-      const message = {
-        emailAccountId,
-        threadId: "thread",
-        messageId: "message",
-      };
-      const rule = await prisma.executedRule.create({
-        data: {
-          ...message,
-          automated: true,
-          status: "APPLYING",
-          createdAt: old,
-          updatedAt: old,
-          scheduledActions: {
-            create: {
-              ...message,
-              actionType: "ARCHIVE",
-              scheduledFor: new Date(),
-            },
-          },
-        },
-        include: { scheduledActions: true },
-      });
-      const where = { id: rule.scheduledActions[0].id };
-      await prisma.scheduledAction.update({
-        where,
-        data: { status: "EXECUTING" },
-      });
-      const action = await prisma.executedAction.create({
-        data: {
-          type: "ARCHIVE",
-          executedRuleId: rule.id,
-          scheduledAction: { connect: where },
-        },
-      });
-      expect((await recoverAbandonedRule(rule.id)).count).toBe(0);
-      await prisma.executedAction.update({
-        where: { id: action.id },
-        data: { executionStatus: "SUCCEEDED" },
-      });
-      await prisma.scheduledAction.update({
-        where,
-        data: { status: "COMPLETED" },
-      });
-      await checkAndCompleteExecutedRule(rule.id, createTestLogger());
-      expect(
-        await prisma.executedRule.findUniqueOrThrow({ where: { id: rule.id } }),
-      ).toMatchObject({ status: "APPLIED" });
-    });
-
     test.each([
-      "PENDING",
-      "EXECUTING",
-    ] as const)("recovers an immediate failure alongside %s scheduled work", async (status) => {
-      const old = new Date(Date.now() - 24 * 60 * 60_000);
+      ["ERROR", "COMPLETED"],
+      ["APPLIED", "FAILED"],
+      ["APPLYING", "FAILED"],
+    ] as const)("preserves failures when rule %s has a %s delayed action", async (status, scheduledStatus) => {
       const message = {
         emailAccountId,
         threadId: "thread",
@@ -156,149 +102,27 @@ describe.skipIf(!RUN_DB_TESTS)(
         data: {
           ...message,
           automated: true,
-          status: "APPLYING",
-          createdAt: old,
-          updatedAt: old,
+          status,
           actionItems: {
-            create: { type: "MARK_READ", executionStatus: "FAILED" },
+            create: {
+              type: "DIGEST",
+              executionStatus: status === "ERROR" ? "FAILED" : null,
+            },
           },
           scheduledActions: {
             create: {
               ...message,
-              status,
               actionType: "ARCHIVE",
-              scheduledFor:
-                status === "PENDING" ? new Date(Date.now() + 86_400_000) : old,
+              scheduledFor: now,
+              status: scheduledStatus,
             },
           },
         },
-        include: { scheduledActions: true },
-      });
-      const where = { id: rule.scheduledActions[0].id };
-      if (status === "EXECUTING")
-        await prisma.executedAction.create({
-          data: {
-            type: "ARCHIVE",
-            executedRuleId: rule.id,
-            scheduledAction: { connect: where },
-          },
-        });
-      expect((await recoverAbandonedRule(rule.id)).count).toBe(1);
-      expect(
-        await prisma.scheduledAction.findUniqueOrThrow({ where }),
-      ).toMatchObject({ status });
-      const retry = await prisma.executedRule.update({
-        where: { id: rule.id },
-        data: { status: "APPLYING" },
-        include: { actionItems: { where: unfinishedImmediateActionFilter } },
-      });
-      expect(retry.actionItems.map((item) => item.type)).toEqual(["MARK_READ"]);
-      await prisma.scheduledAction.update({
-        where,
-        data: { status: "FAILED" },
-      });
-      await checkAndCompleteExecutedRule(rule.id, createTestLogger());
-      expect(
-        await prisma.executedRule.findUniqueOrThrow({ where: { id: rule.id } }),
-      ).toMatchObject({ status: "APPLYING" });
-    });
-
-    test.each([
-      null,
-      "FAILED",
-    ] as const)("delayed completion protects a live retry and recovers an abandoned one (%s)", async (executionStatus) => {
-      const rule = await prisma.executedRule.create({
-        data: {
-          emailAccountId,
-          threadId: "thread",
-          messageId: "message",
-          automated: true,
-          status: "APPLYING",
-          actionItems: { create: { type: "DRAFT_EMAIL", executionStatus } },
-        },
-      });
-      await checkAndCompleteExecutedRule(rule.id, createTestLogger());
-      expect(
-        await prisma.executedRule.findUniqueOrThrow({ where: { id: rule.id } }),
-      ).toMatchObject({ status: "APPLYING" });
-      const secondClaim = await prisma.executedRule.updateMany({
-        where: { id: rule.id, status: "ERROR" },
-        data: { status: "APPLYING" },
-      });
-      expect(secondClaim.count).toBe(0);
-      await prisma.executedRule.update({
-        where: { id: rule.id },
-        data: { updatedAt: new Date(Date.now() - 31 * 60_000) },
       });
       await checkAndCompleteExecutedRule(rule.id, createTestLogger());
       expect(
         await prisma.executedRule.findUniqueOrThrow({ where: { id: rule.id } }),
       ).toMatchObject({ status: "ERROR" });
-    });
-
-    test("a delayed success preserves the failed digest until a single retry reaches the worker", async () => {
-      const logger = createTestLogger();
-      const rule = await prisma.executedRule.create({
-        data: {
-          emailAccountId,
-          threadId: "thread",
-          messageId: "message",
-          automated: true,
-          status: "ERROR",
-          actionItems: {
-            create: {
-              type: "DIGEST",
-              executionStatus: "FAILED",
-              executionError: { code: "DIGEST_SCHEDULE_LOOKUP_FAILED" },
-            },
-          },
-        },
-        include: { actionItems: true },
-      });
-      await checkAndCompleteExecutedRule(rule.id, logger);
-      expect(
-        (
-          await prisma.executedRule.findUniqueOrThrow({
-            where: { id: rule.id },
-          })
-        ).status,
-      ).toBe("ERROR");
-      await prisma.executedRule.update({
-        where: { id: rule.id },
-        data: { status: "APPLYING" },
-      });
-      await checkAndCompleteExecutedRule(rule.id, logger);
-      expect(
-        await prisma.executedRule.findUniqueOrThrow({ where: { id: rule.id } }),
-      ).toMatchObject({ status: "APPLYING" });
-      const id = rule.actionItems[0].id;
-      const claim = () => claimDigestRetry(id, logger);
-      expect((await Promise.all([claim(), claim()])).sort()).toEqual([
-        "claimed",
-        "unavailable",
-      ]);
-      // Simulate losing the producer's success write after dispatch.
-      const read = () =>
-        prisma.executedAction.findUniqueOrThrow({ where: { id } });
-      const pending = await read();
-      expect(pending.executionStatus).toBe("FAILED");
-      if (!pending.executionStartedAt)
-        throw new Error("Missing dispatch claim");
-      expect(await claim()).toBe("unavailable");
-      // A sibling action failed and was retried before the receipt arrived.
-      await prisma.executedRule.update({
-        where: { id: rule.id },
-        data: { status: "ERROR" },
-      });
-      await acknowledgeDigestRetry(id, pending.executionStartedAt);
-      expect(await read()).toMatchObject({
-        executionStatus: "SUCCEEDED",
-        executionError: null,
-      });
-      expect(await claim()).toBe("completed");
-      expect(
-        await prisma.executedRule.findUniqueOrThrow({ where: { id: rule.id } }),
-      ).toMatchObject({ status: "APPLIED" });
     });
 
     test("claims pending and stale digests only once across concurrent workers", async () => {

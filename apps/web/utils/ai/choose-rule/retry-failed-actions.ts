@@ -1,4 +1,3 @@
-import { unfinishedImmediateActionFilter } from "@/utils/ai/choose-rule/rule-claim";
 import {
   ActionType,
   ExecutedActionStatus,
@@ -49,28 +48,22 @@ export async function retryFailedRuleActions({
 
   const executedRule = await prisma.executedRule.findUnique({
     where: { id: executedRuleId },
-    include: { actionItems: { where: unfinishedImmediateActionFilter } },
+    include: { actionItems: true },
   });
   if (!executedRule) return null;
   if (executedRule.status !== ExecutedRuleStatus.ERROR) {
     return executedRule.status;
   }
 
+  const unfinishedActions = executedRule.actionItems.filter(
+    (action) =>
+      action.executionStatus === null ||
+      action.executionStatus === ExecutedActionStatus.FAILED,
+  );
+
   const actionsToRetry: ExecutedAction[] = [];
-  for (const action of executedRule.actionItems) {
+  for (const action of unfinishedActions) {
     if (ACTIONS_SAFE_TO_REPEAT.has(action.type)) {
-      actionsToRetry.push(action);
-    } else if (
-      // A failed schedule read precedes dispatch. A rejected queue request
-      // may already have delivered the item, so it cannot safely be replayed.
-      action.type === ActionType.DIGEST &&
-      action.executionStatus === ExecutedActionStatus.FAILED &&
-      !action.executionStartedAt &&
-      action.executionError &&
-      typeof action.executionError === "object" &&
-      "code" in action.executionError &&
-      action.executionError.code === "DIGEST_SCHEDULE_LOOKUP_FAILED"
-    ) {
       actionsToRetry.push(action);
     } else if (
       action.type === ActionType.DRAFT_EMAIL &&
@@ -109,22 +102,26 @@ export async function retryFailedRuleActions({
     logger: log,
   });
 
-  if (status !== ExecutedRuleStatus.APPLIED) return status;
+  if (
+    status === ExecutedRuleStatus.APPLIED &&
+    (unfinishedActions.length > actionsToRetry.length ||
+      (await hasFailedScheduledAction(executedRule.id)))
+  ) {
+    await prisma.executedRule.update({
+      where: { id: executedRule.id },
+      data: { status: ExecutedRuleStatus.ERROR },
+    });
+    return ExecutedRuleStatus.ERROR;
+  }
 
-  // A worker can acknowledge an excluded digest while the other actions run.
-  const remaining = await prisma.executedRule.updateMany({
-    where: {
-      id: executedRule.id,
-      OR: [
-        { actionItems: { some: unfinishedImmediateActionFilter } },
-        {
-          scheduledActions: { some: { status: ScheduledActionStatus.FAILED } },
-        },
-      ],
-    },
-    data: { status: ExecutedRuleStatus.ERROR },
+  return status;
+}
+
+async function hasFailedScheduledAction(executedRuleId: string) {
+  const failedCount = await prisma.scheduledAction.count({
+    where: { executedRuleId, status: ScheduledActionStatus.FAILED },
   });
-  return remaining.count ? ExecutedRuleStatus.ERROR : status;
+  return failedCount > 0;
 }
 
 async function hasDraftFromRuleInThread({

@@ -135,8 +135,6 @@ describe("digest route action ownership", () => {
       },
       select: {
         createdAt: true,
-        executionStartedAt: true,
-        executionStatus: true,
         executedRule: {
           select: {
             rule: {
@@ -151,41 +149,6 @@ describe("digest route action ownership", () => {
     expect(mockAiSummarizeEmailForDigest).not.toHaveBeenCalled();
     expect(mockReserveDigestSummarySlot).not.toHaveBeenCalled();
     expect(prisma.digestItem.upsert).not.toHaveBeenCalled();
-  });
-
-  it.each([
-    "active",
-    "disabled",
-    "no access",
-  ])("repairs a lost retry success write on receipt (%s)", async (state) => {
-    if (state === "disabled")
-      prisma.schedule.findUnique.mockResolvedValue(null);
-    if (state === "no access") mockCheckHasAccess.mockResolvedValue(false);
-    prisma.executedAction.updateManyAndReturn.mockResolvedValue([]);
-    const executionStartedAt = new Date("2026-01-03");
-    prisma.executedAction.findFirst.mockResolvedValue({
-      executionStatus: "FAILED",
-      executionStartedAt,
-      createdAt: new Date("2026-01-02"),
-      executedRule: { rule: { name: "Newsletters" } },
-    } as never);
-    mockReserveDigestSummarySlot.mockResolvedValue({ reserved: false });
-    const response = await POST(createRequest("owned-action-id", "current"));
-    expect(response.status).toBe(200);
-    expect(prisma.executedAction.updateManyAndReturn).toHaveBeenCalledWith({
-      select: { executedRuleId: true },
-      where: expect.objectContaining({
-        id: "owned-action-id",
-        type: "DIGEST",
-        executionStartedAt,
-        executionStatus: "FAILED",
-        executionError: {
-          path: ["code"],
-          equals: "DIGEST_SCHEDULE_LOOKUP_FAILED",
-        },
-      }),
-      data: expect.objectContaining({ executionStatus: "SUCCEEDED" }),
-    });
   });
 
   it.each([

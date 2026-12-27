@@ -17,7 +17,6 @@ import { flushLoggerSafely } from "@/utils/logger-flush";
 import { getEmailAccountForRuleExecution } from "@/utils/user/get";
 import { SafeError } from "@/utils/error";
 import { createEmailProvider } from "@/utils/email/provider";
-import { recoverAbandonedRule } from "@/utils/ai/executed-action-outcome";
 import { retryFailedRuleActions } from "@/utils/ai/choose-rule/retry-failed-actions";
 import { ExecutedRuleStatus } from "@/generated/prisma/enums";
 import { checkHasAccess } from "@/utils/premium/server";
@@ -142,15 +141,10 @@ export const runRulesAction = actionClient
       if (executedRules.length > 0) {
         logger.info("Rule already ran for this message");
 
-        let retried = false;
-        for (const executedRule of executedRules) {
-          if (executedRule.status === ExecutedRuleStatus.APPLYING) {
-            const recovered = await recoverAbandonedRule(executedRule.id);
-            if (!recovered.count) continue;
-          } else if (executedRule.status !== ExecutedRuleStatus.ERROR) {
-            continue;
-          }
-          retried = true;
+        const failedRules = executedRules.filter(
+          (executedRule) => executedRule.status === ExecutedRuleStatus.ERROR,
+        );
+        for (const executedRule of failedRules) {
           await retryFailedRuleActions({
             client: emailProvider,
             executedRuleId: executedRule.id,
@@ -160,7 +154,7 @@ export const runRulesAction = actionClient
             logger,
           });
         }
-        if (retried) executedRules = await loadExecutedRules();
+        if (failedRules.length > 0) executedRules = await loadExecutedRules();
 
         return executedRules.map((executedRule) => ({
           rule: executedRule.rule,
