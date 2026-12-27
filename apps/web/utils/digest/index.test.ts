@@ -15,9 +15,12 @@ const input = {
   logger: createTestLogger(),
 };
 
-it("propagates lookup failures to the rule executor", async () => {
+it("reports lookup failures without aborting rule execution", async () => {
   prisma.schedule.findUnique.mockRejectedValueOnce(new Error("unavailable"));
-  await expect(enqueueDigestItem(input)).rejects.toThrow("unavailable");
+  await expect(enqueueDigestItem(input)).resolves.toMatchObject({
+    success: false,
+    errorCode: "DIGEST_ENQUEUE_FAILED",
+  });
   expect(enqueueBackgroundJob).not.toHaveBeenCalled();
 });
 
@@ -35,10 +38,13 @@ it("queues only for a configured schedule and binds the job to it", async () => 
   );
 });
 
-it("propagates a rejected queue handoff", async () => {
+it("reports a rejected queue handoff without aborting rule execution", async () => {
   prisma.schedule.findUnique.mockResolvedValueOnce({ id: "schedule" } as never);
   vi.mocked(enqueueBackgroundJob).mockRejectedValueOnce(
     new Error("queue unavailable"),
   );
-  await expect(enqueueDigestItem(input)).rejects.toThrow("queue unavailable");
+  await expect(enqueueDigestItem(input)).resolves.toMatchObject({
+    success: false,
+    errorCode: "DIGEST_ENQUEUE_FAILED",
+  });
 });

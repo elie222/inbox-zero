@@ -19,29 +19,34 @@ export async function enqueueDigestItem({
   actionId?: string;
   logger: Logger;
 }) {
-  const schedule = await getDigestCollectionSchedule(emailAccountId);
-  if (!schedule) return { skipped: true };
+  try {
+    const schedule = await getDigestCollectionSchedule(emailAccountId);
+    if (!schedule) return { skipped: true };
 
-  await enqueueBackgroundJob<DigestBody>({
-    topic: AI_DIGEST_TOPIC,
-    body: {
-      emailAccountId,
-      actionId,
-      scheduleId: schedule.id,
-      message: {
-        id: email.id,
-        threadId: email.threadId,
-        from: email.headers.from,
-        to: email.headers.to || "",
-        subject: email.headers.subject,
-        content: emailToContentForAI(email),
+    await enqueueBackgroundJob<DigestBody>({
+      topic: AI_DIGEST_TOPIC,
+      body: {
+        emailAccountId,
+        actionId,
+        scheduleId: schedule.id,
+        message: {
+          id: email.id,
+          threadId: email.threadId,
+          from: email.headers.from,
+          to: email.headers.to || "",
+          subject: email.headers.subject,
+          content: emailToContentForAI(email),
+        },
       },
-    },
-    qstash: {
-      queueName: "digest-item-summarize",
-      parallelism: 3,
-      path: "/api/ai/digest",
-    },
-    logger,
-  });
+      qstash: {
+        queueName: "digest-item-summarize",
+        parallelism: 3,
+        path: "/api/ai/digest",
+      },
+      logger,
+    });
+  } catch (error) {
+    logger.error("Failed to enqueue digest item", { error });
+    return { success: false, errorCode: "DIGEST_ENQUEUE_FAILED" };
+  }
 }
