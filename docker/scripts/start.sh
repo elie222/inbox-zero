@@ -13,9 +13,8 @@ echo "🚀 Starting Inbox Zero..."
 if [ "${SKIP_DB_MIGRATIONS:-false}" = "true" ]; then
     echo "Skipping database migrations during web startup."
 else
-    if ! /app/docker/scripts/migrate.sh; then
-        echo "⚠️  Continuing startup (database might be unavailable or migrations already applied)"
-    fi
+    # Managed rule writes rely on triggers installed by migrations.
+    /app/docker/scripts/migrate.sh
 fi
 
 # Start the Next.js application

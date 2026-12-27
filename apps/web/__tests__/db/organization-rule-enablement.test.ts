@@ -53,6 +53,14 @@ describe.skipIf(!process.env.RUN_DB_TESTS)("managed rule enablement", () => {
     const read = () => prisma.rule.findUniqueOrThrow({ where });
     await admin(true);
     expect((await read()).enabled).toBe(true);
+    // A platform admin on the previous app version writes only enabled.
+    await prisma.rule.updateMany({
+      where: { emailAccountId: id },
+      data: { enabled: false },
+    });
+    expect((await read()).enabled).toBe(false);
+    await member(true);
+    expect((await read()).enabled).toBe(true);
     const before = await prisma.emailAccount.findUniqueOrThrow({ where });
     await member(false);
     expect((await read()).enabled).toBe(false);

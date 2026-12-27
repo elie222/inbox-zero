@@ -17,6 +17,11 @@ BEGIN
     SELECT enabled INTO STRICT org_enabled FROM "OrganizationRule"
       WHERE id = NEW."organizationRuleId";
   END IF;
+  -- Older admin clients stop all rules by writing enabled alone. An
+  -- organization pause must never erase the member's preference.
+  IF TG_OP = 'UPDATE' AND OLD.enabled AND NOT NEW.enabled AND org_enabled THEN
+    NEW."organizationRuleMemberEnabled" := false;
+  END IF;
   NEW.enabled := org_enabled AND NEW."organizationRuleMemberEnabled" IS TRUE;
   RETURN NEW;
 END;
@@ -48,10 +53,14 @@ AFTER UPDATE OF "organizationRuleMemberEnabled" ON "Rule"
 FOR EACH ROW WHEN (OLD.enabled IS DISTINCT FROM NEW.enabled)
 EXECUTE FUNCTION trg_bump_rules_revision_from_rule();
 
--- A legacy copy without a recorded preference retains its previous on/off
--- choice. Never infer consent from a missing preference on a disabled copy.
+-- A disabled copy under an active parent may have been stopped by an
+-- administrator. Require a fresh opt-in. For paused parents retain explicit
+-- preferences, and use the previous state only for legacy missing choices.
 UPDATE "Rule" r
-SET "organizationRuleMemberEnabled" = COALESCE(r."organizationRuleMemberEnabled", r.enabled)
+SET "organizationRuleMemberEnabled" = CASE
+  WHEN o.enabled AND NOT r.enabled THEN false
+  ELSE COALESCE(r."organizationRuleMemberEnabled", r.enabled)
+END
 FROM "OrganizationRule" o
 WHERE r."organizationRuleId" = o.id
   AND (r."organizationRuleMemberEnabled" IS NULL
