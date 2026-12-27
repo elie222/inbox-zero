@@ -89,7 +89,10 @@ describe.skipIf(!RUN_DB_TESTS)(
       await prisma.user.deleteMany({ where: { email: accountEmail } });
     });
 
-    test("delayed completion waits for an immediate action without an outcome", async () => {
+    test.each([
+      null,
+      "FAILED",
+    ] as const)("delayed completion protects a live retry and recovers an abandoned one (%s)", async (executionStatus) => {
       const rule = await prisma.executedRule.create({
         data: {
           emailAccountId,
@@ -97,13 +100,26 @@ describe.skipIf(!RUN_DB_TESTS)(
           messageId: "message",
           automated: true,
           status: "APPLYING",
-          actionItems: { create: { type: "ARCHIVE" } },
+          actionItems: { create: { type: "DRAFT_EMAIL", executionStatus } },
         },
       });
       await checkAndCompleteExecutedRule(rule.id, createTestLogger());
       expect(
         await prisma.executedRule.findUniqueOrThrow({ where: { id: rule.id } }),
       ).toMatchObject({ status: "APPLYING" });
+      const secondClaim = await prisma.executedRule.updateMany({
+        where: { id: rule.id, status: "ERROR" },
+        data: { status: "APPLYING" },
+      });
+      expect(secondClaim.count).toBe(0);
+      await prisma.executedRule.update({
+        where: { id: rule.id },
+        data: { updatedAt: new Date(Date.now() - 31 * 60_000) },
+      });
+      await checkAndCompleteExecutedRule(rule.id, createTestLogger());
+      expect(
+        await prisma.executedRule.findUniqueOrThrow({ where: { id: rule.id } }),
+      ).toMatchObject({ status: "ERROR" });
     });
 
     test("a delayed success preserves the failed digest until a single retry reaches the worker", async () => {
@@ -140,7 +156,7 @@ describe.skipIf(!RUN_DB_TESTS)(
       await checkAndCompleteExecutedRule(rule.id, logger);
       expect(
         await prisma.executedRule.findUniqueOrThrow({ where: { id: rule.id } }),
-      ).toMatchObject({ status: "ERROR" });
+      ).toMatchObject({ status: "APPLYING" });
       const id = rule.actionItems[0].id;
       const claim = () => claimDigestRetry(id, logger);
       expect((await Promise.all([claim(), claim()])).sort()).toEqual([
@@ -155,6 +171,11 @@ describe.skipIf(!RUN_DB_TESTS)(
       if (!pending.executionStartedAt)
         throw new Error("Missing dispatch claim");
       expect(await claim()).toBe("unavailable");
+      // A sibling action failed and was retried before the receipt arrived.
+      await prisma.executedRule.update({
+        where: { id: rule.id },
+        data: { status: "ERROR" },
+      });
       await acknowledgeDigestRetry(id, pending.executionStartedAt);
       expect(await read()).toMatchObject({
         executionStatus: "SUCCEEDED",

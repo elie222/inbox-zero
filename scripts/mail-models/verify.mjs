@@ -37,6 +37,7 @@ if ((await readFile(vectors, "utf8")) !== json)
   );
 
 const models = {
+  ruleClaim: 5,
   outbox: 6,
   delivery: 1484,
   recovery: 40,
@@ -77,6 +78,12 @@ try {
   // Exercise the same checker with a broken production decision. A parse error,
   // timeout or missing import must never count as detecting the regression.
   const mutations = {
+    ruleClaim: [
+      "now - 30 * 60 * 1000",
+      "now",
+      "exclusiveRetry",
+      "../../apps/web/utils/ai/choose-rule/rule-claim.ts",
+    ],
     sync: [
       "restored || saved?.requestId !== requestId",
       "restored || !saved",

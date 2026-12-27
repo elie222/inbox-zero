@@ -16,6 +16,7 @@ import type {
 import type { EmailProvider } from "@/utils/email/types";
 import {
   unfinishedActionFilter,
+  recoverAbandonedRule,
   getActionResultError,
   getSentMessageIds,
   isActionResultSkipped,
@@ -393,18 +394,8 @@ export async function checkAndCompleteExecutedRule(
         data: { status: ExecutedRuleStatus.APPLIED },
       });
       if (!completed.count) {
-        // A missing outcome can still be in flight. Only a recorded failure
-        // should make this rule available for retry.
-        await prisma.executedRule.updateMany({
-          where: {
-            id: executedRuleId,
-            status: ExecutedRuleStatus.APPLYING,
-            actionItems: {
-              some: { executionStatus: ExecutedActionStatus.FAILED },
-            },
-          },
-          data: { status: ExecutedRuleStatus.ERROR },
-        });
+        // A retry owns APPLYING while its previous failures are still visible.
+        await recoverAbandonedRule(executedRuleId);
         return;
       }
 

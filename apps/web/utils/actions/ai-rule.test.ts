@@ -298,6 +298,25 @@ describe("runRulesAction", () => {
     expect(runRulesMock).not.toHaveBeenCalled();
   });
 
+  it.each([
+    0, 1,
+  ])("only retries an applying rule when recovery claimed it (%i)", async (count) => {
+    prisma.executedRule.findMany.mockResolvedValue([
+      {
+        id: "rule",
+        status: "APPLYING",
+        actionItems: [{ executionStatus: null }],
+      },
+    ] as never);
+    prisma.executedRule.updateMany.mockResolvedValue({ count });
+    await runRulesAction("account-1", {
+      messageId: "message-1",
+      threadId: "thread-1",
+      isTest: false,
+    });
+    expect(retryFailedRuleActionsMock).toHaveBeenCalledTimes(count);
+  });
+
   it("returns a saved result that did not fail without running actions", async () => {
     prisma.executedRule.findMany.mockResolvedValue([
       {

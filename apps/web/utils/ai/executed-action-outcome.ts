@@ -1,3 +1,5 @@
+import { ruleClaimCutoff } from "@/utils/ai/choose-rule/rule-claim";
+import prisma from "@/utils/prisma";
 import pRetry from "p-retry";
 import { Prisma } from "@/generated/prisma/client";
 import {
@@ -6,11 +8,22 @@ import {
 } from "@/generated/prisma/enums";
 import { getErrorMessage } from "@/utils/error";
 import type { Logger } from "@/utils/logger";
-import prisma from "@/utils/prisma";
 
 export const unfinishedActionFilter = {
   OR: [{ executionStatus: "FAILED" }, { executionStatus: null }],
 } satisfies Prisma.ExecutedActionWhereInput;
+
+export function recoverAbandonedRule(executedRuleId: string) {
+  return prisma.executedRule.updateMany({
+    where: {
+      id: executedRuleId,
+      status: "APPLYING",
+      updatedAt: { lt: new Date(ruleClaimCutoff(Date.now())) },
+      actionItems: { some: unfinishedActionFilter },
+    },
+    data: { status: "ERROR" },
+  });
+}
 
 type ActionExecutionError = {
   code: string;

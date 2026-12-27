@@ -69,3 +69,10 @@ These checks cover safety within the stated bounds. They do not prove eventual
 delivery, provider behavior, React scheduling, arbitrary numbers of writers,
 or process crashes at every instruction. SQLite reopen checks durable state
 after a clean close. The separate crash tests cover interrupted transactions.
+
+The ruleClaim model covers one rule, a delayed completion and competing retries
+with an unfinished action. It assumes a worker stops before the 30-minute
+recovery threshold and models one abandoned attempt. Removing the grace period
+lets delayed completion release a fresh claim and a second retry start while
+the first is active, violating exclusiveRetry. PostgreSQL tests cover the
+conditional updates for missing and failed action outcomes.
