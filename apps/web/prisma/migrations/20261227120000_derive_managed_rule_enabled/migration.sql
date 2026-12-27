@@ -19,16 +19,18 @@ BEGIN
   END IF;
   -- Older admin clients stop all rules by writing enabled alone. An
   -- organization pause must never erase the member's preference.
-  IF TG_OP = 'UPDATE' AND OLD.enabled AND NOT NEW.enabled AND org_enabled THEN
-    NEW."organizationRuleMemberEnabled" := false;
+  IF TG_OP = 'UPDATE' AND OLD.enabled AND NOT NEW.enabled AND org_enabled
+     AND NEW."organizationRuleMemberEnabled" IS TRUE THEN
+    NEW."organizationRuleAdminStopped" := true;
   END IF;
-  NEW.enabled := org_enabled AND NEW."organizationRuleMemberEnabled" IS TRUE;
+  NEW.enabled := org_enabled AND NEW."organizationRuleMemberEnabled" IS TRUE
+                 AND NOT NEW."organizationRuleAdminStopped";
   RETURN NEW;
 END;
 $$ LANGUAGE plpgsql;
 
 CREATE TRIGGER derive_managed_rule_enabled
-BEFORE INSERT OR UPDATE OF enabled, "organizationRuleId", "organizationRuleMemberEnabled" ON "Rule"
+BEFORE INSERT OR UPDATE OF enabled, "organizationRuleId", "organizationRuleMemberEnabled", "organizationRuleAdminStopped" ON "Rule"
 FOR EACH ROW WHEN (NEW."organizationRuleId" IS NOT NULL)
 EXECUTE FUNCTION derive_managed_rule_enabled();
 
@@ -49,18 +51,15 @@ EXECUTE FUNCTION refresh_managed_rule_copies();
 
 -- UPDATE OF enabled does not fire for a change made by a BEFORE trigger.
 CREATE TRIGGER bump_rules_revision_from_member_choice
-AFTER UPDATE OF "organizationRuleMemberEnabled" ON "Rule"
+AFTER UPDATE OF "organizationRuleMemberEnabled", "organizationRuleAdminStopped" ON "Rule"
 FOR EACH ROW WHEN (OLD.enabled IS DISTINCT FROM NEW.enabled)
 EXECUTE FUNCTION trg_bump_rules_revision_from_rule();
 
--- A disabled copy under an active parent may have been stopped by an
--- administrator. Require a fresh opt-in. For paused parents retain explicit
--- preferences, and use the previous state only for legacy missing choices.
+-- Preserve every recorded preference. An otherwise eligible copy that
+-- was already off may have been stopped by an administrator.
 UPDATE "Rule" r
-SET "organizationRuleMemberEnabled" = CASE
-  WHEN o.enabled AND NOT r.enabled THEN false
-  ELSE COALESCE(r."organizationRuleMemberEnabled", r.enabled)
-END
+SET "organizationRuleMemberEnabled" = COALESCE(r."organizationRuleMemberEnabled", r.enabled),
+    "organizationRuleAdminStopped" = o.enabled AND NOT r.enabled AND r."organizationRuleMemberEnabled" IS TRUE
 FROM "OrganizationRule" o
 WHERE r."organizationRuleId" = o.id
   AND (r."organizationRuleMemberEnabled" IS NULL

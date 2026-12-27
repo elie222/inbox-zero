@@ -665,7 +665,7 @@ export const adminDisableAllRulesAction = adminActionClient
           emailAccountId: { in: emailAccountIds },
           organizationRuleId: { not: null },
         },
-        data: { enabled: false, organizationRuleMemberEnabled: false },
+        data: { organizationRuleAdminStopped: true },
       }),
       prisma.emailAccount.updateMany({
         where: { id: { in: emailAccountIds } },

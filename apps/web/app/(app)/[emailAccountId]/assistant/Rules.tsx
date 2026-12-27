@@ -102,7 +102,14 @@ export function Rules({
       data?.map((r) => {
         if (isOrgManaged) {
           return r.id === rule.id
-            ? { ...r, organizationRuleMemberEnabled: enabled, enabled }
+            ? {
+                ...r,
+                organizationRuleMemberEnabled: enabled,
+                organizationRuleAdminStopped: enabled
+                  ? false
+                  : r.organizationRuleAdminStopped,
+                enabled,
+              }
             : r;
         }
         if (isSystemRule) {
@@ -173,6 +180,7 @@ export function Rules({
           promptText: null,
           organizationRuleId: null,
           organizationRuleMemberEnabled: null,
+          organizationRuleAdminStopped: false,
           organizationRule: null,
         },
       ];

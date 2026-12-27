@@ -323,6 +323,6 @@ it("stops personal and managed rules for the target accounts, including paused o
       emailAccountId: { in: ["target"] },
       organizationRuleId: { not: null },
     },
-    data: { enabled: false, organizationRuleMemberEnabled: false },
+    data: { organizationRuleAdminStopped: true },
   });
 });

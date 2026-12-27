@@ -724,11 +724,12 @@ model Rule {
   emailAccount   EmailAccount @relation(fields: [emailAccountId], references: [id], onDelete: Cascade)
 
   // Set only for materialized OrganizationRule copies (null for personal rules).
-  // For copies, only write the member opt-in. PostgreSQL triggers derive
-  // enabled from OrganizationRule.enabled and an explicit member opt-in.
+  // PostgreSQL derives enabled from the organization switch, member opt-in
+  // and any platform stop. Only an explicit member re-enable clears the stop.
   organizationRuleId            String?
   organizationRule              OrganizationRule? @relation(fields: [organizationRuleId], references: [id], onDelete: Cascade)
   organizationRuleMemberEnabled Boolean?
+  organizationRuleAdminStopped  Boolean @default(false)
 
   executedRules          ExecutedRule[]
   classificationFeedback ClassificationFeedback[]

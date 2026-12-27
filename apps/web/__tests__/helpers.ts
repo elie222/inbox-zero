@@ -332,6 +332,7 @@ export function getRule(
     promptText: null,
     organizationRuleId: null,
     organizationRuleMemberEnabled: null,
+    organizationRuleAdminStopped: false,
   };
 }
 

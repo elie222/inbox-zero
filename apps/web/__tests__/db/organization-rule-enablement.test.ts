@@ -58,9 +58,31 @@ describe.skipIf(!process.env.RUN_DB_TESTS)("managed rule enablement", () => {
       where: { emailAccountId: id },
       data: { enabled: false },
     });
+    expect(await read()).toMatchObject({
+      enabled: false,
+      organizationRuleMemberEnabled: true,
+      organizationRuleAdminStopped: true,
+    });
+    await prisma.rule.update({ where, data: { enabled: true } });
     expect((await read()).enabled).toBe(false);
     await member(true);
     expect((await read()).enabled).toBe(true);
+    await admin(false);
+    await prisma.rule.updateMany({
+      where: { emailAccountId: id, organizationRuleId: { not: null } },
+      data: { organizationRuleAdminStopped: true },
+    });
+    await admin(true);
+    expect(await read()).toMatchObject({
+      enabled: false,
+      organizationRuleMemberEnabled: true,
+      organizationRuleAdminStopped: true,
+    });
+    await member(true);
+    expect(await read()).toMatchObject({
+      enabled: true,
+      organizationRuleAdminStopped: false,
+    });
     const before = await prisma.emailAccount.findUniqueOrThrow({ where });
     await member(false);
     expect((await read()).enabled).toBe(false);

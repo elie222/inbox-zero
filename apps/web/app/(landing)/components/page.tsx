@@ -1142,6 +1142,7 @@ function getRule(): Rule {
     emailAccountId: "emailAccountId",
     organizationRuleId: null,
     organizationRuleMemberEnabled: null,
+    organizationRuleAdminStopped: false,
     promptText: null,
     categoryFilterType: null,
     systemType: null,
