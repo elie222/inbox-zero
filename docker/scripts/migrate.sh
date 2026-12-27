@@ -3,7 +3,7 @@ set -e
 
 . /app/docker/scripts/configure-rds-ca.sh
 
-if [ -z "$DATABASE_URL" ] && [ -z "$PREVIEW_DATABASE_URL_UNPOOLED" ] && [ -z "$DIRECT_URL" ]; then
+if [ -z "$DATABASE_URL" ] && [ -z "$PREVIEW_DATABASE_URL_UNPOOLED" ] && [ -z "$PREVIEW_DATABASE_URL" ] && [ -z "$DIRECT_URL" ]; then
     echo "No database URL configured. Skipping database migrations."
     exit 0
 fi

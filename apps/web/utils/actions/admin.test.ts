@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import prisma from "@/utils/__mocks__/prisma";
 import {
+  adminDisableAllRulesAction,
   adminSyncAppleSubscriptionForUserAction,
   adminSyncStripeForUserAction,
 } from "./admin";
@@ -300,5 +301,28 @@ describe("adminSyncAppleSubscriptionForUserAction", () => {
 
     expect(result?.serverError).toBe("User not found");
     expect(mockSyncAppleSubscriptionToDb).not.toHaveBeenCalled();
+  });
+});
+
+it("stops personal and managed rules for the target accounts, including paused organizations", async () => {
+  vi.clearAllMocks();
+  mockAuth.mockResolvedValue({
+    user: { id: "admin-user", email: "admin@example.com" },
+  });
+  prisma.emailAccount.findMany.mockResolvedValue([{ id: "target" }] as never);
+  const result = await adminDisableAllRulesAction({
+    email: "target@example.com",
+  });
+  expect(result?.data?.success).toBe(true);
+  expect(prisma.rule.updateMany).toHaveBeenCalledWith({
+    where: { emailAccountId: { in: ["target"] }, organizationRuleId: null },
+    data: { enabled: false },
+  });
+  expect(prisma.rule.updateMany).toHaveBeenCalledWith({
+    where: {
+      emailAccountId: { in: ["target"] },
+      organizationRuleId: { not: null },
+    },
+    data: { organizationRuleAdminStopped: true },
   });
 });

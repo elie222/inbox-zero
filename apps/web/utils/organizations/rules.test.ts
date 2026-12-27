@@ -6,7 +6,6 @@ import { createTestLogger } from "@/__tests__/helpers";
 import {
   assertOrganizationRuleActionsSupported,
   assertRuleIsNotOrgManaged,
-  computeMemberRuleEnabled,
   deleteOrganizationRuleAndMemberCopies,
   setMemberOrganizationRuleEnabled,
   setOrganizationRuleEnabled,
@@ -87,23 +86,6 @@ function orgRule(overrides: Record<string, unknown> = {}) {
     ...overrides,
   };
 }
-
-describe("computeMemberRuleEnabled", () => {
-  it.each([
-    { orgEnabled: true, memberEnabled: true, expected: true },
-    { orgEnabled: true, memberEnabled: false, expected: false },
-    { orgEnabled: false, memberEnabled: true, expected: false },
-    { orgEnabled: false, memberEnabled: false, expected: false },
-  ])("org=$orgEnabled member=$memberEnabled -> $expected", ({
-    orgEnabled,
-    memberEnabled,
-    expected,
-  }) => {
-    expect(computeMemberRuleEnabled({ orgEnabled, memberEnabled })).toBe(
-      expected,
-    );
-  });
-});
 
 describe("assertOrganizationRuleActionsSupported", () => {
   beforeEach(() => {
@@ -223,7 +205,6 @@ describe("syncOrganizationRuleToMembers", () => {
       emailAccountId: "ea-1",
       organizationRuleId: "org-rule-1",
       organizationRuleMemberEnabled: true,
-      enabled: true,
       name: "Invoices",
     });
   });
@@ -250,7 +231,7 @@ describe("syncOrganizationRuleToMembers", () => {
     expect(action).not.toHaveProperty("organizationRuleId");
   });
 
-  it("overwrites an existing copy but preserves the member opt-in and recomputes enabled", async () => {
+  it("syncs content without overwriting concurrent member or admin changes", async () => {
     prisma.member.findMany.mockResolvedValue([
       { emailAccountId: "ea-1" },
     ] as never);
@@ -274,80 +255,12 @@ describe("syncOrganizationRuleToMembers", () => {
       data: Record<string, unknown>;
     };
     expect(updateArgs.where).toEqual({
-      organizationRuleMemberEnabled: false,
       organizationRuleId: "org-rule-1",
       id: "member-rule-1",
       emailAccountId: "ea-1",
     });
     expect(updateArgs.data).not.toHaveProperty("organizationRuleMemberEnabled");
-    expect(updateArgs.data.enabled).toBe(false);
-  });
-
-  it("recomputes enabled if a member opts out after the batch read", async () => {
-    prisma.member.findMany.mockResolvedValue([
-      { emailAccountId: "ea-1" },
-    ] as never);
-    const copy = {
-      id: "member-rule-1",
-      emailAccountId: "ea-1",
-      organizationRuleMemberEnabled: true,
-    };
-    prisma.rule.findMany.mockResolvedValueOnce([copy] as never);
-    prisma.rule.update
-      .mockRejectedValueOnce(
-        new Prisma.PrismaClientKnownRequestError("changed", {
-          code: "P2025",
-          clientVersion: "test",
-        }),
-      )
-      .mockResolvedValueOnce({} as never);
-    prisma.rule.updateMany.mockResolvedValueOnce({ count: 1 });
-    prisma.$transaction.mockImplementationOnce(async (operations) =>
-      Promise.all(operations as Promise<unknown>[]),
-    );
-    await syncOrganizationRuleToMembers({
-      organizationRuleId: "org-rule-1",
-      logger,
-    });
-    expect(prisma.$transaction).toHaveBeenCalledTimes(1);
-    const operations = prisma.$transaction.mock.calls[0]?.[0];
-    if (!Array.isArray(operations))
-      throw new Error("Expected an array transaction");
-    expect(operations).toHaveLength(2);
-    expect(operations[0]).toBe(prisma.rule.update.mock.results[1]?.value);
-    expect(operations[1]).toBe(prisma.rule.updateMany.mock.results[0]?.value);
-    expect(prisma.rule.updateMany).toHaveBeenCalledWith({
-      where: {
-        id: copy.id,
-        emailAccountId: copy.emailAccountId,
-        organizationRuleId: "org-rule-1",
-        organizationRuleMemberEnabled: false,
-      },
-      data: { enabled: false },
-    });
-  });
-
-  it("disables the copy when the org rule is disabled", async () => {
-    prisma.organizationRule.findUnique.mockResolvedValue(
-      orgRule({ enabled: false }) as never,
-    );
-    prisma.member.findMany.mockResolvedValue([
-      { emailAccountId: "ea-1" },
-    ] as never);
-    prisma.rule.findMany.mockResolvedValueOnce([]);
-    prisma.rule.create.mockResolvedValue({} as never);
-
-    await syncOrganizationRuleToMembers({
-      organizationRuleId: "org-rule-1",
-      logger,
-    });
-
-    const createData = prisma.rule.create.mock.calls[0]?.[0]?.data as Record<
-      string,
-      unknown
-    >;
-    expect(createData.enabled).toBe(false);
-    expect(createData.organizationRuleMemberEnabled).toBe(true);
+    expect(updateArgs.data).not.toHaveProperty("enabled");
   });
 
   it("renames the copy when the name conflicts with a member's personal rule", async () => {
@@ -423,98 +336,51 @@ describe("syncOrganizationRulesForNewMember", () => {
 
     const created = prisma.rule.create.mock.calls.map((call) => {
       const data = call[0]?.data as Record<string, unknown>;
-      return [data.name, data.enabled, data.organizationRuleMemberEnabled];
+      return [data.name, data.organizationRuleMemberEnabled];
     });
     expect(created).toEqual([
-      ["Invoices", true, true],
-      ["Archive copy", false, false],
+      ["Invoices", true],
+      ["Archive copy", false],
     ]);
   });
 });
 
-describe("setOrganizationRuleEnabled", () => {
-  beforeEach(() => {
-    prisma.organizationRule.updateMany.mockResolvedValue({ count: 1 } as never);
-    prisma.rule.updateMany.mockResolvedValue({ count: 1 } as never);
-  });
-
-  it("disables all member copies when the org rule is disabled", async () => {
-    await setOrganizationRuleEnabled({
-      organizationRuleId: "org-rule-1",
-      organizationId: "org-1",
-      enabled: false,
-    });
-
-    expect(prisma.organizationRule.updateMany).toHaveBeenCalledWith({
-      where: { id: "org-rule-1", organizationId: "org-1" },
-      data: { enabled: false },
-    });
-    expect(prisma.rule.updateMany).toHaveBeenCalledWith({
-      where: { organizationRuleId: "org-rule-1" },
-      data: { enabled: false },
-    });
-  });
-
-  it("re-derives member copies from their opt-in when the org rule is enabled", async () => {
-    await setOrganizationRuleEnabled({
-      organizationRuleId: "org-rule-1",
-      organizationId: "org-1",
-      enabled: true,
-    });
-
-    expect(prisma.rule.updateMany).toHaveBeenCalledWith({
-      where: {
+describe("organization rule toggles", () => {
+  it("rejects a missing or foreign organization rule", async () => {
+    prisma.organizationRule.updateMany.mockResolvedValue({ count: 0 });
+    await expect(
+      setOrganizationRuleEnabled({
+        organizationId: "other",
         organizationRuleId: "org-rule-1",
-        NOT: { organizationRuleMemberEnabled: false },
-      },
-      data: { enabled: true },
-    });
-    expect(prisma.rule.updateMany).toHaveBeenCalledWith({
-      where: {
-        organizationRuleId: "org-rule-1",
-        organizationRuleMemberEnabled: false,
-      },
-      data: { enabled: false },
-    });
+        enabled: false,
+      }),
+    ).rejects.toThrow("Organization rule not found");
   });
-});
-
-describe("setMemberOrganizationRuleEnabled", () => {
-  it("updates the member opt-in and recomputed enabled flag", async () => {
-    prisma.rule.findUnique.mockResolvedValue({
-      organizationRuleId: "org-rule-1",
-      organizationRule: { enabled: true },
-    } as never);
-    prisma.rule.update.mockResolvedValue({} as never);
-
+  it("only writes the preference of an account-owned managed rule", async () => {
+    prisma.rule.updateMany.mockResolvedValue({ count: 1 });
     await setMemberOrganizationRuleEnabled({
       ruleId: "member-rule-1",
       emailAccountId: "ea-1",
       enabled: false,
     });
-
-    expect(prisma.rule.update).toHaveBeenCalledWith({
+    expect(prisma.rule.updateMany).toHaveBeenCalledWith({
       where: {
-        id_emailAccountId: { id: "member-rule-1", emailAccountId: "ea-1" },
+        id: "member-rule-1",
+        emailAccountId: "ea-1",
+        organizationRuleId: { not: null },
       },
-      data: { organizationRuleMemberEnabled: false, enabled: false },
+      data: { organizationRuleMemberEnabled: false },
     });
   });
-
-  it("rejects toggling a rule that is not org-managed", async () => {
-    prisma.rule.findUnique.mockResolvedValue({
-      organizationRuleId: null,
-      organizationRule: null,
-    } as never);
-
+  it("rejects toggling a personal or foreign rule", async () => {
+    prisma.rule.updateMany.mockResolvedValue({ count: 0 });
     await expect(
       setMemberOrganizationRuleEnabled({
         ruleId: "personal-rule",
         emailAccountId: "ea-1",
         enabled: true,
       }),
-    ).rejects.toThrow();
-    expect(prisma.rule.update).not.toHaveBeenCalled();
+    ).rejects.toThrow("not managed");
   });
 });
 

@@ -1988,6 +1988,8 @@ function getRule(overrides: Partial<RuleWithActions> = {}): RuleWithActions {
     runOnThreads,
     emailAccountId,
     organizationRuleId: overrides.organizationRuleId ?? null,
+    organizationRuleAdminStopped:
+      overrides.organizationRuleAdminStopped ?? false,
     organizationRuleMemberEnabled:
       overrides.organizationRuleMemberEnabled ?? null,
     conditionalOperator,
