@@ -24,6 +24,17 @@ export const POST = withError(
 
       logger = logger.with({ emailAccountId, messageId: message.id });
 
+      const schedule = await prisma.schedule.findUnique({
+        where: { emailAccountId },
+        select: { id: true },
+      });
+      if (
+        !schedule ||
+        (body.scheduleId !== undefined && schedule.id !== body.scheduleId)
+      ) {
+        return new NextResponse("OK", { status: 200 });
+      }
+
       const emailAccount = await getEmailAccountWithAi({ emailAccountId });
       if (!emailAccount) {
         throw new Error("Email account not found");

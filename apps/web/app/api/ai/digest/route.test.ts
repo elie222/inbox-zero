@@ -56,6 +56,7 @@ vi.mock("@/utils/ai/digest/summarize-email-for-digest", () => ({
 describe("digest route action ownership", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    prisma.schedule.findUnique.mockResolvedValue({ id: "current" } as never);
 
     mockGetEmailAccountWithAi.mockResolvedValue({
       ...getEmailAccount(),
@@ -71,6 +72,20 @@ describe("digest route action ownership", () => {
     mockAiSummarizeEmailForDigest.mockResolvedValue({
       content: "Summarized",
     });
+  });
+
+  it.each([
+    null,
+    { id: "replacement" },
+  ])("skips queued items after disabling or replacing the schedule (%j)", async (schedule) => {
+    prisma.schedule.findUnique.mockResolvedValue(schedule as never);
+    prisma.executedAction.findFirst.mockResolvedValue({
+      executedRule: { rule: { name: "Newsletters" } },
+    } as never);
+    const response = await POST(createRequest("owned-action-id", "current"));
+    expect(response.status).toBe(200);
+    expect(mockReserveDigestSummarySlot).not.toHaveBeenCalled();
+    expect(mockAiSummarizeEmailForDigest).not.toHaveBeenCalled();
   });
 
   it.each([
@@ -144,12 +159,13 @@ describe("digest route action ownership", () => {
   });
 });
 
-function createRequest(actionId: string) {
+function createRequest(actionId: string, scheduleId?: string) {
   return new NextRequest("http://localhost:3000/api/ai/digest", {
     method: "POST",
     body: JSON.stringify({
       emailAccountId: "account-a",
       actionId,
+      scheduleId,
       message: {
         id: "message-1",
         threadId: "thread-1",

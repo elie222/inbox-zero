@@ -1,3 +1,4 @@
+import prisma from "@/utils/prisma";
 import type { Logger } from "@/utils/logger";
 import type { DigestBody } from "@/app/api/ai/digest/validation";
 import type { ParsedMessage } from "@/utils/types";
@@ -19,11 +20,18 @@ export async function enqueueDigestItem({
   logger: Logger;
 }) {
   try {
+    const schedule = await prisma.schedule.findUnique({
+      where: { emailAccountId },
+      select: { id: true },
+    });
+    if (!schedule) return;
+
     await enqueueBackgroundJob<DigestBody>({
       topic: AI_DIGEST_TOPIC,
       body: {
         emailAccountId,
         actionId,
+        scheduleId: schedule.id,
         message: {
           id: email.id,
           threadId: email.threadId,
