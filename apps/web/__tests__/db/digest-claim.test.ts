@@ -6,6 +6,7 @@ import {
   expect,
   test,
 } from "vitest";
+import { recoverAbandonedRule } from "@/utils/ai/executed-action-outcome";
 import { createTestLogger } from "@/__tests__/helpers";
 import { claimDigestRetry, acknowledgeDigestRetry } from "@/utils/digest/retry";
 import { checkAndCompleteExecutedRule } from "@/utils/scheduled-actions/executor";
@@ -87,6 +88,53 @@ describe.skipIf(!RUN_DB_TESTS)(
 
     afterAll(async () => {
       await prisma.user.deleteMany({ where: { email: accountEmail } });
+    });
+
+    test("manual recovery leaves an old rule with scheduled work to its worker", async () => {
+      const old = new Date(Date.now() - 24 * 60 * 60_000);
+      const message = {
+        emailAccountId,
+        threadId: "thread",
+        messageId: "message",
+      };
+      const rule = await prisma.executedRule.create({
+        data: {
+          ...message,
+          automated: true,
+          status: "APPLYING",
+          createdAt: old,
+          updatedAt: old,
+          scheduledActions: {
+            create: {
+              ...message,
+              actionType: "ARCHIVE",
+              scheduledFor: new Date(),
+            },
+          },
+        },
+        include: { scheduledActions: true },
+      });
+      const where = { id: rule.scheduledActions[0].id };
+      await prisma.scheduledAction.update({
+        where,
+        data: { status: "EXECUTING" },
+      });
+      const action = await prisma.executedAction.create({
+        data: { type: "ARCHIVE", executedRuleId: rule.id },
+      });
+      expect((await recoverAbandonedRule(rule.id)).count).toBe(0);
+      await prisma.executedAction.update({
+        where: { id: action.id },
+        data: { executionStatus: "SUCCEEDED" },
+      });
+      await prisma.scheduledAction.update({
+        where,
+        data: { status: "COMPLETED", executedActionId: action.id },
+      });
+      await checkAndCompleteExecutedRule(rule.id, createTestLogger());
+      expect(
+        await prisma.executedRule.findUniqueOrThrow({ where: { id: rule.id } }),
+      ).toMatchObject({ status: "APPLIED" });
     });
 
     test.each([

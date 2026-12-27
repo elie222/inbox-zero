@@ -76,3 +76,6 @@ recovery threshold and models one abandoned attempt. Removing the grace period
 lets delayed completion release a fresh claim and a second retry start while
 the first is active, violating exclusiveRetry. PostgreSQL tests cover the
 conditional updates for missing and failed action outcomes.
+One delayed action can start before or after the original claim expires.
+Removing EXECUTING from the protected statuses lets manual recovery take
+ownership while the delayed worker runs, violating workerKeepsRule.

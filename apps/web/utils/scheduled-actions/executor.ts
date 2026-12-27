@@ -1,3 +1,4 @@
+import { activeScheduledStatuses } from "@/utils/ai/choose-rule/rule-claim";
 import {
   ExecutedActionStatus,
   ExecutedRuleStatus,
@@ -357,7 +358,7 @@ export async function checkAndCompleteExecutedRule(
     where: {
       executedRuleId,
       status: {
-        in: [ScheduledActionStatus.PENDING, ScheduledActionStatus.EXECUTING],
+        in: [...activeScheduledStatuses],
       },
     },
   });
