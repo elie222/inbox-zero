@@ -1,3 +1,4 @@
+import { unfinishedActionFilter } from "@/utils/ai/executed-action-outcome";
 import { Prisma } from "@/generated/prisma/client";
 import { ActionType, ExecutedActionStatus } from "@/generated/prisma/enums";
 import type { Logger } from "@/utils/logger";
@@ -53,11 +54,7 @@ export async function acknowledgeDigestRetry(
     where: {
       id: recovered.executedRuleId,
       status: "ERROR",
-      actionItems: {
-        none: {
-          OR: [{ executionStatus: "FAILED" }, { executionStatus: null }],
-        },
-      },
+      actionItems: { none: unfinishedActionFilter },
       scheduledActions: {
         none: { status: { in: ["FAILED", "PENDING", "EXECUTING"] } },
       },

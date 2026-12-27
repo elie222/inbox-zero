@@ -89,6 +89,23 @@ describe.skipIf(!RUN_DB_TESTS)(
       await prisma.user.deleteMany({ where: { email: accountEmail } });
     });
 
+    test("delayed completion waits for an immediate action without an outcome", async () => {
+      const rule = await prisma.executedRule.create({
+        data: {
+          emailAccountId,
+          threadId: "thread",
+          messageId: "message",
+          automated: true,
+          status: "APPLYING",
+          actionItems: { create: { type: "ARCHIVE" } },
+        },
+      });
+      await checkAndCompleteExecutedRule(rule.id, createTestLogger());
+      expect(
+        await prisma.executedRule.findUniqueOrThrow({ where: { id: rule.id } }),
+      ).toMatchObject({ status: "APPLYING" });
+    });
+
     test("a delayed success preserves the failed digest until a single retry reaches the worker", async () => {
       const logger = createTestLogger();
       const rule = await prisma.executedRule.create({
@@ -123,11 +140,7 @@ describe.skipIf(!RUN_DB_TESTS)(
       await checkAndCompleteExecutedRule(rule.id, logger);
       expect(
         await prisma.executedRule.findUniqueOrThrow({ where: { id: rule.id } }),
-      ).toMatchObject({ status: "APPLYING" });
-      await prisma.executedRule.update({
-        where: { id: rule.id },
-        data: { status: "ERROR" },
-      });
+      ).toMatchObject({ status: "ERROR" });
       const id = rule.actionItems[0].id;
       const claim = () => claimDigestRetry(id, logger);
       expect((await Promise.all([claim(), claim()])).sort()).toEqual([

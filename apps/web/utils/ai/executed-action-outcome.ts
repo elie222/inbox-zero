@@ -8,6 +8,10 @@ import { getErrorMessage } from "@/utils/error";
 import type { Logger } from "@/utils/logger";
 import prisma from "@/utils/prisma";
 
+export const unfinishedActionFilter = {
+  OR: [{ executionStatus: "FAILED" }, { executionStatus: null }],
+} satisfies Prisma.ExecutedActionWhereInput;
+
 type ActionExecutionError = {
   code: string;
   message: string;

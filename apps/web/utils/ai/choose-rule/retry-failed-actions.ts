@@ -1,3 +1,4 @@
+import { unfinishedActionFilter } from "@/utils/ai/executed-action-outcome";
 import {
   ActionType,
   ExecutedActionStatus,
@@ -121,16 +122,7 @@ export async function retryFailedRuleActions({
     where: {
       id: executedRule.id,
       OR: [
-        {
-          actionItems: {
-            some: {
-              OR: [
-                { executionStatus: null },
-                { executionStatus: ExecutedActionStatus.FAILED },
-              ],
-            },
-          },
-        },
+        { actionItems: { some: unfinishedActionFilter } },
         {
           scheduledActions: { some: { status: ScheduledActionStatus.FAILED } },
         },

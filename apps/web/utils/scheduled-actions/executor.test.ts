@@ -635,7 +635,11 @@ function expectExecutedRuleStatus(status: ExecutedRuleStatus, reason?: string) {
       where: {
         id: "rule-123",
         status: ExecutedRuleStatus.APPLYING,
-        actionItems: { none: { executionStatus: "FAILED" } },
+        actionItems: {
+          none: {
+            OR: [{ executionStatus: "FAILED" }, { executionStatus: null }],
+          },
+        },
       },
       data: { status },
     });
