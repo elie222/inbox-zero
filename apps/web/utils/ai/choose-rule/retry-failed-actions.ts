@@ -114,26 +114,31 @@ export async function retryFailedRuleActions({
     logger: log,
   });
 
-  if (
-    status === ExecutedRuleStatus.APPLIED &&
-    (unfinishedActions.length > actionsToRetry.length ||
-      (await hasFailedScheduledAction(executedRule.id)))
-  ) {
-    await prisma.executedRule.update({
-      where: { id: executedRule.id },
-      data: { status: ExecutedRuleStatus.ERROR },
-    });
-    return ExecutedRuleStatus.ERROR;
-  }
+  if (status !== ExecutedRuleStatus.APPLIED) return status;
 
-  return status;
-}
-
-async function hasFailedScheduledAction(executedRuleId: string) {
-  const failedCount = await prisma.scheduledAction.count({
-    where: { executedRuleId, status: ScheduledActionStatus.FAILED },
+  // A worker can acknowledge an excluded digest while the other actions run.
+  const remaining = await prisma.executedRule.updateMany({
+    where: {
+      id: executedRule.id,
+      OR: [
+        {
+          actionItems: {
+            some: {
+              OR: [
+                { executionStatus: null },
+                { executionStatus: ExecutedActionStatus.FAILED },
+              ],
+            },
+          },
+        },
+        {
+          scheduledActions: { some: { status: ScheduledActionStatus.FAILED } },
+        },
+      ],
+    },
+    data: { status: ExecutedRuleStatus.ERROR },
   });
-  return failedCount > 0;
+  return remaining.count ? ExecutedRuleStatus.ERROR : status;
 }
 
 async function hasDraftFromRuleInThread({

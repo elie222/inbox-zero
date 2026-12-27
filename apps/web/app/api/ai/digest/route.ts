@@ -26,6 +26,26 @@ export const POST = withError(
 
       logger = logger.with({ emailAccountId, messageId: message.id });
 
+      const action = actionId
+        ? await getDigestAction(actionId, emailAccountId)
+        : null;
+
+      if (
+        body.scheduleId !== undefined &&
+        actionId &&
+        action?.executionStartedAt &&
+        action.executionStatus === "FAILED"
+      ) {
+        await acknowledgeDigestRetry(actionId, action.executionStartedAt).catch(
+          (error) => {
+            logger.error("Failed to record digest retry receipt", {
+              actionId,
+              error,
+            });
+          },
+        );
+      }
+
       const schedule = await getDigestCollectionSchedule(emailAccountId);
       if (
         !schedule ||
@@ -54,10 +74,6 @@ export const POST = withError(
         return new NextResponse("OK", { status: 200 });
       }
 
-      const action = actionId
-        ? await getDigestAction(actionId, emailAccountId)
-        : null;
-
       // Legacy jobs have no schedule ID. The original action must belong
       // to the current schedule's lifetime.
       if (
@@ -66,20 +82,6 @@ export const POST = withError(
         action.createdAt <= schedule.createdAt
       ) {
         return new NextResponse("OK", { status: 200 });
-      }
-      if (
-        actionId &&
-        action?.executionStartedAt &&
-        action.executionStatus === "FAILED"
-      ) {
-        await acknowledgeDigestRetry(actionId, action.executionStartedAt).catch(
-          (error) => {
-            logger.error("Failed to record digest retry receipt", {
-              actionId,
-              error,
-            });
-          },
-        );
       }
       const ruleName = action?.executedRule.rule?.name;
       if (!ruleName) {

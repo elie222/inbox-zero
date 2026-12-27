@@ -116,6 +116,18 @@ describe.skipIf(!RUN_DB_TESTS)(
           })
         ).status,
       ).toBe("ERROR");
+      await prisma.executedRule.update({
+        where: { id: rule.id },
+        data: { status: "APPLYING" },
+      });
+      await checkAndCompleteExecutedRule(rule.id, logger);
+      expect(
+        await prisma.executedRule.findUniqueOrThrow({ where: { id: rule.id } }),
+      ).toMatchObject({ status: "APPLYING" });
+      await prisma.executedRule.update({
+        where: { id: rule.id },
+        data: { status: "ERROR" },
+      });
       const id = rule.actionItems[0].id;
       const claim = () => claimDigestRetry(id, logger);
       expect((await Promise.all([claim(), claim()])).sort()).toEqual([
@@ -136,6 +148,9 @@ describe.skipIf(!RUN_DB_TESTS)(
         executionError: null,
       });
       expect(await claim()).toBe("completed");
+      expect(
+        await prisma.executedRule.findUniqueOrThrow({ where: { id: rule.id } }),
+      ).toMatchObject({ status: "APPLIED" });
     });
 
     test("claims pending and stale digests only once across concurrent workers", async () => {

@@ -632,7 +632,11 @@ function mockExecutedRuleUpdate(
 function expectExecutedRuleStatus(status: ExecutedRuleStatus, reason?: string) {
   if (status === ExecutedRuleStatus.APPLIED) {
     expect(prisma.executedRule.updateMany).toHaveBeenCalledWith({
-      where: { id: "rule-123", status: ExecutedRuleStatus.APPLYING },
+      where: {
+        id: "rule-123",
+        status: ExecutedRuleStatus.APPLYING,
+        actionItems: { none: { executionStatus: "FAILED" } },
+      },
       data: { status },
     });
     return;

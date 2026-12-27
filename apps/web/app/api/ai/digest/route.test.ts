@@ -153,7 +153,15 @@ describe("digest route action ownership", () => {
     expect(prisma.digestItem.upsert).not.toHaveBeenCalled();
   });
 
-  it("repairs a lost retry success write on receipt without dispatching again", async () => {
+  it.each([
+    "active",
+    "disabled",
+    "no access",
+  ])("repairs a lost retry success write on receipt (%s)", async (state) => {
+    if (state === "disabled")
+      prisma.schedule.findUnique.mockResolvedValue(null);
+    if (state === "no access") mockCheckHasAccess.mockResolvedValue(false);
+    prisma.executedAction.updateManyAndReturn.mockResolvedValue([]);
     const executionStartedAt = new Date("2026-01-03");
     prisma.executedAction.findFirst.mockResolvedValue({
       executionStatus: "FAILED",
@@ -161,10 +169,11 @@ describe("digest route action ownership", () => {
       createdAt: new Date("2026-01-02"),
       executedRule: { rule: { name: "Newsletters" } },
     } as never);
-    mockReserveDigestSummarySlot.mockResolvedValueOnce({ reserved: false });
+    mockReserveDigestSummarySlot.mockResolvedValue({ reserved: false });
     const response = await POST(createRequest("owned-action-id", "current"));
     expect(response.status).toBe(200);
-    expect(prisma.executedAction.updateMany).toHaveBeenCalledWith({
+    expect(prisma.executedAction.updateManyAndReturn).toHaveBeenCalledWith({
+      select: { executedRuleId: true },
       where: expect.objectContaining({
         id: "owned-action-id",
         type: "DIGEST",

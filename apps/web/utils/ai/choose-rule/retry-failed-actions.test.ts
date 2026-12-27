@@ -32,9 +32,6 @@ vi.mock("@/utils/prisma", () => ({
       updateMany: vi.fn(),
       findUnique: vi.fn(),
     },
-    scheduledAction: {
-      count: vi.fn(),
-    },
   },
 }));
 
@@ -42,8 +39,7 @@ const mockRunActionFunction = runActionFunction as Mock;
 const mockFindExecutedRule = prisma.executedRule.findUnique as Mock;
 const mockExecutedRuleUpdate = prisma.executedRule.update as Mock;
 const mockFindExistingDraft = prisma.executedAction.findFirst as Mock;
-const mockClaimExecutedRule = prisma.executedRule.updateMany as Mock;
-const mockCountFailedScheduledActions = prisma.scheduledAction.count as Mock;
+const mockUpdateRules = prisma.executedRule.updateMany as Mock;
 
 const logger = createTestLogger();
 const client = {} as EmailProvider;
@@ -76,8 +72,9 @@ describe("retryFailedRuleActions", () => {
     mockRunActionFunction.mockResolvedValue(undefined);
     mockFindExistingDraft.mockResolvedValue(null);
     vi.mocked(prisma.executedAction.updateMany).mockResolvedValue({ count: 1 });
-    mockClaimExecutedRule.mockResolvedValue({ count: 1 });
-    mockCountFailedScheduledActions.mockResolvedValue(0);
+    mockUpdateRules.mockImplementation(({ data }) =>
+      Promise.resolve({ count: data.status === "APPLYING" ? 1 : 0 }),
+    );
   });
 
   it("completes an archive that failed on a rate limit without repeating actions that succeeded", async () => {
@@ -108,6 +105,7 @@ describe("retryFailedRuleActions", () => {
     ActionType.NOTIFY_MESSAGING_CHANNEL,
     ActionType.CALL_WEBHOOK,
   ])("never runs %s again and keeps the rule in error", async (type) => {
+    mockUpdateRules.mockResolvedValue({ count: 1 });
     mockFindExecutedRule.mockResolvedValue(
       buildExecutedRule([
         action("archive", ActionType.ARCHIVE, ExecutedActionStatus.FAILED),
@@ -119,7 +117,7 @@ describe("retryFailedRuleActions", () => {
 
     expect(ranActionIds()).toEqual(["archive"]);
     expect(status).toBe(ExecutedRuleStatus.ERROR);
-    expect(mockExecutedRuleUpdate).toHaveBeenLastCalledWith(
+    expect(mockUpdateRules).toHaveBeenLastCalledWith(
       expect.objectContaining({
         data: { status: ExecutedRuleStatus.ERROR },
       }),
@@ -168,6 +166,21 @@ describe("retryFailedRuleActions", () => {
     vi.mocked(prisma.executedAction.findUnique).mockResolvedValueOnce({
       executionStatus,
     } as never);
+    expect(await retry()).toBe(ExecutedRuleStatus.APPLIED);
+    expect(ranActionIds()).toEqual(["archive"]);
+  });
+
+  it("keeps a worker receipt that arrived while retrying an archive", async () => {
+    mockFindExecutedRule.mockResolvedValue(
+      buildExecutedRule([
+        {
+          ...action("digest", ActionType.DIGEST, ExecutedActionStatus.FAILED),
+          executionStartedAt: new Date(),
+          executionError: { code: "DIGEST_SCHEDULE_LOOKUP_FAILED" },
+        },
+        action("archive", ActionType.ARCHIVE, ExecutedActionStatus.FAILED),
+      ]),
+    );
     expect(await retry()).toBe(ExecutedRuleStatus.APPLIED);
     expect(ranActionIds()).toEqual(["archive"]);
   });
@@ -253,6 +266,7 @@ describe("retryFailedRuleActions", () => {
 
   it("does not create a second draft when the rule already drafted a reply in the thread", async () => {
     mockFindExistingDraft.mockResolvedValue({ id: "earlier-draft-action" });
+    mockUpdateRules.mockResolvedValue({ count: 1 });
     mockFindExecutedRule.mockResolvedValue(
       buildExecutedRule([
         action("draft", ActionType.DRAFT_EMAIL, ExecutedActionStatus.FAILED),
@@ -266,6 +280,7 @@ describe("retryFailedRuleActions", () => {
   });
 
   it("does not create a draft when the run has draft replies turned off", async () => {
+    mockUpdateRules.mockResolvedValue({ count: 1 });
     mockFindExecutedRule.mockResolvedValue(
       buildExecutedRule([
         action("draft", ActionType.DRAFT_EMAIL, ExecutedActionStatus.FAILED),
@@ -280,7 +295,7 @@ describe("retryFailedRuleActions", () => {
   });
 
   it("does not run actions while another run is already retrying them", async () => {
-    mockClaimExecutedRule.mockResolvedValue({ count: 0 });
+    mockUpdateRules.mockResolvedValue({ count: 0 });
     mockFindExecutedRule.mockResolvedValue(
       buildExecutedRule([
         action("draft", ActionType.DRAFT_EMAIL, ExecutedActionStatus.FAILED),
@@ -293,7 +308,7 @@ describe("retryFailedRuleActions", () => {
   });
 
   it("keeps the rule in error when one of its scheduled actions failed", async () => {
-    mockCountFailedScheduledActions.mockResolvedValue(1);
+    mockUpdateRules.mockResolvedValue({ count: 1 });
     mockFindExecutedRule.mockResolvedValue(
       buildExecutedRule([
         action("archive", ActionType.ARCHIVE, ExecutedActionStatus.FAILED),

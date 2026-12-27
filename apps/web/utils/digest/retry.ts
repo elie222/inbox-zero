@@ -38,12 +38,30 @@ export async function acknowledgeDigestRetry(
   actionId: string,
   executionStartedAt: Date,
 ) {
-  await prisma.executedAction.updateMany({
+  const [recovered] = await prisma.executedAction.updateManyAndReturn({
     where: { id: actionId, ...lookupFailure, executionStartedAt },
+    select: { executedRuleId: true },
     data: {
       executionStatus: ExecutedActionStatus.SUCCEEDED,
       executionError: Prisma.DbNull,
       executedAt: new Date(),
     },
+  });
+  if (!recovered) return;
+
+  await prisma.executedRule.updateMany({
+    where: {
+      id: recovered.executedRuleId,
+      status: "ERROR",
+      actionItems: {
+        none: {
+          OR: [{ executionStatus: "FAILED" }, { executionStatus: null }],
+        },
+      },
+      scheduledActions: {
+        none: { status: { in: ["FAILED", "PENDING", "EXECUTING"] } },
+      },
+    },
+    data: { status: "APPLIED" },
   });
 }

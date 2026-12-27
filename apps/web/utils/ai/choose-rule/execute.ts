@@ -73,6 +73,7 @@ export async function executeAct({
         await persistExecutedActionOutcome({
           actionId: action.id,
           status: ExecutedActionStatus.SKIPPED,
+          actionType: action.type,
           error: null,
           logger: log,
         });
@@ -115,6 +116,7 @@ export async function executeAct({
         await persistExecutedActionOutcome({
           actionId: action.id,
           status: ExecutedActionStatus.SKIPPED,
+          actionType: action.type,
           error: null,
           logger: log,
         });
