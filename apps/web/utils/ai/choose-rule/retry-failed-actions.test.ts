@@ -22,6 +22,7 @@ vi.mock("@/utils/ai/choose-rule/draft-management", () => ({
 vi.mock("@/utils/prisma", () => ({
   default: {
     executedAction: {
+      updateMany: vi.fn(),
       update: vi.fn(),
       findFirst: vi.fn(),
     },
@@ -73,6 +74,7 @@ describe("retryFailedRuleActions", () => {
     vi.clearAllMocks();
     mockRunActionFunction.mockResolvedValue(undefined);
     mockFindExistingDraft.mockResolvedValue(null);
+    vi.mocked(prisma.executedAction.updateMany).mockResolvedValue({ count: 1 });
     mockClaimExecutedRule.mockResolvedValue({ count: 1 });
     mockCountFailedScheduledActions.mockResolvedValue(0);
   });
@@ -137,6 +139,23 @@ describe("retryFailedRuleActions", () => {
     );
     await retry();
     expect(ranActionIds()).toEqual(["lookup"]);
+  });
+
+  it("does not replay a digest from a stale lookup failure after the outcome write fails", async () => {
+    const staleAction = {
+      ...action("digest", ActionType.DIGEST, ExecutedActionStatus.FAILED),
+      executionError: { code: "DIGEST_SCHEDULE_LOOKUP_FAILED" },
+    };
+    mockFindExecutedRule.mockResolvedValue(buildExecutedRule([staleAction]));
+    vi.mocked(prisma.executedAction.updateMany)
+      .mockResolvedValueOnce({ count: 1 })
+      .mockResolvedValueOnce({ count: 0 });
+    vi.mocked(prisma.executedAction.update).mockRejectedValueOnce(
+      new Error("write failed"),
+    );
+    await retry();
+    await retry();
+    expect(ranActionIds()).toEqual(["digest"]);
   });
 
   it("does nothing when only actions that are unsafe to repeat are left", async () => {

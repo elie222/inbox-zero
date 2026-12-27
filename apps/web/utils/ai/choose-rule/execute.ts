@@ -1,6 +1,6 @@
 import { runActionFunction } from "@/utils/ai/actions";
 import prisma from "@/utils/prisma";
-import type { Prisma } from "@/generated/prisma/client";
+import { Prisma } from "@/generated/prisma/client";
 import {
   ActionType,
   ExecutedActionStatus,
@@ -76,6 +76,41 @@ export async function executeAct({
           logger: log,
         });
         continue;
+      }
+
+      if (
+        action.type === ActionType.DIGEST &&
+        action.executionStatus === ExecutedActionStatus.FAILED
+      ) {
+        // Consume the lookup failure before dispatch. A successful enqueue
+        // must not be replayable if saving its outcome later fails.
+        const claim = await prisma.executedAction
+          .updateMany({
+            where: {
+              id: action.id,
+              executionStatus: ExecutedActionStatus.FAILED,
+              executionError: {
+                path: ["code"],
+                equals: "DIGEST_SCHEDULE_LOOKUP_FAILED",
+              },
+            },
+            data: { executionError: Prisma.DbNull },
+          })
+          .catch((error) => {
+            log.error("Failed to claim digest retry", {
+              error,
+              actionId: action.id,
+            });
+            return null;
+          });
+        if (!claim?.count) {
+          actionFailures.push({
+            type: action.type,
+            errorCode: "DIGEST_RETRY_NOT_CLAIMED",
+            errorMessage: "Digest retry no longer available",
+          });
+          continue;
+        }
       }
 
       if (isSendingActionType(action.type)) {
