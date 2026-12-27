@@ -363,7 +363,10 @@ function buildExecutedRule(actionItems: ReturnType<typeof action>[]) {
     createdAt: new Date("2026-01-01T12:00:00.000Z"),
     updatedAt: new Date("2026-01-01T12:00:00.000Z"),
     status: ExecutedRuleStatus.ERROR,
-    actionItems,
+    actionItems: actionItems.filter(
+      (item) =>
+        item.executionStatus === null || item.executionStatus === "FAILED",
+    ),
   };
 }
 

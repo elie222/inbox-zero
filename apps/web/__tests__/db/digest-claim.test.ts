@@ -1,3 +1,4 @@
+import { unfinishedImmediateActionFilter } from "@/utils/ai/choose-rule/rule-claim";
 import {
   afterAll,
   beforeAll,
@@ -120,7 +121,11 @@ describe.skipIf(!RUN_DB_TESTS)(
         data: { status: "EXECUTING" },
       });
       const action = await prisma.executedAction.create({
-        data: { type: "ARCHIVE", executedRuleId: rule.id },
+        data: {
+          type: "ARCHIVE",
+          executedRuleId: rule.id,
+          scheduledAction: { connect: where },
+        },
       });
       expect((await recoverAbandonedRule(rule.id)).count).toBe(0);
       await prisma.executedAction.update({
@@ -129,12 +134,73 @@ describe.skipIf(!RUN_DB_TESTS)(
       });
       await prisma.scheduledAction.update({
         where,
-        data: { status: "COMPLETED", executedActionId: action.id },
+        data: { status: "COMPLETED" },
       });
       await checkAndCompleteExecutedRule(rule.id, createTestLogger());
       expect(
         await prisma.executedRule.findUniqueOrThrow({ where: { id: rule.id } }),
       ).toMatchObject({ status: "APPLIED" });
+    });
+
+    test.each([
+      "PENDING",
+      "EXECUTING",
+    ] as const)("recovers an immediate failure alongside %s scheduled work", async (status) => {
+      const old = new Date(Date.now() - 24 * 60 * 60_000);
+      const message = {
+        emailAccountId,
+        threadId: "thread",
+        messageId: "message",
+      };
+      const rule = await prisma.executedRule.create({
+        data: {
+          ...message,
+          automated: true,
+          status: "APPLYING",
+          createdAt: old,
+          updatedAt: old,
+          actionItems: {
+            create: { type: "MARK_READ", executionStatus: "FAILED" },
+          },
+          scheduledActions: {
+            create: {
+              ...message,
+              status,
+              actionType: "ARCHIVE",
+              scheduledFor:
+                status === "PENDING" ? new Date(Date.now() + 86_400_000) : old,
+            },
+          },
+        },
+        include: { scheduledActions: true },
+      });
+      const where = { id: rule.scheduledActions[0].id };
+      if (status === "EXECUTING")
+        await prisma.executedAction.create({
+          data: {
+            type: "ARCHIVE",
+            executedRuleId: rule.id,
+            scheduledAction: { connect: where },
+          },
+        });
+      expect((await recoverAbandonedRule(rule.id)).count).toBe(1);
+      expect(
+        await prisma.scheduledAction.findUniqueOrThrow({ where }),
+      ).toMatchObject({ status });
+      const retry = await prisma.executedRule.update({
+        where: { id: rule.id },
+        data: { status: "APPLYING" },
+        include: { actionItems: { where: unfinishedImmediateActionFilter } },
+      });
+      expect(retry.actionItems.map((item) => item.type)).toEqual(["MARK_READ"]);
+      await prisma.scheduledAction.update({
+        where,
+        data: { status: "FAILED" },
+      });
+      await checkAndCompleteExecutedRule(rule.id, createTestLogger());
+      expect(
+        await prisma.executedRule.findUniqueOrThrow({ where: { id: rule.id } }),
+      ).toMatchObject({ status: "APPLYING" });
     });
 
     test.each([

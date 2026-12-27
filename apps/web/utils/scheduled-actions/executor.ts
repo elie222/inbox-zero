@@ -1,4 +1,4 @@
-import { activeScheduledStatuses } from "@/utils/ai/choose-rule/rule-claim";
+import { unfinishedImmediateActionFilter } from "@/utils/ai/choose-rule/rule-claim";
 import {
   ExecutedActionStatus,
   ExecutedRuleStatus,
@@ -16,7 +16,6 @@ import type {
 } from "@/utils/ai/types";
 import type { EmailProvider } from "@/utils/email/types";
 import {
-  unfinishedActionFilter,
   recoverAbandonedRule,
   getActionResultError,
   getSentMessageIds,
@@ -198,6 +197,8 @@ async function executeDelayedAction({
       staticAttachments: actionItem.staticAttachments ?? undefined,
       selectedAttachments: actionItem.selectedAttachments ?? undefined,
       executedRuleId: scheduledAction.executedRuleId,
+      // Establish ownership before the provider call so a rule retry cannot replay it.
+      scheduledAction: { connect: { id: scheduledAction.id } },
       ...(isSendingActionType(actionItem.type)
         ? { executionStartedAt: new Date() }
         : {}),
@@ -314,7 +315,6 @@ async function markActionCompleted(
     data: {
       status: ScheduledActionStatus.COMPLETED,
       executedAt: new Date(),
-      executedActionId: executedActionId || undefined,
     },
   });
 
@@ -358,7 +358,7 @@ export async function checkAndCompleteExecutedRule(
     where: {
       executedRuleId,
       status: {
-        in: [...activeScheduledStatuses],
+        in: [ScheduledActionStatus.PENDING, ScheduledActionStatus.EXECUTING],
       },
     },
   });
@@ -371,38 +371,30 @@ export async function checkAndCompleteExecutedRule(
       },
     });
 
-    if (failedActions > 0) {
-      await prisma.executedRule.update({
-        where: { id: executedRuleId },
-        data: {
-          status: ExecutedRuleStatus.ERROR,
-          reason: "One or more scheduled actions failed",
-        },
-      });
-
-      log.info("ExecutedRule errored - some scheduled actions failed", {
-        executedRuleId,
-        failedActions,
-      });
-    } else {
-      // A delayed success cannot resolve an earlier failure of an immediate action.
-      const completed = await prisma.executedRule.updateMany({
-        where: {
-          id: executedRuleId,
-          status: ExecutedRuleStatus.APPLYING,
-          actionItems: { none: unfinishedActionFilter },
-        },
-        data: { status: ExecutedRuleStatus.APPLIED },
-      });
-      if (!completed.count) {
-        // A retry owns APPLYING while its previous failures are still visible.
-        await recoverAbandonedRule(executedRuleId);
-        return;
-      }
-
-      log.info("Completed ExecutedRule - all scheduled actions finished", {
-        executedRuleId,
-      });
+    // Neither outcome may release a live retry while it owns unfinished work.
+    const completed = await prisma.executedRule.updateMany({
+      where: {
+        id: executedRuleId,
+        status: failedActions
+          ? { in: [ExecutedRuleStatus.APPLYING, ExecutedRuleStatus.APPLIED] }
+          : ExecutedRuleStatus.APPLYING,
+        actionItems: { none: unfinishedImmediateActionFilter },
+      },
+      data: failedActions
+        ? {
+            status: ExecutedRuleStatus.ERROR,
+            reason: "One or more scheduled actions failed",
+          }
+        : { status: ExecutedRuleStatus.APPLIED },
+    });
+    if (!completed.count) {
+      await recoverAbandonedRule(executedRuleId);
+      return;
     }
+
+    log.info("Finished scheduled actions for rule", {
+      executedRuleId,
+      failedActions,
+    });
   }
 }

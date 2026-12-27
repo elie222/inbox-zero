@@ -59,7 +59,7 @@ describe("executor", () => {
       mockExecutedActionCreate();
       mockExecutedRuleFind();
       mockCompletionCounts({ pendingActions: 0, failedActions: 0 });
-      mockExecutedRuleUpdate(ExecutedRuleStatus.APPLIED);
+      mockExecutedRuleUpdate();
 
       const result = await executeScheduledAction(
         mockScheduledAction,
@@ -80,7 +80,6 @@ describe("executor", () => {
         data: {
           status: ScheduledActionStatus.COMPLETED,
           executedAt: expect.any(Date),
-          executedActionId: "executed-action-123",
         },
       });
       expect(prisma.executedAction.update).toHaveBeenCalledWith({
@@ -99,7 +98,7 @@ describe("executor", () => {
       mockExecutedActionCreate({ type: ActionType.REPLY });
       mockExecutedRuleFind();
       mockCompletionCounts({ pendingActions: 0, failedActions: 0 });
-      mockExecutedRuleUpdate(ExecutedRuleStatus.APPLIED);
+      mockExecutedRuleUpdate();
       vi.mocked(runActionFunction).mockResolvedValue({
         sentMessageIds: ["sent-message-1"],
       });
@@ -112,6 +111,7 @@ describe("executor", () => {
 
       expect(prisma.executedAction.create).toHaveBeenCalledWith({
         data: expect.objectContaining({
+          scheduledAction: { connect: { id: "scheduled-action-123" } },
           executionStartedAt: expect.any(Date),
         }),
       });
@@ -131,7 +131,7 @@ describe("executor", () => {
       mockExecutedActionCreate({ type: ActionType.FORWARD });
       mockExecutedRuleFind();
       mockCompletionCounts({ pendingActions: 0, failedActions: 0 });
-      mockExecutedRuleUpdate(ExecutedRuleStatus.APPLIED);
+      mockExecutedRuleUpdate();
       vi.mocked(runActionFunction).mockResolvedValue({
         skipped: true,
         reason: "NO_NEW_FORWARD_RECIPIENTS",
@@ -196,7 +196,7 @@ describe("executor", () => {
       );
       mockExecutedRuleFind();
       mockCompletionCounts({ pendingActions: 0, failedActions: 0 });
-      mockExecutedRuleUpdate(ExecutedRuleStatus.APPLIED);
+      mockExecutedRuleUpdate();
 
       await executeScheduledAction(
         scheduledAction,
@@ -243,7 +243,7 @@ describe("executor", () => {
       });
       mockExecutedRuleFind();
       mockCompletionCounts({ pendingActions: 0, failedActions: 0 });
-      mockExecutedRuleUpdate(ExecutedRuleStatus.APPLIED);
+      mockExecutedRuleUpdate();
 
       await executeScheduledAction(
         scheduledActionWithAttachments,
@@ -265,7 +265,7 @@ describe("executor", () => {
       (emailProvider.getMessage as any).mockResolvedValueOnce(null);
       mockScheduledActionUpdate(ScheduledActionStatus.COMPLETED);
       mockCompletionCounts({ pendingActions: 0, failedActions: 0 });
-      mockExecutedRuleUpdate(ExecutedRuleStatus.APPLIED);
+      mockExecutedRuleUpdate();
 
       const result = await executeScheduledAction(
         mockScheduledAction,
@@ -282,7 +282,6 @@ describe("executor", () => {
         data: {
           status: ScheduledActionStatus.COMPLETED,
           executedAt: expect.any(Date),
-          executedActionId: undefined,
         },
       });
       expectExecutedRuleStatus(ExecutedRuleStatus.APPLIED);
@@ -293,10 +292,7 @@ describe("executor", () => {
       mockExecutedActionCreate();
       mockExecutedRuleFind();
       mockCompletionCounts({ pendingActions: 0, failedActions: 1 });
-      mockExecutedRuleUpdate(
-        ExecutedRuleStatus.ERROR,
-        failedScheduledActionReason,
-      );
+      mockExecutedRuleUpdate();
       vi.mocked(runActionFunction).mockRejectedValue(
         Object.assign(new Error("Execution failed"), {
           code: "ErrorTimeout",
@@ -351,10 +347,7 @@ describe("executor", () => {
       mockExecutedActionCreate({ type: ActionType.NOTIFY_SENDER });
       mockExecutedRuleFind();
       mockCompletionCounts({ pendingActions: 0, failedActions: 1 });
-      mockExecutedRuleUpdate(
-        ExecutedRuleStatus.ERROR,
-        failedScheduledActionReason,
-      );
+      mockExecutedRuleUpdate();
       vi.mocked(runActionFunction).mockResolvedValue({
         success: false,
         errorCode: "SEND_FAILED",
@@ -403,7 +396,7 @@ describe("executor", () => {
       mockExecutedActionCreate({ type: ActionType.NOTIFY_SENDER });
       mockExecutedRuleFind();
       mockCompletionCounts({ pendingActions: 0, failedActions: 0 });
-      mockExecutedRuleUpdate(ExecutedRuleStatus.APPLIED);
+      mockExecutedRuleUpdate();
       vi.mocked(runActionFunction).mockResolvedValue({ skipped: true });
 
       const result = await executeScheduledAction(
@@ -421,7 +414,6 @@ describe("executor", () => {
         data: {
           status: ScheduledActionStatus.COMPLETED,
           executedAt: expect.any(Date),
-          executedActionId: "executed-action-123",
         },
       });
       expect(prisma.executedAction.update).toHaveBeenCalledWith({
@@ -438,10 +430,7 @@ describe("executor", () => {
     it("should handle account not found errors", async () => {
       mockScheduledActionUpdate(ScheduledActionStatus.FAILED);
       mockCompletionCounts({ pendingActions: 0, failedActions: 1 });
-      mockExecutedRuleUpdate(
-        ExecutedRuleStatus.ERROR,
-        failedScheduledActionReason,
-      );
+      mockExecutedRuleUpdate();
       vi.mocked(getEmailAccountWithAiAndTokens).mockResolvedValue(null);
 
       const result = await executeScheduledAction(
@@ -466,10 +455,7 @@ describe("executor", () => {
       mockExecutedActionCreate({ id: "executed-action-456" });
       mockExecutedRuleFind();
       mockCompletionCounts({ pendingActions: 0, failedActions: 2 });
-      mockExecutedRuleUpdate(
-        ExecutedRuleStatus.ERROR,
-        failedScheduledActionReason,
-      );
+      mockExecutedRuleUpdate();
 
       const result = await executeScheduledAction(
         mockScheduledAction,
@@ -606,47 +592,13 @@ function mockCompletionCounts({
   }
 }
 
-function mockExecutedRuleUpdate(
-  status: ExecutedRuleStatus,
-  reason: string | null = null,
-) {
-  if (status === ExecutedRuleStatus.APPLIED) {
-    prisma.executedRule.updateMany.mockResolvedValue({ count: 1 });
-    return;
-  }
-  prisma.executedRule.update.mockResolvedValue({
-    id: "rule-123",
-    createdAt: new Date(),
-    updatedAt: new Date(),
-    messageId: "msg-123",
-    threadId: "thread-123",
-    emailAccountId: "account-123",
-    status,
-    automated: true,
-    reason,
-    ruleId: null,
-    matchMetadata: null,
-  });
+function mockExecutedRuleUpdate() {
+  prisma.executedRule.updateMany.mockResolvedValue({ count: 1 });
 }
 
 function expectExecutedRuleStatus(status: ExecutedRuleStatus, reason?: string) {
-  if (status === ExecutedRuleStatus.APPLIED) {
-    expect(prisma.executedRule.updateMany).toHaveBeenCalledWith({
-      where: {
-        id: "rule-123",
-        status: ExecutedRuleStatus.APPLYING,
-        actionItems: {
-          none: {
-            OR: [{ executionStatus: "FAILED" }, { executionStatus: null }],
-          },
-        },
-      },
-      data: { status },
-    });
-    return;
-  }
-  expect(prisma.executedRule.update).toHaveBeenCalledWith({
-    where: { id: "rule-123" },
+  expect(prisma.executedRule.updateMany).toHaveBeenCalledWith({
+    where: expect.objectContaining({ id: "rule-123" }),
     data: reason ? { status, reason } : { status },
   });
 }

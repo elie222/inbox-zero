@@ -1,4 +1,4 @@
-import { unfinishedActionFilter } from "@/utils/ai/executed-action-outcome";
+import { unfinishedImmediateActionFilter } from "@/utils/ai/choose-rule/rule-claim";
 import {
   ActionType,
   ExecutedActionStatus,
@@ -49,21 +49,15 @@ export async function retryFailedRuleActions({
 
   const executedRule = await prisma.executedRule.findUnique({
     where: { id: executedRuleId },
-    include: { actionItems: true },
+    include: { actionItems: { where: unfinishedImmediateActionFilter } },
   });
   if (!executedRule) return null;
   if (executedRule.status !== ExecutedRuleStatus.ERROR) {
     return executedRule.status;
   }
 
-  const unfinishedActions = executedRule.actionItems.filter(
-    (action) =>
-      action.executionStatus === null ||
-      action.executionStatus === ExecutedActionStatus.FAILED,
-  );
-
   const actionsToRetry: ExecutedAction[] = [];
-  for (const action of unfinishedActions) {
+  for (const action of executedRule.actionItems) {
     if (ACTIONS_SAFE_TO_REPEAT.has(action.type)) {
       actionsToRetry.push(action);
     } else if (
@@ -122,7 +116,7 @@ export async function retryFailedRuleActions({
     where: {
       id: executedRule.id,
       OR: [
-        { actionItems: { some: unfinishedActionFilter } },
+        { actionItems: { some: unfinishedImmediateActionFilter } },
         {
           scheduledActions: { some: { status: ScheduledActionStatus.FAILED } },
         },

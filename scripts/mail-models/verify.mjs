@@ -79,8 +79,8 @@ try {
   // timeout or missing import must never count as detecting the regression.
   const mutations = {
     scheduledClaim: [
-      '["PENDING", "EXECUTING"]',
-      '["PENDING"]',
+      "scheduledAction: null",
+      "scheduledAction: undefined",
       "workerKeepsRule",
       "../../apps/web/utils/ai/choose-rule/rule-claim.ts",
       "ruleClaim",

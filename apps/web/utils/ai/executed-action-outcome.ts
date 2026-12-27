@@ -1,5 +1,5 @@
 import {
-  activeScheduledStatuses,
+  unfinishedImmediateActionFilter,
   ruleClaimCutoff,
 } from "@/utils/ai/choose-rule/rule-claim";
 import prisma from "@/utils/prisma";
@@ -12,21 +12,13 @@ import {
 import { getErrorMessage } from "@/utils/error";
 import type { Logger } from "@/utils/logger";
 
-export const unfinishedActionFilter = {
-  OR: [{ executionStatus: "FAILED" }, { executionStatus: null }],
-} satisfies Prisma.ExecutedActionWhereInput;
-
 export function recoverAbandonedRule(executedRuleId: string) {
   return prisma.executedRule.updateMany({
     where: {
       id: executedRuleId,
       status: "APPLYING",
       updatedAt: { lt: new Date(ruleClaimCutoff(Date.now())) },
-      actionItems: { some: unfinishedActionFilter },
-      // Starting a delayed action does not refresh its parent rule's timestamp.
-      scheduledActions: {
-        none: { status: { in: [...activeScheduledStatuses] } },
-      },
+      actionItems: { some: unfinishedImmediateActionFilter },
     },
     data: { status: "ERROR" },
   });
