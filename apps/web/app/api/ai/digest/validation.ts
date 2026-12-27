@@ -15,4 +15,4 @@ export const digestBody = z.object({
   }),
 });
 
-export type DigestBody = z.infer<typeof digestBody>;
+export type DigestBody = z.infer<typeof digestBody> & { scheduleId: string };

@@ -56,7 +56,10 @@ vi.mock("@/utils/ai/digest/summarize-email-for-digest", () => ({
 describe("digest route action ownership", () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    prisma.schedule.findUnique.mockResolvedValue({ id: "current" } as never);
+    prisma.schedule.findUnique.mockResolvedValue({
+      id: "current",
+      createdAt: new Date("2026-01-01"),
+    } as never);
 
     mockGetEmailAccountWithAi.mockResolvedValue({
       ...getEmailAccount(),
@@ -80,9 +83,21 @@ describe("digest route action ownership", () => {
   ])("skips queued items after disabling or replacing the schedule (%j)", async (schedule) => {
     prisma.schedule.findUnique.mockResolvedValue(schedule as never);
     prisma.executedAction.findFirst.mockResolvedValue({
+      createdAt: new Date("2026-01-02"),
       executedRule: { rule: { name: "Newsletters" } },
     } as never);
     const response = await POST(createRequest("owned-action-id", "current"));
+    expect(response.status).toBe(200);
+    expect(mockReserveDigestSummarySlot).not.toHaveBeenCalled();
+    expect(mockAiSummarizeEmailForDigest).not.toHaveBeenCalled();
+  });
+
+  it("skips a legacy job whose action predates the current schedule", async () => {
+    prisma.executedAction.findFirst.mockResolvedValue({
+      createdAt: new Date("2025-12-31"),
+      executedRule: { rule: { name: "Newsletters" } },
+    } as never);
+    const response = await POST(createRequest("legacy-action"));
     expect(response.status).toBe(200);
     expect(mockReserveDigestSummarySlot).not.toHaveBeenCalled();
     expect(mockAiSummarizeEmailForDigest).not.toHaveBeenCalled();
@@ -105,6 +120,7 @@ describe("digest route action ownership", () => {
         },
       },
       select: {
+        createdAt: true,
         executedRule: {
           select: {
             rule: {
@@ -121,8 +137,12 @@ describe("digest route action ownership", () => {
     expect(prisma.digestItem.upsert).not.toHaveBeenCalled();
   });
 
-  it("summarizes and stores an action belonging to the requested account", async () => {
+  it.each([
+    "current",
+    undefined,
+  ])("summarizes an owned action for a matching or legacy job (%s)", async (scheduleId) => {
     prisma.executedAction.findFirst.mockResolvedValue({
+      createdAt: new Date("2026-01-02"),
       executedRule: { rule: { name: "Newsletters" } },
     } as unknown as Awaited<
       ReturnType<typeof prisma.executedAction.findFirst>
@@ -132,7 +152,7 @@ describe("digest route action ownership", () => {
       items: [],
     } as unknown as Awaited<ReturnType<typeof prisma.digest.findFirst>>);
 
-    const response = await POST(createRequest("owned-action-id"));
+    const response = await POST(createRequest("owned-action-id", scheduleId));
 
     expect(response.status).toBe(200);
     expect(mockAiSummarizeEmailForDigest).toHaveBeenCalledWith(

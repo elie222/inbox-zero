@@ -571,7 +571,7 @@ const digest: ActionFunction<{ id?: string }> = async ({
   }
 
   const actionId = args.id;
-  await enqueueDigestItem({
+  return enqueueDigestItem({
     email,
     emailAccountId: emailAccount.id,
     actionId,

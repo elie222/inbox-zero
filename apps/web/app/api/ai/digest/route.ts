@@ -1,3 +1,4 @@
+import { getDigestCollectionSchedule } from "@/utils/digest/collection-schedule";
 import { NextResponse } from "next/server";
 import { digestBody } from "./validation";
 import prisma from "@/utils/prisma";
@@ -24,10 +25,7 @@ export const POST = withError(
 
       logger = logger.with({ emailAccountId, messageId: message.id });
 
-      const schedule = await prisma.schedule.findUnique({
-        where: { emailAccountId },
-        select: { id: true },
-      });
+      const schedule = await getDigestCollectionSchedule(emailAccountId);
       if (
         !schedule ||
         (body.scheduleId !== undefined && schedule.id !== body.scheduleId)
@@ -55,10 +53,20 @@ export const POST = withError(
         return new NextResponse("OK", { status: 200 });
       }
 
-      const ruleName = actionId
-        ? await getRuleNameByExecutedAction(actionId, emailAccountId)
+      const action = actionId
+        ? await getDigestAction(actionId, emailAccountId)
         : null;
 
+      // Legacy jobs have no schedule ID. The original action must belong
+      // to the current schedule's lifetime.
+      if (
+        body.scheduleId === undefined &&
+        action &&
+        action.createdAt <= schedule.createdAt
+      ) {
+        return new NextResponse("OK", { status: 200 });
+      }
+      const ruleName = action?.executedRule.rule?.name;
       if (!ruleName) {
         logger.warn("Rule name not found for executed action", { actionId });
         return new NextResponse("OK", { status: 200 });
@@ -132,11 +140,8 @@ export const POST = withError(
   }),
 );
 
-async function getRuleNameByExecutedAction(
-  actionId: string,
-  emailAccountId: string,
-): Promise<string | null | undefined> {
-  const executedAction = await prisma.executedAction.findFirst({
+async function getDigestAction(actionId: string, emailAccountId: string) {
+  return prisma.executedAction.findFirst({
     where: {
       id: actionId,
       executedRule: {
@@ -144,6 +149,7 @@ async function getRuleNameByExecutedAction(
       },
     },
     select: {
+      createdAt: true,
       executedRule: {
         select: {
           rule: {
@@ -155,6 +161,4 @@ async function getRuleNameByExecutedAction(
       },
     },
   });
-
-  return executedAction?.executedRule?.rule?.name;
 }
