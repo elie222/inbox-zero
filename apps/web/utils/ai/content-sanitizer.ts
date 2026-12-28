@@ -52,7 +52,11 @@ export function emailToContentForAI(
   );
 }
 
-function sanitizeNode($: CheerioAPI, node: SanitizableNode) {
+function sanitizeNode(
+  $: CheerioAPI,
+  node: SanitizableNode,
+  zeroFont = false,
+) {
   node.contents().each((_index, child) => {
     if (child.type === "comment") {
       $(child).remove();
@@ -60,23 +64,27 @@ function sanitizeNode($: CheerioAPI, node: SanitizableNode) {
     }
 
     if (child.type === "text") {
-      child.data = stripHiddenText(child.data);
+      if (zeroFont) $(child).remove();
+      else child.data = stripHiddenText(child.data);
       return;
     }
 
     if (child.type !== "tag") return;
 
     const style = $(child).attr("style");
-    if (style && hasHiddenInlineStyle(style)) {
+    const visibility = style ? inlineVisibility(style, zeroFont) : zeroFont;
+    if (visibility === "hidden") {
       $(child).remove();
       return;
     }
 
-    sanitizeNode($, $(child));
+    sanitizeNode($, $(child), visibility);
   });
 }
 
-function hasHiddenInlineStyle(style: string) {
+function inlineVisibility(style: string, inheritedZero: boolean) {
+  let zeroFont = inheritedZero;
+  let important = false;
   const declarations = style
     .split(";")
     .map((declaration) => declaration.trim())
@@ -93,12 +101,25 @@ function hasHiddenInlineStyle(style: string) {
       .toLowerCase();
     const normalizedValue = normalizeStyleValue(value);
 
-    if (property === "display" && normalizedValue === "none") return true;
-    if (property === "visibility" && normalizedValue === "hidden") return true;
-    if (property === "font-size" && isZeroLength(normalizedValue)) return true;
+    if (property === "display" && normalizedValue === "none") return "hidden";
+    if (property === "visibility" && normalizedValue === "hidden") return "hidden";
+    if (property !== "font-size") continue;
+
+    // Newsletter columns often reset a zero-sized wrapper with an absolute
+    // size. Percentages and em still resolve against the parent's zero.
+    const isImportant = /!important\s*$/.test(value);
+    if (important && !isImportant) continue;
+    const size = value.replace(/\s*!important\s*$/, "");
+    if (isZeroLength(normalizedValue)) zeroFont = true;
+    else if (/^(?:\d*\.)?\d+(?:px|pt|pc|in|cm|mm|q|rem)$/.test(size))
+      zeroFont = false;
+    else if (/^(?:\d*\.)?\d+(?:em|%)$|^(?:inherit|unset)$/.test(size))
+      zeroFont = inheritedZero;
+    else continue;
+    important = isImportant;
   }
 
-  return false;
+  return zeroFont;
 }
 
 function normalizeStyleValue(value: string) {
