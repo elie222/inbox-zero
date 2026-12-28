@@ -948,6 +948,30 @@ describe("getFilableAttachments", () => {
     expect(getFilableAttachments(message)).toEqual([documentAttachment]);
   });
 
+  it("excludes body-referenced inline images of any image type", () => {
+    const inlineSvg = {
+      ...createAttachment({
+        attachmentId: "attachment-1",
+        filename: "logo.svg",
+        mimeType: "image/svg+xml",
+      }),
+      headers: {
+        "content-description": "",
+        "content-disposition": 'inline; filename="logo.svg"',
+        "content-id": "<logo-svg>",
+        "content-transfer-encoding": "base64",
+        "content-type": 'image/svg+xml; name="logo.svg"',
+      },
+    };
+
+    const message = getMockParsedMessage({
+      attachments: [inlineSvg],
+      textHtml: '<p>Hi</p><img src="cid:logo-svg">',
+    });
+
+    expect(getFilableAttachments(message)).toEqual([]);
+  });
+
   it("keeps inline-disposition documents without a Content-ID", () => {
     const documentAttachment = {
       ...createAttachment({

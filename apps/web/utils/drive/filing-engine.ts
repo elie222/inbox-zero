@@ -9,6 +9,7 @@ import {
   extractHtmlContentIds,
   isEmbeddedInlineAttachment,
 } from "@/utils/attachments/inline";
+import { normalizeContentId } from "@inboxzero/mail-ui/inline-images";
 import {
   createAndSaveFilingFolder,
   type FolderPathParent,
@@ -414,15 +415,27 @@ export function getFilableAttachments(message: ParsedMessage): Attachment[] {
       ?.trim()
       .toLowerCase();
 
+    const inline = contentDispositionType === "inline";
+    const contentId = attachment.headers?.["content-id"];
+    // The reader lists body-referenced non-raster images (e.g. SVG) as
+    // downloadable, but they are still part of the message, not documents.
+    const normalizedContentId = normalizeContentId(contentId);
+    const referencedInBody =
+      inline &&
+      !!normalizedContentId &&
+      !!htmlContentIds?.has(normalizedContentId);
+
     return (
+      !referencedInBody &&
       !isEmbeddedInlineAttachment({
-        inline: contentDispositionType === "inline",
+        inline,
         mimeType: attachment.mimeType,
-        contentId: attachment.headers?.["content-id"],
+        contentId,
         html: message.textHtml,
         text: message.textPlain,
         htmlContentIds,
-      }) && !isCalendarInviteAttachment(attachment)
+      }) &&
+      !isCalendarInviteAttachment(attachment)
     );
   });
 }
