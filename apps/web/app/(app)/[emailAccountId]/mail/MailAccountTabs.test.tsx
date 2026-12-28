@@ -30,9 +30,40 @@ Element.prototype.scrollIntoView = vi.fn();
 afterEach(() => {
   cleanup();
   vi.clearAllMocks();
+  vi.unstubAllGlobals();
 });
 
 describe("MailAccountTabs", () => {
+  it("applies only a new order of the same accounts without refetching or saving", () => {
+    let listener!: (message: MessageEvent) => void;
+    vi.stubGlobal(
+      "BroadcastChannel",
+      class {
+        set onmessage(handler: (message: MessageEvent) => void) {
+          listener = handler;
+        }
+        close = vi.fn();
+      },
+    );
+    renderTabs();
+    for (const data of [
+      "saved",
+      ["second"],
+      ["first", "first"],
+      ["second", "unknown"],
+      ["first", "second"],
+    ]) {
+      listener(new MessageEvent("message", { data }));
+    }
+    expect(mutate).not.toHaveBeenCalled();
+    listener(new MessageEvent("message", { data: ["second", "first"] }));
+    expect(mutate).toHaveBeenCalledExactlyOnceWith(
+      { emailAccounts: [accounts[1], accounts[0]] },
+      { revalidate: false },
+    );
+    expect(reorder).not.toHaveBeenCalled();
+  });
+
   it("previews and saves the new order without activating a different inbox", () => {
     const { second, onSelect } = renderTabs();
     fireEvent.pointerDown(second, { button: 0, clientX: 200 });

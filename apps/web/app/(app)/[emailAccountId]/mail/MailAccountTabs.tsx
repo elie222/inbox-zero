@@ -3,7 +3,7 @@
 import { useLingui } from "@lingui/react/macro";
 import { LayersIcon } from "lucide-react";
 import { motion } from "motion/react";
-import { memo, useEffect, type ReactNode } from "react";
+import { memo, useEffect, type PointerEvent, type ReactNode } from "react";
 import type { GetEmailAccountsResponse } from "@/app/api/user/email-accounts/route";
 import { ProfileImage } from "@/components/ProfileImage";
 import { Button } from "@/components/ui/button";
@@ -79,7 +79,9 @@ export const MailAccountTabs = memo(function MailAccountTabs({
               "flex shrink-0 select-none [&_img]:pointer-events-none",
               drag?.id === account.id && "opacity-40",
             )}
-            onPointerDown={(event) => trackAccountPress(event, account.id)}
+            onPointerDown={(event: PointerEvent<HTMLDivElement>) =>
+              trackAccountPress(event, account.id)
+            }
           >
             <AccountTab
               active={activeAccountId === account.id}

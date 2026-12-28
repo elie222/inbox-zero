@@ -11,7 +11,6 @@ import { useDragReorder } from "./use-drag-reorder";
 
 type Accounts = GetEmailAccountsResponse["emailAccounts"];
 type Axis = "horizontal" | "vertical";
-const orderChannel = "inbox-zero-account-order";
 
 export function useAccountReorder(accounts: Accounts, axis: Axis) {
   const { t } = useLingui();
@@ -19,17 +18,34 @@ export function useAccountReorder(accounts: Accounts, axis: Axis) {
   const listRef = useRef<HTMLDivElement>(null);
   const { drag, suppressClickRef, trackPress } = useDragReorder();
 
-  // Electron keeps a separate, already-loaded page for each inbox. Refresh
-  // their account shortcuts and menus as well as the visible tab strip.
+  // Electron keeps one page per inbox. Apply the saved order in other
+  // views without triggering a separate account fetch in each one.
   useEffect(() => {
-    if (axis !== "horizontal" || typeof BroadcastChannel === "undefined")
+    if (
+      !data ||
+      axis !== "horizontal" ||
+      typeof BroadcastChannel === "undefined"
+    )
       return;
-    const channel = new BroadcastChannel(orderChannel);
-    channel.onmessage = () => {
-      mutate();
+    const current = data.emailAccounts.map(({ id }) => id);
+    const scope = orderChannel(current);
+    const channel = new BroadcastChannel(scope);
+    channel.onmessage = ({ data: ids }: MessageEvent<unknown>) => {
+      if (
+        !Array.isArray(ids) ||
+        ids.length !== current.length ||
+        !ids.every((id) => typeof id === "string") ||
+        ids.every((id, index) => id === current[index]) ||
+        orderChannel(ids) !== scope
+      )
+        return;
+      mutate(
+        { ...data, emailAccounts: orderAccounts(data.emailAccounts, ids) },
+        { revalidate: false },
+      );
     };
     return () => channel.close();
-  }, [axis, mutate]);
+  }, [axis, data, mutate]);
 
   async function saveOrder(emailAccountIds: string[]) {
     if (data) {
@@ -50,8 +66,8 @@ export function useAccountReorder(accounts: Accounts, axis: Axis) {
         getActionErrorMessage(result ?? {}, t`Failed to save account order`),
       );
     } else if (typeof BroadcastChannel !== "undefined") {
-      const channel = new BroadcastChannel(orderChannel);
-      channel.postMessage("saved");
+      const channel = new BroadcastChannel(orderChannel(emailAccountIds));
+      channel.postMessage(emailAccountIds);
       channel.close();
     }
   }
@@ -79,6 +95,10 @@ export function useAccountReorder(accounts: Accounts, axis: Axis) {
     suppressClickRef,
     trackAccountPress,
   };
+}
+
+function orderChannel(ids: string[]) {
+  return `inbox-zero-account-order:${JSON.stringify([...ids].sort())}`;
 }
 
 function orderAccounts(accounts: Accounts, ids: string[]) {
