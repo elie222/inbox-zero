@@ -35,8 +35,8 @@ export async function followMailboxSignal(input: {
     let waitMs = INITIAL_RETRY_MS;
     try {
       await readMailboxSignal({ ...input, signal }, fetchImpl, () => {
+        // A partial response proves liveness, but the read can still fail.
         timeout.refresh();
-        retryMs = INITIAL_RETRY_MS;
       });
       retryMs = INITIAL_RETRY_MS;
     } catch (error) {

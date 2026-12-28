@@ -77,6 +77,47 @@ describe("mailbox change signals", () => {
     }
   });
 
+  it("keeps backing off when every connection sends a heartbeat then fails", async () => {
+    vi.useFakeTimers();
+    const parent = new AbortController();
+    const heartbeat = new TextEncoder().encode(
+      "event: heartbeat\ndata: {}\n\n",
+    );
+    const fetchImpl = vi.fn(
+      async () =>
+        new Response(
+          new ReadableStream<Uint8Array>({
+            start(controller) {
+              controller.enqueue(heartbeat);
+            },
+            pull(controller) {
+              controller.error(new Error("Connection dropped"));
+            },
+          }),
+        ),
+    );
+    const following = followMailboxSignal({
+      origin: "https://mail.example",
+      accountId: "acc-1",
+      cookieHeader: () => "",
+      signal: parent.signal,
+      onChange: vi.fn(),
+      fetchImpl,
+    });
+    try {
+      await vi.advanceTimersByTimeAsync(1000);
+      expect(fetchImpl).toHaveBeenCalledTimes(2);
+      await vi.advanceTimersByTimeAsync(1999);
+      expect(fetchImpl).toHaveBeenCalledTimes(2);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(fetchImpl).toHaveBeenCalledTimes(3);
+    } finally {
+      parent.abort();
+      await following;
+      vi.useRealTimers();
+    }
+  });
+
   it("ignores heartbeats and other accounts' event names", () => {
     expect(
       consumeMailboxSignalBuffer("event: heartbeat\ndata: {}\n\n").changed,
