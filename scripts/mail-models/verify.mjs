@@ -56,6 +56,7 @@ const models = {
   undo: 9,
   handoff: 28,
   sync: 18,
+  signalRetry: 8,
   projection: 16,
   preview: 11,
   read: 4,
@@ -90,6 +91,12 @@ try {
       "hideOnlySendingCopies",
     ],
     read: ["displaced === false", "true", "refusedStaysUnread", previewPolicy],
+    signalRetry: [
+      "input.timedOut || !input.abortError",
+      "!input.abortError",
+      "retryOnlyLiveFollowers",
+      "../../apps/desktop/src/mail-engine/mailbox-signal-policy.ts",
+    ],
     preview: [
       "!input.previewOpen",
       "true",

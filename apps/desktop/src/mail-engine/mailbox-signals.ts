@@ -1,6 +1,10 @@
+import { shouldRetryMailboxSignal } from "./mailbox-signal-policy";
+
 const INITIAL_RETRY_MS = 1000;
 const MAX_RETRY_MS = 30_000;
 const ACCOUNT_RESCAN_MS = 5000;
+// The server sends heartbeats every 25s. A socket can silently stall across sleep.
+const SIGNAL_SILENCE_MS = 60_000;
 const CHANGE_EVENT_LINES = new Set(["event: mailbox-change", "event: ready"]);
 
 export function consumeMailboxSignalBuffer(buffer: string) {
@@ -25,16 +29,31 @@ export async function followMailboxSignal(input: {
   const fetchImpl = input.fetchImpl ?? fetch;
   let retryMs = INITIAL_RETRY_MS;
   while (!input.signal.aborted) {
+    const connection = new AbortController();
+    const signal = AbortSignal.any([input.signal, connection.signal]);
+    const timeout = setTimeout(() => connection.abort(), SIGNAL_SILENCE_MS);
+    let waitMs = INITIAL_RETRY_MS;
     try {
-      await readMailboxSignal(input, fetchImpl);
+      await readMailboxSignal({ ...input, signal }, fetchImpl, () => {
+        timeout.refresh();
+        retryMs = INITIAL_RETRY_MS;
+      });
       retryMs = INITIAL_RETRY_MS;
-      if (input.signal.aborted) return;
-      await abortableDelay(INITIAL_RETRY_MS, input.signal);
     } catch (error) {
-      if (input.signal.aborted || isAbortError(error)) return;
-      await abortableDelay(retryMs, input.signal);
+      if (
+        !shouldRetryMailboxSignal({
+          stopped: input.signal.aborted,
+          timedOut: connection.signal.aborted,
+          abortError: error instanceof Error && error.name === "AbortError",
+        })
+      )
+        return;
+      waitMs = retryMs;
       retryMs = Math.min(retryMs * 2, MAX_RETRY_MS);
+    } finally {
+      clearTimeout(timeout);
     }
+    await abortableDelay(waitMs, input.signal);
   }
 }
 
@@ -152,6 +171,7 @@ async function readMailboxSignal(
     onChange: () => void;
   },
   fetchImpl: typeof fetch,
+  onActivity: () => void,
 ) {
   const url = new URL("/api/mail-stream", input.origin);
   url.searchParams.set("emailAccountId", input.accountId);
@@ -177,6 +197,7 @@ async function readMailboxSignal(
     while (!input.signal.aborted) {
       const { done, value } = await reader.read();
       if (done || input.signal.aborted) return;
+      onActivity();
       buffer += decoder.decode(value, { stream: true });
       const consumed = consumeMailboxSignalBuffer(buffer);
       buffer = consumed.rest;
@@ -244,10 +265,6 @@ function track(work: Set<Promise<void>>, pending: Promise<unknown>) {
   settled.finally(() => {
     work.delete(settled);
   });
-}
-
-function isAbortError(error: unknown) {
-  return error instanceof Error && error.name === "AbortError";
 }
 
 function abortError() {
