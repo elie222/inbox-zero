@@ -181,6 +181,12 @@ describe("mailbox change signals", () => {
       stream.close();
       await vi.advanceTimersByTimeAsync(1000);
       expect(fetchImpl).toHaveBeenCalledTimes(3);
+      // Only the failure after rotation exposes the stored retry delay.
+      stream.close();
+      await vi.advanceTimersByTimeAsync(999);
+      expect(fetchImpl).toHaveBeenCalledTimes(3);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(fetchImpl).toHaveBeenCalledTimes(4);
     } finally {
       parent.abort();
       stream?.error(new Error("Stopped"));
