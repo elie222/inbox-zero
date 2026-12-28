@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   fetchEmailAccounts,
   resetEmailAccountsInflight,
-  revalidateEmailAccounts,
+  fetchFreshEmailAccounts,
   subscribeEmailAccounts,
 } from "./fetch-email-accounts";
 
@@ -52,7 +52,7 @@ describe("fetchEmailAccounts", () => {
       .mockReturnValueOnce(pending.promise)
       .mockResolvedValueOnce(saved);
     const first = fetchEmailAccounts();
-    const refresh = revalidateEmailAccounts(fetchEmailAccounts);
+    const refresh = fetchFreshEmailAccounts();
     pending.resolve({ emailAccounts: [...saved.emailAccounts].reverse() });
     await first;
     await expect(refresh).resolves.toEqual(saved);

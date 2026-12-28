@@ -24,10 +24,10 @@ export function fetchEmailAccounts(): Promise<GetEmailAccountsResponse> {
 }
 
 // A request started before a write may still return the previous order.
-// Wait for that request to release the shared fetch before revalidating SWR.
-export async function revalidateEmailAccounts(mutate: () => Promise<unknown>) {
+// Wait for that request to release the shared fetch before reading the saved order.
+export async function fetchFreshEmailAccounts() {
   if (inflight) await inflight.catch(() => undefined);
-  return mutate();
+  return fetchEmailAccounts();
 }
 
 export function subscribeEmailAccounts(

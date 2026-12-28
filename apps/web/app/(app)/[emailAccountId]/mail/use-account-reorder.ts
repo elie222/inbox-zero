@@ -7,14 +7,11 @@ import type { GetEmailAccountsResponse } from "@/app/api/user/email-accounts/rou
 import { useAccounts } from "@/hooks/useAccounts";
 import { reorderEmailAccountsAction } from "@/utils/actions/all-accounts";
 import { getActionErrorMessage } from "@/utils/error";
-import { revalidateEmailAccounts } from "@/utils/fetch-email-accounts";
+import { fetchFreshEmailAccounts } from "@/utils/fetch-email-accounts";
 import { useDragReorder } from "./use-drag-reorder";
 
 type Accounts = GetEmailAccountsResponse["emailAccounts"];
 type Axis = "horizontal" | "vertical";
-
-// Distinguish this page's own saves, including those made from the menu.
-const orderSource = Math.random().toString(36);
 
 export function useAccountReorder(accounts: Accounts, axis: Axis) {
   const { t } = useLingui();
@@ -23,28 +20,33 @@ export function useAccountReorder(accounts: Accounts, axis: Axis) {
   const scope = orderChannel(accounts.map(({ id }) => id));
   const { drag, suppressClickRef, trackPress } = useDragReorder(scope);
 
-  // A delayed response may describe an older commit. Only the server knows
-  // the final order, so coalesce invalidations for this set of accounts.
+  // Electron keeps one page per inbox. Apply the saved order in other
+  // views without triggering a separate account fetch in each one.
   useEffect(() => {
-    if (axis !== "horizontal" || typeof BroadcastChannel === "undefined")
+    if (
+      !data ||
+      axis !== "horizontal" ||
+      typeof BroadcastChannel === "undefined"
+    )
       return;
+    const current = data.emailAccounts.map(({ id }) => id);
     const channel = new BroadcastChannel(scope);
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    channel.onmessage = ({ data }) => {
+    channel.onmessage = ({ data: ids }: MessageEvent<unknown>) => {
       if (
-        data?.type !== "order-changed" ||
-        typeof data.source !== "string" ||
-        data.source === orderSource
+        !Array.isArray(ids) ||
+        ids.length !== current.length ||
+        !ids.every((id) => typeof id === "string") ||
+        ids.every((id, index) => id === current[index]) ||
+        orderChannel(ids) !== scope
       )
         return;
-      clearTimeout(timer);
-      timer = setTimeout(() => revalidateEmailAccounts(mutate), 100);
+      mutate(
+        { ...data, emailAccounts: orderAccounts(data.emailAccounts, ids) },
+        { revalidate: false },
+      );
     };
-    return () => {
-      channel.close();
-      clearTimeout(timer);
-    };
-  }, [axis, scope, mutate]);
+    return () => channel.close();
+  }, [axis, data, mutate, scope]);
 
   async function saveOrder(emailAccountIds: string[]) {
     if (data) {
@@ -59,17 +61,34 @@ export function useAccountReorder(accounts: Accounts, axis: Axis) {
     const result = await reorderEmailAccountsAction({ emailAccountIds }).catch(
       () => null,
     );
-    // A lost response can still mean the transaction committed.
-    revalidateEmailAccounts(mutate);
-    if (typeof BroadcastChannel !== "undefined") {
-      const channel = new BroadcastChannel(scope);
-      channel.postMessage({ type: "order-changed", source: orderSource });
-      channel.close();
-    }
     if (!result || result.serverError || result.validationErrors) {
       toast.error(
         getActionErrorMessage(result ?? {}, t`Failed to save account order`),
       );
+    }
+    if (!navigator.locks?.request || typeof BroadcastChannel === "undefined") {
+      mutate();
+      return;
+    }
+
+    // A response can arrive late or be lost after commit. Serialize the
+    // read and broadcast across windows, leaving the drag and write free.
+    try {
+      await navigator.locks.request(scope, async () => {
+        const saved = await fetchFreshEmailAccounts();
+        const ids = saved.emailAccounts.map(({ id }) => id);
+        if (orderChannel(ids) !== scope) {
+          await mutate();
+          return;
+        }
+        await mutate(saved, { revalidate: false });
+        const channel = new BroadcastChannel(scope);
+        channel.postMessage(ids);
+        channel.close();
+      });
+    } catch {
+      // Let SWR retry locally without publishing an unconfirmed order.
+      mutate();
     }
   }
 

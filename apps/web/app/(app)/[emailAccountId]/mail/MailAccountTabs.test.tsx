@@ -13,7 +13,8 @@ import { MailAccountTabs } from "./MailAccountTabs";
 
 (globalThis as { React?: typeof React }).React = React;
 
-const { reorder, mutate } = vi.hoisted(() => ({
+const { reorder, mutate, fetchAccounts } = vi.hoisted(() => ({
+  fetchAccounts: vi.fn(),
   reorder: vi.fn().mockResolvedValue({}),
   mutate: vi.fn(),
 }));
@@ -21,6 +22,7 @@ const { reorder, mutate } = vi.hoisted(() => ({
 vi.mock("@/utils/actions/all-accounts", () => ({
   reorderEmailAccountsAction: reorder,
 }));
+vi.mock("@/providers/swr-fetcher", () => ({ swrFetcher: fetchAccounts }));
 vi.mock("@/hooks/useAccounts", () => ({
   useAccounts: () => ({ data: { emailAccounts: accounts }, mutate }),
 }));
@@ -40,43 +42,52 @@ afterEach(() => {
 });
 
 describe("MailAccountTabs", () => {
-  it("coalesces peer notifications and reads the saved order instead of trusting message order", async () => {
+  it("only applies permutations of this account set and never fetches on a message", () => {
     const { receive } = mockOrderChannel();
     renderTabs();
-    receive("saved");
-    receive(["second", "first"]);
-    receive({ type: "order-changed" });
+    for (const data of [
+      "saved",
+      { type: "order-changed", source: "peer" },
+      ["second"],
+      ["first", "first"],
+      ["second", "unknown"],
+      ["first", "second"],
+    ])
+      receive(data);
     expect(mutate).not.toHaveBeenCalled();
-    receive({ type: "order-changed", source: "peer" });
-    receive({ type: "order-changed", source: "peer" });
-    await waitFor(() => expect(mutate).toHaveBeenCalledExactlyOnceWith());
+    receive(["second", "first"]);
+    expect(mutate).toHaveBeenCalledExactlyOnceWith(
+      { emailAccounts: [accounts[1], accounts[0]] },
+      { revalidate: false },
+    );
+    expect(fetchAccounts).not.toHaveBeenCalled();
     expect(reorder).not.toHaveBeenCalled();
   });
 
   it.each([
     "delayed",
     "lost",
-  ])("invalidates peer views after a %s save response", async (outcome) => {
-    const { postMessage, receive } = mockOrderChannel();
+  ])("shares only the server order after a %s save response", async (outcome) => {
+    const { postMessage } = mockOrderChannel();
     const save = Promise.withResolvers<object>();
     reorder.mockReturnValueOnce(save.promise);
+    // A different window has already committed the original order again.
+    fetchAccounts.mockResolvedValueOnce({ emailAccounts: accounts });
     const { second } = renderTabs();
     fireEvent.pointerDown(second, { button: 0, clientX: 200 });
     fireEvent.pointerMove(window, { clientX: 65 });
     fireEvent.pointerUp(window);
     expect(postMessage).not.toHaveBeenCalled();
-    receive({ type: "order-changed", source: "other-window" });
-    await waitFor(() => expect(mutate).toHaveBeenLastCalledWith());
     if (outcome === "lost") save.reject(new Error("Lost response"));
     else save.resolve({});
     await waitFor(() =>
-      expect(postMessage).toHaveBeenCalledExactlyOnceWith({
-        type: "order-changed",
-        source: expect.any(String),
-      }),
+      expect(postMessage).toHaveBeenCalledExactlyOnceWith(["first", "second"]),
     );
-    expect(mutate).toHaveBeenCalledTimes(3);
-    expect(mutate).toHaveBeenLastCalledWith();
+    expect(fetchAccounts).toHaveBeenCalledOnce();
+    expect(mutate).toHaveBeenLastCalledWith(
+      { emailAccounts: accounts },
+      { revalidate: false },
+    );
   });
 
   it("scrolls to the active account in the preview order", () => {
@@ -216,6 +227,11 @@ function renderTabs() {
 }
 
 function mockOrderChannel() {
+  vi.stubGlobal("navigator", {
+    locks: {
+      request: (_: string, callback: () => Promise<void>) => callback(),
+    },
+  });
   let listener!: (message: MessageEvent) => void;
   const postMessage = vi.fn();
   vi.stubGlobal(
