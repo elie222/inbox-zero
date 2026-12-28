@@ -422,6 +422,7 @@ export function getFilableAttachments(message: ParsedMessage): Attachment[] {
     const normalizedContentId = normalizeContentId(contentId);
     const referencedInBody =
       inline &&
+      attachment.mimeType.toLowerCase().startsWith("image/") &&
       !!normalizedContentId &&
       !!htmlContentIds?.has(normalizedContentId);
 

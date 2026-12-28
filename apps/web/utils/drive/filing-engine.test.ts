@@ -972,6 +972,30 @@ describe("getFilableAttachments", () => {
     expect(getFilableAttachments(message)).toEqual([]);
   });
 
+  it("keeps body-referenced inline documents", () => {
+    const documentAttachment = {
+      ...createAttachment({
+        attachmentId: "attachment-1",
+        filename: "statement.pdf",
+        mimeType: "application/pdf",
+      }),
+      headers: {
+        "content-description": "",
+        "content-disposition": 'inline; filename="statement.pdf"',
+        "content-id": "<doc1>",
+        "content-transfer-encoding": "base64",
+        "content-type": 'application/pdf; name="statement.pdf"',
+      },
+    };
+
+    const message = getMockParsedMessage({
+      attachments: [documentAttachment],
+      textHtml: '<p>Hi</p><img src="cid:doc1">',
+    });
+
+    expect(getFilableAttachments(message)).toEqual([documentAttachment]);
+  });
+
   it("keeps inline-disposition documents without a Content-ID", () => {
     const documentAttachment = {
       ...createAttachment({
