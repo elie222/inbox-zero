@@ -42,6 +42,30 @@ describe("fetchEmailAccounts", () => {
     await expect(second).resolves.toEqual({ emailAccounts: [] });
   });
 
+  it("keeps a new read active if a request from before the save finishes late", async () => {
+    const first = Promise.withResolvers<{ emailAccounts: unknown[] }>();
+    const fresh = Promise.withResolvers<{ emailAccounts: unknown[] }>();
+    swrFetcher
+      .mockReturnValueOnce(first.promise)
+      .mockReturnValueOnce(fresh.promise);
+    const listener = vi.fn();
+    const unsubscribe = subscribeEmailAccounts(listener);
+    try {
+      const before = fetchEmailAccounts();
+      resetEmailAccountsInflight();
+      const after = fetchEmailAccounts();
+      first.resolve({ emailAccounts: [] });
+      await before;
+      expect(listener).not.toHaveBeenCalled();
+      expect(fetchEmailAccounts()).toBe(after);
+      fresh.resolve({ emailAccounts: [{ id: "b" }, { id: "a" }] });
+      await after;
+      expect(listener).toHaveBeenCalledOnce();
+    } finally {
+      unsubscribe();
+    }
+  });
+
   it("starts a new request after the previous one settles", async () => {
     swrFetcher
       .mockResolvedValueOnce({ emailAccounts: [{ id: "a" }] })

@@ -8,16 +8,20 @@ const listeners = new Set<(data: GetEmailAccountsResponse) => void>();
 
 export function fetchEmailAccounts(): Promise<GetEmailAccountsResponse> {
   if (!inflight) {
-    inflight = (
+    const request = (
       swrFetcher(EMAIL_ACCOUNTS_KEY) as Promise<GetEmailAccountsResponse>
     )
       .then((data) => {
-        for (const listener of listeners) listener(data);
+        // A write may have invalidated this request while it was in flight.
+        if (inflight === request) {
+          for (const listener of listeners) listener(data);
+        }
         return data;
       })
       .finally(() => {
-        inflight = null;
+        if (inflight === request) inflight = null;
       });
+    inflight = request;
   }
 
   return inflight;

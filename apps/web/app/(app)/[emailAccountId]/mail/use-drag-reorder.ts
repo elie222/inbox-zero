@@ -13,7 +13,11 @@ export function useDragReorder<DragState extends BaseDragState>(
   scope?: string,
 ) {
   const suppressClickRef = useRef(false);
-  const tracking = useRef<{ scope?: string; cancel: () => void } | null>(null);
+  const tracking = useRef<{
+    scope?: string;
+    cancel: () => void;
+    abandon: () => void;
+  } | null>(null);
   const [drag, setDrag] = useState<DragState | null>(null);
   const dragRef = useRef<DragState | null>(null);
   const updateDrag = (next: DragState | null) => {
@@ -87,10 +91,12 @@ export function useDragReorder<DragState extends BaseDragState>(
       stop();
       suppressClickRef.current = false;
     };
-    const onKeyDown = (keyEvent: KeyboardEvent) => {
-      if (keyEvent.key !== "Escape" || !dragRef.current) return;
+    const abandon = () => {
       cancelled = true;
       endDrag(false);
+    };
+    const onKeyDown = (keyEvent: KeyboardEvent) => {
+      if (keyEvent.key === "Escape" && dragRef.current) abandon();
     };
 
     const stop = () => {
@@ -105,15 +111,15 @@ export function useDragReorder<DragState extends BaseDragState>(
     window.addEventListener("pointerup", onPointerUp);
     window.addEventListener("pointercancel", onPointerCancel);
     window.addEventListener("keydown", onKeyDown);
-    tracking.current = { scope, cancel: onPointerCancel };
+    tracking.current = { scope, cancel: onPointerCancel, abandon };
   };
 
-  useLayoutEffect(
-    () => () => {
-      if (tracking.current?.scope === scope) tracking.current?.cancel();
-    },
-    [scope],
-  );
+  // A membership change cancels the drop, but the held pointer can still
+  // produce a release click. Keep listening until pointerup or pointercancel.
+  useLayoutEffect(() => {
+    if (tracking.current?.scope !== scope) tracking.current?.abandon();
+  }, [scope]);
+  useLayoutEffect(() => () => tracking.current?.cancel(), []);
 
   return { drag, suppressClickRef, trackPress };
 }

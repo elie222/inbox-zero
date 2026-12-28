@@ -38,26 +38,26 @@ Element.prototype.scrollIntoView = vi.fn();
 afterEach(() => {
   cleanup();
   vi.clearAllMocks();
+  vi.useRealTimers();
   vi.unstubAllGlobals();
 });
 
 describe("MailAccountTabs", () => {
-  it("only applies permutations of this account set and never fetches on a message", () => {
+  it("applies queued confirmations in order and ignores other accounts", () => {
     const { receive } = mockDesktopOrder();
     renderTabs();
-    for (const data of [
-      ["second"],
-      ["first", "first"],
-      ["second", "unknown"],
-      ["first", "second"],
-    ])
+    for (const data of [["second"], ["first", "first"], ["second", "unknown"]])
       receive(data);
     expect(mutate).not.toHaveBeenCalled();
     receive(["second", "first"]);
-    expect(mutate).toHaveBeenCalledExactlyOnceWith(
-      { emailAccounts: [accounts[1], accounts[0]] },
-      { revalidate: false },
-    );
+    receive(["first", "second"]);
+    let snapshot = { emailAccounts: accounts };
+    for (const [update, options] of mutate.mock.calls) {
+      expect(options).toEqual({ revalidate: false });
+      snapshot = typeof update === "function" ? update(snapshot) : update;
+    }
+    expect(mutate).toHaveBeenCalledTimes(2);
+    expect(snapshot.emailAccounts).toEqual(accounts);
     expect(refresh).not.toHaveBeenCalled();
     expect(reorder).not.toHaveBeenCalled();
   });
@@ -79,9 +79,26 @@ describe("MailAccountTabs", () => {
     await waitFor(() => expect(refresh).toHaveBeenCalledExactlyOnceWith());
   });
 
+  it("checks for a commit during a stalled save and again when it returns", async () => {
+    vi.useFakeTimers();
+    mockDesktopOrder();
+    const save = Promise.withResolvers<object>();
+    reorder.mockReturnValueOnce(save.promise);
+    const { second } = renderTabs();
+    fireEvent.pointerDown(second, { button: 0, clientX: 200 });
+    fireEvent.pointerMove(window, { clientX: 65 });
+    fireEvent.pointerUp(window);
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(refresh).toHaveBeenCalledOnce();
+    save.resolve({});
+    await vi.advanceTimersByTimeAsync(0);
+    expect(refresh).toHaveBeenCalledTimes(2);
+    expect(reorder).toHaveBeenCalledOnce();
+  });
+
   it("revalidates locally if the desktop refresh fails", async () => {
     mockDesktopOrder();
-    refresh.mockResolvedValueOnce(false);
+    refresh.mockResolvedValueOnce(false).mockResolvedValueOnce(false);
     const { second } = renderTabs();
     fireEvent.pointerDown(second, { button: 0, clientX: 200 });
     fireEvent.pointerMove(window, { clientX: 65 });
@@ -107,21 +124,27 @@ describe("MailAccountTabs", () => {
     expect(target).toBe(second.closest("[data-account-id]"));
   });
 
-  it("abandons a drag when account membership changes", () => {
+  it("suppresses only the release click when membership changes mid-drag", async () => {
+    vi.useFakeTimers();
     const { second, rerender, onSelect } = renderTabs();
     fireEvent.pointerDown(second, { button: 0, clientX: 200 });
     fireEvent.pointerMove(window, { clientX: 65 });
     rerender(
       <MailAccountTabs
-        accounts={[accounts[0]]}
+        accounts={[...accounts, { ...accounts[0], id: "new", email: "third" }]}
         activeAccountId="first"
         onSelectAccount={onSelect}
         onSelectAll={onSelect}
       />,
     );
     fireEvent.pointerUp(window);
+    fireEvent.click(second);
     expect(reorder).not.toHaveBeenCalled();
+    expect(onSelect).not.toHaveBeenCalled();
     expect(document.body.style.cursor).toBe("");
+    await vi.advanceTimersByTimeAsync(0);
+    fireEvent.click(second);
+    expect(onSelect).toHaveBeenCalledWith("second");
   });
 
   it("previews and saves the new order without activating a different inbox", () => {

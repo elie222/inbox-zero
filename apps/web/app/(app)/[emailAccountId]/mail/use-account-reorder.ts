@@ -8,6 +8,7 @@ import { useAccounts } from "@/hooks/useAccounts";
 import { reorderEmailAccountsAction } from "@/utils/actions/all-accounts";
 import { getActionErrorMessage } from "@/utils/error";
 import { getInboxZeroDesktopApp } from "@/utils/desktop-app";
+import { resetEmailAccountsInflight } from "@/utils/fetch-email-accounts";
 import { useDragReorder } from "./use-drag-reorder";
 
 type Accounts = GetEmailAccountsResponse["emailAccounts"];
@@ -21,21 +22,37 @@ export function useAccountReorder(accounts: Accounts, axis: Axis) {
   const { drag, suppressClickRef, trackPress } = useDragReorder(scope);
 
   useEffect(() => {
-    if (!data || axis !== "horizontal") return;
-    const current = data.emailAccounts.map(({ id }) => id);
+    if (axis !== "horizontal") return;
     return getInboxZeroDesktopApp()?.onAccountOrder?.((ids) => {
-      if (
-        ids.length !== current.length ||
-        ids.every((id, index) => id === current[index]) ||
-        accountSet(ids) !== scope
-      )
-        return;
+      if (accountSet(ids) !== scope) return;
       mutate(
-        { ...data, emailAccounts: orderAccounts(data.emailAccounts, ids) },
+        (current) => {
+          if (
+            !current ||
+            accountSet(current.emailAccounts.map(({ id }) => id)) !== scope
+          )
+            return current;
+          return {
+            ...current,
+            emailAccounts: orderAccounts(current.emailAccounts, ids),
+          };
+        },
         { revalidate: false },
       );
     });
-  }, [axis, data, mutate, scope]);
+  }, [axis, mutate, scope]);
+
+  async function refreshOrder() {
+    const refresh = getInboxZeroDesktopApp()?.refreshAccountOrder;
+    if (refresh) {
+      // Retry a failed confirmation once for all windows. Never repeat the write.
+      for (let attempt = 0; attempt < 2; attempt++) {
+        if (await refresh().catch(() => false)) return;
+      }
+    }
+    resetEmailAccountsInflight();
+    await mutate();
+  }
 
   async function saveOrder(emailAccountIds: string[]) {
     if (data) {
@@ -47,20 +64,19 @@ export function useAccountReorder(accounts: Accounts, axis: Axis) {
         { revalidate: false },
       );
     }
+    // The action may commit while its response is stalled. Check once during
+    // a long wait and again on settlement in case the commit came later.
+    const timer = setTimeout(refreshOrder, 10_000);
     const result = await reorderEmailAccountsAction({ emailAccountIds }).catch(
       () => null,
     );
+    clearTimeout(timer);
     if (!result || result.serverError || result.validationErrors) {
       toast.error(
         getActionErrorMessage(result ?? {}, t`Failed to save account order`),
       );
     }
-    // A lost response can still mean the save committed. Only the desktop
-    // host reads and distributes the order across its loaded inboxes.
-    const refreshed = await getInboxZeroDesktopApp()
-      ?.refreshAccountOrder?.()
-      .catch(() => false);
-    if (!refreshed) mutate();
+    await refreshOrder();
   }
 
   const trackAccountPress = (event: PointerEvent<HTMLElement>, id: string) => {
