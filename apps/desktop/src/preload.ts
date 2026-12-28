@@ -9,6 +9,24 @@ ipcRenderer.on("desktop:open-settings", () => {
   else openSettingsPending = true;
 });
 
+// Only the isolated preload can grant refreshes. A stalled save and its
+// eventual response can each need one read and one retry.
+let orderChecks: { remaining: number; expires: number } | undefined;
+window.addEventListener(
+  "pointerdown",
+  (event) => {
+    if (
+      !event.isTrusted ||
+      event.button !== 0 ||
+      !(event.target instanceof Element)
+    )
+      return;
+    if (!event.target.closest("[data-account-id]")) return;
+    orderChecks = { remaining: 4, expires: performance.now() + 60_000 };
+  },
+  true,
+);
+
 contextBridge.exposeInMainWorld("inboxZeroDesktop", {
   setUnreadCount: (count: number) =>
     ipcRenderer.send("desktop:unread-count", count),
@@ -18,8 +36,12 @@ contextBridge.exposeInMainWorld("inboxZeroDesktop", {
     ipcRenderer.invoke("desktop:switch-inbox", path),
   signalInboxReady: (accountId: string) =>
     ipcRenderer.send("desktop:inbox-ready", accountId),
-  refreshAccountOrder: () =>
-    ipcRenderer.invoke("desktop:refresh-account-order"),
+  refreshAccountOrder: async () => {
+    if (!orderChecks?.remaining || performance.now() >= orderChecks.expires)
+      return false;
+    orderChecks.remaining--;
+    return ipcRenderer.invoke("desktop:refresh-account-order");
+  },
   onAccountOrder: (listener: (ids: string[]) => void) => {
     const handler = (_event: unknown, ids: string[]) => listener(ids);
     ipcRenderer.on("desktop:account-order", handler);
