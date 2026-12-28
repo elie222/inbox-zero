@@ -7,6 +7,18 @@ import { MailAccountTabs } from "./MailAccountTabs";
 
 (globalThis as { React?: typeof React }).React = React;
 
+const { reorder, mutate } = vi.hoisted(() => ({
+  reorder: vi.fn().mockResolvedValue({}),
+  mutate: vi.fn(),
+}));
+
+vi.mock("@/utils/actions/all-accounts", () => ({
+  reorderEmailAccountsAction: reorder,
+}));
+vi.mock("@/hooks/useAccounts", () => ({
+  useAccounts: () => ({ data: { emailAccounts: accounts }, mutate }),
+}));
+
 const accounts = [
   { id: "first", email: "first@example.com", image: null },
   { id: "second", email: "second@example.com", image: null },
@@ -15,9 +27,45 @@ const accounts = [
 // jsdom does not lay out, so it has no scrolling to stub over.
 Element.prototype.scrollIntoView = vi.fn();
 
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  vi.clearAllMocks();
+});
 
 describe("MailAccountTabs", () => {
+  it("previews and saves the new order without activating a different inbox", () => {
+    const { second, onSelect } = renderTabs();
+    fireEvent.pointerDown(second, { button: 0, clientX: 200 });
+    fireEvent.pointerMove(window, { clientX: 65 });
+    expect(screen.getAllByRole("button").map((tab) => tab.title)).toEqual([
+      "All accounts",
+      accounts[1].email,
+      accounts[0].email,
+    ]);
+    expect(reorder).not.toHaveBeenCalled();
+    fireEvent.pointerUp(window, { button: 0, clientX: 65 });
+    fireEvent.click(second);
+    expect(reorder).toHaveBeenCalledWith({
+      emailAccountIds: ["second", "first"],
+    });
+    expect(onSelect).not.toHaveBeenCalled();
+  });
+
+  it("cancels a drag on Escape, and keeps All fixed", () => {
+    const { second, onSelect } = renderTabs();
+    const all = screen.getByRole("button", { name: "All accounts" });
+    fireEvent.pointerDown(all, { button: 0, clientX: 10 });
+    fireEvent.pointerMove(window, { clientX: 210 });
+    fireEvent.pointerUp(window);
+    fireEvent.pointerDown(second, { button: 0, clientX: 200 });
+    fireEvent.pointerMove(window, { clientX: 50 });
+    fireEvent.keyDown(window, { key: "Escape" });
+    fireEvent.pointerUp(window);
+    expect(screen.getAllByRole("button")[2]).toBe(second);
+    expect(reorder).not.toHaveBeenCalled();
+    expect(onSelect).not.toHaveBeenCalled();
+  });
+
   it("shows a picked tab as selected while its inbox is still loading", () => {
     const onSelectAccount = vi.fn();
     render(
@@ -61,3 +109,26 @@ describe("MailAccountTabs", () => {
     ).toContain("bg-background");
   });
 });
+
+function renderTabs() {
+  const onSelect = vi.fn();
+  render(
+    <MailAccountTabs
+      accounts={accounts}
+      activeAccountId="first"
+      onSelectAccount={onSelect}
+      onSelectAll={onSelect}
+    />,
+  );
+  const items = document.querySelectorAll("[data-account-id]");
+  items.forEach((item, index) => {
+    Object.defineProperties(item, {
+      offsetLeft: { value: 50 + 110 * index },
+      offsetWidth: { value: 110 },
+    });
+  });
+  return {
+    second: screen.getByRole("button", { name: accounts[1].email }),
+    onSelect,
+  };
+}
