@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { getEmailAccount, createTestLogger } from "@/__tests__/helpers";
 import { aiGetCalendarAvailability } from "@/utils/ai/calendar/availability";
 import { getUnifiedCalendarAvailability } from "@/utils/calendar/unified-availability";
+import prisma from "@/utils/prisma";
 
 const { mockGenerateText, mockCreateGenerateText } = vi.hoisted(() => {
   const mockGenerateText = vi.fn();
@@ -39,7 +40,7 @@ vi.mock("@/utils/calendar/unified-availability", () => ({
 }));
 
 describe("aiGetCalendarAvailability", () => {
-  beforeEach(async () => {
+  beforeEach(() => {
     vi.clearAllMocks();
 
     mockGenerateText.mockImplementation(async ({ tools }) => {
@@ -53,7 +54,6 @@ describe("aiGetCalendarAvailability", () => {
       });
     });
 
-    const prisma = (await import("@/utils/prisma")).default;
     vi.mocked(prisma.calendarConnection.findMany).mockResolvedValue([
       {
         calendars: [
@@ -138,7 +138,6 @@ describe("aiGetCalendarAvailability", () => {
   });
 
   it("filters suggested times outside the default availability schedule", async () => {
-    const prisma = (await import("@/utils/prisma")).default;
     vi.mocked(prisma.availabilitySchedule.findFirst).mockResolvedValue({
       windows: [{ weekday: 1, startMinutes: 9 * 60, endMinutes: 17 * 60 }],
     } as Awaited<ReturnType<typeof prisma.availabilitySchedule.findFirst>>);
@@ -189,6 +188,84 @@ describe("aiGetCalendarAvailability", () => {
         },
       ],
     });
+  });
+
+  it.each([
+    { days: ["04", "05"], weekdays: null },
+    { days: ["05", "04"], weekdays: null },
+    { days: ["04", "05"], weekdays: [1, 2] },
+    { days: ["05", "04"], weekdays: [1, 2] },
+    { days: ["04", "05"], weekdays: [1] },
+  ])("retains conflicts and windows across checks %j", async ({
+    days,
+    weekdays,
+  }) => {
+    if (weekdays) {
+      vi.mocked(prisma.availabilitySchedule.findFirst).mockResolvedValue({
+        windows: weekdays.map((weekday) => ({
+          weekday,
+          startMinutes: 9 * 60,
+          endMinutes: 17 * 60,
+        })),
+      } as Awaited<ReturnType<typeof prisma.availabilitySchedule.findFirst>>);
+    }
+
+    const busy = {
+      start: "2026-05-04T10:00:00.000Z",
+      end: "2026-05-04T11:00:00.000Z",
+    };
+    const conflict = { start: "2026-05-04 10:30", end: "2026-05-04 11:00" };
+    const monday = { start: "2026-05-04 11:00", end: "2026-05-04 11:30" };
+    const tuesday = { start: "2026-05-05 10:30", end: "2026-05-05 11:00" };
+    mockGenerateText.mockImplementation(async ({ tools }) => {
+      for (const day of days) {
+        const busyPeriods = day === "04" ? [busy] : [];
+        vi.mocked(getUnifiedCalendarAvailability).mockResolvedValueOnce(
+          busyPeriods,
+        );
+        const checked = await tools.checkCalendarAvailability.execute({
+          timeMin: `2026-05-${day}T00:00:00.000Z`,
+          timeMax: `2026-05-${day}T23:59:59.000Z`,
+        });
+        expect(checked.busyPeriods).toEqual(busyPeriods);
+        if (weekdays) {
+          const open = weekdays.includes(day === "04" ? 1 : 2);
+          expect(checked.availabilityWindows).toEqual(
+            open
+              ? [
+                  {
+                    start: `2026-05-${day} 09:00`,
+                    end: `2026-05-${day} 17:00`,
+                  },
+                ]
+              : [],
+          );
+        }
+      }
+      await tools.returnSuggestedTimes.execute({
+        suggestedTimes: [conflict, monday, tuesday],
+      });
+    });
+
+    const result = await aiGetCalendarAvailability({
+      emailAccount: { ...getEmailAccount(), timezone: "UTC" },
+      messages: [
+        {
+          id: "msg-1",
+          from: "sender@example.com",
+          to: "user@example.com",
+          subject: "Meeting",
+          content: "Can we meet Monday or Tuesday?",
+          date: new Date("2026-04-30T08:48:00.000Z"),
+        },
+      ],
+      logger: createTestLogger(),
+      currentDate: new Date("2026-04-30T08:48:00.000Z"),
+    });
+
+    expect(result?.suggestedTimes).toEqual(
+      weekdays && !weekdays.includes(2) ? [monday] : [monday, tuesday],
+    );
   });
 
   it("filters suggested times inside the minimum-notice window", async () => {

@@ -162,8 +162,8 @@ ${threadContent}
   });
 
   let result: CalendarAvailabilityContext | null = null;
-  let lastBusyPeriods: BusyPeriod[] = [];
-  let lastAvailabilityWindows: AvailabilityWindow[] | null = null;
+  const checkedBusyPeriods: BusyPeriod[] = [];
+  let checkedWindows: AvailabilityWindow[] | null = null;
 
   await generateText({
     ...modelOptions,
@@ -204,8 +204,7 @@ ${threadContent}
               busyPeriods,
             });
 
-            lastBusyPeriods = busyPeriods;
-            lastAvailabilityWindows = defaultAvailabilitySchedule
+            const queryAvailabilityWindows = defaultAvailabilitySchedule
               ? expandWeeklyAvailability({
                   start: startDate,
                   end: endDate,
@@ -214,7 +213,7 @@ ${threadContent}
                 })
               : null;
 
-            const availabilityWindows = lastAvailabilityWindows?.map(
+            const availabilityWindows = queryAvailabilityWindows?.map(
               (window) => ({
                 start: formatInUserTimezone(
                   new Date(window.startTime),
@@ -228,6 +227,13 @@ ${threadContent}
                 ),
               }),
             );
+
+            // Each tool response covers one range, but suggestions can span several.
+            checkedBusyPeriods.push(...busyPeriods);
+            if (queryAvailabilityWindows) {
+              checkedWindows ??= [];
+              checkedWindows.push(...queryAvailabilityWindows);
+            }
 
             return availabilityWindows
               ? { busyPeriods, availabilityWindows }
@@ -246,8 +252,8 @@ ${threadContent}
             isAllowedSuggestedSlot({
               slot,
               timezone: userTimezone,
-              busyPeriods: lastBusyPeriods,
-              availabilityWindows: lastAvailabilityWindows,
+              busyPeriods: checkedBusyPeriods,
+              availabilityWindows: checkedWindows,
               currentDate,
               minimumNoticeMinutes: effectiveMinimumNoticeMinutes,
             }),
