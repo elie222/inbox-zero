@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   fetchEmailAccounts,
   resetEmailAccountsInflight,
+  revalidateEmailAccounts,
   subscribeEmailAccounts,
 } from "./fetch-email-accounts";
 
@@ -40,6 +41,22 @@ describe("fetchEmailAccounts", () => {
     resolveRequest({ emailAccounts: [] });
     await expect(first).resolves.toEqual({ emailAccounts: [] });
     await expect(second).resolves.toEqual({ emailAccounts: [] });
+  });
+
+  it("does not reuse an account read that started before a reorder", async () => {
+    const pending = Promise.withResolvers<{
+      emailAccounts: { id: string }[];
+    }>();
+    const saved = { emailAccounts: [{ id: "b" }, { id: "a" }] };
+    swrFetcher
+      .mockReturnValueOnce(pending.promise)
+      .mockResolvedValueOnce(saved);
+    const first = fetchEmailAccounts();
+    const refresh = revalidateEmailAccounts(fetchEmailAccounts);
+    pending.resolve({ emailAccounts: [...saved.emailAccounts].reverse() });
+    await first;
+    await expect(refresh).resolves.toEqual(saved);
+    expect(swrFetcher).toHaveBeenCalledTimes(2);
   });
 
   it("starts a new request after the previous one settles", async () => {

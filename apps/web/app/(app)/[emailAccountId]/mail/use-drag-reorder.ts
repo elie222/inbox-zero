@@ -1,6 +1,6 @@
 "use client";
 
-import { type PointerEvent, useEffect, useRef, useState } from "react";
+import { type PointerEvent, useLayoutEffect, useRef, useState } from "react";
 
 type BaseDragState = { id: string; order: string[] };
 
@@ -9,9 +9,11 @@ type BaseDragState = { id: string; order: string[] };
  * pointercancel abandons it, and the click that ends a drag is suppressed so it
  * doesn't also select the dragged item.
  */
-export function useDragReorder<DragState extends BaseDragState>() {
+export function useDragReorder<DragState extends BaseDragState>(
+  scope?: string,
+) {
   const suppressClickRef = useRef(false);
-  const stopTrackingRef = useRef<(() => void) | null>(null);
+  const tracking = useRef<{ scope?: string; cancel: () => void } | null>(null);
   const [drag, setDrag] = useState<DragState | null>(null);
   const dragRef = useRef<DragState | null>(null);
   const updateDrag = (next: DragState | null) => {
@@ -38,7 +40,7 @@ export function useDragReorder<DragState extends BaseDragState>() {
       commit: (order: string[]) => void;
     },
   ) => {
-    stopTrackingRef.current?.();
+    tracking.current?.cancel();
     if (event.button !== 0) return;
 
     const startPoint = { x: event.clientX, y: event.clientY };
@@ -96,20 +98,22 @@ export function useDragReorder<DragState extends BaseDragState>() {
       window.removeEventListener("pointerup", onPointerUp);
       window.removeEventListener("pointercancel", onPointerCancel);
       window.removeEventListener("keydown", onKeyDown);
-      stopTrackingRef.current = null;
+      tracking.current = null;
     };
 
     window.addEventListener("pointermove", onPointerMove);
     window.addEventListener("pointerup", onPointerUp);
     window.addEventListener("pointercancel", onPointerCancel);
     window.addEventListener("keydown", onKeyDown);
-    stopTrackingRef.current = () => {
-      endDrag(false);
-      stop();
-    };
+    tracking.current = { scope, cancel: onPointerCancel };
   };
 
-  useEffect(() => () => stopTrackingRef.current?.(), []);
+  useLayoutEffect(
+    () => () => {
+      if (tracking.current?.scope === scope) tracking.current?.cancel();
+    },
+    [scope],
+  );
 
   return { drag, suppressClickRef, trackPress };
 }

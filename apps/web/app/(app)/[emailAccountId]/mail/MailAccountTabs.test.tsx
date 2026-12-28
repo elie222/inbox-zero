@@ -1,7 +1,13 @@
 /** @vitest-environment jsdom */
 
 import React from "react";
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import {
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+} from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { MailAccountTabs } from "./MailAccountTabs";
 
@@ -34,34 +40,78 @@ afterEach(() => {
 });
 
 describe("MailAccountTabs", () => {
-  it("applies only a new order of the same accounts without refetching or saving", () => {
-    let listener!: (message: MessageEvent) => void;
-    vi.stubGlobal(
-      "BroadcastChannel",
-      class {
-        set onmessage(handler: (message: MessageEvent) => void) {
-          listener = handler;
-        }
-        close = vi.fn();
-      },
-    );
+  it("coalesces peer notifications and reads the saved order instead of trusting message order", async () => {
+    const { receive } = mockOrderChannel();
     renderTabs();
-    for (const data of [
-      "saved",
-      ["second"],
-      ["first", "first"],
-      ["second", "unknown"],
-      ["first", "second"],
-    ]) {
-      listener(new MessageEvent("message", { data }));
-    }
+    receive("saved");
+    receive(["second", "first"]);
+    receive({ type: "order-changed" });
     expect(mutate).not.toHaveBeenCalled();
-    listener(new MessageEvent("message", { data: ["second", "first"] }));
-    expect(mutate).toHaveBeenCalledExactlyOnceWith(
-      { emailAccounts: [accounts[1], accounts[0]] },
-      { revalidate: false },
-    );
+    receive({ type: "order-changed", source: "peer" });
+    receive({ type: "order-changed", source: "peer" });
+    await waitFor(() => expect(mutate).toHaveBeenCalledExactlyOnceWith());
     expect(reorder).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    "delayed",
+    "lost",
+  ])("invalidates peer views after a %s save response", async (outcome) => {
+    const { postMessage, receive } = mockOrderChannel();
+    const save = Promise.withResolvers<object>();
+    reorder.mockReturnValueOnce(save.promise);
+    const { second } = renderTabs();
+    fireEvent.pointerDown(second, { button: 0, clientX: 200 });
+    fireEvent.pointerMove(window, { clientX: 65 });
+    fireEvent.pointerUp(window);
+    expect(postMessage).not.toHaveBeenCalled();
+    receive({ type: "order-changed", source: "other-window" });
+    await waitFor(() => expect(mutate).toHaveBeenLastCalledWith());
+    if (outcome === "lost") save.reject(new Error("Lost response"));
+    else save.resolve({});
+    await waitFor(() =>
+      expect(postMessage).toHaveBeenCalledExactlyOnceWith({
+        type: "order-changed",
+        source: expect.any(String),
+      }),
+    );
+    expect(mutate).toHaveBeenCalledTimes(3);
+    expect(mutate).toHaveBeenLastCalledWith();
+  });
+
+  it("scrolls to the active account in the preview order", () => {
+    const { second, rerender, onSelect } = renderTabs();
+    fireEvent.pointerDown(second, { button: 0, clientX: 200 });
+    fireEvent.pointerMove(window, { clientX: 65 });
+    rerender(
+      <MailAccountTabs
+        accounts={accounts}
+        activeAccountId="second"
+        onSelectAccount={onSelect}
+        onSelectAll={onSelect}
+      />,
+    );
+    const target = vi
+      .mocked(Element.prototype.scrollIntoView)
+      .mock.contexts.at(-1);
+    expect(target).toBe(second.closest("[data-account-id]"));
+  });
+
+  it("abandons a drag when account membership changes", () => {
+    const { second, rerender, onSelect } = renderTabs();
+    fireEvent.pointerDown(second, { button: 0, clientX: 200 });
+    fireEvent.pointerMove(window, { clientX: 65 });
+    rerender(
+      <MailAccountTabs
+        accounts={[accounts[0]]}
+        activeAccountId="first"
+        onSelectAccount={onSelect}
+        onSelectAll={onSelect}
+      />,
+    );
+    fireEvent.pointerUp(window);
+    expect(reorder).not.toHaveBeenCalled();
+    expect(document.body.style.cursor).toBe("");
   });
 
   it("previews and saves the new order without activating a different inbox", () => {
@@ -143,7 +193,7 @@ describe("MailAccountTabs", () => {
 
 function renderTabs() {
   const onSelect = vi.fn();
-  render(
+  const { rerender } = render(
     <MailAccountTabs
       accounts={accounts}
       activeAccountId="first"
@@ -159,7 +209,27 @@ function renderTabs() {
     });
   });
   return {
+    rerender,
     second: screen.getByRole("button", { name: accounts[1].email }),
     onSelect,
+  };
+}
+
+function mockOrderChannel() {
+  let listener!: (message: MessageEvent) => void;
+  const postMessage = vi.fn();
+  vi.stubGlobal(
+    "BroadcastChannel",
+    class {
+      set onmessage(handler: (message: MessageEvent) => void) {
+        listener = handler;
+      }
+      postMessage = postMessage;
+      close = vi.fn();
+    },
+  );
+  return {
+    receive: (data: unknown) => listener(new MessageEvent("message", { data })),
+    postMessage,
   };
 }

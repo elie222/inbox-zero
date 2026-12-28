@@ -7,45 +7,44 @@ import type { GetEmailAccountsResponse } from "@/app/api/user/email-accounts/rou
 import { useAccounts } from "@/hooks/useAccounts";
 import { reorderEmailAccountsAction } from "@/utils/actions/all-accounts";
 import { getActionErrorMessage } from "@/utils/error";
+import { revalidateEmailAccounts } from "@/utils/fetch-email-accounts";
 import { useDragReorder } from "./use-drag-reorder";
 
 type Accounts = GetEmailAccountsResponse["emailAccounts"];
 type Axis = "horizontal" | "vertical";
 
+// Distinguish this page's own saves, including those made from the menu.
+const orderSource = Math.random().toString(36);
+
 export function useAccountReorder(accounts: Accounts, axis: Axis) {
   const { t } = useLingui();
   const { data, mutate } = useAccounts();
   const listRef = useRef<HTMLDivElement>(null);
-  const { drag, suppressClickRef, trackPress } = useDragReorder();
+  const scope = orderChannel(accounts.map(({ id }) => id));
+  const { drag, suppressClickRef, trackPress } = useDragReorder(scope);
 
-  // Electron keeps one page per inbox. Apply the saved order in other
-  // views without triggering a separate account fetch in each one.
+  // A delayed response may describe an older commit. Only the server knows
+  // the final order, so coalesce invalidations for this set of accounts.
   useEffect(() => {
-    if (
-      !data ||
-      axis !== "horizontal" ||
-      typeof BroadcastChannel === "undefined"
-    )
+    if (axis !== "horizontal" || typeof BroadcastChannel === "undefined")
       return;
-    const current = data.emailAccounts.map(({ id }) => id);
-    const scope = orderChannel(current);
     const channel = new BroadcastChannel(scope);
-    channel.onmessage = ({ data: ids }: MessageEvent<unknown>) => {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    channel.onmessage = ({ data }) => {
       if (
-        !Array.isArray(ids) ||
-        ids.length !== current.length ||
-        !ids.every((id) => typeof id === "string") ||
-        ids.every((id, index) => id === current[index]) ||
-        orderChannel(ids) !== scope
+        data?.type !== "order-changed" ||
+        typeof data.source !== "string" ||
+        data.source === orderSource
       )
         return;
-      mutate(
-        { ...data, emailAccounts: orderAccounts(data.emailAccounts, ids) },
-        { revalidate: false },
-      );
+      clearTimeout(timer);
+      timer = setTimeout(() => revalidateEmailAccounts(mutate), 100);
     };
-    return () => channel.close();
-  }, [axis, data, mutate]);
+    return () => {
+      channel.close();
+      clearTimeout(timer);
+    };
+  }, [axis, scope, mutate]);
 
   async function saveOrder(emailAccountIds: string[]) {
     if (data) {
@@ -60,15 +59,17 @@ export function useAccountReorder(accounts: Accounts, axis: Axis) {
     const result = await reorderEmailAccountsAction({ emailAccountIds }).catch(
       () => null,
     );
-    mutate();
+    // A lost response can still mean the transaction committed.
+    revalidateEmailAccounts(mutate);
+    if (typeof BroadcastChannel !== "undefined") {
+      const channel = new BroadcastChannel(scope);
+      channel.postMessage({ type: "order-changed", source: orderSource });
+      channel.close();
+    }
     if (!result || result.serverError || result.validationErrors) {
       toast.error(
         getActionErrorMessage(result ?? {}, t`Failed to save account order`),
       );
-    } else if (typeof BroadcastChannel !== "undefined") {
-      const channel = new BroadcastChannel(orderChannel(emailAccountIds));
-      channel.postMessage(emailAccountIds);
-      channel.close();
     }
   }
 

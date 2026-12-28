@@ -37,18 +37,19 @@ export const MailAccountTabs = memo(function MailAccountTabs({
   const selectedAccountId =
     pendingAccountId === undefined ? activeAccountId : pendingAccountId;
 
-  useEffect(() => {
-    const activeIndex =
-      activeAccountId === null
-        ? 0
-        : accounts.findIndex((account) => account.id === activeAccountId) + 1;
-    if (activeIndex === 0 && activeAccountId !== null) return;
+  const activeIndex =
+    activeAccountId === null
+      ? 0
+      : orderedAccounts.findIndex((account) => account.id === activeAccountId) +
+        1;
 
+  useEffect(() => {
+    if (activeIndex === 0 && activeAccountId !== null) return;
     tabsRef.current?.children[activeIndex]?.scrollIntoView({
       block: "nearest",
       inline: "nearest",
     });
-  }, [accounts, activeAccountId, tabsRef]);
+  }, [activeIndex, activeAccountId, tabsRef]);
 
   return (
     <nav
