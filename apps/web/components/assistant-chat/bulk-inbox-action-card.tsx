@@ -20,10 +20,9 @@ import { useBulkInboxActionJob } from "@/hooks/useBulkInboxActionJob";
 import { useAccount } from "@/providers/EmailAccountProvider";
 import { useChat } from "@/providers/ChatProvider";
 import {
-  cancelBulkInboxActionJob,
-  confirmAssistantBulkInboxAction,
-  dismissAssistantBulkInboxAction,
-} from "@/utils/actions/assistant-chat";
+  cancelBulkInboxActionJobRequest,
+  postAssistantConfirmationAction,
+} from "@/components/assistant-chat/confirm-action-client";
 import {
   ASSISTANT_CONFIRMATION_PROCESSING_LEASE_MS,
   type PendingBulkInboxActionToolOutput,
@@ -106,21 +105,26 @@ export function BulkInboxActionCard({
     setIsConfirming(true);
     setErrorMessage(null);
     try {
-      const result = await confirmAssistantBulkInboxAction(emailAccountId, {
-        chatId,
-        chatMessageId,
-        toolCallId,
-      });
-      const confirmedId = result?.data?.confirmationResult?.jobId;
-      if (result?.serverError || !confirmedId) {
+      const result = await postAssistantConfirmationAction<{
+        confirmationResult?: { jobId?: string };
+      }>(
+        emailAccountId,
+        {
+          actionType: "bulk_inbox_action",
+          chatId,
+          chatMessageId,
+          toolCallId,
+        },
+        "Couldn't start the cleanup. Try again.",
+      );
+      const confirmedId = result.data?.confirmationResult?.jobId;
+      if (result.error || !confirmedId) {
         setErrorMessage(
-          result?.serverError || "Couldn't start the cleanup. Try again.",
+          result.error || "Couldn't start the cleanup. Try again.",
         );
         return;
       }
       setConfirmedJobId(confirmedId);
-    } catch {
-      setErrorMessage("Couldn't start the cleanup. Try again.");
     } finally {
       setIsConfirming(false);
     }
@@ -131,18 +135,21 @@ export function BulkInboxActionCard({
     setIsDismissing(true);
     setErrorMessage(null);
     try {
-      const result = await dismissAssistantBulkInboxAction(emailAccountId, {
-        chatId,
-        chatMessageId,
-        toolCallId,
-      });
-      if (result?.serverError) {
-        setErrorMessage(result.serverError);
+      const result = await postAssistantConfirmationAction(
+        emailAccountId,
+        {
+          actionType: "dismiss_bulk_inbox_action",
+          chatId,
+          chatMessageId,
+          toolCallId,
+        },
+        "Couldn't cancel the cleanup. Try again.",
+      );
+      if (result.error) {
+        setErrorMessage(result.error);
         return;
       }
       setDismissed(true);
-    } catch {
-      setErrorMessage("Couldn't cancel the cleanup. Try again.");
     } finally {
       setIsDismissing(false);
     }
@@ -152,14 +159,16 @@ export function BulkInboxActionCard({
     if (!jobId) return;
     setIsStopping(true);
     try {
-      const result = await cancelBulkInboxActionJob(emailAccountId, { jobId });
-      if (result?.serverError) {
-        toastError({ description: result.serverError });
+      const result = await cancelBulkInboxActionJobRequest(
+        emailAccountId,
+        jobId,
+        "Could not stop this action. Try again.",
+      );
+      if (result.error) {
+        toastError({ description: result.error });
         return;
       }
       await mutate();
-    } catch {
-      toastError({ description: "Could not stop this action. Try again." });
     } finally {
       setIsStopping(false);
     }

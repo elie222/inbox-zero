@@ -2,6 +2,7 @@
 
 import { useEffect } from "react";
 import { claimAutomaticReload } from "@/utils/automatic-reload";
+import { CLEAR_OFFLINE_MAIL } from "@/utils/offline/mail-cache";
 import { reloadAtNextSafeMoment } from "@/utils/safe-reload";
 import type { DeploymentResponse } from "@/app/api/deployment/route";
 
@@ -35,6 +36,11 @@ export function DeploymentUpdateNotice() {
         )
           return;
         notified = true;
+        // Drop any cached shell HTML from this older deployment so the next
+        // navigation cannot fall back to stale Server Action IDs.
+        navigator.serviceWorker?.controller?.postMessage({
+          type: CLEAR_OFFLINE_MAIL,
+        });
         cancelPendingReload = reloadAtNextSafeMoment(() => {
           if (claimAutomaticReload()) window.location.reload();
           else notified = false;

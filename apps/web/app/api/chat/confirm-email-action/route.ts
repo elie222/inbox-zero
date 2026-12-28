@@ -6,6 +6,8 @@ import {
   confirmAssistantEmailActionForAccount,
   confirmAssistantSaveMemoryForAccount,
   confirmAssistantTrashThreadsForAccount,
+  dismissAssistantBulkInboxActionForAccount,
+  dismissAssistantTrashThreadsForAccount,
 } from "@/utils/actions/assistant-chat-confirmation";
 import { confirmAssistantActionRouteBody } from "@/utils/actions/assistant-chat.validation";
 import { withEmailAccount } from "@/utils/middleware";
@@ -14,8 +16,8 @@ import { getEmailAccountWithAi } from "@/utils/user/get";
 export const maxDuration = 120;
 const MOBILE_PENDING_ACTION_PERSIST_WAIT_MS = 10_000;
 
-// Mobile clients call this endpoint directly for all assistant confirmation cards;
-// web uses server actions.
+// Shared by web and mobile confirmation cards so long-lived tabs aren't broken
+// by Server Action ID skew across deployments.
 export const POST = withEmailAccount(
   "chat/confirm-email-action",
   async (request) => {
@@ -65,12 +67,32 @@ export const POST = withEmailAccount(
           await confirmAssistantBulkInboxActionForAccount(commonArgs);
         return NextResponse.json(result);
       }
+      case "dismiss_bulk_inbox_action": {
+        const result = await dismissAssistantBulkInboxActionForAccount({
+          chatId: data.chatId,
+          chatMessageId: data.chatMessageId,
+          toolCallId: data.toolCallId,
+          emailAccountId,
+          logger: request.logger,
+        });
+        return NextResponse.json(result);
+      }
       case "trash_threads":
       case "delete_drafts": {
         const result = await confirmAssistantTrashThreadsForAccount({
           ...commonArgs,
           expectedActionType: data.actionType,
           provider: user.account.provider,
+        });
+        return NextResponse.json(result);
+      }
+      case "dismiss_trash_threads": {
+        const result = await dismissAssistantTrashThreadsForAccount({
+          chatId: data.chatId,
+          chatMessageId: data.chatMessageId,
+          toolCallId: data.toolCallId,
+          emailAccountId,
+          logger: request.logger,
         });
         return NextResponse.json(result);
       }

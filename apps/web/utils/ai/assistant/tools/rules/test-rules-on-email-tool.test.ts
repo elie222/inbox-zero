@@ -1,7 +1,11 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import prisma from "@/utils/__mocks__/prisma";
 import { createTestLogger, getMockMessage } from "@/__tests__/helpers";
-import { ActionType, ExecutedRuleStatus } from "@/generated/prisma/enums";
+import {
+  ActionType,
+  ExecutedRuleStatus,
+  SystemType,
+} from "@/generated/prisma/enums";
 import { runRules } from "@/utils/ai/choose-rule/run-rules";
 import { testRulesOnEmailTool } from "./test-rules-on-email-tool";
 
@@ -69,10 +73,26 @@ describe("testRulesOnEmailTool", () => {
     }).execute!({ messageId: "msg-1" }, {} as any);
 
     expect(runRules).toHaveBeenCalledWith(
-      expect.objectContaining({ isTest: true, skipDraftReplies: true }),
+      expect.objectContaining({
+        isTest: true,
+        useRealThread: true,
+        skipDraftReplies: true,
+      }),
     );
     expect(result).toMatchObject({
       messageId: "msg-1",
+      dryRunOutcome: {
+        labelsToApply: ["Notification"],
+        foldersToMoveTo: [],
+        wouldArchive: false,
+        wouldDelete: false,
+        wouldMarkSpam: false,
+        wouldMarkAsRead: false,
+        staysInInbox: true,
+        conversationStatus: null,
+        wouldBeMarkedToReply: false,
+        conversationSkippedReason: null,
+      },
       matchedRules: [
         {
           ruleName: "Notification",
@@ -163,6 +183,77 @@ describe("testRulesOnEmailTool", () => {
       rulesSkippedByLearnedExclusions: [
         { ruleName: "Receipt", excludedValue: "billing@example.com" },
       ],
+    });
+  });
+
+  it("summarizes landing outcome when a custom rule and To Reply both match or To Reply is excluded", async () => {
+    vi.mocked(runRules).mockResolvedValueOnce([
+      {
+        rule: { name: "Support", systemType: null } as any,
+        actionItems: [
+          { id: "a1", type: ActionType.LABEL, label: "Support" },
+          { id: "a2", type: ActionType.ARCHIVE },
+        ],
+        reason: "Static match",
+        status: ExecutedRuleStatus.APPLIED,
+        createdAt: new Date(),
+      },
+      {
+        rule: { name: "To Reply", systemType: SystemType.TO_REPLY } as any,
+        actionItems: [{ id: "a3", type: ActionType.LABEL, label: "To Reply" }],
+        reason: "Needs a response",
+        status: ExecutedRuleStatus.APPLIED,
+        createdAt: new Date(),
+      },
+    ]);
+
+    const bothMatched = await testRulesOnEmailTool({
+      email: "user@example.com",
+      emailAccountId: "email-account-1",
+      provider: "google",
+      logger,
+    }).execute!({ messageId: "msg-1" }, {} as any);
+
+    expect(bothMatched).toMatchObject({
+      dryRunOutcome: {
+        labelsToApply: ["Support", "To Reply"],
+        wouldArchive: true,
+        staysInInbox: false,
+        conversationStatus: SystemType.TO_REPLY,
+        wouldBeMarkedToReply: true,
+        conversationSkippedReason: null,
+      },
+    });
+
+    vi.mocked(runRules).mockResolvedValueOnce([
+      {
+        rule: { name: "Support", systemType: null } as any,
+        actionItems: [{ id: "a1", type: ActionType.LABEL, label: "Support" }],
+        reason: "Static match",
+        status: ExecutedRuleStatus.APPLIED,
+        skippedConversationReason:
+          "Conversation status determined as TO_REPLY, but the message does not meet that rule's conditions",
+        createdAt: new Date(),
+      },
+    ]);
+
+    const toReplyExcluded = await testRulesOnEmailTool({
+      email: "user@example.com",
+      emailAccountId: "email-account-1",
+      provider: "google",
+      logger,
+    }).execute!({ messageId: "msg-1" }, {} as any);
+
+    expect(toReplyExcluded).toMatchObject({
+      dryRunOutcome: {
+        labelsToApply: ["Support"],
+        wouldArchive: false,
+        staysInInbox: true,
+        conversationStatus: null,
+        wouldBeMarkedToReply: false,
+        conversationSkippedReason:
+          "Conversation status determined as TO_REPLY, but the message does not meet that rule's conditions",
+      },
     });
   });
 });

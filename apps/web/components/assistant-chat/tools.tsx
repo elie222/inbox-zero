@@ -41,13 +41,7 @@ import {
 } from "lucide-react";
 import { toastError, toastSuccess } from "@/components/Toast";
 import { Tooltip } from "@/components/Tooltip";
-import {
-  confirmAssistantCreateRule,
-  confirmAssistantEmailAction,
-  confirmAssistantSaveMemory,
-  confirmAssistantTrashThreads,
-  dismissAssistantTrashThreads,
-} from "@/utils/actions/assistant-chat";
+import { postAssistantConfirmationAction } from "@/components/assistant-chat/confirm-action-client";
 import {
   ASSISTANT_CONFIRMATION_PROCESSING_LEASE_MS,
   type PendingTrashThreadsToolOutput,
@@ -764,14 +758,16 @@ function EmailActionResult({
         ...(hasEdits ? { contentOverride: editedBody } : {}),
       };
 
-      const result = await confirmAssistantEmailAction(emailAccountId, input);
+      const result = await postAssistantConfirmationAction<{
+        confirmationResult?: unknown;
+      }>(emailAccountId, input, t`Could not confirm this email action.`);
 
-      if (result?.serverError) {
-        toastError({ description: result.serverError });
+      if (result.error) {
+        toastError({ description: result.error });
         return;
       }
 
-      const parsed = parseConfirmationResult(result?.data?.confirmationResult);
+      const parsed = parseConfirmationResult(result.data?.confirmationResult);
       if (!parsed) {
         toastError({ description: t`Could not confirm this email action.` });
         return;
@@ -781,8 +777,6 @@ function EmailActionResult({
       toastSuccess({
         description: i18n._(getAssistantEmailSuccessMessage(actionType)),
       });
-    } catch {
-      toastError({ description: t`Could not confirm this email action.` });
     } finally {
       setIsConfirming(false);
     }
@@ -1027,15 +1021,22 @@ export function PendingCreateRuleToolCard({
         return;
       }
 
-      const input = { chatId, chatMessageId, toolCallId };
-      const result = await confirmAssistantCreateRule(emailAccountId, input);
+      const input = {
+        actionType: "create_rule" as const,
+        chatId,
+        chatMessageId,
+        toolCallId,
+      };
+      const result = await postAssistantConfirmationAction<{
+        ruleId?: string;
+      }>(emailAccountId, input, t`Could not create this rule.`);
 
-      if (result?.serverError) {
-        toastError({ description: result.serverError });
+      if (result.error) {
+        toastError({ description: result.error });
         return;
       }
 
-      const createdId = result?.data?.ruleId;
+      const createdId = result.data?.ruleId;
       if (!createdId) {
         toastError({ description: t`Could not create this rule.` });
         return;
@@ -1043,8 +1044,6 @@ export function PendingCreateRuleToolCard({
 
       setRuleIdOverride(createdId);
       toastSuccess({ description: t`Rule created and enabled.` });
-    } catch {
-      toastError({ description: t`Could not create this rule.` });
     } finally {
       setIsConfirming(false);
     }
@@ -1188,21 +1187,26 @@ export function PendingTrashThreadsCard({
 
     setIsConfirming(true);
     try {
-      const result = await confirmAssistantTrashThreads(emailAccountId, {
-        chatId,
-        chatMessageId,
-        toolCallId,
-      });
-      const confirmationResult = result?.data?.confirmationResult;
-      if (result?.serverError || !confirmationResult) {
+      const result = await postAssistantConfirmationAction<{
+        confirmationResult?: PendingTrashThreadsToolOutput["confirmationResult"];
+      }>(
+        emailAccountId,
+        {
+          actionType: output.actionType,
+          chatId,
+          chatMessageId,
+          toolCallId,
+        },
+        confirmError,
+      );
+      const confirmationResult = result.data?.confirmationResult;
+      if (result.error || !confirmationResult) {
         toastError({
-          description: result?.serverError || confirmError,
+          description: result.error || confirmError,
         });
         return;
       }
       setLocalResult(confirmationResult);
-    } catch {
-      toastError({ description: confirmError });
     } finally {
       setIsConfirming(false);
     }
@@ -1212,18 +1216,21 @@ export function PendingTrashThreadsCard({
     if (!chatId) return;
     setIsDismissing(true);
     try {
-      const result = await dismissAssistantTrashThreads(emailAccountId, {
-        chatId,
-        chatMessageId,
-        toolCallId,
-      });
-      if (result?.serverError) {
-        toastError({ description: result.serverError });
+      const result = await postAssistantConfirmationAction(
+        emailAccountId,
+        {
+          actionType: "dismiss_trash_threads",
+          chatId,
+          chatMessageId,
+          toolCallId,
+        },
+        t`Could not cancel. Try again.`,
+      );
+      if (result.error) {
+        toastError({ description: result.error });
         return;
       }
       setDismissed(true);
-    } catch {
-      toastError({ description: t`Could not cancel. Try again.` });
     } finally {
       setIsDismissing(false);
     }
@@ -1348,15 +1355,22 @@ export function PendingSaveMemoryToolCard({
         return;
       }
 
-      const input = { chatId, chatMessageId, toolCallId };
-      const result = await confirmAssistantSaveMemory(emailAccountId, input);
+      const input = {
+        actionType: "save_memory" as const,
+        chatId,
+        chatMessageId,
+        toolCallId,
+      };
+      const result = await postAssistantConfirmationAction<{
+        confirmationResult?: { confirmedAt?: string; deduplicated?: boolean };
+      }>(emailAccountId, input, t`Could not save this memory.`);
 
-      if (result?.serverError) {
-        toastError({ description: result.serverError });
+      if (result.error) {
+        toastError({ description: result.error });
         return;
       }
 
-      const confirmationResult = result?.data?.confirmationResult;
+      const confirmationResult = result.data?.confirmationResult;
       if (!confirmationResult?.confirmedAt) {
         toastError({ description: t`Could not save this memory.` });
         return;
@@ -1369,8 +1383,6 @@ export function PendingSaveMemoryToolCard({
           ? t`Memory was already saved.`
           : t`Memory saved.`,
       });
-    } catch {
-      toastError({ description: t`Could not save this memory.` });
     } finally {
       setIsConfirming(false);
     }
