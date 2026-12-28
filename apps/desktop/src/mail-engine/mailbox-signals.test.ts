@@ -77,7 +77,34 @@ describe("mailbox change signals", () => {
     }
   });
 
-  it("keeps backing off when every connection sends a heartbeat then fails", async () => {
+  it("does not duplicate a pending cookie lookup and can stop while waiting", async () => {
+    vi.useFakeTimers();
+    const parent = new AbortController();
+    const cookieHeader = vi.fn(() => new Promise<string>(() => {}));
+    const fetchImpl = vi.fn();
+    const following = followMailboxSignal({
+      origin: "https://mail.example",
+      accountId: "acc-1",
+      cookieHeader,
+      signal: parent.signal,
+      onChange: vi.fn(),
+      fetchImpl,
+    });
+    try {
+      await vi.advanceTimersByTimeAsync(180_000);
+      expect(cookieHeader).toHaveBeenCalledOnce();
+      expect(fetchImpl).not.toHaveBeenCalled();
+    } finally {
+      parent.abort();
+      await following;
+      vi.useRealTimers();
+    }
+  });
+
+  it.each([
+    "closes",
+    "fails",
+  ])("keeps backing off when a stream sends only a heartbeat then %s", async (outcome) => {
     vi.useFakeTimers();
     const parent = new AbortController();
     const heartbeat = new TextEncoder().encode(
@@ -91,7 +118,8 @@ describe("mailbox change signals", () => {
               controller.enqueue(heartbeat);
             },
             pull(controller) {
-              controller.error(new Error("Connection dropped"));
+              if (outcome === "closes") controller.close();
+              else controller.error(new Error("Connection dropped"));
             },
           }),
         ),
