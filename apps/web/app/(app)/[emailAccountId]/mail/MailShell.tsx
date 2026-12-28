@@ -86,6 +86,7 @@ import {
   useThreadActions,
 } from "@/app/(app)/[emailAccountId]/mail/use-thread-actions";
 import {
+  canDisplayInbox,
   reconcileFocusedIndex,
   shouldRollbackReaderAfterFailedRemoval,
 } from "@/utils/mail-engine/mail-ui-policy";
@@ -630,11 +631,13 @@ export function MailShell() {
     searchQuery,
   ]);
   const orderedIds = useStableOrderedIds(threads);
-  const isInboxReady =
-    Boolean(accountsData) &&
-    Boolean(settings) &&
-    searchSettled &&
-    (threads.length > 0 || (!isLoading && !isSyncing));
+  const isInboxReady = canDisplayInbox({
+    hasAccounts: Boolean(accountsData),
+    hasSettings: Boolean(settings),
+    searchSettled,
+    hasRows: threads.length > 0,
+    isLoading,
+  });
   useEffect(() => {
     if (isInboxReady)
       getInboxZeroDesktopApp()?.signalInboxReady?.(emailAccountId);

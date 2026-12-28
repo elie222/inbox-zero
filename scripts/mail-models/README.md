@@ -46,6 +46,7 @@ including when sync has removed that copy. It runs outside the app.
 | optimisticArchive | One archived thread across IPC admission, pushed mailbox snapshots, rejection, and undo. Dropping the overlay to `visible` on admission while the source snapshot still contains the thread violates `noFlashBackAndUndoVisible`. | nextOptimisticArchivePhase |
 | readerAdvance | Archiving open thread `A` advances to `B` while admission is in flight, interleaved with `B` settling on screen, slow IPC delay, navigation to `C`, and late failure. Rolling back to `A` after `B` has settled or after the rollback delay elapses violates `neverHijackSettledReader`. | shouldRollbackReaderAfterFailedRemoval |
 | listSelectionFocus | Inserting and removing rows above focused and anchored thread `b`, plus removing `b`. Falling back to a positional index while `b` is still present violates `focusAndAnchorStable`. | reconcileFocusedIndex and reconcileSelectionAnchors |
+| inboxDisplay | One inbox with accounts, settings, search, and the first local page settling in any order. A refresh can retain rows. Requiring rows after an empty read keeps the old tab visible during sync and violates `readyWhenRenderable`. The hook test covers the empty partial page. | canDisplayInbox |
 
 ## Changing a workflow
 

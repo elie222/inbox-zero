@@ -65,6 +65,7 @@ const models = {
   optimisticArchive: 7,
   readerAdvance: 17,
   listSelectionFocus: 8,
+  inboxDisplay: 32,
 };
 const files = (await readdir(import.meta.dirname)).filter((file) =>
   file.endsWith(".tla.ts"),
@@ -78,6 +79,12 @@ try {
   // Exercise the same checker with a broken production decision. A parse error,
   // timeout or missing import must never count as detecting the regression.
   const mutations = {
+    inboxDisplay: [
+      "input.hasRows || !input.isLoading",
+      "input.hasRows",
+      "readyWhenRenderable",
+      mailUiPolicy,
+    ],
     scheduledCompletion: [
       'where: { status: "APPLYING" }',
       'where: { status: "ERROR" }',
