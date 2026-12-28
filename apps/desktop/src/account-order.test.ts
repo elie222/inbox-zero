@@ -50,9 +50,32 @@ describe("desktop account order", () => {
     expect(fetchAccounts).toHaveBeenCalledTimes(2);
     expect(publish).toHaveBeenCalledExactlyOnceWith({
       ids: ["b", "a"],
-      startedAt: expect.any(Number),
+      readId: 2,
       retryLocally: false,
     });
+  });
+
+  it("lets a save during the retry wait take the next read", async () => {
+    const fetchAccounts = vi
+      .fn()
+      .mockRejectedValueOnce(new Error("Offline"))
+      .mockResolvedValueOnce(Response.json({ emailAccounts: [{ id: "b" }] }));
+    const publish = vi.fn();
+    const onStart = vi.fn();
+    const refresh = createAccountOrderRefresh(fetchAccounts, publish, onStart);
+    const first = refresh();
+    await vi.advanceTimersByTimeAsync(999);
+    const next = refresh();
+    expect(refresh()).toBe(next);
+    expect(fetchAccounts).toHaveBeenCalledOnce();
+    await vi.advanceTimersByTimeAsync(1);
+    expect(publish).toHaveBeenCalledExactlyOnceWith({
+      ids: ["b"],
+      readId: 2,
+      retryLocally: false,
+    });
+    await Promise.all([first, next]);
+    expect(onStart.mock.calls).toEqual([[1], [2]]);
   });
 
   it("retains a skipped success as a fallback when the trailing read and retry fail", async () => {
@@ -66,10 +89,11 @@ describe("desktop account order", () => {
       .mockRejectedValueOnce(new Error("Offline"))
       .mockResolvedValueOnce(new Response(null, { status: 503 }));
     const publish = vi.fn();
-    const refresh = createAccountOrderRefresh(fetchAccounts, publish);
-    const startedAt = Date.now();
+    const onStart = vi.fn();
+    const refresh = createAccountOrderRefresh(fetchAccounts, publish, onStart);
     const before = refresh();
     await vi.advanceTimersByTimeAsync(100);
+    vi.setSystemTime(0);
     const after = refresh();
     complete(Response.json({ emailAccounts: [{ id: "a" }] }));
     await vi.advanceTimersByTimeAsync(1000);
@@ -77,9 +101,13 @@ describe("desktop account order", () => {
     await vi.advanceTimersByTimeAsync(1000);
     await Promise.all([before, after]);
     expect(fetchAccounts).toHaveBeenCalledTimes(3);
+    expect(onStart.mock.calls).toEqual([[1], [2], [3]]);
+    for (const [index, start] of onStart.mock.invocationCallOrder.entries()) {
+      expect(start).toBeLessThan(fetchAccounts.mock.invocationCallOrder[index]);
+    }
     expect(publish).toHaveBeenCalledExactlyOnceWith({
       ids: ["a"],
-      startedAt,
+      readId: 1,
       retryLocally: true,
     });
   });
@@ -108,7 +136,7 @@ describe("desktop account order", () => {
     await expect(next).resolves.toBe(true);
     expect(publish).toHaveBeenLastCalledWith({
       ids: ["a", "b"],
-      startedAt: expect.any(Number),
+      readId: 3,
       retryLocally: false,
     });
   });

@@ -4,6 +4,7 @@ import "./preload";
 const { expose, invoke, listen, Row } = vi.hoisted(() => {
   const listen = vi.fn();
   class Row {
+    parentElement: { children: object[] } = { children: [this, {}] };
     closest(selector: string) {
       return selector === "[data-account-id]" ? this : null;
     }
@@ -25,12 +26,13 @@ vi.mock("electron", () => ({
 
 const desktop = expose.mock.calls[0][1];
 const handlers = new Map(listen.mock.calls.map(([name, fn]) => [name, fn]));
+const row = new Row();
 const dispatch = (type: string, overrides = {}) =>
   handlers.get(type)({
     pointerId: 1,
     button: 0,
     isTrusted: true,
-    target: new Row(),
+    target: row,
     clientX: 10,
     clientY: 0,
     ...overrides,
@@ -41,21 +43,19 @@ afterAll(() => {
   vi.unstubAllGlobals();
 });
 
-it("allows one check for a stall and one for settlement, even after a long drag and save", async () => {
+it("admits a changed drop once even after a long drag", async () => {
   vi.useFakeTimers();
   expect(desktop.beginAccountReorder()).toBeNull();
   dispatch("pointerdown");
   vi.advanceTimersByTime(61_000);
   dispatch("pointermove", { clientX: 120 });
+  row.parentElement.children.reverse();
   dispatch("pointerup", { clientX: 120 });
-  const refresh = desktop.beginAccountReorder();
+  await expect(desktop.beginAccountReorder()).resolves.toBe(true);
   expect(desktop.beginAccountReorder()).toBeNull();
-  vi.advanceTimersByTime(10_000);
-  await expect(refresh()).resolves.toBe(true);
-  vi.advanceTimersByTime(55_000);
-  await expect(refresh()).resolves.toBe(true);
-  await expect(refresh()).resolves.toBe(false);
-  expect(invoke).toHaveBeenCalledTimes(2);
+  expect(invoke).toHaveBeenCalledExactlyOnceWith(
+    "desktop:observe-account-save",
+  );
 });
 
 it("denies synthetic gestures, plain clicks, cancelled drags and unclaimed drops", () => {
@@ -81,6 +81,17 @@ it("denies synthetic gestures, plain clicks, cancelled drags and unclaimed drops
   expect(desktop.beginAccountReorder()).toBeNull();
   dispatch("pointerdown");
   dispatch("pointermove", { clientX: 120 });
+  dispatch("pointerup");
+  expect(desktop.beginAccountReorder()).toBeNull();
+  dispatch("pointerdown");
+  dispatch("pointermove", { clientX: 120 });
+  row.parentElement.children.reverse();
+  dispatch("keydown", { key: "Escape" });
+  dispatch("pointerup");
+  expect(desktop.beginAccountReorder()).toBeNull();
+  dispatch("pointerdown");
+  dispatch("pointermove", { clientX: 120 });
+  row.parentElement.children.reverse();
   dispatch("pointerup");
   vi.advanceTimersByTime(1);
   expect(desktop.beginAccountReorder()).toBeNull();

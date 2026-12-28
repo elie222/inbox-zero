@@ -39,6 +39,7 @@ import {
   MAILBOX_ITEMS,
 } from "@/app/(app)/[emailAccountId]/mail/MailSidebar";
 import { MailShellSidebar } from "@/app/(app)/[emailAccountId]/mail/MailShellSidebar";
+import { useAccountOrderSync, useMailAccounts } from "./use-account-reorder";
 import { MailAccountTabs } from "@/app/(app)/[emailAccountId]/mail/MailAccountTabs";
 import { MailSplitTabs } from "@/app/(app)/[emailAccountId]/mail/MailSplitTabs";
 import { SelectAllCheckbox } from "@/app/(app)/[emailAccountId]/mail/SelectAllCheckbox";
@@ -143,7 +144,6 @@ import { useDisplayedEmail } from "@/hooks/useDisplayedEmail";
 import { useLabels } from "@/hooks/useLabels";
 import { useFolders } from "@/hooks/useFolders";
 import { useMailSettings } from "@/hooks/useMailSettings";
-import { useAccounts } from "@/hooks/useAccounts";
 import { useThread, type ReaderPreview } from "@/hooks/useThread";
 import { cn } from "@/utils";
 import { useShortcuts } from "@/lib/shortcuts/useShortcuts";
@@ -196,7 +196,8 @@ const NO_LABELS = {};
 export function MailShell() {
   const { i18n, t } = useLingui();
   const { emailAccount, emailAccountId, userEmail, provider } = useAccount();
-  const { data: accountsData } = useAccounts();
+  const { data: accountsData } = useMailAccounts();
+  useAccountOrderSync();
   const isGoogle = isGoogleProvider(provider);
   const isOutlook = isMicrosoftProvider(provider);
   const { userLabels } = useEmailLabels();

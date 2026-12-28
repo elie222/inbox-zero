@@ -14,11 +14,12 @@ export type InboxZeroDesktopApi = {
    */
   switchInbox?: (path: string) => Promise<boolean | "current" | "reused">;
   signalInboxReady?: (accountId: string) => void;
-  beginAccountReorder?: () => (() => Promise<boolean>) | null;
+  beginAccountReorder?: () => Promise<boolean> | null;
+  onAccountOrderRead?: (listener: (readId: number) => void) => () => void;
   onAccountOrder?: (
     listener: (
       confirmation:
-        | { ids: string[]; startedAt: number; retryLocally: boolean }
+        | { ids: string[]; readId: number; retryLocally: boolean }
         | { ids: null; retryLocally: true },
     ) => void,
   ) => () => void;

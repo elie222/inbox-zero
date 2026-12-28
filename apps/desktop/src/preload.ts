@@ -12,8 +12,15 @@ ipcRenderer.on("desktop:open-settings", () => {
 // The page controls the DOM, so a click on a marked element alone must
 // not allow a refresh. Admit one save during a real drag's release.
 type Gesture =
-  | { kind: "pressed"; id: number; x: number; y: number }
-  | { kind: "dragging"; id: number }
+  | {
+      kind: "pressed";
+      id: number;
+      x: number;
+      y: number;
+      row: Element;
+      index: number;
+    }
+  | { kind: "dragging"; id: number; row: Element; index: number }
   | { kind: "released" };
 let gesture: Gesture | undefined;
 
@@ -21,15 +28,20 @@ window.addEventListener(
   "pointerdown",
   (event) => {
     if (!event.isTrusted) return;
-    gesture = undefined;
     if (
-      event.button !== 0 ||
-      !(event.target instanceof Element) ||
-      !event.target.closest("[data-account-id]")
+      gesture &&
+      gesture.kind !== "released" &&
+      gesture.id !== event.pointerId
     )
       return;
+    gesture = undefined;
+    if (event.button !== 0 || !(event.target instanceof Element)) return;
+    const row = event.target.closest("[data-account-id]");
+    if (!row?.parentElement) return;
     gesture = {
       kind: "pressed",
+      row,
+      index: Array.from(row.parentElement.children).indexOf(row),
       id: event.pointerId,
       x: event.clientX,
       y: event.clientY,
@@ -47,14 +59,32 @@ window.addEventListener(
     )
       return;
     if (Math.hypot(event.clientX - gesture.x, event.clientY - gesture.y) >= 4)
-      gesture = { kind: "dragging", id: event.pointerId };
+      gesture = {
+        kind: "dragging",
+        id: event.pointerId,
+        row: gesture.row,
+        index: gesture.index,
+      };
   },
   true,
 );
 window.addEventListener(
   "pointercancel",
   (event) => {
-    if (event.isTrusted) gesture = undefined;
+    if (
+      event.isTrusted &&
+      gesture &&
+      gesture.kind !== "released" &&
+      gesture.id === event.pointerId
+    )
+      gesture = undefined;
+  },
+  true,
+);
+window.addEventListener(
+  "keydown",
+  (event) => {
+    if (event.isTrusted && event.key === "Escape") gesture = undefined;
   },
   true,
 );
@@ -68,7 +98,11 @@ window.addEventListener(
       gesture.id !== event.pointerId
     )
       return;
-    if (gesture.kind !== "dragging") {
+    if (
+      gesture.kind !== "dragging" ||
+      !gesture.row.parentElement ||
+      gesture.row.parentElement.children[gesture.index] === gesture.row
+    ) {
       gesture = undefined;
       return;
     }
@@ -93,13 +127,13 @@ contextBridge.exposeInMainWorld("inboxZeroDesktop", {
   beginAccountReorder: () => {
     if (gesture?.kind !== "released") return null;
     gesture = undefined;
-    // A stalled save and its eventual settlement each get one check.
-    // A later drag cannot consume this save's checks or extend its budget.
-    let remaining = 2;
-    return async () => {
-      if (remaining === 0) return false;
-      remaining--;
-      return ipcRenderer.invoke("desktop:refresh-account-order");
+    return ipcRenderer.invoke("desktop:observe-account-save");
+  },
+  onAccountOrderRead: (listener: (readId: number) => void) => {
+    const handler = (_event: unknown, readId: number) => listener(readId);
+    ipcRenderer.on("desktop:account-order-read", handler);
+    return () => {
+      ipcRenderer.removeListener("desktop:account-order-read", handler);
     };
   },
   onAccountOrder: (listener: (confirmation: unknown) => void) => {

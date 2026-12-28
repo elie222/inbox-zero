@@ -12,6 +12,7 @@ const previewPolicy = "../../apps/web/utils/mail-engine/preview-policy.ts";
 const tabSessionPolicy =
   "../../apps/web/utils/mail-engine/tab-session-policy.ts";
 const mailUiPolicy = "../../apps/web/utils/mail-engine/mail-ui-policy.ts";
+const accountOrderPolicy = "../../apps/desktop/src/account-order-policy.ts";
 const cases = [];
 for (const inbox of [false, true]) {
   for (const archived of [false, true]) {
@@ -38,6 +39,7 @@ if ((await readFile(vectors, "utf8")) !== json)
 
 const models = {
   accountRead: 24,
+  accountOrder: 148,
   scheduledCompletion: 4,
   outbox: 6,
   delivery: 1484,
@@ -79,6 +81,20 @@ try {
   // Exercise the same checker with a broken production decision. A parse error,
   // timeout or missing import must never count as detecting the regression.
   const mutations = {
+    accountOrderRetry: [
+      "!retrying || !queued",
+      "true",
+      "confirmLatestSave",
+      accountOrderPolicy,
+      "accountOrder",
+    ],
+    accountOrderFallback: [
+      "retryLocally: !input.order",
+      "retryLocally: false",
+      "confirmLatestSave",
+      accountOrderPolicy,
+      "accountOrder",
+    ],
     accountRead: [
       "inflight === request",
       "inflight !== null",

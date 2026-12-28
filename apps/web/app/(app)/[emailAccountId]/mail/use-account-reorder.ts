@@ -1,7 +1,8 @@
 "use client";
 
 import { useLingui } from "@lingui/react/macro";
-import { type PointerEvent, useEffect, useRef } from "react";
+import { type PointerEvent, useEffect, useMemo, useRef } from "react";
+import useSWR from "swr";
 import { toast } from "sonner";
 import type { GetEmailAccountsResponse } from "@/app/api/user/email-accounts/route";
 import { useAccounts } from "@/hooks/useAccounts";
@@ -17,30 +18,50 @@ import { useDragReorder } from "./use-drag-reorder";
 type Accounts = GetEmailAccountsResponse["emailAccounts"];
 type Axis = "horizontal" | "vertical";
 
-export function useAccountReorder(accounts: Accounts, axis: Axis) {
-  const { t } = useLingui();
-  const { mutate } = useAccounts();
-  const listRef = useRef<HTMLDivElement>(null);
-  const scope = accountSet(accounts.map(({ id }) => id));
-  const { drag, suppressClickRef, trackPress } = useDragReorder(scope);
+// Store only a transient preview outside the confirmed account cache. A
+// failed or late save can dismiss its own preview, never restore old data.
+function useOrderPreview() {
+  return useSWR<{ ids: string[]; key: symbol } | null>(
+    "mail-account-order-preview",
+    null,
+  );
+}
 
+export function useMailAccounts() {
+  const { data, mutate } = useAccounts();
+  const { data: preview } = useOrderPreview();
+  const ordered = useMemo(() => {
+    if (!data || !preview) return data;
+    return reorderSnapshot(data, preview.ids, accountSet(preview.ids));
+  }, [data, preview]);
+  return { data: ordered, mutate };
+}
+
+// Keep listening even when the tab strip is hidden for a single account.
+export function useAccountOrderSync() {
+  const { data, mutate } = useAccounts();
+  const { mutate: preview } = useOrderPreview();
+  const scope = accountSet(data?.emailAccounts.map(({ id }) => id) ?? []);
   useEffect(() => {
-    if (axis !== "horizontal") return;
-    const onOrder = getInboxZeroDesktopApp()?.onAccountOrder;
-    if (!onOrder) return;
-    // A window can mount or finish its own newer read while the desktop
-    // request is in flight. Resolve the ambiguity with a fresh local read.
-    let lastLocalRead = Date.now();
-    const unsubscribe = subscribeEmailAccounts(() => {
-      lastLocalRead = Date.now();
+    const desktop = getInboxZeroDesktopApp();
+    if (!desktop?.onAccountOrder) return;
+    // Only trust a read we saw start after the latest local refresh. An
+    // earlier result may be a fallback from a previous queued read.
+    let firstRead: number | undefined;
+    const start = desktop.onAccountOrderRead?.((id) => {
+      firstRead ??= id;
     });
-    const stop = onOrder((confirmation) => {
+    const unsubscribe = subscribeEmailAccounts(() => {
+      firstRead = undefined;
+    });
+    const stop = desktop.onAccountOrder((confirmation) => {
       const { ids } = confirmation;
       const interruptedRead = resetEmailAccountsInflight();
       if (
         interruptedRead ||
         !ids ||
-        confirmation.startedAt <= lastLocalRead ||
+        firstRead === undefined ||
+        confirmation.readId < firstRead ||
         accountSet(ids) !== scope
       ) {
         mutate();
@@ -49,63 +70,65 @@ export function useAccountReorder(accounts: Accounts, axis: Axis) {
       mutate((current) => reorderSnapshot(current, ids, scope), {
         revalidate: false,
       });
+      // A peer may have saved while this window's response is still pending.
+      preview(null, { revalidate: false });
       if (confirmation.retryLocally) mutate();
     });
     return () => {
+      start?.();
       stop();
       unsubscribe();
     };
-  }, [axis, mutate, scope]);
+  }, [mutate, preview, scope]);
+}
+
+export function useAccountReorder(accounts: Accounts, axis: Axis) {
+  const { t } = useLingui();
+  const { mutate } = useAccounts();
+  const { mutate: preview } = useOrderPreview();
+  const listRef = useRef<HTMLDivElement>(null);
+  const scope = accountSet(accounts.map(({ id }) => id));
+  const { drag, suppressClickRef, trackPress } = useDragReorder(scope);
 
   async function saveOrder(emailAccountIds: string[]) {
-    const refresh = getInboxZeroDesktopApp()?.beginAccountReorder?.();
-    async function refreshOrder() {
-      if (refresh && (await refresh().catch(() => false))) return;
+    const confirmation = getInboxZeroDesktopApp()
+      ?.beginAccountReorder?.()
+      ?.catch(() => false);
+    async function reload() {
       resetEmailAccountsInflight();
       await mutate();
     }
 
-    // Account metadata may have changed since pointerdown. Keep the exact
-    // snapshot we wrote so a failed save can't roll back a newer edit.
-    let edit:
-      | {
-          previous: GetEmailAccountsResponse;
-          optimistic: GetEmailAccountsResponse;
-        }
-      | undefined;
-    mutate(
-      (current) => {
-        const optimistic = reorderSnapshot(current, emailAccountIds, scope);
-        if (current && optimistic && optimistic !== current)
-          edit = { previous: current, optimistic };
-        return optimistic;
-      },
-      { revalidate: false },
-    );
+    const key = Symbol("account reorder");
+    preview({ ids: emailAccountIds, key }, { revalidate: false });
+    const clear = () =>
+      preview((current) => (current?.key === key ? null : current), {
+        revalidate: false,
+      });
     // The action may commit while its response is stalled. Check once during
     // a long wait and again on settlement in case the commit came later.
-    const timer = setTimeout(refreshOrder, 10_000);
+    const timer = setTimeout(async () => {
+      clear();
+      if (!confirmation || !(await confirmation)) reload();
+    }, 10_000);
     const result = await reorderEmailAccountsAction({ emailAccountIds }).catch(
       () => null,
     );
-    clearTimeout(timer);
     if (!result || result.serverError || result.validationErrors) {
-      mutate(
-        (current) =>
-          edit && current === edit.optimistic ? edit.previous : current,
-        { revalidate: false },
-      );
+      clear();
       // A rejected permutation may include a removed account. A successful
       // order-only confirmation cannot restore the saving window's membership.
-      if (refresh) {
-        resetEmailAccountsInflight();
-        mutate();
-      }
+      if (confirmation) reload();
       toast.error(
         getActionErrorMessage(result ?? {}, t`Failed to save account order`),
       );
     }
-    await refreshOrder();
+    try {
+      if (!(await confirmation)) await reload();
+    } finally {
+      clearTimeout(timer);
+      clear();
+    }
   }
 
   const trackAccountPress = (event: PointerEvent<HTMLElement>, id: string) => {

@@ -1,18 +1,22 @@
-type Order = { ids: string[]; startedAt: number };
-type Confirmation =
-  | (Order & { retryLocally: boolean })
-  | { ids: null; retryLocally: true };
+import {
+  type AccountOrder,
+  type AccountOrderConfirmation,
+  afterAccountOrderRead,
+  shouldStartAccountOrderRead,
+} from "./account-order-policy";
 
 // A save can finish during a read. Queue at most one more read after it,
 // so the last broadcast reflects every completed save.
 export function createAccountOrderRefresh(
   fetchAccounts: (signal: AbortSignal) => Promise<Response>,
-  publish: (confirmation: Confirmation) => void,
+  publish: (confirmation: AccountOrderConfirmation) => void,
+  onStart?: (readId: number) => void,
 ) {
   let nextReadAt = 0;
+  let lastReadId = 0;
   let tail = Promise.resolve(false);
   let queued: Promise<boolean> | undefined;
-  let fallback: Order | undefined;
+  let fallback: AccountOrder | undefined;
   return function refresh(): Promise<boolean> {
     if (queued) return queued;
     queued = tail
@@ -22,24 +26,29 @@ export function createAccountOrderRefresh(
           const wait = nextReadAt - performance.now();
           if (wait > 0)
             await new Promise<void>((resolve) => setTimeout(resolve, wait));
-          if (attempt === 0) queued = undefined;
-          else if (queued) return true;
+          const retrying = attempt === 1;
+          if (!shouldStartAccountOrderRead(retrying, !!queued)) return true;
+          queued = undefined;
           nextReadAt = performance.now() + 1000;
-          const order = await readOrder(fetchAccounts).catch(() => null);
-          if (order) fallback = order;
-          if (queued) return true;
-          if (order || attempt === 1) {
-            // A skipped success can help offline peers, but cannot confirm a
-            // later save. Ask each window to revalidate if both reads failed.
-            const latest = fallback;
-            fallback = undefined;
-            publish(
-              latest
-                ? { ...latest, retryLocally: !order }
-                : { ids: null, retryLocally: true },
-            );
+          const order = await readOrder(
+            fetchAccounts,
+            ++lastReadId,
+            onStart,
+          ).catch(() => null);
+          const action = afterAccountOrderRead({
+            order,
+            fallback,
+            retrying,
+            queued: !!queued,
+          });
+          if (action.kind === "retry") continue;
+          if (action.kind === "yield") {
+            fallback = action.fallback;
             return true;
           }
+          fallback = undefined;
+          publish(action.confirmation);
+          return true;
         }
         return false;
       })
@@ -51,9 +60,12 @@ export function createAccountOrderRefresh(
 
 async function readOrder(
   fetchAccounts: (signal: AbortSignal) => Promise<Response>,
+  readId: number,
+  onStart?: (readId: number) => void,
 ) {
-  const startedAt = Date.now();
-  const response = await fetchAccounts(AbortSignal.timeout(10_000));
+  const signal = AbortSignal.timeout(10_000);
+  onStart?.(readId);
+  const response = await fetchAccounts(signal);
   if (!response.ok) return null;
   const { emailAccounts } = await response.json();
   if (!Array.isArray(emailAccounts)) return null;
@@ -63,5 +75,5 @@ async function readOrder(
     new Set(ids).size !== ids.length
   )
     return null;
-  return { ids, startedAt };
+  return { ids, readId };
 }

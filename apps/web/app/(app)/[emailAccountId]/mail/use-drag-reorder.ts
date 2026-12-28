@@ -15,6 +15,7 @@ export function useDragReorder<DragState extends BaseDragState>(
   const suppressClickRef = useRef(false);
   const tracking = useRef<{
     scope?: string;
+    pointerId: number;
     cancel: () => void;
     abandon: () => void;
   } | null>(null);
@@ -44,14 +45,19 @@ export function useDragReorder<DragState extends BaseDragState>(
       commit: (order: string[]) => void;
     },
   ) => {
+    if (
+      event.button !== 0 ||
+      (tracking.current && tracking.current.pointerId !== event.pointerId)
+    )
+      return;
     tracking.current?.cancel();
-    if (event.button !== 0) return;
+    const pointerId = event.pointerId;
 
     const startPoint = { x: event.clientX, y: event.clientY };
     let cancelled = false;
 
     const onPointerMove = (moveEvent: globalThis.PointerEvent) => {
-      if (cancelled) return;
+      if (cancelled || moveEvent.pointerId !== pointerId) return;
       const current = dragRef.current;
       if (!current) {
         const distance = Math.hypot(
@@ -78,7 +84,8 @@ export function useDragReorder<DragState extends BaseDragState>(
       if (shouldCommit) commit(current.order);
     };
 
-    const onPointerUp = () => {
+    const onPointerUp = (up: globalThis.PointerEvent) => {
+      if (up.pointerId !== pointerId) return;
       endDrag(true);
       stop();
       // The release is followed by its click, so the flag clears after it.
@@ -86,7 +93,8 @@ export function useDragReorder<DragState extends BaseDragState>(
         suppressClickRef.current = false;
       });
     };
-    const onPointerCancel = () => {
+    const onPointerCancel = (cancel?: globalThis.PointerEvent) => {
+      if (cancel && cancel.pointerId !== pointerId) return;
       endDrag(false);
       stop();
       suppressClickRef.current = false;
@@ -111,7 +119,7 @@ export function useDragReorder<DragState extends BaseDragState>(
     window.addEventListener("pointerup", onPointerUp);
     window.addEventListener("pointercancel", onPointerCancel);
     window.addEventListener("keydown", onKeyDown);
-    tracking.current = { scope, cancel: onPointerCancel, abandon };
+    tracking.current = { pointerId, scope, cancel: onPointerCancel, abandon };
   };
 
   // A membership change cancels the drop, but the held pointer can still

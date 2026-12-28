@@ -36,7 +36,6 @@ import {
   TooltipTrigger,
 } from "@/components/ui/tooltip";
 import { useAccount } from "@/providers/EmailAccountProvider";
-import { useAccounts } from "@/hooks/useAccounts";
 import {
   formatShortcutKeys,
   getShortcut,
@@ -46,7 +45,7 @@ import { getMailAccountUrl } from "@/app/(app)/[emailAccountId]/mail/mail-accoun
 import { getInboxZeroDesktopApp } from "@/utils/desktop-app";
 import { logOut } from "@/utils/user";
 import { cn } from "@/utils";
-import { useAccountReorder } from "./use-account-reorder";
+import { useAccountReorder, useMailAccounts } from "./use-account-reorder";
 
 export const MailAccountSwitcher = memo(function MailAccountSwitcher({
   isAllAccounts,
@@ -63,7 +62,7 @@ export const MailAccountSwitcher = memo(function MailAccountSwitcher({
   collapsed?: boolean;
 }) {
   const { t } = useLingui();
-  const { data, mutate } = useAccounts();
+  const { data, mutate } = useMailAccounts();
   const { emailAccount } = useAccount();
   const [isSelectionOpen, setIsSelectionOpen] = useState(false);
 
