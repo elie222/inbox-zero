@@ -1,14 +1,16 @@
 import { type InferUITool, tool } from "ai";
 import { z } from "zod";
 import { ActionType, SystemType } from "@/generated/prisma/enums";
-import type { Logger } from "@/utils/logger";
-import prisma from "@/utils/prisma";
+import { shouldSkipAutomatedArchiveForSender } from "@/utils/ai/automated-archive-exception";
 import {
   runRules,
   type RunRulesResult,
 } from "@/utils/ai/choose-rule/run-rules";
 import { serializeMatchReasons } from "@/utils/ai/choose-rule/types";
+import { isDeleteEmailActionEnabled } from "@/utils/delete-email-action";
 import { createEmailProvider } from "@/utils/email/provider";
+import type { Logger } from "@/utils/logger";
+import prisma from "@/utils/prisma";
 import { isConversationStatusType } from "@/utils/reply-tracker/conversation-status-config";
 import { getEmailAccountForRuleExecution } from "@/utils/user/get";
 import { trackRuleToolCall } from "./shared";
@@ -75,6 +77,7 @@ export const testRulesOnEmailTool = ({
         return {
           messageId,
           dryRunOutcome: buildDryRunOutcome({
+            from: message.headers.from,
             matches,
             skippedConversationReason,
           }),
@@ -114,9 +117,11 @@ export type TestRulesOnEmailTool = InferUITool<
 >;
 
 function buildDryRunOutcome({
+  from,
   matches,
   skippedConversationReason,
 }: {
+  from: string;
   matches: RunRulesResult[];
   skippedConversationReason: string | null;
 }) {
@@ -139,11 +144,16 @@ function buildDryRunOutcome({
     ),
   ];
   const wouldArchive = actions.some(
-    (action) => action.type === ActionType.ARCHIVE,
+    (action) =>
+      action.type === ActionType.ARCHIVE &&
+      !shouldSkipAutomatedArchiveForSender({
+        actionType: action.type,
+        from,
+      }),
   );
-  const wouldDelete = actions.some(
-    (action) => action.type === ActionType.DELETE,
-  );
+  const wouldDelete =
+    isDeleteEmailActionEnabled() &&
+    actions.some((action) => action.type === ActionType.DELETE);
   const wouldMarkSpam = actions.some(
     (action) => action.type === ActionType.MARK_SPAM,
   );
