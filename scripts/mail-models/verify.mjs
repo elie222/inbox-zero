@@ -37,6 +37,7 @@ if ((await readFile(vectors, "utf8")) !== json)
   );
 
 const models = {
+  accountRead: 24,
   scheduledCompletion: 4,
   outbox: 6,
   delivery: 1484,
@@ -78,6 +79,12 @@ try {
   // Exercise the same checker with a broken production decision. A parse error,
   // timeout or missing import must never count as detecting the regression.
   const mutations = {
+    accountRead: [
+      "inflight === request",
+      "inflight !== null",
+      "preserveCurrentRead",
+      "../../apps/web/utils/account-read-policy.ts",
+    ],
     scheduledCompletion: [
       'where: { status: "APPLYING" }',
       'where: { status: "ERROR" }',

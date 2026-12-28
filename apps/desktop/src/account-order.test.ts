@@ -48,14 +48,46 @@ describe("desktop account order", () => {
     await vi.advanceTimersByTimeAsync(1000);
     await Promise.all([before, after, last]);
     expect(fetchAccounts).toHaveBeenCalledTimes(2);
-    expect(publish).toHaveBeenCalledExactlyOnceWith(["b", "a"]);
+    expect(publish).toHaveBeenCalledExactlyOnceWith({
+      ids: ["b", "a"],
+      startedAt: expect.any(Number),
+      retryLocally: false,
+    });
   });
 
-  it("publishes nothing on failed or malformed reads and releases the queue", async () => {
+  it("retains a skipped success as a fallback when the trailing read and retry fail", async () => {
+    let complete!: (response: Response) => void;
+    const first = new Promise<Response>((resolve) => {
+      complete = resolve;
+    });
+    const fetchAccounts = vi
+      .fn()
+      .mockReturnValueOnce(first)
+      .mockRejectedValueOnce(new Error("Offline"))
+      .mockResolvedValueOnce(new Response(null, { status: 503 }));
+    const publish = vi.fn();
+    const refresh = createAccountOrderRefresh(fetchAccounts, publish);
+    const startedAt = Date.now();
+    const before = refresh();
+    await vi.advanceTimersByTimeAsync(100);
+    const after = refresh();
+    complete(Response.json({ emailAccounts: [{ id: "a" }] }));
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(publish).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(1000);
+    await Promise.all([before, after]);
+    expect(fetchAccounts).toHaveBeenCalledTimes(3);
+    expect(publish).toHaveBeenCalledExactlyOnceWith({
+      ids: ["a"],
+      startedAt,
+      retryLocally: true,
+    });
+  });
+
+  it("requests fresh local reads when neither host attempt is valid and releases the queue", async () => {
     const fetchAccounts = vi
       .fn()
       .mockRejectedValueOnce(new Error("Offline"))
-      .mockResolvedValueOnce(new Response(null, { status: 403 }))
       .mockResolvedValueOnce(
         Response.json({ emailAccounts: [{ id: "a" }, { id: 7 }] }),
       )
@@ -64,12 +96,20 @@ describe("desktop account order", () => {
       );
     const publish = vi.fn();
     const refresh = createAccountOrderRefresh(fetchAccounts, publish);
-    for (let i = 0; i < 3; i++) {
-      await expect(refresh()).resolves.toBe(false);
-      await vi.advanceTimersByTimeAsync(1000);
-    }
-    expect(publish).not.toHaveBeenCalled();
-    await expect(refresh()).resolves.toBe(true);
-    expect(publish).toHaveBeenCalledExactlyOnceWith(["a", "b"]);
+    const failed = refresh();
+    await vi.advanceTimersByTimeAsync(1000);
+    await failed;
+    expect(publish).toHaveBeenCalledExactlyOnceWith({
+      ids: null,
+      retryLocally: true,
+    });
+    const next = refresh();
+    await vi.advanceTimersByTimeAsync(1000);
+    await expect(next).resolves.toBe(true);
+    expect(publish).toHaveBeenLastCalledWith({
+      ids: ["a", "b"],
+      startedAt: expect.any(Number),
+      retryLocally: false,
+    });
   });
 });

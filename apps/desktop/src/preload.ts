@@ -9,20 +9,74 @@ ipcRenderer.on("desktop:open-settings", () => {
   else openSettingsPending = true;
 });
 
-// Only the isolated preload can grant refreshes. A stalled save and its
-// eventual response can each need one read and one retry.
-let orderChecks: { remaining: number; expires: number } | undefined;
+// The page controls the DOM, so a click on a marked element alone must
+// not allow a refresh. Admit one save during a real drag's release.
+type Gesture =
+  | { kind: "pressed"; id: number; x: number; y: number }
+  | { kind: "dragging"; id: number }
+  | { kind: "released" };
+let gesture: Gesture | undefined;
+
 window.addEventListener(
   "pointerdown",
   (event) => {
+    if (!event.isTrusted) return;
+    gesture = undefined;
     if (
-      !event.isTrusted ||
       event.button !== 0 ||
-      !(event.target instanceof Element)
+      !(event.target instanceof Element) ||
+      !event.target.closest("[data-account-id]")
     )
       return;
-    if (!event.target.closest("[data-account-id]")) return;
-    orderChecks = { remaining: 4, expires: performance.now() + 60_000 };
+    gesture = {
+      kind: "pressed",
+      id: event.pointerId,
+      x: event.clientX,
+      y: event.clientY,
+    };
+  },
+  true,
+);
+window.addEventListener(
+  "pointermove",
+  (event) => {
+    if (
+      !event.isTrusted ||
+      gesture?.kind !== "pressed" ||
+      event.pointerId !== gesture.id
+    )
+      return;
+    if (Math.hypot(event.clientX - gesture.x, event.clientY - gesture.y) >= 4)
+      gesture = { kind: "dragging", id: event.pointerId };
+  },
+  true,
+);
+window.addEventListener(
+  "pointercancel",
+  (event) => {
+    if (event.isTrusted) gesture = undefined;
+  },
+  true,
+);
+window.addEventListener(
+  "pointerup",
+  (event) => {
+    if (
+      !event.isTrusted ||
+      !gesture ||
+      gesture.kind === "released" ||
+      gesture.id !== event.pointerId
+    )
+      return;
+    if (gesture.kind !== "dragging") {
+      gesture = undefined;
+      return;
+    }
+    const released = { kind: "released" } as const;
+    gesture = released;
+    setTimeout(() => {
+      if (gesture === released) gesture = undefined;
+    }, 0);
   },
   true,
 );
@@ -36,14 +90,21 @@ contextBridge.exposeInMainWorld("inboxZeroDesktop", {
     ipcRenderer.invoke("desktop:switch-inbox", path),
   signalInboxReady: (accountId: string) =>
     ipcRenderer.send("desktop:inbox-ready", accountId),
-  refreshAccountOrder: async () => {
-    if (!orderChecks?.remaining || performance.now() >= orderChecks.expires)
-      return false;
-    orderChecks.remaining--;
-    return ipcRenderer.invoke("desktop:refresh-account-order");
+  beginAccountReorder: () => {
+    if (gesture?.kind !== "released") return null;
+    gesture = undefined;
+    // A stalled save and its eventual settlement each get one check.
+    // A later drag cannot consume this save's checks or extend its budget.
+    let remaining = 2;
+    return async () => {
+      if (remaining === 0) return false;
+      remaining--;
+      return ipcRenderer.invoke("desktop:refresh-account-order");
+    };
   },
-  onAccountOrder: (listener: (ids: string[]) => void) => {
-    const handler = (_event: unknown, ids: string[]) => listener(ids);
+  onAccountOrder: (listener: (confirmation: unknown) => void) => {
+    const handler = (_event: unknown, confirmation: unknown) =>
+      listener(confirmation);
     ipcRenderer.on("desktop:account-order", handler);
     return () => {
       ipcRenderer.removeListener("desktop:account-order", handler);

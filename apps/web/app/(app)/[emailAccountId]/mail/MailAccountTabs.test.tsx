@@ -43,21 +43,18 @@ afterEach(() => {
 });
 
 describe("MailAccountTabs", () => {
-  it("applies queued confirmations in order and ignores other accounts", () => {
+  it("applies each queued confirmation in order", () => {
     const { receive } = mockDesktopOrder();
     renderTabs();
-    for (const data of [["second"], ["first", "first"], ["second", "unknown"]])
-      receive(data);
-    expect(mutate).not.toHaveBeenCalled();
-    receive(["second", "first"]);
-    receive(["first", "second"]);
     let snapshot = { emailAccounts: accounts };
-    for (const [update, options] of mutate.mock.calls) {
+    for (const expected of [[accounts[1], accounts[0]], accounts]) {
+      receive(expected.map(({ id }) => id));
+      const [update, options] = mutate.mock.calls.at(-1) ?? [];
       expect(options).toEqual({ revalidate: false });
-      snapshot = typeof update === "function" ? update(snapshot) : update;
+      snapshot = update(snapshot);
+      expect(snapshot.emailAccounts).toEqual(expected);
     }
     expect(mutate).toHaveBeenCalledTimes(2);
-    expect(snapshot.emailAccounts).toEqual(accounts);
     expect(refresh).not.toHaveBeenCalled();
     expect(reorder).not.toHaveBeenCalled();
   });
@@ -77,6 +74,81 @@ describe("MailAccountTabs", () => {
     if (outcome === "lost") save.reject(new Error("Lost response"));
     else save.resolve({});
     await waitFor(() => expect(refresh).toHaveBeenCalledExactlyOnceWith());
+    if (outcome === "lost") expect(mutate).toHaveBeenLastCalledWith();
+  });
+
+  it("reloads membership after a rejection even if the host successfully reads a smaller set", async () => {
+    const { receive } = mockDesktopOrder();
+    reorder.mockResolvedValueOnce({ serverError: "Account removed" });
+    refresh.mockImplementationOnce(async () => {
+      receive(["first"]);
+      return true;
+    });
+    const { second } = renderTabs();
+    fireEvent.pointerDown(second, { button: 0, clientX: 200 });
+    fireEvent.pointerMove(window, { clientX: 65 });
+    fireEvent.pointerUp(window);
+    await waitFor(() => expect(mutate).toHaveBeenLastCalledWith());
+    expect(reorder).toHaveBeenCalledOnce();
+  });
+
+  it("keeps fresh account details on drop and rolls back only its own failed edit", async () => {
+    mockDesktopOrder();
+    const save = Promise.withResolvers<object>();
+    reorder.mockReturnValueOnce(save.promise);
+    const { second } = renderTabs();
+    fireEvent.pointerDown(second, { button: 0, clientX: 200 });
+    fireEvent.pointerMove(window, { clientX: 65 });
+    const fresh = {
+      emailAccounts: [{ ...accounts[0], name: "Updated" }, accounts[1]],
+    };
+    let snapshot = fresh;
+    mutate.mockImplementationOnce((update) => {
+      snapshot = update(snapshot);
+    });
+    fireEvent.pointerUp(window);
+    expect(snapshot.emailAccounts).toEqual([
+      accounts[1],
+      fresh.emailAccounts[0],
+    ]);
+    save.reject(new Error("Offline"));
+    await waitFor(() => expect(refresh).toHaveBeenCalledOnce());
+    const rollback = mutate.mock.calls[1][0];
+    expect(rollback(snapshot)).toBe(fresh);
+    const newer = { emailAccounts: [accounts[1]] };
+    expect(rollback(newer)).toBe(newer);
+  });
+
+  it("revalidates membership instead of applying an unrelated or incomplete order", () => {
+    const { receive } = mockDesktopOrder();
+    renderTabs();
+    for (const ids of [
+      null,
+      ["second"],
+      ["first", "first"],
+      ["second", "unknown"],
+    ]) {
+      receive(ids);
+      expect(mutate).toHaveBeenCalledExactlyOnceWith();
+      mutate.mockClear();
+    }
+  });
+
+  it("revalidates instead of applying an order read before this window loaded", () => {
+    const { receive } = mockDesktopOrder();
+    renderTabs();
+    receive(["second", "first"], Date.now() - 1000);
+    expect(mutate).toHaveBeenCalledExactlyOnceWith();
+  });
+
+  it("uses a fallback only until a fresh read can confirm the last save", () => {
+    const { receive } = mockDesktopOrder();
+    renderTabs();
+    receive(["second", "first"], Date.now() + 1, true);
+    expect(
+      mutate.mock.calls[0][0]({ emailAccounts: accounts }).emailAccounts,
+    ).toEqual([accounts[1], accounts[0]]);
+    expect(mutate).toHaveBeenLastCalledWith();
   });
 
   it("checks for a commit during a stalled save and again when it returns", async () => {
@@ -98,7 +170,7 @@ describe("MailAccountTabs", () => {
 
   it("revalidates locally if the desktop refresh fails", async () => {
     mockDesktopOrder();
-    refresh.mockResolvedValueOnce(false).mockResolvedValueOnce(false);
+    refresh.mockResolvedValueOnce(false);
     const { second } = renderTabs();
     fireEvent.pointerDown(second, { button: 0, clientX: 200 });
     fireEvent.pointerMove(window, { clientX: 65 });
@@ -251,11 +323,17 @@ function renderTabs() {
 function mockDesktopOrder() {
   let receive!: (ids: unknown) => void;
   vi.stubGlobal("inboxZeroDesktop", {
-    refreshAccountOrder: refresh,
+    beginAccountReorder: () => refresh,
     onAccountOrder(listener: (ids: unknown) => void) {
       receive = listener;
       return vi.fn();
     },
   });
-  return { receive: (ids: unknown) => receive(ids) };
+  return {
+    receive: (
+      ids: string[] | null,
+      startedAt = Date.now() + 1,
+      retryLocally = false,
+    ) => receive({ ids, startedAt, retryLocally }),
+  };
 }

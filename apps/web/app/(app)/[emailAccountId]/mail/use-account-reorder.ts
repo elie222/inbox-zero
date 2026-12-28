@@ -8,7 +8,10 @@ import { useAccounts } from "@/hooks/useAccounts";
 import { reorderEmailAccountsAction } from "@/utils/actions/all-accounts";
 import { getActionErrorMessage } from "@/utils/error";
 import { getInboxZeroDesktopApp } from "@/utils/desktop-app";
-import { resetEmailAccountsInflight } from "@/utils/fetch-email-accounts";
+import {
+  resetEmailAccountsInflight,
+  subscribeEmailAccounts,
+} from "@/utils/fetch-email-accounts";
 import { useDragReorder } from "./use-drag-reorder";
 
 type Accounts = GetEmailAccountsResponse["emailAccounts"];
@@ -16,54 +19,69 @@ type Axis = "horizontal" | "vertical";
 
 export function useAccountReorder(accounts: Accounts, axis: Axis) {
   const { t } = useLingui();
-  const { data, mutate } = useAccounts();
+  const { mutate } = useAccounts();
   const listRef = useRef<HTMLDivElement>(null);
   const scope = accountSet(accounts.map(({ id }) => id));
   const { drag, suppressClickRef, trackPress } = useDragReorder(scope);
 
   useEffect(() => {
     if (axis !== "horizontal") return;
-    return getInboxZeroDesktopApp()?.onAccountOrder?.((ids) => {
-      if (accountSet(ids) !== scope) return;
-      mutate(
-        (current) => {
-          if (
-            !current ||
-            accountSet(current.emailAccounts.map(({ id }) => id)) !== scope
-          )
-            return current;
-          return {
-            ...current,
-            emailAccounts: orderAccounts(current.emailAccounts, ids),
-          };
-        },
-        { revalidate: false },
-      );
+    const onOrder = getInboxZeroDesktopApp()?.onAccountOrder;
+    if (!onOrder) return;
+    // A window can mount or finish its own newer read while the desktop
+    // request is in flight. Resolve the ambiguity with a fresh local read.
+    let lastLocalRead = Date.now();
+    const unsubscribe = subscribeEmailAccounts(() => {
+      lastLocalRead = Date.now();
     });
+    const stop = onOrder((confirmation) => {
+      const { ids } = confirmation;
+      const interruptedRead = resetEmailAccountsInflight();
+      if (
+        interruptedRead ||
+        !ids ||
+        confirmation.startedAt <= lastLocalRead ||
+        accountSet(ids) !== scope
+      ) {
+        mutate();
+        return;
+      }
+      mutate((current) => reorderSnapshot(current, ids, scope), {
+        revalidate: false,
+      });
+      if (confirmation.retryLocally) mutate();
+    });
+    return () => {
+      stop();
+      unsubscribe();
+    };
   }, [axis, mutate, scope]);
 
-  async function refreshOrder() {
-    const refresh = getInboxZeroDesktopApp()?.refreshAccountOrder;
-    if (refresh) {
-      // Retry a failed confirmation once for all windows. Never repeat the write.
-      for (let attempt = 0; attempt < 2; attempt++) {
-        if (await refresh().catch(() => false)) return;
-      }
-    }
-    resetEmailAccountsInflight();
-    await mutate();
-  }
-
   async function saveOrder(emailAccountIds: string[]) {
-    if (data) {
-      mutate(
-        {
-          ...data,
-          emailAccounts: orderAccounts(data.emailAccounts, emailAccountIds),
-        },
-        { revalidate: false },
-      );
+    const refresh = getInboxZeroDesktopApp()?.beginAccountReorder?.();
+    async function refreshOrder() {
+      if (refresh && (await refresh().catch(() => false))) return;
+      resetEmailAccountsInflight();
+      await mutate();
     }
+
+    // Account metadata may have changed since pointerdown. Keep the exact
+    // snapshot we wrote so a failed save can't roll back a newer edit.
+    let edit:
+      | {
+          previous: GetEmailAccountsResponse;
+          optimistic: GetEmailAccountsResponse;
+        }
+      | undefined;
+    mutate(
+      (current) => {
+        const optimistic = reorderSnapshot(current, emailAccountIds, scope);
+        if (current && optimistic && optimistic !== current)
+          edit = { previous: current, optimistic };
+        return optimistic;
+      },
+      { revalidate: false },
+    );
     // The action may commit while its response is stalled. Check once during
     // a long wait and again on settlement in case the commit came later.
     const timer = setTimeout(refreshOrder, 10_000);
@@ -72,6 +90,17 @@ export function useAccountReorder(accounts: Accounts, axis: Axis) {
     );
     clearTimeout(timer);
     if (!result || result.serverError || result.validationErrors) {
+      mutate(
+        (current) =>
+          edit && current === edit.optimistic ? edit.previous : current,
+        { revalidate: false },
+      );
+      // A rejected permutation may include a removed account. A successful
+      // order-only confirmation cannot restore the saving window's membership.
+      if (refresh) {
+        resetEmailAccountsInflight();
+        mutate();
+      }
       toast.error(
         getActionErrorMessage(result ?? {}, t`Failed to save account order`),
       );
@@ -106,6 +135,22 @@ export function useAccountReorder(accounts: Accounts, axis: Axis) {
 
 function accountSet(ids: string[]) {
   return JSON.stringify([...ids].sort());
+}
+
+function reorderSnapshot(
+  current: GetEmailAccountsResponse | undefined,
+  ids: string[],
+  scope: string,
+) {
+  if (
+    !current ||
+    accountSet(current.emailAccounts.map(({ id }) => id)) !== scope
+  )
+    return current;
+  return {
+    ...current,
+    emailAccounts: orderAccounts(current.emailAccounts, ids),
+  };
 }
 
 function orderAccounts(accounts: Accounts, ids: string[]) {

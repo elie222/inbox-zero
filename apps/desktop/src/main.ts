@@ -255,7 +255,7 @@ function startDesktopApp() {
           cache: "no-store",
           redirect: "error",
         }),
-    (ids) => {
+    (confirmation) => {
       for (const { tabs } of appWindows) {
         for (const { contents } of tabs) {
           if (contents.isDestroyed()) continue;
@@ -263,8 +263,15 @@ function startDesktopApp() {
             contents.getURL(),
             appOrigin,
           );
-          if (accountId && ids.includes(accountId)) {
-            contents.send("desktop:account-order", ids);
+          if (accountId) {
+            const { ids } = confirmation;
+            // Never send account IDs into a window outside the current set.
+            contents.send(
+              "desktop:account-order",
+              ids?.includes(accountId)
+                ? confirmation
+                : { ids: null, retryLocally: true },
+            );
           }
         }
       }

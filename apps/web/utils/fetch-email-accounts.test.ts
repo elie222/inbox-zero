@@ -42,7 +42,10 @@ describe("fetchEmailAccounts", () => {
     await expect(second).resolves.toEqual({ emailAccounts: [] });
   });
 
-  it("keeps a new read active if a request from before the save finishes late", async () => {
+  it.each([
+    "resolves",
+    "rejects",
+  ])("keeps the new read active when the pre-save request %s", async (outcome) => {
     const first = Promise.withResolvers<{ emailAccounts: unknown[] }>();
     const fresh = Promise.withResolvers<{ emailAccounts: unknown[] }>();
     swrFetcher
@@ -52,15 +55,55 @@ describe("fetchEmailAccounts", () => {
     const unsubscribe = subscribeEmailAccounts(listener);
     try {
       const before = fetchEmailAccounts();
-      resetEmailAccountsInflight();
+      expect(resetEmailAccountsInflight()).toBe(true);
       const after = fetchEmailAccounts();
-      first.resolve({ emailAccounts: [] });
-      await before;
+      if (outcome === "resolves") {
+        first.resolve({ emailAccounts: [] });
+        await expect(before).resolves.toEqual({ emailAccounts: [] });
+      } else {
+        first.reject(new Error("read failed"));
+        await expect(before).rejects.toThrow("read failed");
+      }
       expect(listener).not.toHaveBeenCalled();
       expect(fetchEmailAccounts()).toBe(after);
       fresh.resolve({ emailAccounts: [{ id: "b" }, { id: "a" }] });
       await after;
       expect(listener).toHaveBeenCalledOnce();
+    } finally {
+      unsubscribe();
+    }
+  });
+
+  it("does not publish the old order after the new read completes", async () => {
+    const first = Promise.withResolvers<{ emailAccounts: unknown[] }>();
+    const fresh = { emailAccounts: [{ id: "b" }, { id: "a" }] };
+    swrFetcher.mockReturnValueOnce(first.promise).mockResolvedValueOnce(fresh);
+    const listener = vi.fn();
+    const unsubscribe = subscribeEmailAccounts(listener);
+    try {
+      const before = fetchEmailAccounts();
+      resetEmailAccountsInflight();
+      await fetchEmailAccounts();
+      first.resolve({ emailAccounts: [{ id: "a" }, { id: "b" }] });
+      await before;
+      expect(listener).toHaveBeenCalledExactlyOnceWith(fresh);
+    } finally {
+      unsubscribe();
+    }
+  });
+
+  it("allows retry after a rejected read without notifying subscribers", async () => {
+    const fresh = { emailAccounts: [{ id: "a" }] };
+    swrFetcher
+      .mockRejectedValueOnce(new Error("read failed"))
+      .mockResolvedValueOnce(fresh);
+    const listener = vi.fn();
+    const unsubscribe = subscribeEmailAccounts(listener);
+    try {
+      await expect(fetchEmailAccounts()).rejects.toThrow("read failed");
+      expect(listener).not.toHaveBeenCalled();
+      await expect(fetchEmailAccounts()).resolves.toEqual(fresh);
+      expect(listener).toHaveBeenCalledExactlyOnceWith(fresh);
     } finally {
       unsubscribe();
     }

@@ -1,5 +1,6 @@
 import type { GetEmailAccountsResponse } from "@/app/api/user/email-accounts/route";
 import { swrFetcher } from "@/providers/swr-fetcher";
+import { isCurrentAccountRead } from "./account-read-policy";
 
 export const EMAIL_ACCOUNTS_KEY = "/api/user/email-accounts";
 
@@ -13,13 +14,13 @@ export function fetchEmailAccounts(): Promise<GetEmailAccountsResponse> {
     )
       .then((data) => {
         // A write may have invalidated this request while it was in flight.
-        if (inflight === request) {
+        if (isCurrentAccountRead(inflight, request)) {
           for (const listener of listeners) listener(data);
         }
         return data;
       })
       .finally(() => {
-        if (inflight === request) inflight = null;
+        if (isCurrentAccountRead(inflight, request)) inflight = null;
       });
     inflight = request;
   }
@@ -37,5 +38,7 @@ export function subscribeEmailAccounts(
 }
 
 export function resetEmailAccountsInflight() {
+  const interrupted = inflight !== null;
   inflight = null;
+  return interrupted;
 }
