@@ -40,6 +40,7 @@ if ((await readFile(vectors, "utf8")) !== json)
 const models = {
   accountRead: 24,
   accountOrder: 148,
+  accountPreview: 145,
   scheduledCompletion: 4,
   outbox: 6,
   delivery: 1484,
@@ -94,6 +95,12 @@ try {
       "confirmLatestSave",
       accountOrderPolicy,
       "accountOrder",
+    ],
+    accountPreview: [
+      "current.firstRead !== undefined && event.readId >= current.firstRead",
+      "true",
+      "protectAccountPreview",
+      "../../apps/web/utils/account-order-preview.ts",
     ],
     accountRead: [
       "inflight === request",

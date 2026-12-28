@@ -34,6 +34,7 @@ export function useDragReorder<DragState extends BaseDragState>(
       start,
       move,
       orderForPointer,
+      preview,
       commit,
     }: {
       start: (moveEvent: globalThis.PointerEvent) => DragState;
@@ -42,6 +43,7 @@ export function useDragReorder<DragState extends BaseDragState>(
         moveEvent: globalThis.PointerEvent,
         current: DragState,
       ) => string[] | null;
+      preview?: (order: string[] | null) => void;
       commit: (order: string[]) => void;
     },
   ) => {
@@ -67,13 +69,18 @@ export function useDragReorder<DragState extends BaseDragState>(
         if (distance < DRAG_START_PX) return;
         suppressClickRef.current = true;
         document.body.style.cursor = "grabbing";
-        updateDrag(start(moveEvent));
+        const next = start(moveEvent);
+        updateDrag(next);
+        preview?.(next.order);
         return;
       }
 
       move?.(moveEvent, current);
       const order = orderForPointer(moveEvent, current);
-      if (order) updateDrag({ ...current, order });
+      if (order) {
+        updateDrag({ ...current, order });
+        preview?.(order);
+      }
     };
 
     const endDrag = (shouldCommit: boolean) => {
@@ -82,6 +89,7 @@ export function useDragReorder<DragState extends BaseDragState>(
       document.body.style.cursor = "";
       updateDrag(null);
       if (shouldCommit) commit(current.order);
+      preview?.(null);
     };
 
     const onPointerUp = (up: globalThis.PointerEvent) => {
@@ -104,7 +112,7 @@ export function useDragReorder<DragState extends BaseDragState>(
       endDrag(false);
     };
     const onKeyDown = (keyEvent: KeyboardEvent) => {
-      if (keyEvent.key === "Escape" && dragRef.current) abandon();
+      if (keyEvent.key === "Escape") abandon();
     };
 
     const stop = () => {

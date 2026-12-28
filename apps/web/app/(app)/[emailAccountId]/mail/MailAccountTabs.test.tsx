@@ -138,6 +138,48 @@ describe("MailAccountTabs", () => {
     ]);
   });
 
+  it("shares the live drag with shortcuts and restores them on cancellation", () => {
+    mockDesktopOrder();
+    const { second } = renderTabs();
+    const { result } = renderHook(useMailAccounts);
+    fireEvent.pointerDown(second, { button: 0, clientX: 200 });
+    fireEvent.pointerMove(window, { clientX: 65 });
+    expect(result.current.data?.emailAccounts[0].id).toBe("second");
+    fireEvent.keyDown(window, { key: "Escape" });
+    fireEvent.pointerUp(window);
+    expect(result.current.data?.emailAccounts).toEqual(accounts);
+    expect(mutate).not.toHaveBeenCalled();
+    expect(reorder).not.toHaveBeenCalled();
+  });
+
+  it("cancels a press on Escape before crossing the drag threshold", () => {
+    mockDesktopOrder();
+    const { second } = renderTabs();
+    fireEvent.pointerDown(second, { button: 0, clientX: 200 });
+    fireEvent.keyDown(window, { key: "Escape" });
+    fireEvent.pointerMove(window, { clientX: 65 });
+    fireEvent.pointerUp(window);
+    expect(reorder).not.toHaveBeenCalled();
+    expect(refresh).not.toHaveBeenCalled();
+  });
+
+  it("keeps a newer drop until a read started after it can confirm the order", async () => {
+    const { start, receive } = mockDesktopOrder();
+    const save = Promise.withResolvers<object>();
+    reorder.mockReturnValueOnce(save.promise);
+    const { second } = renderTabs();
+    const { result } = renderHook(useMailAccounts);
+    fireEvent.pointerDown(second, { button: 0, clientX: 200 });
+    fireEvent.pointerMove(window, { clientX: 65 });
+    fireEvent.pointerUp(window);
+    act(() => receive(["first", "second"], 1));
+    expect(result.current.data?.emailAccounts[0].id).toBe("second");
+    act(() => start(2));
+    act(() => receive(["first", "second"], 2));
+    expect(result.current.data?.emailAccounts).toEqual(accounts);
+    await act(async () => save.resolve({}));
+  });
+
   it("keeps the drag active when a different pointer is released", () => {
     mockDesktopOrder();
     const { second } = renderTabs();
@@ -343,9 +385,11 @@ function renderTabs() {
 
 function mockDesktopOrder() {
   let receive!: (ids: unknown) => void;
+  let start!: (id: number) => void;
   vi.stubGlobal("inboxZeroDesktop", {
     beginAccountReorder: refresh,
     onAccountOrderRead(listener: (id: number) => void) {
+      start = listener;
       listener(1);
       return vi.fn();
     },
@@ -355,6 +399,7 @@ function mockDesktopOrder() {
     },
   });
   return {
+    start: (id: number) => start(id),
     receive: (ids: string[] | null, readId = 1, retryLocally = false) =>
       receive({ ids, readId, retryLocally }),
   };

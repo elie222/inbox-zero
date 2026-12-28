@@ -6,6 +6,10 @@ import useSWR from "swr";
 import { toast } from "sonner";
 import type { GetEmailAccountsResponse } from "@/app/api/user/email-accounts/route";
 import { useAccounts } from "@/hooks/useAccounts";
+import {
+  acceptsAccountOrder,
+  retireAccountPreview,
+} from "@/utils/account-order-preview";
 import { reorderEmailAccountsAction } from "@/utils/actions/all-accounts";
 import { getActionErrorMessage } from "@/utils/error";
 import { getInboxZeroDesktopApp } from "@/utils/desktop-app";
@@ -20,16 +24,18 @@ type Axis = "horizontal" | "vertical";
 
 // Store only a transient preview outside the confirmed account cache. A
 // failed or late save can dismiss its own preview, never restore old data.
-function useOrderPreview() {
-  return useSWR<{ ids: string[]; key: symbol } | null>(
-    "mail-account-order-preview",
+function useOrderPreview(stage: "drag" | "save") {
+  return useSWR<{ ids: string[]; key: symbol; firstRead?: number } | null>(
+    `mail-account-order-preview-${stage}`,
     null,
   );
 }
 
 export function useMailAccounts() {
   const { data, mutate } = useAccounts();
-  const { data: preview } = useOrderPreview();
+  const { data: dragging } = useOrderPreview("drag");
+  const { data: saving } = useOrderPreview("save");
+  const preview = dragging ?? saving;
   const ordered = useMemo(() => {
     if (!data || !preview) return data;
     return reorderSnapshot(data, preview.ids, accountSet(preview.ids));
@@ -40,7 +46,7 @@ export function useMailAccounts() {
 // Keep listening even when the tab strip is hidden for a single account.
 export function useAccountOrderSync() {
   const { data, mutate } = useAccounts();
-  const { mutate: preview } = useOrderPreview();
+  const { mutate: preview } = useOrderPreview("save");
   const scope = accountSet(data?.emailAccounts.map(({ id }) => id) ?? []);
   useEffect(() => {
     const desktop = getInboxZeroDesktopApp();
@@ -50,6 +56,13 @@ export function useAccountOrderSync() {
     let firstRead: number | undefined;
     const start = desktop.onAccountOrderRead?.((id) => {
       firstRead ??= id;
+      preview(
+        (pending) =>
+          pending && pending.firstRead === undefined
+            ? { ...pending, firstRead: id }
+            : pending,
+        { revalidate: false },
+      );
     });
     const unsubscribe = subscribeEmailAccounts(() => {
       firstRead = undefined;
@@ -58,11 +71,13 @@ export function useAccountOrderSync() {
       const { ids } = confirmation;
       const interruptedRead = resetEmailAccountsInflight();
       if (
-        interruptedRead ||
         !ids ||
-        firstRead === undefined ||
-        confirmation.readId < firstRead ||
-        accountSet(ids) !== scope
+        !acceptsAccountOrder(
+          firstRead,
+          confirmation.readId,
+          interruptedRead,
+          accountSet(ids) === scope,
+        )
       ) {
         mutate();
         return;
@@ -71,7 +86,17 @@ export function useAccountOrderSync() {
         revalidate: false,
       });
       // A peer may have saved while this window's response is still pending.
-      preview(null, { revalidate: false });
+      preview(
+        (pending) =>
+          pending &&
+          retireAccountPreview(pending, {
+            kind: "confirmation",
+            readId: confirmation.readId,
+          })
+            ? null
+            : pending,
+        { revalidate: false },
+      );
       if (confirmation.retryLocally) mutate();
     });
     return () => {
@@ -85,7 +110,8 @@ export function useAccountOrderSync() {
 export function useAccountReorder(accounts: Accounts, axis: Axis) {
   const { t } = useLingui();
   const { mutate } = useAccounts();
-  const { mutate: preview } = useOrderPreview();
+  const { mutate: preview } = useOrderPreview("save");
+  const { mutate: showDrag } = useOrderPreview("drag");
   const listRef = useRef<HTMLDivElement>(null);
   const scope = accountSet(accounts.map(({ id }) => id));
   const { drag, suppressClickRef, trackPress } = useDragReorder(scope);
@@ -102,9 +128,15 @@ export function useAccountReorder(accounts: Accounts, axis: Axis) {
     const key = Symbol("account reorder");
     preview({ ids: emailAccountIds, key }, { revalidate: false });
     const clear = () =>
-      preview((current) => (current?.key === key ? null : current), {
-        revalidate: false,
-      });
+      preview(
+        (current) =>
+          current && retireAccountPreview(current, { kind: "settle", key })
+            ? null
+            : current,
+        {
+          revalidate: false,
+        },
+      );
     // The action may commit while its response is stalled. Check once during
     // a long wait and again on settlement in case the commit came later.
     const timer = setTimeout(async () => {
@@ -137,7 +169,15 @@ export function useAccountReorder(accounts: Accounts, axis: Axis) {
     const orderAt = (pointer: globalThis.PointerEvent, order: string[]) =>
       orderForPointer(listRef.current, axis, pointer, id, order);
 
+    const key = Symbol("account drag");
     trackPress(event, {
+      preview: (ids) => {
+        if (ids) showDrag({ ids, key }, { revalidate: false });
+        else
+          showDrag((current) => (current?.key === key ? null : current), {
+            revalidate: false,
+          });
+      },
       start: (pointer) => ({ id, order: orderAt(pointer, initial) ?? initial }),
       orderForPointer: (pointer, current) => orderAt(pointer, current.order),
       commit: (order) => {
