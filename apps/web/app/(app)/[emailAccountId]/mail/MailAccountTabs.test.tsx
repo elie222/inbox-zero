@@ -13,8 +13,8 @@ import { MailAccountTabs } from "./MailAccountTabs";
 
 (globalThis as { React?: typeof React }).React = React;
 
-const { reorder, mutate, fetchAccounts } = vi.hoisted(() => ({
-  fetchAccounts: vi.fn(),
+const { reorder, mutate, refresh } = vi.hoisted(() => ({
+  refresh: vi.fn().mockResolvedValue(true),
   reorder: vi.fn().mockResolvedValue({}),
   mutate: vi.fn(),
 }));
@@ -22,7 +22,7 @@ const { reorder, mutate, fetchAccounts } = vi.hoisted(() => ({
 vi.mock("@/utils/actions/all-accounts", () => ({
   reorderEmailAccountsAction: reorder,
 }));
-vi.mock("@/providers/swr-fetcher", () => ({ swrFetcher: fetchAccounts }));
+
 vi.mock("@/hooks/useAccounts", () => ({
   useAccounts: () => ({ data: { emailAccounts: accounts }, mutate }),
 }));
@@ -43,11 +43,9 @@ afterEach(() => {
 
 describe("MailAccountTabs", () => {
   it("only applies permutations of this account set and never fetches on a message", () => {
-    const { receive } = mockOrderChannel();
+    const { receive } = mockDesktopOrder();
     renderTabs();
     for (const data of [
-      "saved",
-      { type: "order-changed", source: "peer" },
       ["second"],
       ["first", "first"],
       ["second", "unknown"],
@@ -60,34 +58,35 @@ describe("MailAccountTabs", () => {
       { emailAccounts: [accounts[1], accounts[0]] },
       { revalidate: false },
     );
-    expect(fetchAccounts).not.toHaveBeenCalled();
+    expect(refresh).not.toHaveBeenCalled();
     expect(reorder).not.toHaveBeenCalled();
   });
 
   it.each([
     "delayed",
     "lost",
-  ])("shares only the server order after a %s save response", async (outcome) => {
-    const { postMessage } = mockOrderChannel();
+  ])("requests the server order after a %s save response", async (outcome) => {
+    mockDesktopOrder();
     const save = Promise.withResolvers<object>();
     reorder.mockReturnValueOnce(save.promise);
-    // A different window has already committed the original order again.
-    fetchAccounts.mockResolvedValueOnce({ emailAccounts: accounts });
     const { second } = renderTabs();
     fireEvent.pointerDown(second, { button: 0, clientX: 200 });
     fireEvent.pointerMove(window, { clientX: 65 });
     fireEvent.pointerUp(window);
-    expect(postMessage).not.toHaveBeenCalled();
+    expect(refresh).not.toHaveBeenCalled();
     if (outcome === "lost") save.reject(new Error("Lost response"));
     else save.resolve({});
-    await waitFor(() =>
-      expect(postMessage).toHaveBeenCalledExactlyOnceWith(["first", "second"]),
-    );
-    expect(fetchAccounts).toHaveBeenCalledOnce();
-    expect(mutate).toHaveBeenLastCalledWith(
-      { emailAccounts: accounts },
-      { revalidate: false },
-    );
+    await waitFor(() => expect(refresh).toHaveBeenCalledExactlyOnceWith());
+  });
+
+  it("revalidates locally if the desktop refresh fails", async () => {
+    mockDesktopOrder();
+    refresh.mockResolvedValueOnce(false);
+    const { second } = renderTabs();
+    fireEvent.pointerDown(second, { button: 0, clientX: 200 });
+    fireEvent.pointerMove(window, { clientX: 65 });
+    fireEvent.pointerUp(window);
+    await waitFor(() => expect(mutate).toHaveBeenLastCalledWith());
   });
 
   it("scrolls to the active account in the preview order", () => {
@@ -226,26 +225,14 @@ function renderTabs() {
   };
 }
 
-function mockOrderChannel() {
-  vi.stubGlobal("navigator", {
-    locks: {
-      request: (_: string, callback: () => Promise<void>) => callback(),
+function mockDesktopOrder() {
+  let receive!: (ids: unknown) => void;
+  vi.stubGlobal("inboxZeroDesktop", {
+    refreshAccountOrder: refresh,
+    onAccountOrder(listener: (ids: unknown) => void) {
+      receive = listener;
+      return vi.fn();
     },
   });
-  let listener!: (message: MessageEvent) => void;
-  const postMessage = vi.fn();
-  vi.stubGlobal(
-    "BroadcastChannel",
-    class {
-      set onmessage(handler: (message: MessageEvent) => void) {
-        listener = handler;
-      }
-      postMessage = postMessage;
-      close = vi.fn();
-    },
-  );
-  return {
-    receive: (data: unknown) => listener(new MessageEvent("message", { data })),
-    postMessage,
-  };
+  return { receive: (ids: unknown) => receive(ids) };
 }

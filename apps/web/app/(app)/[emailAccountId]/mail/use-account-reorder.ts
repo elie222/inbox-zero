@@ -7,7 +7,7 @@ import type { GetEmailAccountsResponse } from "@/app/api/user/email-accounts/rou
 import { useAccounts } from "@/hooks/useAccounts";
 import { reorderEmailAccountsAction } from "@/utils/actions/all-accounts";
 import { getActionErrorMessage } from "@/utils/error";
-import { fetchFreshEmailAccounts } from "@/utils/fetch-email-accounts";
+import { getInboxZeroDesktopApp } from "@/utils/desktop-app";
 import { useDragReorder } from "./use-drag-reorder";
 
 type Accounts = GetEmailAccountsResponse["emailAccounts"];
@@ -17,35 +17,24 @@ export function useAccountReorder(accounts: Accounts, axis: Axis) {
   const { t } = useLingui();
   const { data, mutate } = useAccounts();
   const listRef = useRef<HTMLDivElement>(null);
-  const scope = orderChannel(accounts.map(({ id }) => id));
+  const scope = accountSet(accounts.map(({ id }) => id));
   const { drag, suppressClickRef, trackPress } = useDragReorder(scope);
 
-  // Electron keeps one page per inbox. Apply the saved order in other
-  // views without triggering a separate account fetch in each one.
   useEffect(() => {
-    if (
-      !data ||
-      axis !== "horizontal" ||
-      typeof BroadcastChannel === "undefined"
-    )
-      return;
+    if (!data || axis !== "horizontal") return;
     const current = data.emailAccounts.map(({ id }) => id);
-    const channel = new BroadcastChannel(scope);
-    channel.onmessage = ({ data: ids }: MessageEvent<unknown>) => {
+    return getInboxZeroDesktopApp()?.onAccountOrder?.((ids) => {
       if (
-        !Array.isArray(ids) ||
         ids.length !== current.length ||
-        !ids.every((id) => typeof id === "string") ||
         ids.every((id, index) => id === current[index]) ||
-        orderChannel(ids) !== scope
+        accountSet(ids) !== scope
       )
         return;
       mutate(
         { ...data, emailAccounts: orderAccounts(data.emailAccounts, ids) },
         { revalidate: false },
       );
-    };
-    return () => channel.close();
+    });
   }, [axis, data, mutate, scope]);
 
   async function saveOrder(emailAccountIds: string[]) {
@@ -66,30 +55,12 @@ export function useAccountReorder(accounts: Accounts, axis: Axis) {
         getActionErrorMessage(result ?? {}, t`Failed to save account order`),
       );
     }
-    if (!navigator.locks?.request || typeof BroadcastChannel === "undefined") {
-      mutate();
-      return;
-    }
-
-    // A response can arrive late or be lost after commit. Serialize the
-    // read and broadcast across windows, leaving the drag and write free.
-    try {
-      await navigator.locks.request(scope, async () => {
-        const saved = await fetchFreshEmailAccounts();
-        const ids = saved.emailAccounts.map(({ id }) => id);
-        if (orderChannel(ids) !== scope) {
-          await mutate();
-          return;
-        }
-        await mutate(saved, { revalidate: false });
-        const channel = new BroadcastChannel(scope);
-        channel.postMessage(ids);
-        channel.close();
-      });
-    } catch {
-      // Let SWR retry locally without publishing an unconfirmed order.
-      mutate();
-    }
+    // A lost response can still mean the save committed. Only the desktop
+    // host reads and distributes the order across its loaded inboxes.
+    const refreshed = await getInboxZeroDesktopApp()
+      ?.refreshAccountOrder?.()
+      .catch(() => false);
+    if (!refreshed) mutate();
   }
 
   const trackAccountPress = (event: PointerEvent<HTMLElement>, id: string) => {
@@ -117,8 +88,8 @@ export function useAccountReorder(accounts: Accounts, axis: Axis) {
   };
 }
 
-function orderChannel(ids: string[]) {
-  return `inbox-zero-account-order:${JSON.stringify([...ids].sort())}`;
+function accountSet(ids: string[]) {
+  return JSON.stringify([...ids].sort());
 }
 
 function orderAccounts(accounts: Accounts, ids: string[]) {

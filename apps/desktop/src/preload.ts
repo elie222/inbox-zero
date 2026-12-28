@@ -18,6 +18,15 @@ contextBridge.exposeInMainWorld("inboxZeroDesktop", {
     ipcRenderer.invoke("desktop:switch-inbox", path),
   signalInboxReady: (accountId: string) =>
     ipcRenderer.send("desktop:inbox-ready", accountId),
+  refreshAccountOrder: () =>
+    ipcRenderer.invoke("desktop:refresh-account-order"),
+  onAccountOrder: (listener: (ids: string[]) => void) => {
+    const handler = (_event: unknown, ids: string[]) => listener(ids);
+    ipcRenderer.on("desktop:account-order", handler);
+    return () => {
+      ipcRenderer.removeListener("desktop:account-order", handler);
+    };
+  },
   warmInboxes: (paths: string[]) =>
     ipcRenderer.send("desktop:warm-inboxes", paths),
   onApplyInboxView: (listener: (search: string) => void) => {

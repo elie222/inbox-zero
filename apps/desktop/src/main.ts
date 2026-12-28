@@ -26,6 +26,7 @@ import {
   type DesktopBootFailure,
   installDesktopLoadRecovery,
 } from "./load-recovery";
+import { createAccountOrderRefresh } from "./account-order";
 import { configureDesktopApplicationMenu } from "./application-menu";
 import { installDesktopContextMenu } from "./context-menu";
 import { recordDesktopDiagnostics } from "./diagnostics";
@@ -243,6 +244,37 @@ function startDesktopApp() {
       return false;
     }
     return switchInbox(source.appWindow, url, Date.now());
+  });
+  const refreshAccountOrder = createAccountOrderRefresh(
+    (signal) =>
+      session
+        .fromPartition(PARTITION)
+        .fetch(new URL("/api/user/email-accounts", appOrigin).toString(), {
+          signal,
+          credentials: "include",
+          cache: "no-store",
+          redirect: "error",
+        }),
+    (ids) => {
+      for (const { tabs } of appWindows) {
+        for (const { contents } of tabs) {
+          if (contents.isDestroyed()) continue;
+          const accountId = getDesktopMailAccountId(
+            contents.getURL(),
+            appOrigin,
+          );
+          if (accountId && ids.includes(accountId)) {
+            contents.send("desktop:account-order", ids);
+          }
+        }
+      }
+    },
+  );
+  ipcMain.handle("desktop:refresh-account-order", (event) => {
+    if (!isTrustedDesktopEvent(event)) return false;
+    if (!getDesktopMailAccountId(event.sender.getURL(), appOrigin))
+      return false;
+    return refreshAccountOrder();
   });
   ipcMain.on("desktop:warm-inboxes", (event, paths: unknown) => {
     if (!isTrustedDesktopEvent(event) || !Array.isArray(paths)) return;
