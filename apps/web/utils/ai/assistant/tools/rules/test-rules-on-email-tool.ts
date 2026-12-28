@@ -141,7 +141,12 @@ function buildDryRunOutcome({
   const wouldArchive = actions.some(
     (action) => action.type === ActionType.ARCHIVE,
   );
-  const wouldTrash = actions.some((action) => action.type === ActionType.TRASH);
+  const wouldDelete = actions.some(
+    (action) => action.type === ActionType.DELETE,
+  );
+  const wouldMarkSpam = actions.some(
+    (action) => action.type === ActionType.MARK_SPAM,
+  );
   const wouldMarkAsRead = actions.some(
     (action) => action.type === ActionType.MARK_READ,
   );
@@ -156,9 +161,14 @@ function buildDryRunOutcome({
     labelsToApply,
     foldersToMoveTo,
     wouldArchive,
-    wouldTrash,
+    wouldDelete,
+    wouldMarkSpam,
     wouldMarkAsRead,
-    staysInInbox: !wouldArchive && !wouldTrash && foldersToMoveTo.length === 0,
+    staysInInbox:
+      !wouldArchive &&
+      !wouldDelete &&
+      !wouldMarkSpam &&
+      foldersToMoveTo.length === 0,
     conversationStatus,
     wouldBeMarkedToReply: conversationStatus === SystemType.TO_REPLY,
     conversationSkippedReason: skippedConversationReason,
