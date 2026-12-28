@@ -1,4 +1,7 @@
-import { mailboxSignalRetry } from "./mailbox-signal-policy";
+import {
+  mailboxSignalClose,
+  mailboxSignalRetry,
+} from "./mailbox-signal-policy";
 
 const INITIAL_RETRY_MS = 1000;
 const MAX_RETRY_MS = 30_000;
@@ -45,7 +48,7 @@ export async function followMailboxSignal(input: {
       );
       signal.throwIfAborted();
       timeout = setTimeout(() => connection.abort(), SIGNAL_SILENCE_MS);
-      const receivedEvent = await readMailboxSignal({
+      const activeMs = await readMailboxSignal({
         url,
         cookie,
         signal,
@@ -53,7 +56,7 @@ export async function followMailboxSignal(input: {
         onChange: input.onChange,
         onActivity: () => timeout?.refresh(),
       });
-      outcome = receivedEvent ? "closed" : "failed";
+      outcome = mailboxSignalClose(activeMs);
     } catch (error) {
       outcome =
         error instanceof Error && error.name === "AbortError"
@@ -203,7 +206,7 @@ async function readMailboxSignal(input: {
   const reader = response.body.getReader();
   const decoder = new TextDecoder();
   let buffer = "";
-  let receivedEvent = false;
+  let activeSince: number | undefined;
   try {
     while (!input.signal.aborted) {
       const { done, value } = await reader.read();
@@ -213,11 +216,11 @@ async function readMailboxSignal(input: {
       const consumed = consumeMailboxSignalBuffer(buffer);
       buffer = consumed.rest;
       if (consumed.changed) {
-        receivedEvent = true;
+        activeSince ??= performance.now();
         input.onChange();
       }
     }
-    return receivedEvent;
+    return activeSince === undefined ? 0 : performance.now() - activeSince;
   } finally {
     await reader.cancel().catch(() => undefined);
   }

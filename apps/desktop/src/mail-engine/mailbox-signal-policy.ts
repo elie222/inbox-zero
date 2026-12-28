@@ -10,3 +10,9 @@ export function mailboxSignalRetry(input: {
   if (input.outcome === "aborted") return "stop";
   return input.outcome === "closed" ? "reconnect" : "backoff";
 }
+
+// The server sends ready immediately and normally rotates at 270s. A minute
+// after the first event allows two heartbeats before we reset the backoff.
+export function mailboxSignalClose(activeMs: number) {
+  return activeMs >= 60_000 ? "closed" : "failed";
+}

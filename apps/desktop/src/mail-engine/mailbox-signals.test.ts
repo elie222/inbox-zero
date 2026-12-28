@@ -102,20 +102,20 @@ describe("mailbox change signals", () => {
   });
 
   it.each([
-    "closes",
-    "fails",
-  ])("keeps backing off when a stream sends only a heartbeat then %s", async (outcome) => {
+    ["heartbeat", "closes"],
+    ["heartbeat", "fails"],
+    ["ready", "closes"],
+    ["ready", "fails"],
+  ])("keeps backing off when a stream sends %s then immediately %s", async (event, outcome) => {
     vi.useFakeTimers();
     const parent = new AbortController();
-    const heartbeat = new TextEncoder().encode(
-      "event: heartbeat\ndata: {}\n\n",
-    );
+    const chunk = new TextEncoder().encode(`event: ${event}\ndata: {}\n\n`);
     const fetchImpl = vi.fn(
       async () =>
         new Response(
           new ReadableStream<Uint8Array>({
             start(controller) {
-              controller.enqueue(heartbeat);
+              controller.enqueue(chunk);
             },
             pull(controller) {
               if (outcome === "closes") controller.close();
@@ -141,6 +141,49 @@ describe("mailbox change signals", () => {
       expect(fetchImpl).toHaveBeenCalledTimes(3);
     } finally {
       parent.abort();
+      await following;
+      vi.useRealTimers();
+    }
+  });
+
+  it("resets backoff after a healthy stream rotates", async () => {
+    vi.useFakeTimers();
+    const parent = new AbortController();
+    const encoder = new TextEncoder();
+    let stream!: ReadableStreamDefaultController<Uint8Array>;
+    const fetchImpl = vi
+      .fn(
+        async () =>
+          new Response(
+            new ReadableStream<Uint8Array>({
+              start(controller) {
+                stream = controller;
+                controller.enqueue(encoder.encode("event: ready\n\n"));
+              },
+            }),
+          ),
+      )
+      .mockRejectedValueOnce(new Error("Offline"));
+    const following = followMailboxSignal({
+      origin: "https://mail.example",
+      accountId: "acc-1",
+      cookieHeader: () => "",
+      signal: parent.signal,
+      onChange: vi.fn(),
+      fetchImpl,
+    });
+    try {
+      await vi.advanceTimersByTimeAsync(1000);
+      for (let i = 0; i < 3; i++) {
+        await vi.advanceTimersByTimeAsync(25_000);
+        stream.enqueue(encoder.encode("event: heartbeat\n\n"));
+      }
+      stream.close();
+      await vi.advanceTimersByTimeAsync(1000);
+      expect(fetchImpl).toHaveBeenCalledTimes(3);
+    } finally {
+      parent.abort();
+      stream?.error(new Error("Stopped"));
       await following;
       vi.useRealTimers();
     }

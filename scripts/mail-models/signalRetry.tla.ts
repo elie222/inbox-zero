@@ -1,8 +1,8 @@
-import { mailboxSignalRetry } from "../../apps/desktop/src/mail-engine/mailbox-signal-policy.ts";
+import { mailboxSignalClose, mailboxSignalRetry } from "../../apps/desktop/src/mail-engine/mailbox-signal-policy.ts";
 
 let stopped = false;
 let timedOut = false;
-let outcome: "failed" | "aborted" | "closed" = "failed";
+let outcome: "failed" | "aborted" | "early" | "closed" = "failed";
 
 export function stop() {
   stopped = true;
@@ -16,14 +16,24 @@ export function rejectWithAbort() {
   outcome = "aborted";
 }
 
-export function closeAfterEvent() {
+export function closeAfterReady() {
+  outcome = "early";
+}
+
+export function rotateHealthyStream() {
   outcome = "closed";
 }
 
 export function retryOnlyLiveFollowers() {
-  const retry = mailboxSignalRetry({ stopped, timedOut, outcome });
+  const retry = mailboxSignalRetry({
+    stopped,
+    timedOut,
+    outcome: outcome === "early" || outcome === "closed"
+      ? mailboxSignalClose(outcome === "early" ? 59_999 : 60_000)
+      : outcome,
+  });
   if (stopped) return retry === "stop";
-  if (timedOut || outcome === "failed") return retry === "backoff";
+  if (timedOut || outcome === "failed" || outcome === "early") return retry === "backoff";
   if (outcome === "closed") return retry === "reconnect";
   return retry === "stop";
 }

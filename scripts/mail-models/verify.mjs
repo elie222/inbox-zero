@@ -56,7 +56,7 @@ const models = {
   undo: 9,
   handoff: 28,
   sync: 18,
-  signalRetry: 12,
+  signalRetry: 16,
   projection: 16,
   preview: 11,
   read: 4,
