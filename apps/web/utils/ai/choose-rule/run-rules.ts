@@ -84,6 +84,7 @@ export type RunRulesResult = {
   status: ExecutedRuleStatus;
   matchReasons?: MatchReason[];
   selectionMetadata?: RuleSelectionMetadata;
+  skippedConversationReason?: string;
   existing?: boolean;
   createdAt: Date;
 };
@@ -94,6 +95,7 @@ export async function runRules({
   rules,
   emailAccount,
   isTest,
+  useRealThread,
   modelType,
   logger,
   skipArchive,
@@ -104,6 +106,7 @@ export async function runRules({
   rules: RuleWithActions[];
   emailAccount: EmailAccountForDrafting;
   isTest: boolean;
+  useRealThread?: boolean;
   modelType: ModelType;
   logger: Logger;
   skipArchive?: boolean;
@@ -167,6 +170,7 @@ export async function runRules({
       provider,
       modelType,
       isTest,
+      useRealThread,
     });
     if (rule) {
       matchesWithFlags.push({
@@ -218,6 +222,7 @@ export async function runRules({
         reason,
         status: ExecutedRuleStatus.SKIPPED,
         selectionMetadata: results.selectionMetadata,
+        skippedConversationReason,
         createdAt: batchTimestamp,
       },
     ];
@@ -260,6 +265,7 @@ export async function runRules({
     executedRules.push({
       ...executedRule,
       selectionMetadata: results.selectionMetadata,
+      skippedConversationReason,
       status:
         executedRule.status ||
         executedRule.executedRule?.status ||

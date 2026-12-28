@@ -41,6 +41,24 @@ export const GET = withEmailAccount(
   },
 );
 
+export const DELETE = withEmailAccount(
+  "user/bulk-inbox-action/job/cancel",
+  async (request, { params }) => {
+    const { jobId } = await params;
+
+    await prisma.bulkInboxActionJob.updateMany({
+      where: {
+        id: jobId,
+        emailAccountId: request.auth.emailAccountId,
+        status: "RUNNING",
+      },
+      data: { status: "CANCELLED", completedAt: new Date() },
+    });
+
+    return NextResponse.json({ success: true });
+  },
+);
+
 async function getJob({
   jobId,
   emailAccountId,

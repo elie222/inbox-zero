@@ -31,6 +31,7 @@ export async function determineConversationStatus({
   provider,
   modelType,
   isTest = false,
+  useRealThread = false,
 }: {
   conversationRules: RuleWithActions[];
   message: ParsedMessage;
@@ -38,6 +39,7 @@ export async function determineConversationStatus({
   provider: EmailProvider;
   modelType: ModelType;
   isTest?: boolean;
+  useRealThread?: boolean;
 }): Promise<{
   rule: RuleWithActions | null;
   reason: string;
@@ -46,11 +48,15 @@ export async function determineConversationStatus({
     messageId: message.id,
     threadId: message.threadId,
     isTest,
+    useRealThread,
   });
 
-  // For test messages with fake IDs, skip the API call and use the message itself as the thread
+  // Synthetic test messages have fake IDs, so only fetch the thread for real
+  // runs or dry-runs of an actual mailbox message.
   const [threadMessages, sendAsEmails] = await Promise.all([
-    isTest ? [message] : provider.getThreadMessages(message.threadId),
+    isTest && !useRealThread
+      ? [message]
+      : provider.getThreadMessages(message.threadId),
     getSendAsEmails({ provider, userEmail: emailAccount.email, logger }),
   ]);
 

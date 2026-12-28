@@ -9,6 +9,8 @@ const {
   mockConfirmAssistantCreateRuleForAccount,
   mockConfirmAssistantDeleteRuleForAccount,
   mockConfirmAssistantSaveMemoryForAccount,
+  mockDismissAssistantBulkInboxActionForAccount,
+  mockDismissAssistantTrashThreadsForAccount,
   mockGetEmailAccountWithAi,
 } = vi.hoisted(() => ({
   mockConfirmAssistantEmailActionForAccount: vi.fn(),
@@ -17,6 +19,8 @@ const {
   mockConfirmAssistantCreateRuleForAccount: vi.fn(),
   mockConfirmAssistantDeleteRuleForAccount: vi.fn(),
   mockConfirmAssistantSaveMemoryForAccount: vi.fn(),
+  mockDismissAssistantBulkInboxActionForAccount: vi.fn(),
+  mockDismissAssistantTrashThreadsForAccount: vi.fn(),
   mockGetEmailAccountWithAi: vi.fn(),
 }));
 
@@ -47,6 +51,10 @@ vi.mock("@/utils/actions/assistant-chat-confirmation", () => ({
     mockConfirmAssistantDeleteRuleForAccount,
   confirmAssistantSaveMemoryForAccount:
     mockConfirmAssistantSaveMemoryForAccount,
+  dismissAssistantBulkInboxActionForAccount:
+    mockDismissAssistantBulkInboxActionForAccount,
+  dismissAssistantTrashThreadsForAccount:
+    mockDismissAssistantTrashThreadsForAccount,
 }));
 
 vi.mock("@/utils/user/get", () => ({
@@ -273,6 +281,49 @@ describe("confirm email action route", () => {
       persistenceWaitMs: 10_000,
       emailAccountId: "email-account-1",
       logger: memoryReq.logger,
+    });
+  });
+
+  it("dismisses bulk inbox action and trash threads confirmations", async () => {
+    mockDismissAssistantBulkInboxActionForAccount.mockResolvedValue({
+      success: true,
+      confirmationState: "cancelled",
+      actionType: "bulk_inbox_action",
+    });
+    mockDismissAssistantTrashThreadsForAccount.mockResolvedValue({
+      success: true,
+      confirmationState: "cancelled",
+      actionType: "trash_threads",
+    });
+
+    const bulkReq = createRequest({
+      chatId: "chat-1",
+      chatMessageId: "message-1",
+      toolCallId: "tool-bulk-dismiss",
+      actionType: "dismiss_bulk_inbox_action",
+    });
+    expect((await POST(bulkReq as never)).status).toBe(200);
+    expect(mockDismissAssistantBulkInboxActionForAccount).toHaveBeenCalledWith({
+      chatId: "chat-1",
+      chatMessageId: "message-1",
+      toolCallId: "tool-bulk-dismiss",
+      emailAccountId: "email-account-1",
+      logger: bulkReq.logger,
+    });
+
+    const trashReq = createRequest({
+      chatId: "chat-1",
+      chatMessageId: "message-1",
+      toolCallId: "tool-trash-dismiss",
+      actionType: "dismiss_trash_threads",
+    });
+    expect((await POST(trashReq as never)).status).toBe(200);
+    expect(mockDismissAssistantTrashThreadsForAccount).toHaveBeenCalledWith({
+      chatId: "chat-1",
+      chatMessageId: "message-1",
+      toolCallId: "tool-trash-dismiss",
+      emailAccountId: "email-account-1",
+      logger: trashReq.logger,
     });
   });
 });

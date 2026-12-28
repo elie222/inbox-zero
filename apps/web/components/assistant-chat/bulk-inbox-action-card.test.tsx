@@ -10,13 +10,15 @@ import {
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { PendingBulkInboxActionToolOutput } from "@/utils/actions/assistant-chat.validation";
 
-const actions = vi.hoisted(() => ({
-  confirmAssistantBulkInboxAction: vi.fn(),
-  dismissAssistantBulkInboxAction: vi.fn(),
-  cancelBulkInboxActionJob: vi.fn(),
+const actionClient = vi.hoisted(() => ({
+  postAssistantConfirmationAction: vi.fn(),
+  cancelBulkInboxActionJobRequest: vi.fn(),
 }));
 
-vi.mock("@/utils/actions/assistant-chat", () => actions);
+vi.mock(
+  "@/components/assistant-chat/confirm-action-client",
+  () => actionClient,
+);
 vi.mock("@/providers/EmailAccountProvider", () => ({
   useAccount: () => ({ emailAccountId: "ea_1" }),
 }));
@@ -39,8 +41,8 @@ describe("BulkInboxActionCard", () => {
   });
 
   it("shows why starting failed and lets the user try again or cancel", async () => {
-    actions.confirmAssistantBulkInboxAction.mockResolvedValue({
-      serverError:
+    actionClient.postAssistantConfirmationAction.mockResolvedValue({
+      error:
         "Couldn't queue the cleanup. Nothing changed, so you can try again.",
     });
     renderCard(pendingOutput());
@@ -51,6 +53,16 @@ describe("BulkInboxActionCard", () => {
       expect(screen.getByRole("alert").textContent).toContain(
         "Couldn't queue the cleanup",
       ),
+    );
+    expect(actionClient.postAssistantConfirmationAction).toHaveBeenCalledWith(
+      "ea_1",
+      {
+        actionType: "bulk_inbox_action",
+        chatId: "chat-1",
+        chatMessageId: "chat-message-1",
+        toolCallId: "tool-1",
+      },
+      "Couldn't start the cleanup. Try again.",
     );
     expect(isEnabled(screen.getByRole("button", { name: "Archive" }))).toBe(
       true,

@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { toastInfo } from "@/components/Toast";
 import { reloadAtNextSafeMoment } from "@/utils/safe-reload";
 import { claimAutomaticReload } from "@/utils/automatic-reload";
+import { CLEAR_OFFLINE_MAIL } from "@/utils/offline/mail-cache";
 import { DeploymentUpdateNotice } from "./DeploymentUpdateNotice";
 
 vi.mock("@/components/Toast", () => ({ toastInfo: vi.fn() }));
@@ -27,10 +28,16 @@ describe("DeploymentUpdateNotice", () => {
   it("reloads quietly at the next safe moment after a newer deployment goes live", async () => {
     const fetchMock = stubDeployment("dpl_newer");
     const reload = vi.fn();
+    const postMessage = vi.fn();
     vi.stubGlobal("location", { ...window.location, reload });
+    vi.stubGlobal("navigator", {
+      ...window.navigator,
+      serviceWorker: { controller: { postMessage } },
+    });
     render(<DeploymentUpdateNotice />);
 
     await waitFor(() => expect(reloadAtNextSafeMoment).toHaveBeenCalledOnce());
+    expect(postMessage).toHaveBeenCalledWith({ type: CLEAR_OFFLINE_MAIL });
     expect(toastInfo).not.toHaveBeenCalled();
     vi.mocked(reloadAtNextSafeMoment).mock.calls[0][0]();
     expect(reload).toHaveBeenCalledOnce();
