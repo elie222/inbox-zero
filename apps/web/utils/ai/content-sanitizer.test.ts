@@ -28,6 +28,12 @@ describe("newsletter column visibility", () => {
 
   test.each([
     "font-size:1em",
+    "font-size:1px",
+    "font-size:0.01pt",
+    "font-size:16px;font-size:+0px",
+    "font-size:16px;font-size:0e0px",
+    "background:url('x;font-size:16px;y')",
+    "font-size:var(--unknown)",
     "font-size:120%",
     "font-size:inherit",
     "font-size:0 !important;font-size:16px",
@@ -39,6 +45,38 @@ describe("newsletter column visibility", () => {
     expect(result).toContain("Visible");
     expect(result).not.toContain("hidden");
   });
+
+  test("resolves rem against the document root", () => {
+    const result = content(
+      '<html style="font-size:0"><body><div style="font-size:1rem">hidden</div><p style="font-size:16px">Visible</p></body></html>',
+    );
+    expect(result).not.toContain("hidden");
+    expect(result).toContain("Visible");
+  });
+
+  test("does not emit hidden links or image descriptions", () => {
+    const result = emailToContentForAI(
+      {
+        textPlain: "",
+        snippet: "",
+        textHtml:
+          '<div style="font-size:0"><a href="https://hidden.example">hidden</a><img alt="hidden description"><span style="font-size:16px"><a href="https://visible.example">Visible</a></span></div>',
+      },
+      { maxLength: 0, includeLinkUrls: true, includeImageAltText: true },
+    );
+    expect(result).not.toContain("hidden");
+    expect(result).toContain("visible.example");
+  });
+
+  test.each(["medium", "initial", "calc(16px)", "12pt"])(
+    "restores readable text with %s",
+    (size) => {
+      const result = content(
+        `<div style="font-size:0"><span style="font-size:${size}">Visible</span></div>`,
+      );
+      expect(result).toContain("Visible");
+    },
+  );
 
   test.each(["display:none", "visibility:hidden"])(
     "a positive size cannot override %s",
