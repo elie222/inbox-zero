@@ -271,13 +271,15 @@ describe("aiGetCalendarAvailability", () => {
   });
 
   it.each([
-    ["invalid", "not a date"],
-    ["inverted", "2026-05-03T00:00:00Z"],
-    ["oversized", "2026-06-06T00:00:00Z"],
-  ])("does not treat an %s range as a free calendar", async (_, timeMax) => {
+    ["malformed date", mondayRange.timeMin, "not a date"],
+    ["impossible start", "2026-02-30T00:00:00Z", "2026-03-03T00:00:00Z"],
+    ["impossible end", "2026-02-28T00:00:00Z", "2026-02-30T23:59:59Z"],
+    ["inverted range", mondayRange.timeMin, "2026-05-03T00:00:00Z"],
+    ["oversized range", mondayRange.timeMin, "2026-06-06T00:00:00Z"],
+  ])("withholds suggestions for %s", async (_, timeMin, timeMax) => {
     mockGenerateText.mockImplementation(async ({ tools }) => {
       const checked = await tools.checkCalendarAvailability.execute({
-        ...mondayRange,
+        timeMin,
         timeMax,
       });
       expect.soft(checked).toMatchObject({ error: expect.any(String) });
@@ -290,6 +292,24 @@ describe("aiGetCalendarAvailability", () => {
 
     expect(await getAvailability()).toBeNull();
     expect(getUnifiedCalendarAvailability).not.toHaveBeenCalled();
+  });
+
+  it("preserves a leap day range that starts on the previous UTC day", async () => {
+    mockGenerateText.mockImplementation(async ({ tools }) => {
+      await tools.checkCalendarAvailability.execute({
+        timeMin: "2028-02-29T00:30:00+14:00",
+        timeMax: "2028-02-29T15:00:00+14:00",
+      });
+    });
+
+    await getAvailability();
+
+    expect(getUnifiedCalendarAvailability).toHaveBeenCalledWith(
+      expect.objectContaining({
+        startDate: new Date("2028-02-28T10:30:00Z"),
+        endDate: new Date("2028-02-29T01:00:00Z"),
+      }),
+    );
   });
 
   it("bounds parallel checks before starting calendar requests", async () => {

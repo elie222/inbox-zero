@@ -12,6 +12,7 @@ import type { EmailForLLM } from "@/utils/types";
 import prisma from "@/utils/prisma";
 import { getTodayForLLM, getUserInfoPrompt } from "@/utils/ai/helpers";
 
+const calendarDateSchema = z.iso.date();
 const timeSlotSchema = z.object({
   start: z.string().describe("Start time in format YYYY-MM-DD HH:MM"),
   end: z
@@ -41,7 +42,7 @@ type AvailabilityWindow = { startTime: string; endTime: string };
 const MODEL_TIME_FORMAT = "yyyy-MM-dd HH:mm";
 const DEFAULT_MINIMUM_NOTICE_MINUTES = 120;
 // Match the booking page's range and allow a full month of daily checks.
-const MAX_AVAILABILITY_DAYS = 32;
+const MAX_AVAILABILITY_HOURS = 32 * 24;
 const MAX_AVAILABILITY_CHECKS = 32;
 const MAX_CHECKED_INTERVALS = 4096;
 
@@ -187,7 +188,7 @@ ${threadContent}
       result.steps.length > 5,
     tools: {
       checkCalendarAvailability: tool({
-        description: `Check calendar availability across all connected calendars (Google and Microsoft) for meeting requests. Check at most ${MAX_AVAILABILITY_DAYS} days per call and make at most ${MAX_AVAILABILITY_CHECKS} checks.`,
+        description: `Check calendar availability across all connected calendars (Google and Microsoft) for meeting requests. Start each timestamp with YYYY-MM-DD. Check at most ${MAX_AVAILABILITY_HOURS} hours per call and make at most ${MAX_AVAILABILITY_CHECKS} checks.`,
         inputSchema: z.object({
           timeMin: z
             .string()
@@ -197,16 +198,16 @@ ${threadContent}
             .describe("The maximum time to check availability for"),
         }),
         execute: async ({ timeMin, timeMax }) => {
-          const startDate = new Date(timeMin);
-          const endDate = new Date(timeMax);
-          const rangeMs = endDate.getTime() - startDate.getTime();
-          if (!Number.isFinite(rangeMs) || rangeMs < 0) {
+          const startDate = parseCalendarBoundary(timeMin);
+          const endDate = parseCalendarBoundary(timeMax);
+          if (!startDate || !endDate || endDate < startDate) {
             return skipIncompleteAvailability("Invalid calendar date range.");
           }
+          const rangeMs = endDate.getTime() - startDate.getTime();
           if (
             analysis.error ||
             analysis.checks >= MAX_AVAILABILITY_CHECKS ||
-            rangeMs > MAX_AVAILABILITY_DAYS * 24 * 60 * 60 * 1000
+            rangeMs > MAX_AVAILABILITY_HOURS * 60 * 60 * 1000
           ) {
             return skipIncompleteAvailability();
           }
@@ -308,6 +309,15 @@ ${threadContent}
     analysis.error ??= message;
     return { error: analysis.error };
   }
+}
+
+function parseCalendarBoundary(value: string) {
+  // Check the written date before Date can roll February 30 into March.
+  const [datePart] = value.trim().split(/[T ]/i, 1);
+  if (!calendarDateSchema.safeParse(datePart).success) return null;
+
+  const date = new Date(value);
+  return Number.isNaN(date.getTime()) ? null : date;
 }
 
 function isAllowedSuggestedSlot({
