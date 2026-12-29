@@ -168,8 +168,8 @@ ${threadContent}
   const analysis: {
     proposal?: z.infer<typeof schema>;
     checks: number;
-    overLimit: boolean;
-  } = { checks: 0, overLimit: false };
+    error?: string;
+  } = { checks: 0 };
   const checkedBusyPeriods: BusyPeriod[] = [];
   let checkedWindows: AvailabilityWindow[] | null = null;
 
@@ -178,7 +178,7 @@ ${threadContent}
     instructions: system,
     prompt,
     stopWhen: (result) =>
-      analysis.overLimit ||
+      !!analysis.error ||
       result.steps.some((step) =>
         step.toolCalls?.some(
           (call) => call.toolName === "returnSuggestedTimes",
@@ -200,8 +200,11 @@ ${threadContent}
           const startDate = new Date(timeMin);
           const endDate = new Date(timeMax);
           const rangeMs = endDate.getTime() - startDate.getTime();
+          if (!Number.isFinite(rangeMs) || rangeMs < 0) {
+            return skipIncompleteAvailability("Invalid calendar date range.");
+          }
           if (
-            analysis.overLimit ||
+            analysis.error ||
             analysis.checks >= MAX_AVAILABILITY_CHECKS ||
             rangeMs > MAX_AVAILABILITY_DAYS * 24 * 60 * 60 * 1000
           ) {
@@ -210,10 +213,6 @@ ${threadContent}
           analysis.checks++;
 
           try {
-            if (!Number.isFinite(rangeMs) || rangeMs < 0) {
-              throw new Error("Invalid calendar date range");
-            }
-
             const busyPeriods = await getUnifiedCalendarAvailability({
               emailAccountId: emailAccount.id,
               startDate,
@@ -240,7 +239,7 @@ ${threadContent}
               (checkedWindows?.length ?? 0) +
               busyPeriods.length +
               (queryAvailabilityWindows?.length ?? 0);
-            if (analysis.overLimit || intervalCount > MAX_CHECKED_INTERVALS) {
+            if (analysis.error || intervalCount > MAX_CHECKED_INTERVALS) {
               return skipIncompleteAvailability();
             }
 
@@ -286,7 +285,7 @@ ${threadContent}
   });
 
   // The SDK can run the proposal and calendar checks in the same step.
-  if (!analysis.proposal || analysis.overLimit) return null;
+  if (!analysis.proposal || analysis.error) return null;
 
   return {
     ...analysis.proposal,
@@ -303,9 +302,11 @@ ${threadContent}
     ),
   };
 
-  function skipIncompleteAvailability() {
-    analysis.overLimit = true;
-    return { error: "Calendar availability check limit exceeded." };
+  function skipIncompleteAvailability(
+    message = "Calendar availability check limit exceeded.",
+  ) {
+    analysis.error ??= message;
+    return { error: analysis.error };
   }
 }
 

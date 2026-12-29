@@ -270,12 +270,17 @@ describe("aiGetCalendarAvailability", () => {
     });
   });
 
-  it("skips an oversized range without treating it as a free calendar", async () => {
+  it.each([
+    ["invalid", "not a date"],
+    ["inverted", "2026-05-03T00:00:00Z"],
+    ["oversized", "2026-06-06T00:00:00Z"],
+  ])("does not treat an %s range as a free calendar", async (_, timeMax) => {
     mockGenerateText.mockImplementation(async ({ tools }) => {
-      await tools.checkCalendarAvailability.execute({
+      const checked = await tools.checkCalendarAvailability.execute({
         ...mondayRange,
-        timeMax: "2026-06-06T00:00:00Z",
+        timeMax,
       });
+      expect.soft(checked).toMatchObject({ error: expect.any(String) });
       await tools.returnSuggestedTimes.execute({
         suggestedTimes: [
           { start: "2026-05-04 11:00", end: "2026-05-04 11:30" },
