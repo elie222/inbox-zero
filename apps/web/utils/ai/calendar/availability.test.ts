@@ -2,8 +2,8 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { getEmailAccount, createTestLogger } from "@/__tests__/helpers";
 import { aiGetCalendarAvailability } from "@/utils/ai/calendar/availability";
 import { getUnifiedCalendarAvailability } from "@/utils/calendar/unified-availability";
-import prisma from "@/utils/prisma";
 
+const mockFindSchedule = vi.hoisted(() => vi.fn());
 const { mockGenerateText, mockCreateGenerateText } = vi.hoisted(() => {
   const mockGenerateText = vi.fn();
   const mockCreateGenerateText = vi.fn(() => mockGenerateText);
@@ -27,10 +27,16 @@ vi.mock("@/utils/llms/model", () => ({
 vi.mock("@/utils/prisma", () => ({
   default: {
     calendarConnection: {
-      findMany: vi.fn(),
+      findMany: vi.fn().mockResolvedValue([
+        {
+          calendars: [
+            { calendarId: "primary", timezone: "Europe/London", primary: true },
+          ],
+        },
+      ]),
     },
     availabilitySchedule: {
-      findFirst: vi.fn(),
+      findFirst: mockFindSchedule,
     },
   },
 }));
@@ -38,6 +44,11 @@ vi.mock("@/utils/prisma", () => ({
 vi.mock("@/utils/calendar/unified-availability", () => ({
   getUnifiedCalendarAvailability: vi.fn(),
 }));
+
+const mondayRange = {
+  timeMin: "2026-05-04T00:00:00Z",
+  timeMax: "2026-05-05T00:00:00Z",
+};
 
 describe("aiGetCalendarAvailability", () => {
   beforeEach(() => {
@@ -54,18 +65,7 @@ describe("aiGetCalendarAvailability", () => {
       });
     });
 
-    vi.mocked(prisma.calendarConnection.findMany).mockResolvedValue([
-      {
-        calendars: [
-          {
-            calendarId: "primary",
-            timezone: "Europe/London",
-            primary: true,
-          },
-        ],
-      },
-    ] as Awaited<ReturnType<typeof prisma.calendarConnection.findMany>>);
-    vi.mocked(prisma.availabilitySchedule.findFirst).mockResolvedValue(null);
+    mockFindSchedule.mockResolvedValue(null);
     vi.mocked(getUnifiedCalendarAvailability).mockResolvedValue([]);
   });
 
@@ -138,9 +138,7 @@ describe("aiGetCalendarAvailability", () => {
   });
 
   it("filters suggested times outside the default availability schedule", async () => {
-    vi.mocked(prisma.availabilitySchedule.findFirst).mockResolvedValue({
-      windows: [{ weekday: 1, startMinutes: 9 * 60, endMinutes: 17 * 60 }],
-    } as Awaited<ReturnType<typeof prisma.availabilitySchedule.findFirst>>);
+    setSchedule([1]);
     mockGenerateText.mockImplementation(async ({ tools }) => {
       await tools.checkCalendarAvailability.execute({
         timeMin: "2026-05-04T00:00:00.000Z",
@@ -200,15 +198,7 @@ describe("aiGetCalendarAvailability", () => {
     days,
     weekdays,
   }) => {
-    if (weekdays) {
-      vi.mocked(prisma.availabilitySchedule.findFirst).mockResolvedValue({
-        windows: weekdays.map((weekday) => ({
-          weekday,
-          startMinutes: 9 * 60,
-          endMinutes: 17 * 60,
-        })),
-      } as Awaited<ReturnType<typeof prisma.availabilitySchedule.findFirst>>);
-    }
+    if (weekdays) setSchedule(weekdays);
 
     const busy = {
       start: "2026-05-04T10:00:00.000Z",
@@ -247,25 +237,89 @@ describe("aiGetCalendarAvailability", () => {
       });
     });
 
-    const result = await aiGetCalendarAvailability({
-      emailAccount: { ...getEmailAccount(), timezone: "UTC" },
-      messages: [
-        {
-          id: "msg-1",
-          from: "sender@example.com",
-          to: "user@example.com",
-          subject: "Meeting",
-          content: "Can we meet Monday or Tuesday?",
-          date: new Date("2026-04-30T08:48:00.000Z"),
-        },
-      ],
-      logger: createTestLogger(),
-      currentDate: new Date("2026-04-30T08:48:00.000Z"),
-    });
+    const result = await getAvailability();
 
     expect(result?.suggestedTimes).toEqual(
       weekdays && !weekdays.includes(2) ? [monday] : [monday, tuesday],
     );
+  });
+
+  it("filters suggestions submitted while a calendar check is still pending", async () => {
+    setSchedule([1]);
+    vi.mocked(getUnifiedCalendarAvailability).mockResolvedValueOnce([
+      { start: "2026-05-04T10:00:00Z", end: "2026-05-04T11:00:00Z" },
+    ]);
+    const adjacent = { start: "2026-05-04 11:00", end: "2026-05-04 11:30" };
+
+    mockGenerateText.mockImplementation(async ({ tools }) => {
+      await Promise.all([
+        tools.checkCalendarAvailability.execute(mondayRange),
+        tools.returnSuggestedTimes.execute({
+          suggestedTimes: [
+            { start: "2026-05-04 08:00", end: "2026-05-04 08:30" },
+            { start: "2026-05-04 10:30", end: "2026-05-04 11:00" },
+            adjacent,
+          ],
+        }),
+      ]);
+    });
+
+    expect(await getAvailability()).toEqual({
+      timezone: "UTC",
+      suggestedTimes: [adjacent],
+    });
+  });
+
+  it("skips an oversized range without treating it as a free calendar", async () => {
+    mockGenerateText.mockImplementation(async ({ tools }) => {
+      await tools.checkCalendarAvailability.execute({
+        ...mondayRange,
+        timeMax: "2026-06-06T00:00:00Z",
+      });
+      await tools.returnSuggestedTimes.execute({
+        suggestedTimes: [
+          { start: "2026-05-04 11:00", end: "2026-05-04 11:30" },
+        ],
+      });
+    });
+
+    expect(await getAvailability()).toBeNull();
+    expect(getUnifiedCalendarAvailability).not.toHaveBeenCalled();
+  });
+
+  it("bounds parallel checks before starting calendar requests", async () => {
+    mockGenerateText.mockImplementation(async ({ tools }) => {
+      await Promise.all(
+        Array.from({ length: 33 }, () =>
+          tools.checkCalendarAvailability.execute(mondayRange),
+        ),
+      );
+      await tools.returnSuggestedTimes.execute({
+        suggestedTimes: [],
+        noAvailability: true,
+      });
+    });
+
+    expect(await getAvailability()).toBeNull();
+    expect(getUnifiedCalendarAvailability).toHaveBeenCalledTimes(32);
+  });
+
+  it("withholds suggestions when checks exceed the combined interval budget", async () => {
+    const busy = { start: "2026-05-04T10:00:00Z", end: "2026-05-04T11:00:00Z" };
+    vi.mocked(getUnifiedCalendarAvailability)
+      .mockResolvedValueOnce(Array.from({ length: 4096 }, () => busy))
+      .mockResolvedValueOnce([busy]);
+    mockGenerateText.mockImplementation(async ({ tools }) => {
+      await tools.checkCalendarAvailability.execute(mondayRange);
+      await tools.checkCalendarAvailability.execute(mondayRange);
+      await tools.returnSuggestedTimes.execute({
+        suggestedTimes: [
+          { start: "2026-05-04 11:00", end: "2026-05-04 11:30" },
+        ],
+      });
+    });
+
+    expect(await getAvailability()).toBeNull();
   });
 
   it("filters suggested times inside the minimum-notice window", async () => {
@@ -353,3 +407,31 @@ describe("aiGetCalendarAvailability", () => {
     });
   });
 });
+
+function setSchedule(weekdays: number[]) {
+  mockFindSchedule.mockResolvedValue({
+    windows: weekdays.map((weekday) => ({
+      weekday,
+      startMinutes: 9 * 60,
+      endMinutes: 17 * 60,
+    })),
+  });
+}
+
+function getAvailability() {
+  return aiGetCalendarAvailability({
+    emailAccount: { ...getEmailAccount(), timezone: "UTC" },
+    messages: [
+      {
+        id: "msg-1",
+        from: "sender@example.com",
+        to: "user@example.com",
+        subject: "Meeting",
+        content: "Can we meet Monday or Tuesday?",
+        date: new Date("2026-04-30T08:48:00.000Z"),
+      },
+    ],
+    logger: createTestLogger(),
+    currentDate: new Date("2026-04-30T08:48:00.000Z"),
+  });
+}

@@ -40,6 +40,10 @@ type AvailabilityWindow = { startTime: string; endTime: string };
 
 const MODEL_TIME_FORMAT = "yyyy-MM-dd HH:mm";
 const DEFAULT_MINIMUM_NOTICE_MINUTES = 120;
+// Match the booking page's range and allow a full month of daily checks.
+const MAX_AVAILABILITY_DAYS = 32;
+const MAX_AVAILABILITY_CHECKS = 32;
+const MAX_CHECKED_INTERVALS = 4096;
 
 export async function aiGetCalendarAvailability({
   emailAccount,
@@ -161,7 +165,11 @@ ${threadContent}
     promptHardening: { trust: "untrusted", level: "full" },
   });
 
-  let result: CalendarAvailabilityContext | null = null;
+  const analysis: {
+    proposal?: z.infer<typeof schema>;
+    checks: number;
+    overLimit: boolean;
+  } = { checks: 0, overLimit: false };
   const checkedBusyPeriods: BusyPeriod[] = [];
   let checkedWindows: AvailabilityWindow[] | null = null;
 
@@ -170,15 +178,16 @@ ${threadContent}
     instructions: system,
     prompt,
     stopWhen: (result) =>
+      analysis.overLimit ||
       result.steps.some((step) =>
         step.toolCalls?.some(
           (call) => call.toolName === "returnSuggestedTimes",
         ),
-      ) || result.steps.length > 5,
+      ) ||
+      result.steps.length > 5,
     tools: {
       checkCalendarAvailability: tool({
-        description:
-          "Check calendar availability across all connected calendars (Google and Microsoft) for meeting requests",
+        description: `Check calendar availability across all connected calendars (Google and Microsoft) for meeting requests. Check at most ${MAX_AVAILABILITY_DAYS} days per call and make at most ${MAX_AVAILABILITY_CHECKS} checks.`,
         inputSchema: z.object({
           timeMin: z
             .string()
@@ -190,8 +199,21 @@ ${threadContent}
         execute: async ({ timeMin, timeMax }) => {
           const startDate = new Date(timeMin);
           const endDate = new Date(timeMax);
+          const rangeMs = endDate.getTime() - startDate.getTime();
+          if (
+            analysis.overLimit ||
+            analysis.checks >= MAX_AVAILABILITY_CHECKS ||
+            rangeMs > MAX_AVAILABILITY_DAYS * 24 * 60 * 60 * 1000
+          ) {
+            return skipIncompleteAvailability();
+          }
+          analysis.checks++;
 
           try {
+            if (!Number.isFinite(rangeMs) || rangeMs < 0) {
+              throw new Error("Invalid calendar date range");
+            }
+
             const busyPeriods = await getUnifiedCalendarAvailability({
               emailAccountId: emailAccount.id,
               startDate,
@@ -212,6 +234,15 @@ ${threadContent}
                   rules: defaultAvailabilitySchedule.windows,
                 })
               : null;
+
+            const intervalCount =
+              checkedBusyPeriods.length +
+              (checkedWindows?.length ?? 0) +
+              busyPeriods.length +
+              (queryAvailabilityWindows?.length ?? 0);
+            if (analysis.overLimit || intervalCount > MAX_CHECKED_INTERVALS) {
+              return skipIncompleteAvailability();
+            }
 
             const availabilityWindows = queryAvailabilityWindows?.map(
               (window) => ({
@@ -248,28 +279,34 @@ ${threadContent}
         description: "Return suggested times for a meeting",
         inputSchema: schema,
         execute: async (data) => {
-          const suggestedTimes = data.suggestedTimes.filter((slot) =>
-            isAllowedSuggestedSlot({
-              slot,
-              timezone: userTimezone,
-              busyPeriods: checkedBusyPeriods,
-              availabilityWindows: checkedWindows,
-              currentDate,
-              minimumNoticeMinutes: effectiveMinimumNoticeMinutes,
-            }),
-          );
-
-          result = {
-            ...data,
-            suggestedTimes,
-            timezone: userTimezone,
-          };
+          analysis.proposal = data;
         },
       }),
     },
   });
 
-  return result;
+  // The SDK can run the proposal and calendar checks in the same step.
+  if (!analysis.proposal || analysis.overLimit) return null;
+
+  return {
+    ...analysis.proposal,
+    timezone: userTimezone,
+    suggestedTimes: analysis.proposal.suggestedTimes.filter((slot) =>
+      isAllowedSuggestedSlot({
+        slot,
+        timezone: userTimezone,
+        busyPeriods: checkedBusyPeriods,
+        availabilityWindows: checkedWindows,
+        currentDate,
+        minimumNoticeMinutes: effectiveMinimumNoticeMinutes,
+      }),
+    ),
+  };
+
+  function skipIncompleteAvailability() {
+    analysis.overLimit = true;
+    return { error: "Calendar availability check limit exceeded." };
+  }
 }
 
 function isAllowedSuggestedSlot({
