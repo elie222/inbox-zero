@@ -242,21 +242,20 @@ export const updateRuleTool = ({
             };
           }
 
-          if (effectiveUpdates.name || effectiveUpdates.condition) {
-            await partialUpdateRule({
-              ruleId: rule.id,
-              emailAccountId,
-              data: {
-                ...(effectiveUpdates.name && { name: effectiveUpdates.name }),
-                ...(effectiveUpdates.condition &&
-                  buildConditionUpdateData(effectiveUpdates.condition)),
-              },
-            });
-          }
+          const data = {
+            ...(effectiveUpdates.name && { name: effectiveUpdates.name }),
+            ...(effectiveUpdates.condition &&
+              buildConditionUpdateData(effectiveUpdates.condition)),
+            ...(effectiveUpdates.enabled !== undefined &&
+              effectiveUpdates.enabled !== rule.enabled && {
+                enabled: effectiveUpdates.enabled,
+              }),
+          };
 
           if (effectiveUpdates.actions) {
             await updateRuleActions({
               ruleId: rule.id,
+              data,
               actions: effectiveUpdates.actions.map((action) => ({
                 type: action.type,
                 fields: buildProviderRuleActionFields({
@@ -269,16 +268,13 @@ export const updateRuleTool = ({
               emailAccountId,
               logger,
             });
-          }
-
-          if (
-            effectiveUpdates.enabled !== undefined &&
-            effectiveUpdates.enabled !== rule.enabled
-          ) {
+          } else if (effectiveUpdates.name || effectiveUpdates.condition) {
+            await partialUpdateRule({ ruleId: rule.id, emailAccountId, data });
+          } else if (data.enabled !== undefined) {
             await setRuleEnabled({
               ruleId: rule.id,
               emailAccountId,
-              enabled: effectiveUpdates.enabled,
+              enabled: data.enabled,
             });
           }
 
