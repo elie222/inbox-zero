@@ -27,6 +27,8 @@ jobs:
             args: --mac
           - os: windows-latest
             args: --win
+          - os: ubuntu-latest
+            args: --linux
 
     runs-on: ${{ matrix.os }}
     environment: desktop-release
@@ -159,6 +161,8 @@ jobs:
         run: |
           if [ "${{ runner.os }}" = "macOS" ]; then
             test -f release/latest-mac.yml
+          elif [ "${{ runner.os }}" = "Linux" ]; then
+            test -f release/latest-linux.yml
           else
             test -f release/latest.yml
           fi
@@ -256,6 +260,7 @@ jobs:
             apps/desktop/release/*.dmg
             apps/desktop/release/*.zip
             apps/desktop/release/*.exe
+            apps/desktop/release/*.AppImage
             apps/desktop/release/*.blockmap
             apps/desktop/release/latest*.yml
           if-no-files-found: error
@@ -290,7 +295,7 @@ jobs:
           TITLE="Inbox Zero Desktop ${TAG#desktop-v}"
           node --experimental-strip-types apps/desktop/src/update-feed-cli.ts dist "$TAG"
           shopt -s nullglob
-          files=(dist/*.dmg dist/*.zip dist/*.exe dist/*.blockmap dist/latest*.yml)
+          files=(dist/*.dmg dist/*.zip dist/*.exe dist/*.AppImage dist/*.blockmap dist/latest*.yml)
           if [ ${#files[@]} -eq 0 ]; then
             echo "No desktop artifacts to publish" >&2
             exit 1

@@ -46,6 +46,7 @@ When Sentry is configured, the app offers to send both files as attachments on a
 ```sh
 pnpm --filter @inboxzero/desktop dist:mac
 pnpm --filter @inboxzero/desktop dist:win
+pnpm --filter @inboxzero/desktop dist:linux
 ```
 
 Installers land in `apps/desktop/release/`. macOS packaging requires a Developer ID certificate and notarization credentials.
@@ -85,7 +86,7 @@ session, desktop offers to open the helper for Google or Microsoft sign-in.
 
 ## Release
 
-Push a `desktop-v*` tag to build and publish a release, or run the [Desktop Release workflow](../../.github/workflows/desktop-release.yml) manually with optional publishing. It packages macOS (DMG/ZIP) and Windows (NSIS) for arm64 and x64.
+Push a `desktop-v*` tag to build and publish a release, or run the [Desktop Release workflow](../../.github/workflows/desktop-release.yml) manually with optional publishing. It packages macOS (DMG/ZIP) and Windows (NSIS) for arm64 and x64, and Linux (AppImage) for x64.
 
 The macOS release requires these GitHub secrets:
 
