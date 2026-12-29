@@ -171,10 +171,20 @@ export async function partialUpdateRule({
   if (hasRuleScopeUpdate(data)) {
     const existingRule = await prisma.rule.findUnique({
       where: { id: ruleId, emailAccountId },
-      select: RULE_SCOPE_SELECT,
+      select: {
+        ...RULE_SCOPE_SELECT,
+        actions: data.from != null && { select: { type: true } },
+      },
     });
 
     if (!existingRule) throw new Error("Rule not found");
+
+    if (data.from != null && data.from !== existingRule.from) {
+      validateLowTrustStaticFromOutboundActions({
+        from: data.from,
+        actionTypes: existingRule.actions.map((action) => action.type),
+      });
+    }
 
     await assertNoSenderOnlyOverlap({
       emailAccountId,

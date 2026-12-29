@@ -7,9 +7,12 @@ import {
   buildRuleReadState,
   loadAssistantRuleSnapshot,
 } from "@/utils/ai/assistant/chat-rule-state";
-import { updateRuleTool } from "@/utils/ai/assistant/tools/rules/update-rule-tool";
-import type { RuleAction } from "@/utils/ai/rule/create-rule-schema";
+import {
+  type UpdateRuleTool,
+  updateRuleTool,
+} from "@/utils/ai/assistant/tools/rules/update-rule-tool";
 import prisma from "@/utils/prisma";
+import { partialUpdateRule } from "@/utils/rule/rule";
 
 const afterTasks = vi.hoisted(() => [] as (() => Promise<unknown>)[]);
 vi.mock("@/utils/posthog", () => ({ posthogCaptureEvent: vi.fn() }));
@@ -62,8 +65,13 @@ describe.skipIf(!process.env.RUN_DB_TESTS)("assistant rule updates", () => {
   it("keeps the original rule and actions when webhook validation fails", async () => {
     const before = await readRule();
     const result = await update({
-      type: ActionType.CALL_WEBHOOK,
-      fields: { webhookUrl: "hooks.example.com/payments" },
+      ...changes,
+      actions: [
+        {
+          type: ActionType.CALL_WEBHOOK,
+          fields: { webhookUrl: "hooks.example.com/payments" },
+        },
+      ],
     });
 
     expect(result).toMatchObject({
@@ -75,7 +83,10 @@ describe.skipIf(!process.env.RUN_DB_TESTS)("assistant rule updates", () => {
   });
 
   it("applies the replacement actions and supplied fields together", async () => {
-    const result = await update({ type: ActionType.MARK_READ });
+    const result = await update({
+      ...changes,
+      actions: [{ type: ActionType.MARK_READ }],
+    });
 
     expect(result).toMatchObject({ success: true });
     expect(await readRule()).toMatchObject({
@@ -96,7 +107,64 @@ describe.skipIf(!process.env.RUN_DB_TESTS)("assistant rule updates", () => {
     ]);
   });
 
-  async function update(action: RuleAction) {
+  it("rejects clearing the required operator without writing history", async () => {
+    const before = await readRule();
+    const result = await update({ condition: { conditionalOperator: null } });
+
+    expect.soft(result).toMatchObject({
+      success: false,
+      error: expect.stringContaining("AND or OR"),
+    });
+    expect(await readRule()).toEqual(before);
+    expect(await prisma.ruleHistory.count({ where: { ruleId } })).toBe(0);
+  });
+
+  it("preserves the operator when a static edit includes a null operator", async () => {
+    await prisma.rule.update({
+      where: { id: ruleId, emailAccountId },
+      data: { conditionalOperator: "OR" },
+    });
+    const patch = {
+      condition: { conditionalOperator: null, static: { subject: null } },
+    };
+    const result = await update(patch);
+
+    expect(result).toMatchObject({
+      success: true,
+      updatedConditions: { static: { subject: null } },
+    });
+    expect(result).not.toHaveProperty("updatedConditions.conditionalOperator");
+    expect(await readRule()).toMatchObject({
+      conditionalOperator: "OR",
+      subject: null,
+    });
+    expect(await update(patch)).toMatchObject({
+      success: true,
+      alreadyApplied: true,
+    });
+    expect(await prisma.ruleHistory.count({ where: { ruleId } })).toBe(1);
+  });
+
+  it("checks retained outbound actions before changing the sender", async () => {
+    await prisma.action.updateMany({
+      where: { ruleId, emailAccountId },
+      data: { type: ActionType.FORWARD, to: "team@example.com" },
+    });
+    const before = await readRule();
+
+    await expect(
+      partialUpdateRule({
+        ruleId,
+        emailAccountId,
+        data: { from: "Team *" },
+      }),
+    ).rejects.toThrow("email- or domain-based From condition");
+
+    expect(await readRule()).toEqual(before);
+    expect(afterTasks).toHaveLength(0);
+  });
+
+  async function update(updates: UpdateRuleTool["input"]["updates"]) {
     const state = buildRuleReadState(
       await loadAssistantRuleSnapshot({ emailAccountId }),
     );
@@ -109,7 +177,7 @@ describe.skipIf(!process.env.RUN_DB_TESTS)("assistant rule updates", () => {
     });
     const input = await asSchema(tool.inputSchema).validate!({
       ruleName,
-      updates: { ...changes, actions: [action] },
+      updates,
     });
     if (!input.success) throw input.error;
     const result = await tool.execute(input.value, {
@@ -117,7 +185,7 @@ describe.skipIf(!process.env.RUN_DB_TESTS)("assistant rule updates", () => {
       messages: [],
       context: {},
     });
-    for (const task of afterTasks) await task();
+    for (const task of afterTasks.splice(0)) await task();
     return result;
   }
 

@@ -95,7 +95,7 @@ export const updateRuleTool = ({
           }),
       })
       .describe("Patch update for an existing rule."),
-    execute: async ({ ruleName, updates }) =>
+    execute: async ({ ruleName, updates: requestedUpdates }) =>
       runSerializedRuleOperation(async () => {
         trackRuleToolCall({ tool: "update_rule", email, logger });
         try {
@@ -173,6 +173,22 @@ export const updateRuleTool = ({
               error:
                 "Deletion is already pending for this rule. Do not update or disable the same rule after requesting deletion.",
             });
+          }
+
+          const updates = { ...requestedUpdates };
+          if (updates.condition?.conditionalOperator === null) {
+            const { conditionalOperator: _, ...condition } = updates.condition;
+            if (
+              Object.keys(updates).length === 1 &&
+              Object.keys(condition).length === 0
+            ) {
+              return {
+                success: false,
+                error:
+                  "The condition operator cannot be cleared. Use AND or OR.",
+              };
+            }
+            updates.condition = condition;
           }
 
           const originalConditions = {
@@ -577,7 +593,7 @@ function createPatchConditionSchema() {
         .nullish(),
     })
     .describe(
-      "Condition patch. Omitted condition fields are preserved; null clears fields only when explicit.",
+      "Omit unchanged fields. Use null to clear static conditions. The operator must be AND or OR and cannot be cleared.",
     );
 }
 
