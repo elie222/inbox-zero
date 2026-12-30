@@ -182,6 +182,10 @@ describe("outlook client emulator configuration", () => {
       "AADSTS530003: Your device is required to be managed to access this resource.",
     ],
     [
+      "a home-tenant risk block",
+      "AADSTS530032: User blocked due to risk on home tenant.",
+    ],
+    [
       "a malformed refresh token",
       "AADSTS9002313: Invalid request. Request is malformed or invalid.",
     ],

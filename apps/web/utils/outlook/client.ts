@@ -260,6 +260,7 @@ export const getOutlookClientWithRefresh = async ({
       // AADSTS50079 = MFA registration required
       // AADSTS50158 = External security challenge not satisfied
       // AADSTS530003 = Device must be managed (Conditional Access policy)
+      // AADSTS530032 = User blocked due to risk on home tenant
       // AADSTS9002313 = Malformed request, e.g. a corrupt refresh token
       // AADSTS135010 = The user's device-bound key is no longer configured
       // Invalid grants are handled by isInvalidGrantError.
@@ -276,6 +277,7 @@ export const getOutlookClientWithRefresh = async ({
         errorMessage.includes("AADSTS50079") ||
         errorMessage.includes("AADSTS50158") ||
         errorMessage.includes("AADSTS530003") ||
+        errorMessage.includes("AADSTS530032") ||
         errorMessage.includes("AADSTS9002313") ||
         errorMessage.includes("AADSTS135010");
 
