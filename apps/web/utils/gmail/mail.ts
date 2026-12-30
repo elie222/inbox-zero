@@ -11,6 +11,7 @@ import {
 } from "@/utils/gmail/forward";
 import type { ParsedMessage } from "@/utils/types";
 import { createReplyContent } from "@/utils/gmail/reply";
+import { getReplyToTarget } from "@/utils/email";
 import { renderReplyBodyHtml } from "@/utils/email/reply-body-html";
 import { formatReplyQuotedHeader } from "@/utils/email/reply-quote";
 import type { EmailForAction } from "@/utils/ai/types";
@@ -227,7 +228,7 @@ export async function replyToEmail(
 
   // Only replying to the original sender
   const raw = await createRawMailMessage({
-    to: message.headers["reply-to"] || message.headers.from,
+    to: getReplyToTarget(message.headers),
     from,
     cc: options?.cc,
     bcc: options?.bcc,

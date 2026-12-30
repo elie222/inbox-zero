@@ -11,6 +11,7 @@ import {
   extractEmailAddress,
   extractEmailAddresses,
   extractUniqueEmailAddresses,
+  getReplyToTarget,
   isValidEmail,
   splitRecipientList,
 } from "@/utils/email";
@@ -1581,10 +1582,7 @@ function createPendingReplyEmailOutput(
   emailAccountId: string,
 ) {
   // Match the Reply-To delivery target used by replyToEmail and confirmationResult.
-  const to =
-    message.headers["reply-to"]?.trim() ||
-    message.headers.from?.trim() ||
-    undefined;
+  const to = getReplyToTarget(message.headers) || undefined;
 
   return {
     success: true,

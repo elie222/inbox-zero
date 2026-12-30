@@ -5,6 +5,7 @@ import type { z } from "zod";
 import type { Prisma } from "@/generated/prisma/client";
 import { saveChatMemory } from "@/utils/ai/assistant/save-chat-memory";
 import { SafeError } from "@/utils/error";
+import { getReplyToTarget } from "@/utils/email";
 import { createEmailProvider } from "@/utils/email/provider";
 import { getFormattedSenderAddress } from "@/utils/email/get-formatted-sender-address";
 import { forwardMessage } from "@/utils/email/forward-message";
@@ -1192,7 +1193,7 @@ async function confirmPendingReplyEmailAction({
     actionType: output.actionType,
     messageId,
     threadId: message.threadId || null,
-    to: message.headers["reply-to"] || message.headers.from || null,
+    to: getReplyToTarget(message.headers) || null,
     subject: message.subject || message.headers.subject || null,
     confirmedAt,
   };

@@ -240,6 +240,38 @@ describe("replyToEmail", () => {
     expect(raw).toContain("Cc: manager@example.com");
     expect(raw).toContain("Bcc: archive@example.com");
   });
+
+  it("falls back to From for a whitespace-only Reply-To header", async () => {
+    const send = vi.fn().mockResolvedValue({ data: { id: "sent-1" } });
+    const gmail = {
+      users: { messages: { send } },
+    } as unknown as gmail_v1.Gmail;
+
+    await replyToEmail(
+      gmail,
+      {
+        threadId: "thread-1",
+        headers: {
+          from: "sender@example.com",
+          "reply-to": "   ",
+          to: "owner@example.com",
+          subject: "Question",
+          date: "2026-01-01",
+          "message-id": "<original@example>",
+        },
+        textPlain: "Original",
+        textHtml: "<p>Original</p>",
+      },
+      "Thanks",
+      "owner@example.com",
+    );
+
+    const raw = Buffer.from(
+      send.mock.calls[0][0].requestBody.raw,
+      "base64url",
+    ).toString("utf8");
+    expect(raw).toContain("To: sender@example.com");
+  });
 });
 
 describe("draftEmail", () => {
