@@ -230,6 +230,24 @@ describe("buildPendingEmailSummary", () => {
     ).toBe('Reply to sender@example.com about "Question".');
   });
 
+  it("prefers to over referenceFrom for reply summaries when to is provided", () => {
+    expect(
+      buildPendingEmailSummary({
+        actionType: "reply_email",
+        to: "reply-to@example.com",
+        referenceFrom: "sender@example.com",
+        referenceSubject: "Question",
+      }),
+    ).toBe('Reply to reply-to@example.com about "Question".');
+    expect(
+      buildPendingEmailSummary({
+        actionType: "reply_email",
+        to: "reply-to@example.com",
+        referenceFrom: "sender@example.com",
+      }),
+    ).toBe("Reply to reply-to@example.com.");
+  });
+
   it("formats forward summaries with source and destination", () => {
     expect(
       buildPendingEmailSummary({

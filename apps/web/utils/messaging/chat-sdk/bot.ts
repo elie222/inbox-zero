@@ -1353,10 +1353,11 @@ export function buildPendingEmailSummary({
   }
 
   if (actionType === "reply_email") {
-    if (referenceFrom && referenceSubject) {
-      return `Reply to ${referenceFrom} about "${referenceSubject}".`;
+    const recipient = to || referenceFrom;
+    if (recipient && referenceSubject) {
+      return `Reply to ${recipient} about "${referenceSubject}".`;
     }
-    if (referenceFrom) return `Reply to ${referenceFrom}.`;
+    if (recipient) return `Reply to ${recipient}.`;
     if (referenceSubject) return `Reply about "${referenceSubject}".`;
     return "Review this reply.";
   }

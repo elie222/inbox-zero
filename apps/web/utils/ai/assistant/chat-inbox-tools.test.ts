@@ -420,6 +420,52 @@ describe("chat inbox tools", () => {
     expect(result.pendingAction.to).toBe("sender@example.com");
   });
 
+  it("normalizes whitespace-only Reply-To to From in the pending reply payload", async () => {
+    prisma.emailAccount.findUnique.mockResolvedValue({
+      name: "Test User",
+      email: TEST_EMAIL,
+    } as any);
+
+    const message: ParsedMessage = {
+      id: "message-1",
+      threadId: "thread-1",
+      snippet: "",
+      historyId: "",
+      inline: [],
+      headers: {
+        from: "sender@example.com",
+        "reply-to": "   ",
+        to: TEST_EMAIL,
+        subject: "Question",
+        date: "2026-02-18T00:00:00.000Z",
+      },
+      subject: "Question",
+      date: "2026-02-18T00:00:00.000Z",
+    };
+
+    vi.mocked(createEmailProvider).mockResolvedValue({
+      getMessage: vi.fn().mockResolvedValue(message),
+      replyToEmail: vi.fn(),
+    } as any);
+
+    const toolInstance = replyEmailTool({
+      email: TEST_EMAIL,
+      emailAccountId: "email-account-1",
+      provider: "google",
+      logger,
+    });
+
+    const result = await (toolInstance.execute as any)({
+      messageId: "message-1",
+      content: "Thanks!",
+    });
+
+    expect(result.pendingAction.to).toBe("sender@example.com");
+    expect(
+      pendingReplyEmailToolOutputSchema.parse(result).pendingAction.to,
+    ).toBe("sender@example.com");
+  });
+
   it("prepares forward flow without sending immediately", async () => {
     prisma.emailAccount.findUnique.mockResolvedValue({
       name: "Test User",
