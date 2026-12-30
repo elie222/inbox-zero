@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   ASSISTANT_CHAT_MAX_TEXT_LENGTH,
   assistantInputSchema,
+  pendingReplyEmailToolOutputSchema,
 } from "./assistant-chat.validation";
 
 describe("assistantInputSchema", () => {
@@ -47,6 +48,46 @@ describe("assistantInputSchema", () => {
         }),
       ]),
     );
+  });
+});
+
+describe("pendingReplyEmailToolOutputSchema", () => {
+  const baseOutput = {
+    success: true,
+    actionType: "reply_email" as const,
+    requiresConfirmation: true as const,
+    confirmationState: "pending" as const,
+    reference: {
+      messageId: "message-1",
+      threadId: "thread-1",
+      from: "sender@example.com",
+      subject: "Question",
+    },
+  };
+
+  it("preserves pendingAction.to through confirmation schema parsing", () => {
+    const result = pendingReplyEmailToolOutputSchema.parse({
+      ...baseOutput,
+      pendingAction: {
+        messageId: "message-1",
+        content: "Thanks!",
+        to: "reply-to@example.com",
+      },
+    });
+
+    expect(result.pendingAction.to).toBe("reply-to@example.com");
+  });
+
+  it("still accepts legacy pending payloads without pendingAction.to", () => {
+    const result = pendingReplyEmailToolOutputSchema.parse({
+      ...baseOutput,
+      pendingAction: {
+        messageId: "message-1",
+        content: "Thanks!",
+      },
+    });
+
+    expect(result.pendingAction.to).toBeUndefined();
   });
 });
 

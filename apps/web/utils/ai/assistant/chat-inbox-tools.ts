@@ -1580,6 +1580,9 @@ function createPendingReplyEmailOutput(
   message: ParsedMessage,
   emailAccountId: string,
 ) {
+  // Match the Reply-To delivery target used by replyToEmail and confirmationResult.
+  const to = message.headers["reply-to"] || message.headers.from || undefined;
+
   return {
     success: true,
     emailAccountId,
@@ -1589,6 +1592,7 @@ function createPendingReplyEmailOutput(
     pendingAction: {
       messageId: input.messageId,
       content: input.content,
+      to,
     },
     reference: {
       messageId: message.id,

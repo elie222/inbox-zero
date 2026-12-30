@@ -711,8 +711,12 @@ function EmailActionResult({
     key: "subject",
   });
   const referenceFrom = getPendingString(reference, "from");
-  const recipient =
-    to || (actionType === "reply_email" ? referenceFrom : undefined);
+  const recipient = getEmailActionRecipient({
+    actionType,
+    confirmationResultTo: confirmationResult?.to,
+    pendingOrOutputTo: to,
+    referenceFrom,
+  });
   const referenceSubject = getPendingString(reference, "subject");
   const displaySubject = decodeHtmlEntities(subject || referenceSubject);
   const body = getActionBodyText({ actionType, pendingAction });
@@ -2533,6 +2537,22 @@ function getActionBodyText({
   }
 
   return decodeHtmlEntities(getPendingString(pendingAction, "content"));
+}
+
+export function getEmailActionRecipient({
+  actionType,
+  confirmationResultTo,
+  pendingOrOutputTo,
+  referenceFrom,
+}: {
+  actionType: PendingEmailActionType;
+  confirmationResultTo?: string | null;
+  pendingOrOutputTo?: string;
+  referenceFrom?: string;
+}) {
+  if (confirmationResultTo) return confirmationResultTo;
+  if (pendingOrOutputTo) return pendingOrOutputTo;
+  if (actionType === "reply_email") return referenceFrom;
 }
 
 function getEmailActionHeading({
