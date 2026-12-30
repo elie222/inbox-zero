@@ -244,6 +244,35 @@ describe("aiGetCalendarAvailability", () => {
     );
   });
 
+  it("retains earlier conflicts when a later check has whitespace around its timestamps", async () => {
+    vi.mocked(getUnifiedCalendarAvailability).mockResolvedValueOnce([
+      { start: "2026-05-04T10:00:00Z", end: "2026-05-04T11:00:00Z" },
+    ]);
+    const tuesday = { start: "2026-05-05 10:30", end: "2026-05-05 11:00" };
+    mockGenerateText.mockImplementation(async ({ tools }) => {
+      await tools.checkCalendarAvailability.execute(mondayRange);
+      await tools.checkCalendarAvailability.execute({
+        timeMin: " 2026-05-05T00:00:00Z",
+        timeMax: "2026-05-06T00:00:00Z\n",
+      });
+      await tools.returnSuggestedTimes.execute({
+        suggestedTimes: [
+          { start: "2026-05-04 10:30", end: "2026-05-04 11:00" },
+          tuesday,
+        ],
+      });
+    });
+
+    expect((await getAvailability())?.suggestedTimes).toEqual([tuesday]);
+    expect(getUnifiedCalendarAvailability).toHaveBeenNthCalledWith(
+      2,
+      expect.objectContaining({
+        startDate: new Date("2026-05-05T00:00:00Z"),
+        endDate: new Date("2026-05-06T00:00:00Z"),
+      }),
+    );
+  });
+
   it("filters suggestions submitted while a calendar check is still pending", async () => {
     setSchedule([1]);
     vi.mocked(getUnifiedCalendarAvailability).mockResolvedValueOnce([
@@ -274,6 +303,7 @@ describe("aiGetCalendarAvailability", () => {
     ["malformed date", mondayRange.timeMin, "not a date"],
     ["impossible start", "2026-02-30T00:00:00Z", "2026-03-03T00:00:00Z"],
     ["impossible end", "2026-02-28T00:00:00Z", "2026-02-30T23:59:59Z"],
+    ["padded invalid date", " 2026-02-30T00:00:00Z ", "2026-03-03T00:00:00Z"],
     ["inverted range", mondayRange.timeMin, "2026-05-03T00:00:00Z"],
     ["oversized range", mondayRange.timeMin, "2026-06-06T00:00:00Z"],
   ])("withholds suggestions for %s", async (_, timeMin, timeMax) => {

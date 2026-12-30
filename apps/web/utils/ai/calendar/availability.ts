@@ -312,11 +312,12 @@ ${threadContent}
 }
 
 function parseCalendarBoundary(value: string) {
+  const timestamp = value.trim();
   // Check the written date before Date can roll February 30 into March.
-  const [datePart] = value.trim().split(/[T ]/i, 1);
+  const [datePart] = timestamp.split(/[T ]/i, 1);
   if (!calendarDateSchema.safeParse(datePart).success) return null;
 
-  const date = new Date(value);
+  const date = new Date(timestamp);
   return Number.isNaN(date.getTime()) ? null : date;
 }
 
