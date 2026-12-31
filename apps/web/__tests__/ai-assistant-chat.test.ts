@@ -1915,6 +1915,7 @@ describe("aiProcessAssistantChat", () => {
     mockPrisma.executedRule.findMany.mockResolvedValue([
       {
         id: "executed-rule-1",
+        messageId: "message-1",
         ruleId: "rule-1",
         threadId: "thread-1",
         createdAt: new Date("2026-04-20T10:00:00.000Z"),
@@ -1957,6 +1958,7 @@ describe("aiProcessAssistantChat", () => {
       },
       {
         id: "executed-rule-2",
+        messageId: "message-1",
         ruleId: null,
         threadId: "thread-1",
         createdAt: new Date("2026-04-20T09:00:00.000Z"),
@@ -1981,6 +1983,7 @@ describe("aiProcessAssistantChat", () => {
       orderBy: { createdAt: "desc" },
       select: {
         id: true,
+        messageId: true,
         ruleId: true,
         threadId: true,
         createdAt: true,
@@ -2013,6 +2016,7 @@ describe("aiProcessAssistantChat", () => {
     expect(result).toEqual({
       messageId: "message-1",
       threadId: "thread-1",
+      matchedBy: "message",
 
       evidence: {
         state: "RECORDED_EXECUTIONS",
@@ -2023,6 +2027,7 @@ describe("aiProcessAssistantChat", () => {
       executions: [
         {
           executedRuleId: "executed-rule-1",
+          messageId: "message-1",
           ruleId: "rule-1",
           ruleName: "Priority Sender",
           status: "APPLIED",
@@ -2057,6 +2062,7 @@ describe("aiProcessAssistantChat", () => {
         },
         {
           executedRuleId: "executed-rule-2",
+          messageId: "message-1",
           ruleId: null,
           ruleName: null,
           status: "SKIPPED",
@@ -2088,6 +2094,7 @@ describe("aiProcessAssistantChat", () => {
     expect(result).toEqual({
       messageId: "message-without-history",
       threadId: null,
+      matchedBy: null,
       evidence: {
         state: "NO_EXECUTION_RECORDS",
         rootCauseKnown: false,
