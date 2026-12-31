@@ -4589,6 +4589,10 @@ msgstr "下書きを削除中..."
 msgid "Deleting emails from {displayNames}..."
 msgstr "{displayNames} からのメールを削除中..."
 
+#: components/assistant-chat/message-part.tsx
+msgid "Deleting memory..."
+msgstr "メモリを削除しています..."
+
 #: app/(app)/[emailAccountId]/assistant/Rules.tsx
 msgid "Deleting rule..."
 msgstr "ルールを削除中..."
@@ -8790,6 +8794,10 @@ msgstr "メンバー"
 #: app/(app)/organization/[organizationId]/Members.tsx
 msgid "Members ({memberCount})"
 msgstr "メンバー({memberCount})"
+
+#: components/assistant-chat/message-part.tsx
+msgid "Memory deleted"
+msgstr "メモリを削除しました"
 
 #: components/assistant-chat/message-part.tsx
 msgid "Memory saved"

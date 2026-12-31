@@ -933,6 +933,16 @@ export function MessagePart({
     }
   }
 
+  if (part.type === "tool-deleteMemory") {
+    return renderToolStatus({
+      part,
+      loadingText: t`Deleting memory...`,
+      renderSuccess: ({ toolCallId }) => (
+        <BasicToolInfo key={toolCallId} text={t`Memory deleted`} />
+      ),
+    });
+  }
+
   if (part.type === "tool-searchMemories") {
     return renderToolStatus({
       part,

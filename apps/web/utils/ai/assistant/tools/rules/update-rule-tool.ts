@@ -12,6 +12,7 @@ import { isDuplicateError } from "@/utils/prisma-helpers";
 import {
   partialUpdateRule,
   setRuleEnabled,
+  setRuleRunOnThreads,
   updateRuleActions,
 } from "@/utils/rule/rule";
 import {
@@ -61,7 +62,7 @@ export const updateRuleTool = ({
 }) =>
   tool({
     description:
-      "Update an existing rule after reading the user's current rules. Use this for direct requests to change rule name, enabled state, conditions, or actions; no capabilities lookup is needed before editing an existing rule. This is a patch: include only the fields being changed, and omitted fields are preserved. Use updates.name to rename a rule. Use updates.condition to change conditions; omit condition fields that should stay unchanged, and set a static field to null only when the user explicitly asks to clear it. Do not set aiInstructions to null to preserve instructions; omit it instead. Use clearAiInstructions only when the user explicitly asks to remove semantic instructions. Use DRAFT_EMAIL for draft reply actions; do not use SEND_EMAIL or REPLY when the user asks to draft. Never use this tool to add/remove a sender or domain from an existing category rule, or to exclude a sender from any rule by naming it in aiInstructions; use updateLearnedPatterns for recurring sender/domain includes and excludes instead. Direct requests to change existing rule behavior are already confirmed; do not create a replacement rule for edits.",
+      "Update an existing rule after reading the user's current rules. Use this for direct requests to change rule name, enabled state, runOnThreads, conditions, or actions; no capabilities lookup is needed before editing an existing rule. This is a patch: include only the fields being changed, and omitted fields are preserved. Use updates.name to rename a rule. Use updates.condition to change conditions; omit condition fields that should stay unchanged, and set a static field to null only when the user explicitly asks to clear it. Do not set aiInstructions to null to preserve instructions; omit it instead. Use clearAiInstructions only when the user explicitly asks to remove semantic instructions. Use DRAFT_EMAIL for draft reply actions; do not use SEND_EMAIL or REPLY when the user asks to draft. Never use this tool to add/remove a sender or domain from an existing category rule, or to exclude a sender from any rule by naming it in aiInstructions; use updateLearnedPatterns for recurring sender/domain includes and excludes instead. Direct requests to change existing rule behavior are already confirmed; do not create a replacement rule for edits.",
     inputSchema: z
       .object({
         ruleName: z.string().describe("The exact current name of the rule."),
@@ -78,6 +79,12 @@ export const updateRuleTool = ({
               .optional()
               .describe(
                 "Whether the rule should be enabled. Use false for pause/disable, true for enable/resume. For enabled-state-only requests, this should be the only field in updates.",
+              ),
+            runOnThreads: z
+              .boolean()
+              .optional()
+              .describe(
+                "Whether the rule also runs on follow-up replies in threads (true) or only on the first message of a thread (false).",
               ),
             condition: createPatchConditionSchema().optional(),
             actions: z
@@ -117,6 +124,7 @@ export const updateRuleTool = ({
               id: true,
               name: true,
               enabled: true,
+              runOnThreads: true,
               updatedAt: true,
               organizationRuleId: true,
               instructions: true,
@@ -236,6 +244,8 @@ export const updateRuleTool = ({
               updatedName: rule.name,
               originalEnabled: rule.enabled,
               updatedEnabled: rule.enabled,
+              originalRunOnThreads: rule.runOnThreads,
+              updatedRunOnThreads: rule.runOnThreads,
               originalConditions,
               originalActions,
               currentRule,
@@ -282,6 +292,17 @@ export const updateRuleTool = ({
             });
           }
 
+          if (
+            effectiveUpdates.runOnThreads !== undefined &&
+            effectiveUpdates.runOnThreads !== rule.runOnThreads
+          ) {
+            await setRuleRunOnThreads({
+              ruleId: rule.id,
+              emailAccountId,
+              runOnThreads: effectiveUpdates.runOnThreads,
+            });
+          }
+
           const snapshot = await loadRuleSnapshotAfterWrite({
             emailAccountId,
             logger,
@@ -305,6 +326,9 @@ export const updateRuleTool = ({
             updatedName: effectiveUpdates.name ?? rule.name,
             originalEnabled: rule.enabled,
             updatedEnabled: effectiveUpdates.enabled ?? rule.enabled,
+            originalRunOnThreads: rule.runOnThreads,
+            updatedRunOnThreads:
+              effectiveUpdates.runOnThreads ?? rule.runOnThreads,
             originalConditions,
             updatedConditions: effectiveUpdates.condition,
             originalActions,
@@ -342,6 +366,8 @@ export type UpdateRuleOutput = {
   updatedName?: string;
   originalEnabled?: boolean;
   updatedEnabled?: boolean;
+  originalRunOnThreads?: boolean;
+  updatedRunOnThreads?: boolean;
   originalConditions?: {
     aiInstructions: string | null;
     static?: Record<string, string | null>;
@@ -372,6 +398,7 @@ type PatchCondition = {
 type RuleUpdatePatch = {
   name?: string;
   enabled?: boolean;
+  runOnThreads?: boolean;
   condition?: PatchCondition;
   actions?: RuleAction[];
 };
@@ -388,6 +415,7 @@ function ruleUpdateHasChanges({
     from: string | null;
     instructions: string | null;
     name: string;
+    runOnThreads: boolean;
     subject: string | null;
     to: string | null;
   };
@@ -395,6 +423,12 @@ function ruleUpdateHasChanges({
 }) {
   if (updates.name !== undefined && updates.name !== rule.name) return true;
   if (updates.enabled !== undefined && updates.enabled !== rule.enabled) {
+    return true;
+  }
+  if (
+    updates.runOnThreads !== undefined &&
+    updates.runOnThreads !== rule.runOnThreads
+  ) {
     return true;
   }
   if (updates.condition && conditionChangesRule(updates.condition, rule)) {

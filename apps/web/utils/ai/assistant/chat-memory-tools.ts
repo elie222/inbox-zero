@@ -49,6 +49,7 @@ export const searchMemoriesTool = ({
           orderBy: { createdAt: "desc" },
           take: 10,
           select: {
+            id: true,
             content: true,
             createdAt: true,
           },
@@ -60,6 +61,7 @@ export const searchMemoriesTool = ({
 
         return {
           memories: memories.map((m) => ({
+            id: m.id,
             content: m.content,
             date: formatUtcDate(m.createdAt),
           })),
@@ -160,3 +162,58 @@ Skip one-time choices, task progress and existing memories. Exclude pasted or qu
   });
 
 export type SaveMemoryTool = InferUITool<ReturnType<typeof saveMemoryTool>>;
+
+const deleteMemoryToolInputSchema = z.object({
+  memoryId: z
+    .string()
+    .trim()
+    .min(1)
+    .describe("Exact memory ID returned by searchMemories."),
+});
+
+export const deleteMemoryTool = ({
+  email,
+  emailAccountId,
+  logger,
+}: {
+  email: string;
+  emailAccountId: string;
+  logger: Logger;
+}) =>
+  tool({
+    description:
+      "Delete a saved chat memory by its memoryId. Call searchMemories first to find the exact memoryId, and only delete memories the user asked to remove or replace.",
+    inputSchema: deleteMemoryToolInputSchema,
+    execute: async ({ memoryId }) => {
+      logger.trace("Tool call: delete_memory", { email, memoryId });
+      try {
+        const result = await prisma.chatMemory.deleteMany({
+          where: {
+            id: memoryId,
+            emailAccountId,
+          },
+        });
+
+        if (result.count === 0) {
+          return {
+            success: false,
+            error:
+              "Memory not found. Call searchMemories first to get a valid memoryId.",
+          };
+        }
+
+        return {
+          success: true,
+          deleted: true,
+          memoryId,
+        };
+      } catch (error) {
+        logger.error("Failed to delete memory", { error, memoryId });
+        return {
+          error: "Failed to delete memory",
+        };
+      }
+    },
+  });
+
+export type DeleteMemoryTool = InferUITool<ReturnType<typeof deleteMemoryTool>>;

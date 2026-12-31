@@ -86,6 +86,9 @@ export const pendingReplyEmailToolOutputSchema = z.object({
   pendingAction: z.object({
     messageId: z.string().trim().min(1),
     content: z.string().trim().min(1),
+    cc: z.string().nullish(),
+    bcc: z.string().nullish(),
+    replyAll: z.boolean().optional(),
   }),
   reference: z
     .object({

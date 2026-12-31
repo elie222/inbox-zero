@@ -4589,6 +4589,10 @@ msgstr "Excluindo rascunhos..."
 msgid "Deleting emails from {displayNames}..."
 msgstr "Excluindo e-mails de {displayNames}..."
 
+#: components/assistant-chat/message-part.tsx
+msgid "Deleting memory..."
+msgstr "Excluindo memória..."
+
 #: app/(app)/[emailAccountId]/assistant/Rules.tsx
 msgid "Deleting rule..."
 msgstr "Excluindo regra..."
@@ -8790,6 +8794,10 @@ msgstr "Membros"
 #: app/(app)/organization/[organizationId]/Members.tsx
 msgid "Members ({memberCount})"
 msgstr "Membros ({memberCount})"
+
+#: components/assistant-chat/message-part.tsx
+msgid "Memory deleted"
+msgstr "Memória excluída"
 
 #: components/assistant-chat/message-part.tsx
 msgid "Memory saved"

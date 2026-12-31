@@ -2547,6 +2547,7 @@ describe("aiProcessAssistantChat", () => {
     const tools = await captureToolSet();
     mockPrisma.chatMemory.findMany.mockResolvedValue([
       {
+        id: "memory-1",
         content: "User likes batching newsletters in the afternoon.",
         createdAt: new Date("2026-03-15T08:00:00.000Z"),
       },
@@ -2559,6 +2560,7 @@ describe("aiProcessAssistantChat", () => {
       orderBy: { createdAt: "desc" },
       take: 10,
       select: {
+        id: true,
         content: true,
         createdAt: true,
       },
@@ -2566,6 +2568,7 @@ describe("aiProcessAssistantChat", () => {
     expect(result).toEqual({
       memories: [
         {
+          id: "memory-1",
           content: "User likes batching newsletters in the afternoon.",
           date: "2026-03-15",
         },

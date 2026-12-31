@@ -4589,6 +4589,10 @@ msgstr "正在删除草稿..."
 msgid "Deleting emails from {displayNames}..."
 msgstr "正在删除来自 {displayNames} 的邮件..."
 
+#: components/assistant-chat/message-part.tsx
+msgid "Deleting memory..."
+msgstr "正在删除记忆..."
+
 #: app/(app)/[emailAccountId]/assistant/Rules.tsx
 msgid "Deleting rule..."
 msgstr "正在删除规则..."
@@ -8790,6 +8794,10 @@ msgstr "成员"
 #: app/(app)/organization/[organizationId]/Members.tsx
 msgid "Members ({memberCount})"
 msgstr "成员（{memberCount}）"
+
+#: components/assistant-chat/message-part.tsx
+msgid "Memory deleted"
+msgstr "记忆已删除"
 
 #: components/assistant-chat/message-part.tsx
 msgid "Memory saved"

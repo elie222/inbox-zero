@@ -4589,6 +4589,10 @@ msgstr "초안 삭제 중..."
 msgid "Deleting emails from {displayNames}..."
 msgstr "{displayNames}의 이메일 삭제 중..."
 
+#: components/assistant-chat/message-part.tsx
+msgid "Deleting memory..."
+msgstr "메모리를 삭제하는 중..."
+
 #: app/(app)/[emailAccountId]/assistant/Rules.tsx
 msgid "Deleting rule..."
 msgstr "규칙 삭제 중..."
@@ -8790,6 +8794,10 @@ msgstr "멤버"
 #: app/(app)/organization/[organizationId]/Members.tsx
 msgid "Members ({memberCount})"
 msgstr "멤버 ({memberCount})"
+
+#: components/assistant-chat/message-part.tsx
+msgid "Memory deleted"
+msgstr "메모리가 삭제되었습니다"
 
 #: components/assistant-chat/message-part.tsx
 msgid "Memory saved"

@@ -4589,6 +4589,10 @@ msgstr "Eliminando borradores..."
 msgid "Deleting emails from {displayNames}..."
 msgstr "Eliminando correos de {displayNames}..."
 
+#: components/assistant-chat/message-part.tsx
+msgid "Deleting memory..."
+msgstr "Eliminando memoria..."
+
 #: app/(app)/[emailAccountId]/assistant/Rules.tsx
 msgid "Deleting rule..."
 msgstr "Eliminando regla..."
@@ -8790,6 +8794,10 @@ msgstr "Miembros"
 #: app/(app)/organization/[organizationId]/Members.tsx
 msgid "Members ({memberCount})"
 msgstr "Miembros ({memberCount})"
+
+#: components/assistant-chat/message-part.tsx
+msgid "Memory deleted"
+msgstr "Memoria eliminada"
 
 #: components/assistant-chat/message-part.tsx
 msgid "Memory saved"

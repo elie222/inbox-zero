@@ -4589,6 +4589,10 @@ msgstr "Taslaklar siliniyor..."
 msgid "Deleting emails from {displayNames}..."
 msgstr "{displayNames} göndericilerinin e-postaları siliniyor..."
 
+#: components/assistant-chat/message-part.tsx
+msgid "Deleting memory..."
+msgstr "Bellek siliniyor..."
+
 #: app/(app)/[emailAccountId]/assistant/Rules.tsx
 msgid "Deleting rule..."
 msgstr "Kural siliniyor..."
@@ -8790,6 +8794,10 @@ msgstr "Üyeler"
 #: app/(app)/organization/[organizationId]/Members.tsx
 msgid "Members ({memberCount})"
 msgstr "Üyeler ({memberCount})"
+
+#: components/assistant-chat/message-part.tsx
+msgid "Memory deleted"
+msgstr "Bellek silindi"
 
 #: components/assistant-chat/message-part.tsx
 msgid "Memory saved"

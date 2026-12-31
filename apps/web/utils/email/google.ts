@@ -1543,6 +1543,9 @@ export class GmailProvider implements EmailProvider {
     return {
       messages: parsedMessages,
       nextPageToken: response.nextPageToken || undefined,
+      ...(typeof response.resultSizeEstimate === "number"
+        ? { resultSizeEstimate: response.resultSizeEstimate }
+        : {}),
     };
   }
 
@@ -1554,7 +1557,11 @@ export class GmailProvider implements EmailProvider {
     labelIds?: string[];
     includeSpamTrash?: boolean;
     folder?: "spam" | "trash";
-  }): Promise<{ messages: ParsedMessage[]; nextPageToken?: string }> {
+  }): Promise<{
+    messages: ParsedMessage[];
+    nextPageToken?: string;
+    resultSizeEstimate?: number;
+  }> {
     const query = options.mailboxSearch
       ? gmailMailboxQuery(options.mailboxSearch)
       : options.query;
@@ -1592,13 +1599,20 @@ export class GmailProvider implements EmailProvider {
     return {
       messages: parsedMessages,
       nextPageToken: response.nextPageToken || undefined,
+      ...(typeof response.resultSizeEstimate === "number"
+        ? { resultSizeEstimate: response.resultSizeEstimate }
+        : {}),
     };
   }
 
   async getMessagesWithAttachments(options: {
     maxResults?: number;
     pageToken?: string;
-  }): Promise<{ messages: ParsedMessage[]; nextPageToken?: string }> {
+  }): Promise<{
+    messages: ParsedMessage[];
+    nextPageToken?: string;
+    resultSizeEstimate?: number;
+  }> {
     return this.getMessagesWithPagination({
       query: "has:attachment",
       maxResults: options.maxResults,

@@ -4589,6 +4589,10 @@ msgstr "Suppression des brouillons..."
 msgid "Deleting emails from {displayNames}..."
 msgstr "Suppression des e-mails de {displayNames}..."
 
+#: components/assistant-chat/message-part.tsx
+msgid "Deleting memory..."
+msgstr "Suppression de la mémoire..."
+
 #: app/(app)/[emailAccountId]/assistant/Rules.tsx
 msgid "Deleting rule..."
 msgstr "Suppression de la règle..."
@@ -8790,6 +8794,10 @@ msgstr "Membres"
 #: app/(app)/organization/[organizationId]/Members.tsx
 msgid "Members ({memberCount})"
 msgstr "Membres ({memberCount})"
+
+#: components/assistant-chat/message-part.tsx
+msgid "Memory deleted"
+msgstr "Mémoire supprimée"
 
 #: components/assistant-chat/message-part.tsx
 msgid "Memory saved"

@@ -326,6 +326,87 @@ describe("chat inbox tools", () => {
     });
   });
 
+  it("populates cc recipients for replyAll while excluding sender and user email", async () => {
+    const message: ParsedMessage = {
+      id: "message-reply-all",
+      threadId: "thread-reply-all",
+      snippet: "Please reply all",
+      subject: "Project sync",
+      headers: {
+        from: "Alice <alice@example.com>",
+        to: `Me <${TEST_EMAIL}>, Bob <bob@example.com>`,
+        cc: "Carol <carol@example.com>, Alice <alice@example.com>",
+        subject: "Project sync",
+      },
+      textPlain: "Please reply all",
+      date: "2026-04-20T10:00:00.000Z",
+    } as ParsedMessage;
+
+    vi.mocked(createEmailProvider).mockResolvedValue({
+      name: "google",
+      getMessage: vi.fn().mockResolvedValue(message),
+      getSendAsAddresses: vi
+        .fn()
+        .mockResolvedValue([{ email: TEST_EMAIL, isDefault: true }]),
+    } as any);
+
+    const toolInstance = replyEmailTool({
+      email: TEST_EMAIL,
+      emailAccountId: "email-account-1",
+      provider: "google",
+      logger,
+    });
+
+    const result = await (toolInstance.execute as any)({
+      messageId: "message-reply-all",
+      content: "Done.",
+      replyAll: true,
+      cc: "Dave <dave@example.com>",
+      bcc: "audit@example.com",
+    });
+
+    expect(result).toMatchObject({
+      success: true,
+      actionType: "reply_email",
+      pendingAction: {
+        messageId: "message-reply-all",
+        content: "Done.",
+        replyAll: true,
+        cc: "Bob <bob@example.com>, Carol <carol@example.com>, Dave <dave@example.com>",
+        bcc: "audit@example.com",
+      },
+    });
+  });
+
+  it("surfaces resultSizeEstimate from Gmail searchMessages", async () => {
+    vi.mocked(createEmailProvider).mockResolvedValue({
+      searchMessages: vi.fn().mockResolvedValue({
+        messages: [],
+        nextPageToken: "next-1",
+        resultSizeEstimate: 22_800,
+      }),
+      getLabels: vi.fn().mockResolvedValue([]),
+    } as any);
+
+    const toolInstance = searchInboxTool({
+      email: TEST_EMAIL,
+      emailAccountId: "email-account-1",
+      provider: "google",
+      logger,
+    });
+
+    const result = await (toolInstance.execute as any)({
+      query: "in:inbox is:unread",
+    });
+
+    expect(result).toMatchObject({
+      queryUsed: "in:inbox is:unread",
+      totalReturned: 0,
+      resultSizeEstimate: 22_800,
+      hasMore: true,
+    });
+  });
+
   it("prepares forward flow without sending immediately", async () => {
     prisma.emailAccount.findUnique.mockResolvedValue({
       name: "Test User",

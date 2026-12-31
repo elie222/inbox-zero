@@ -1174,12 +1174,16 @@ async function confirmPendingReplyEmailAction({
     output.reference?.threadId,
   );
   const from = await getFormattedSenderAddress({ emailAccountId });
-  const replyOptions = from ? { from } : undefined;
+  const replyOptions = {
+    ...(from ? { from } : {}),
+    ...(output.pendingAction.cc ? { cc: output.pendingAction.cc } : {}),
+    ...(output.pendingAction.bcc ? { bcc: output.pendingAction.bcc } : {}),
+  };
   const sentAfter = new Date();
   await emailProvider.replyToEmail(
     message,
     escapeHtml(contentOverride || output.pendingAction.content),
-    replyOptions,
+    Object.keys(replyOptions).length > 0 ? replyOptions : undefined,
   );
 
   const messageId = await resolveSentMessageId({

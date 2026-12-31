@@ -4589,6 +4589,10 @@ msgstr "Entwürfe werden gelöscht..."
 msgid "Deleting emails from {displayNames}..."
 msgstr "E-Mails von {displayNames} werden gelöscht..."
 
+#: components/assistant-chat/message-part.tsx
+msgid "Deleting memory..."
+msgstr "Erinnerung wird gelöscht..."
+
 #: app/(app)/[emailAccountId]/assistant/Rules.tsx
 msgid "Deleting rule..."
 msgstr "Regel wird gelöscht..."
@@ -8790,6 +8794,10 @@ msgstr "Mitglieder"
 #: app/(app)/organization/[organizationId]/Members.tsx
 msgid "Members ({memberCount})"
 msgstr "Mitglieder ({memberCount})"
+
+#: components/assistant-chat/message-part.tsx
+msgid "Memory deleted"
+msgstr "Erinnerung gelöscht"
 
 #: components/assistant-chat/message-part.tsx
 msgid "Memory saved"
