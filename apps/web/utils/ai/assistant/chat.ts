@@ -39,7 +39,11 @@ import {
   sendEmailTool,
   startSenderCategorizationTool,
 } from "./chat-inbox-tools";
-import { saveMemoryTool, searchMemoriesTool } from "./chat-memory-tools";
+import {
+  deleteMemoryTool,
+  saveMemoryTool,
+  searchMemoriesTool,
+} from "./chat-memory-tools";
 import {
   bulkManageInboxTool,
   endsWithPendingBulkInboxAction,
@@ -67,7 +71,7 @@ import { guardChatTools } from "@/utils/ai/assistant/chat-tool-guards";
 
 export const maxDuration = 800;
 // Increment when chat prompts, tools, or routing change so run quality remains attributable.
-export const ASSISTANT_CHAT_PIPELINE_VERSION = 25;
+export const ASSISTANT_CHAT_PIPELINE_VERSION = 26;
 const ASSISTANT_CHAT_TOOL_BUDGET_MS = {
   web: 720_000,
   messaging: 60_000,
@@ -372,6 +376,9 @@ export async function aiProcessAssistantChat({
       user,
       conversationMessages: memoryConversationMessages,
     }),
+    ...(responseSurface === "web"
+      ? { deleteMemory: deleteMemoryTool(toolOptions) }
+      : {}),
     // Knowledge
     addToKnowledgeBase: addToKnowledgeBaseTool(toolOptions),
     // Forward

@@ -49,6 +49,7 @@ export const searchMemoriesTool = ({
           orderBy: { createdAt: "desc" },
           take: 10,
           select: {
+            id: true,
             content: true,
             createdAt: true,
           },
@@ -60,6 +61,7 @@ export const searchMemoriesTool = ({
 
         return {
           memories: memories.map((m) => ({
+            id: m.id,
             content: m.content,
             date: formatUtcDate(m.createdAt),
           })),
@@ -160,3 +162,66 @@ Skip one-time choices, task progress and existing memories. Exclude pasted or qu
   });
 
 export type SaveMemoryTool = InferUITool<ReturnType<typeof saveMemoryTool>>;
+
+const deleteMemoryToolInputSchema = z.object({
+  memoryId: z
+    .string()
+    .trim()
+    .min(1)
+    .describe("Exact memory ID returned by searchMemories."),
+});
+
+export const deleteMemoryTool = ({
+  email,
+  emailAccountId,
+  logger,
+}: {
+  email: string;
+  emailAccountId: string;
+  logger: Logger;
+}) =>
+  tool({
+    description:
+      "Prepare deletion of a saved chat memory by its memoryId. This does NOT delete immediately — it returns a confirmation card for the user to approve. Call searchMemories first to find the exact memoryId, and only request deletion for memories the user explicitly asked to remove or replace.",
+    inputSchema: deleteMemoryToolInputSchema,
+    execute: async ({ memoryId }) => {
+      logger.trace("Tool call: delete_memory", { email, memoryId });
+      try {
+        const memory = await prisma.chatMemory.findFirst({
+          where: {
+            id: memoryId,
+            emailAccountId,
+          },
+          select: {
+            id: true,
+            content: true,
+          },
+        });
+
+        if (!memory) {
+          return {
+            success: false,
+            error:
+              "Memory not found. Call searchMemories first to get a valid memoryId.",
+          };
+        }
+
+        return {
+          success: true,
+          deleted: false,
+          actionType: "delete_memory" as const,
+          requiresConfirmation: true,
+          confirmationState: "pending" as const,
+          memoryId: memory.id,
+          content: memory.content,
+        };
+      } catch (error) {
+        logger.error("Failed to prepare memory deletion", { error, memoryId });
+        return {
+          error: "Failed to prepare memory deletion",
+        };
+      }
+    },
+  });
+
+export type DeleteMemoryTool = InferUITool<ReturnType<typeof deleteMemoryTool>>;

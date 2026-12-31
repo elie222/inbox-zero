@@ -20,6 +20,7 @@ import {
   type AssistantPendingEmailToolOutput,
   pendingBulkInboxActionToolOutputSchema,
   pendingCreateRuleToolOutputSchema,
+  pendingDeleteMemoryToolOutputSchema,
   pendingDeleteRuleToolOutputSchema,
   pendingForwardEmailToolOutputSchema,
   pendingReplyEmailToolOutputSchema,
@@ -669,6 +670,135 @@ export async function confirmAssistantSaveMemoryForAccount({
   };
 }
 
+export async function confirmAssistantDeleteMemoryForAccount({
+  chatId,
+  chatMessageId,
+  toolCallId,
+  waitForPersistence,
+  persistenceWaitMs,
+  emailAccountId,
+  logger,
+}: {
+  chatId: string;
+  chatMessageId?: string;
+  toolCallId: string;
+  waitForPersistence?: boolean;
+  persistenceWaitMs?: number;
+  emailAccountId: string;
+  logger: Logger;
+}) {
+  const findPart = (parts: unknown) =>
+    findPendingToolPart({
+      parts,
+      toolCallId,
+      toolType: "tool-deleteMemory",
+      schema: pendingDeleteMemoryToolOutputSchema,
+    });
+
+  const reservation = await reservePendingAssistantPart({
+    chatId,
+    chatMessageId,
+    emailAccountId,
+    logger: logger.with({ toolCallId }),
+    findPart,
+    getConfirmed: getConfirmationResult,
+    logPrefix: "Assistant delete memory confirmation",
+    waitForPersistence,
+    persistenceWaitMs,
+    inProgressError:
+      "This memory deletion is already being processed. Please wait a moment.",
+    notFoundError: "Pending memory deletion not found",
+  });
+
+  if (reservation.status === "confirmed") {
+    return {
+      success: true,
+      confirmationState: "confirmed" as const,
+      actionType: "delete_memory" as const,
+      memoryId: reservation.value.memoryId,
+      content: reservation.value.content,
+      confirmationResult: reservation.value,
+    };
+  }
+
+  const { memoryId, content } = reservation.lookup.output;
+  const deleteResult = await prisma.chatMemory
+    .deleteMany({
+      where: {
+        id: memoryId,
+        emailAccountId,
+      },
+    })
+    .catch(async (error) => {
+      await clearPendingPartProcessing({
+        chatMessageId: reservation.chatMessageId,
+        processingAt: reservation.processingAt,
+        emailAccountId,
+        findPart,
+      }).catch((processingError) => {
+        logger.error("Failed to clear processing state for delete memory", {
+          error: processingError,
+        });
+      });
+      logger.error("Failed to confirm assistant delete memory", { error });
+      throw new SafeError("Failed to delete memory");
+    });
+
+  const confirmationResult = {
+    memoryId,
+    content,
+    confirmedAt: new Date().toISOString(),
+    alreadyDeleted: deleteResult.count === 0,
+  };
+
+  try {
+    await persistConfirmedAssistantPart({
+      chatMessageId: reservation.chatMessageId,
+      emailAccountId,
+      logger: logger.with({
+        chatMessageId: reservation.chatMessageId,
+        toolCallId,
+        memoryId,
+      }),
+      findPart,
+      isConfirmed: (lookup) =>
+        getConfirmationResult(lookup)?.memoryId === memoryId,
+      buildParts: ({ parts, partIndex }) =>
+        updateAssistantPartOutput({
+          parts,
+          partIndex,
+          outputPatch: {
+            success: true,
+            deleted: true,
+            actionType: "delete_memory",
+            requiresConfirmation: true,
+            confirmationState: "confirmed",
+            memoryId,
+            content,
+            confirmationResult,
+          },
+        }),
+    });
+  } catch (persistError) {
+    logger.error("Failed to persist confirmed assistant delete memory", {
+      error: persistError,
+      memoryId,
+    });
+    throw new SafeError(
+      "Memory was deleted but confirmation state could not be saved. Please refresh and try again.",
+    );
+  }
+
+  return {
+    success: true,
+    confirmationState: "confirmed" as const,
+    actionType: "delete_memory" as const,
+    memoryId,
+    content,
+    confirmationResult,
+  };
+}
+
 export async function confirmAssistantBulkInboxActionForAccount({
   chatId,
   chatMessageId,
@@ -1174,12 +1304,16 @@ async function confirmPendingReplyEmailAction({
     output.reference?.threadId,
   );
   const from = await getFormattedSenderAddress({ emailAccountId });
-  const replyOptions = from ? { from } : undefined;
+  const replyOptions = {
+    ...(from ? { from } : {}),
+    ...(output.pendingAction.cc ? { cc: output.pendingAction.cc } : {}),
+    ...(output.pendingAction.bcc ? { bcc: output.pendingAction.bcc } : {}),
+  };
   const sentAfter = new Date();
   await emailProvider.replyToEmail(
     message,
     escapeHtml(contentOverride || output.pendingAction.content),
-    replyOptions,
+    Object.keys(replyOptions).length > 0 ? replyOptions : undefined,
   );
 
   const messageId = await resolveSentMessageId({

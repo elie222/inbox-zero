@@ -297,6 +297,7 @@ export async function getMessages(
     threadId: string;
   }[];
   nextPageToken?: string;
+  resultSizeEstimate?: number;
 }> {
   const messages = await withGmailRetry(() =>
     gmail.users.messages.list({
@@ -312,6 +313,9 @@ export async function getMessages(
   return {
     messages: messages.data.messages?.filter(isMessage) || [],
     nextPageToken: messages.data.nextPageToken || undefined,
+    ...(typeof messages.data.resultSizeEstimate === "number"
+      ? { resultSizeEstimate: messages.data.resultSizeEstimate }
+      : {}),
   };
 }
 

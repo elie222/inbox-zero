@@ -225,6 +225,8 @@ type PendingEmailToolPart = {
     confirmationState?: string;
     pendingAction?: {
       to?: string;
+      cc?: string | null;
+      bcc?: string | null;
       subject?: string;
       messageHtml?: string | null;
       content?: string | null;
@@ -1165,11 +1167,15 @@ export function buildPendingEmailConfirmationCard({
 
   const subject = part.output?.pendingAction?.subject?.trim();
   const to = part.output?.pendingAction?.to?.trim();
+  const cc = part.output?.pendingAction?.cc?.trim() || undefined;
+  const bcc = part.output?.pendingAction?.bcc?.trim() || undefined;
   const referenceFrom = part.output?.reference?.from?.trim() || undefined;
   const referenceSubject = part.output?.reference?.subject?.trim() || undefined;
   const summary = buildPendingEmailSummary({
     actionType,
     to,
+    cc,
+    bcc,
     subject,
     referenceFrom,
     referenceSubject,
@@ -1335,45 +1341,61 @@ function pendingActionTypeFromToolPartType(
 export function buildPendingEmailSummary({
   actionType,
   to,
+  cc,
+  bcc,
   subject,
   referenceFrom,
   referenceSubject,
 }: {
   actionType: AssistantPendingEmailActionType;
   to?: string;
+  cc?: string;
+  bcc?: string;
   subject?: string;
   referenceFrom?: string;
   referenceSubject?: string;
 }) {
+  const recipientNotes = [
+    cc ? `CC: ${cc}` : null,
+    bcc ? `BCC: ${bcc}` : null,
+  ].filter(Boolean);
+  const recipientSuffix =
+    recipientNotes.length > 0 ? ` (${recipientNotes.join("; ")})` : "";
+
   if (actionType === "send_email") {
-    if (to && subject) return `New email to ${to}: "${subject}".`;
-    if (to) return `New email to ${to}.`;
-    if (subject) return `New email: "${subject}".`;
-    return "Review this email.";
+    if (to && subject)
+      return `New email to ${to}: "${subject}".${recipientSuffix}`;
+    if (to) return `New email to ${to}.${recipientSuffix}`;
+    if (subject) return `New email: "${subject}".${recipientSuffix}`;
+    return `Review this email.${recipientSuffix}`;
   }
 
   if (actionType === "reply_email") {
     if (referenceFrom && referenceSubject) {
-      return `Reply to ${referenceFrom} about "${referenceSubject}".`;
+      return `Reply to ${referenceFrom} about "${referenceSubject}".${recipientSuffix}`;
     }
-    if (referenceFrom) return `Reply to ${referenceFrom}.`;
-    if (referenceSubject) return `Reply about "${referenceSubject}".`;
-    return "Review this reply.";
+    if (referenceFrom) return `Reply to ${referenceFrom}.${recipientSuffix}`;
+    if (referenceSubject)
+      return `Reply about "${referenceSubject}".${recipientSuffix}`;
+    return `Review this reply.${recipientSuffix}`;
   }
 
   if (to && referenceFrom && referenceSubject) {
-    return `Forward "${referenceSubject}" from ${referenceFrom} to ${to}.`;
+    return `Forward "${referenceSubject}" from ${referenceFrom} to ${to}.${recipientSuffix}`;
   }
-  if (to && referenceSubject) return `Forward "${referenceSubject}" to ${to}.`;
+  if (to && referenceSubject)
+    return `Forward "${referenceSubject}" to ${to}.${recipientSuffix}`;
   if (to && referenceFrom)
-    return `Forward email from ${referenceFrom} to ${to}.`;
-  if (to) return `Forward to ${to}.`;
+    return `Forward email from ${referenceFrom} to ${to}.${recipientSuffix}`;
+  if (to) return `Forward to ${to}.${recipientSuffix}`;
   if (referenceFrom && referenceSubject) {
-    return `Forward "${referenceSubject}" from ${referenceFrom}.`;
+    return `Forward "${referenceSubject}" from ${referenceFrom}.${recipientSuffix}`;
   }
-  if (referenceSubject) return `Forward "${referenceSubject}".`;
-  if (referenceFrom) return `Forward email from ${referenceFrom}.`;
-  return "Review this forward.";
+  if (referenceSubject)
+    return `Forward "${referenceSubject}".${recipientSuffix}`;
+  if (referenceFrom)
+    return `Forward email from ${referenceFrom}.${recipientSuffix}`;
+  return `Review this forward.${recipientSuffix}`;
 }
 
 function buildPendingEmailSuccessFeedback({
@@ -1421,11 +1443,15 @@ export function buildHandledPendingEmailCard({
   const actionType = pendingActionTypeFromToolPartType(part.type);
   const subject = part.output?.pendingAction?.subject?.trim();
   const to = part.output?.pendingAction?.to?.trim();
+  const cc = part.output?.pendingAction?.cc?.trim() || undefined;
+  const bcc = part.output?.pendingAction?.bcc?.trim() || undefined;
   const referenceFrom = part.output?.reference?.from?.trim() || undefined;
   const referenceSubject = part.output?.reference?.subject?.trim() || undefined;
   const summary = buildPendingEmailSummary({
     actionType,
     to,
+    cc,
+    bcc,
     subject,
     referenceFrom,
     referenceSubject,

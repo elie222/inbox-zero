@@ -15,7 +15,11 @@ import {
   withMicrosoftGraphRetry,
   withMicrosoftGraphWriteRetry,
 } from "@/utils/outlook/retry";
-import { extractEmailAddress, extractNameFromEmail } from "@/utils/email";
+import {
+  extractEmailAddress,
+  extractNameFromEmail,
+  splitRecipientList,
+} from "@/utils/email";
 import { formatRecipientsList } from "@/utils/outlook/message";
 import { isOutlookItemNotFoundError, SafeError } from "@/utils/error";
 import { ensureEmailSendingEnabled } from "@/utils/mail";
@@ -626,7 +630,7 @@ function buildGraphRecipients(
 ): GraphRecipient[] | undefined {
   if (!recipientList) return;
 
-  const parts = recipientList.split(/,(?=(?:[^"]*"[^"]*")*[^"]*$)/);
+  const parts = splitRecipientList(recipientList);
   const recipients = parts
     .map((part) => part.trim())
     .filter(Boolean)

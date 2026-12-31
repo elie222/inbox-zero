@@ -343,6 +343,7 @@ export interface EmailProvider {
   }): Promise<{
     messages: ParsedMessage[];
     nextPageToken?: string;
+    resultSizeEstimate?: number;
   }>;
   getMessagesWithAttachments(options: {
     maxResults?: number;
@@ -350,6 +351,7 @@ export interface EmailProvider {
   }): Promise<{
     messages: ParsedMessage[];
     nextPageToken?: string;
+    resultSizeEstimate?: number;
   }>;
   getMessagesWithPagination(options: {
     query?: string;
@@ -364,6 +366,7 @@ export interface EmailProvider {
   }): Promise<{
     messages: ParsedMessage[];
     nextPageToken?: string;
+    resultSizeEstimate?: number;
   }>;
   getOrCreateFolderIdByName(folderName: string): Promise<string>;
   getOrCreateInboxZeroLabel(key: InboxZeroLabel): Promise<EmailLabel>;
@@ -491,6 +494,7 @@ export interface EmailProvider {
   }): Promise<{
     messages: ParsedMessage[];
     nextPageToken?: string;
+    resultSizeEstimate?: number;
   }>;
   /** Free-text search over the whole mailbox, like the provider's own search box. */
   searchThreads(options: {

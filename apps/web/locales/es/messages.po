@@ -1662,6 +1662,10 @@ msgstr "Ya aplicado"
 msgid "Already cancelled your subscription? Click the button below to proceed."
 msgstr "¿Ya cancelaste tu suscripción? Haz clic en el botón de abajo para continuar."
 
+#: components/assistant-chat/tools.tsx
+msgid "Already deleted"
+msgstr "Ya eliminada"
+
 #: app/(app)/[emailAccountId]/mail/use-thread-translation.ts
 msgid "Already in {languageName}"
 msgstr "Ya está en {languageName}"
@@ -1669,6 +1673,10 @@ msgstr "Ya está en {languageName}"
 #: app/(app)/[emailAccountId]/mail/use-thread-translation.ts
 msgid "Already in your language"
 msgstr "Ya está en tu idioma"
+
+#: components/assistant-chat/tools.tsx
+msgid "Already removed from memory"
+msgstr "Ya eliminada de la memoria"
 
 #: components/assistant-chat/tools.tsx
 msgid "Already saved"
@@ -3538,6 +3546,10 @@ msgid "Configured"
 msgstr "Configurado"
 
 #: components/assistant-chat/tools.tsx
+msgid "Confirm delete"
+msgstr "Confirmar eliminación"
+
+#: components/assistant-chat/tools.tsx
 msgid "Confirm rule deletion"
 msgstr "Confirmar eliminación de la regla"
 
@@ -3913,6 +3925,10 @@ msgstr "No se pudo crear esta regla."
 #: components/assistant-chat/tools.tsx
 msgid "Could not delete these drafts."
 msgstr "No se pudieron eliminar estos borradores."
+
+#: components/assistant-chat/tools.tsx
+msgid "Could not delete this memory."
+msgstr "No se pudo eliminar esta memoria."
 
 #: components/assistant-chat/tools.tsx
 msgid "Could not delete this rule."
@@ -4495,6 +4511,10 @@ msgstr "Eliminar entrada de la base de conocimiento"
 msgid "Delete meeting notes?"
 msgstr "¿Eliminar las notas de la reunión?"
 
+#: components/assistant-chat/tools.tsx
+msgid "Delete memory"
+msgstr "Eliminar memoria"
+
 #: app/(app)/[emailAccountId]/meetings/MeetingDetail.tsx
 msgid "Delete notes"
 msgstr "Eliminar notas"
@@ -4588,6 +4608,10 @@ msgstr "Eliminando borradores..."
 #: app/(app)/[emailAccountId]/bulk-unsubscribe/hooks.ts
 msgid "Deleting emails from {displayNames}..."
 msgstr "Eliminando correos de {displayNames}..."
+
+#: components/assistant-chat/message-part.tsx
+msgid "Deleting memory..."
+msgstr "Eliminando memoria..."
 
 #: app/(app)/[emailAccountId]/assistant/Rules.tsx
 msgid "Deleting rule..."
@@ -8792,12 +8816,24 @@ msgid "Members ({memberCount})"
 msgstr "Miembros ({memberCount})"
 
 #: components/assistant-chat/message-part.tsx
+msgid "Memory deleted"
+msgstr "Memoria eliminada"
+
+#: components/assistant-chat/tools.tsx
+msgid "Memory deleted."
+msgstr "Memoria eliminada."
+
+#: components/assistant-chat/message-part.tsx
 msgid "Memory saved"
 msgstr "Recuerdo guardado"
 
 #: components/assistant-chat/tools.tsx
 msgid "Memory saved."
 msgstr "Recuerdo guardado."
+
+#: components/assistant-chat/tools.tsx
+msgid "Memory was already deleted."
+msgstr "La memoria ya fue eliminada."
 
 #: components/assistant-chat/tools.tsx
 msgid "Memory was already saved."
@@ -11033,6 +11069,10 @@ msgstr "Se quitó {0}"
 #: app/(app)/[emailAccountId]/drive/DriveSetup.tsx
 msgid "Removed {staleFolderCount, plural, one {# deleted folder} other {# deleted folders}} from your saved list."
 msgstr "{staleFolderCount, plural, one {Se quitó # carpeta eliminada} other {Se quitaron # carpetas eliminadas}} de tu lista guardada."
+
+#: components/assistant-chat/tools.tsx
+msgid "Removed from future conversations"
+msgstr "Eliminada de futuras conversaciones"
 
 #: components/assistant-chat/tools.tsx
 msgid "Removed labels"
