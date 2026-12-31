@@ -12,6 +12,7 @@ import {
   getLabel,
   getOrCreateLabels,
   labelThread,
+  markImportantMessage,
   markReadThread,
   markStarredMessage,
   unarchiveThread,
@@ -648,6 +649,78 @@ describe("updateMessageCategories", () => {
     expect(patch).not.toHaveBeenCalled();
   });
 
+  it("retries through a burst of concurrent 412 conflicts with exponential backoff", async () => {
+    vi.useFakeTimers();
+    try {
+      let storedCategories = ["Newsletter"];
+      let etagVersion = 0;
+      const patch = vi
+        .fn()
+        .mockImplementation(
+          async ({ categories }: { categories: string[] }) => {
+            etagVersion += 1;
+            if (etagVersion <= 4) {
+              throw Object.assign(
+                new Error(
+                  "The send or update operation could not be performed because the change key passed in the request does not match the current change key for the item.",
+                ),
+                {
+                  statusCode: 412,
+                  code: "ErrorIrresolvableConflict",
+                },
+              );
+            }
+            storedCategories = categories;
+          },
+        );
+      const client = createCategoryClient(() => storedCategories, patch);
+
+      const promise = updateMessageCategories({
+        client,
+        messageId: "message-1",
+        update: (categories) => [...categories, "Marketing"],
+        logger: createTestLogger(),
+      });
+
+      await vi.runAllTimersAsync();
+      const changed = await promise;
+
+      expect(changed).toBe(true);
+      expect(patch).toHaveBeenCalledTimes(5);
+      expect(storedCategories).toEqual(["Newsletter", "Marketing"]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("throws after exhausting category conflict retry attempts", async () => {
+    vi.useFakeTimers();
+    try {
+      const conflictError = Object.assign(new Error("change key mismatch"), {
+        statusCode: 412,
+        code: "ErrorIrresolvableConflict",
+      });
+      const patch = vi.fn().mockRejectedValue(conflictError);
+      const client = createCategoryClient(() => ["Newsletter"], patch);
+
+      const promise = updateMessageCategories({
+        client,
+        messageId: "message-1",
+        update: (categories) => [...categories, "Marketing"],
+        logger: createTestLogger(),
+      });
+      const expectation = expect(promise).rejects.toThrow(
+        "change key mismatch",
+      );
+
+      await vi.runAllTimersAsync();
+      await expectation;
+      expect(patch).toHaveBeenCalledTimes(6);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("does not retry errors other than conflicts", async () => {
     const patch = vi
       .fn()
@@ -665,6 +738,43 @@ describe("updateMessageCategories", () => {
       }),
     ).rejects.toThrow("Not found");
     expect(patch).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("markImportantMessage", () => {
+  it("retries the importance write when a concurrent write on the message conflicts", async () => {
+    vi.useFakeTimers();
+    try {
+      const patch = vi
+        .fn()
+        .mockRejectedValueOnce(
+          Object.assign(new Error("change key mismatch"), {
+            statusCode: 412,
+            code: "ErrorIrresolvableConflict",
+          }),
+        )
+        .mockResolvedValue({});
+      const client = createMockOutlookClient(
+        vi.fn().mockReturnValue({ patch }),
+      );
+
+      const promise = markImportantMessage({
+        client,
+        messageId: "message-1",
+        important: true,
+        logger: createTestLogger(),
+      });
+
+      await vi.runAllTimersAsync();
+      await promise;
+
+      expect(patch).toHaveBeenCalledTimes(2);
+      expect(patch).toHaveBeenLastCalledWith({
+        importance: "high",
+      });
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
 

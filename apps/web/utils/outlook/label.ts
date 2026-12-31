@@ -43,8 +43,9 @@ export const OUTLOOK_COLORS: Array<string> = OUTLOOK_CATEGORY_COLOR_IDS.slice(
 );
 export const OUTLOOK_COLOR_MAP = OUTLOOK_CATEGORY_COLOR_MAP;
 
-const MAX_CATEGORY_CONFLICT_ATTEMPTS = 3;
+const MAX_CATEGORY_CONFLICT_ATTEMPTS = 6;
 const CATEGORY_CONFLICT_RETRY_DELAY_MS = 250;
+const MAX_CATEGORY_CONFLICT_RETRY_DELAY_MS = 4000;
 
 export async function getLabels(client: OutlookClient) {
   const response: { value: OutlookCategory[] } = await client
@@ -294,10 +295,15 @@ export async function updateMessageCategories({
       if (!isConflictError || attempt >= MAX_CATEGORY_CONFLICT_ATTEMPTS) {
         throw error;
       }
+      const delayMs = Math.min(
+        CATEGORY_CONFLICT_RETRY_DELAY_MS * 2 ** (attempt - 1),
+        MAX_CATEGORY_CONFLICT_RETRY_DELAY_MS,
+      );
       logger.warn("Category update conflicted, retrying with fresh state", {
         attempt,
+        delayMs,
       });
-      await sleep(CATEGORY_CONFLICT_RETRY_DELAY_MS * attempt);
+      await sleep(delayMs);
     }
   }
 }
@@ -700,8 +706,9 @@ export async function markImportantMessage({
   important: boolean;
   logger: Logger;
 }) {
-  // In Outlook, we use the "Important" flag
-  await withMicrosoftGraphWriteRetry(
+  // Setting importance to an absolute value is idempotent, so the full retry
+  // policy is safe, including the 412 Graph returns on concurrent writes.
+  await withMicrosoftGraphRetry(
     () =>
       client
         .getClient()
