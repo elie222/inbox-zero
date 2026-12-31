@@ -182,19 +182,23 @@ export const deleteMemoryTool = ({
 }) =>
   tool({
     description:
-      "Delete a saved chat memory by its memoryId. Call searchMemories first to find the exact memoryId, and only delete memories the user asked to remove or replace.",
+      "Prepare deletion of a saved chat memory by its memoryId. This does NOT delete immediately — it returns a confirmation card for the user to approve. Call searchMemories first to find the exact memoryId, and only request deletion for memories the user explicitly asked to remove or replace.",
     inputSchema: deleteMemoryToolInputSchema,
     execute: async ({ memoryId }) => {
       logger.trace("Tool call: delete_memory", { email, memoryId });
       try {
-        const result = await prisma.chatMemory.deleteMany({
+        const memory = await prisma.chatMemory.findFirst({
           where: {
             id: memoryId,
             emailAccountId,
           },
+          select: {
+            id: true,
+            content: true,
+          },
         });
 
-        if (result.count === 0) {
+        if (!memory) {
           return {
             success: false,
             error:
@@ -204,13 +208,17 @@ export const deleteMemoryTool = ({
 
         return {
           success: true,
-          deleted: true,
-          memoryId,
+          deleted: false,
+          actionType: "delete_memory" as const,
+          requiresConfirmation: true,
+          confirmationState: "pending" as const,
+          memoryId: memory.id,
+          content: memory.content,
         };
       } catch (error) {
-        logger.error("Failed to delete memory", { error, memoryId });
+        logger.error("Failed to prepare memory deletion", { error, memoryId });
         return {
-          error: "Failed to delete memory",
+          error: "Failed to prepare memory deletion",
         };
       }
     },

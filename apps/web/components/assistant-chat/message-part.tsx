@@ -15,6 +15,7 @@ import {
   AddToKnowledgeBase,
   BasicToolInfo,
   CreatedRuleToolCard,
+  PendingDeleteMemoryToolCard,
   PendingDeleteRuleToolCard,
   PendingDeleteSplitCard,
   PendingSaveMemoryToolCard,
@@ -934,13 +935,36 @@ export function MessagePart({
   }
 
   if (part.type === "tool-deleteMemory") {
-    return renderToolStatus({
-      part,
-      loadingText: t`Deleting memory...`,
-      renderSuccess: ({ toolCallId }) => (
-        <BasicToolInfo key={toolCallId} text={t`Memory deleted`} />
-      ),
-    });
+    const { toolCallId, state } = part;
+
+    if (state === "input-available") {
+      return <BasicToolInfo key={toolCallId} text={t`Deleting memory...`} />;
+    }
+
+    if (state === "output-available") {
+      const { output } = part;
+      if (isOutputWithError(output)) {
+        return renderToolError(toolCallId, output);
+      }
+
+      const requiresConfirmation =
+        getOutputField<boolean>(output, "requiresConfirmation") === true &&
+        getOutputField<string>(output, "actionType") === "delete_memory";
+
+      if (requiresConfirmation) {
+        return (
+          <PendingDeleteMemoryToolCard
+            key={toolCallId}
+            output={output}
+            chatMessageId={messageId}
+            toolCallId={toolCallId}
+            disableConfirm={disableConfirm || !isPersistedMessage}
+          />
+        );
+      }
+
+      return <BasicToolInfo key={toolCallId} text={t`Memory deleted`} />;
+    }
   }
 
   if (part.type === "tool-searchMemories") {

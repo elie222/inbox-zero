@@ -1662,6 +1662,10 @@ msgstr "Al toegepast"
 msgid "Already cancelled your subscription? Click the button below to proceed."
 msgstr "Heb je je abonnement al opgezegd? Klik op de knop hieronder om door te gaan."
 
+#: components/assistant-chat/tools.tsx
+msgid "Already deleted"
+msgstr "Al verwijderd"
+
 #: app/(app)/[emailAccountId]/mail/use-thread-translation.ts
 msgid "Already in {languageName}"
 msgstr "Al in het {languageName}"
@@ -1669,6 +1673,10 @@ msgstr "Al in het {languageName}"
 #: app/(app)/[emailAccountId]/mail/use-thread-translation.ts
 msgid "Already in your language"
 msgstr "Al in jouw taal"
+
+#: components/assistant-chat/tools.tsx
+msgid "Already removed from memory"
+msgstr "Al uit het geheugen verwijderd"
 
 #: components/assistant-chat/tools.tsx
 msgid "Already saved"
@@ -3538,6 +3546,10 @@ msgid "Configured"
 msgstr "Ingesteld"
 
 #: components/assistant-chat/tools.tsx
+msgid "Confirm delete"
+msgstr "Verwijderen bevestigen"
+
+#: components/assistant-chat/tools.tsx
 msgid "Confirm rule deletion"
 msgstr "Verwijdering van regel bevestigen"
 
@@ -3913,6 +3925,10 @@ msgstr "Deze regel kon niet worden aangemaakt."
 #: components/assistant-chat/tools.tsx
 msgid "Could not delete these drafts."
 msgstr "Deze concepten konden niet worden verwijderd."
+
+#: components/assistant-chat/tools.tsx
+msgid "Could not delete this memory."
+msgstr "Kan dit geheugen niet verwijderen."
 
 #: components/assistant-chat/tools.tsx
 msgid "Could not delete this rule."
@@ -4494,6 +4510,10 @@ msgstr "Item in kennisbank verwijderen"
 #: app/(app)/[emailAccountId]/meetings/MeetingDetail.tsx
 msgid "Delete meeting notes?"
 msgstr "Aantekeningen van afspraak verwijderen?"
+
+#: components/assistant-chat/tools.tsx
+msgid "Delete memory"
+msgstr "Geheugen verwijderen"
 
 #: app/(app)/[emailAccountId]/meetings/MeetingDetail.tsx
 msgid "Delete notes"
@@ -8799,6 +8819,10 @@ msgstr "Leden ({memberCount})"
 msgid "Memory deleted"
 msgstr "Geheugen verwijderd"
 
+#: components/assistant-chat/tools.tsx
+msgid "Memory deleted."
+msgstr "Geheugen verwijderd."
+
 #: components/assistant-chat/message-part.tsx
 msgid "Memory saved"
 msgstr "Herinnering opgeslagen"
@@ -8806,6 +8830,10 @@ msgstr "Herinnering opgeslagen"
 #: components/assistant-chat/tools.tsx
 msgid "Memory saved."
 msgstr "Herinnering opgeslagen."
+
+#: components/assistant-chat/tools.tsx
+msgid "Memory was already deleted."
+msgstr "Geheugen was al verwijderd."
 
 #: components/assistant-chat/tools.tsx
 msgid "Memory was already saved."
@@ -11041,6 +11069,10 @@ msgstr "{0} verwijderd"
 #: app/(app)/[emailAccountId]/drive/DriveSetup.tsx
 msgid "Removed {staleFolderCount, plural, one {# deleted folder} other {# deleted folders}} from your saved list."
 msgstr "{staleFolderCount, plural, one {# verwijderde map} other {# verwijderde mappen}} uit je opgeslagen lijst gehaald."
+
+#: components/assistant-chat/tools.tsx
+msgid "Removed from future conversations"
+msgstr "Verwijderd uit toekomstige gesprekken"
 
 #: components/assistant-chat/tools.tsx
 msgid "Removed labels"

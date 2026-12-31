@@ -376,7 +376,9 @@ export async function aiProcessAssistantChat({
       user,
       conversationMessages: memoryConversationMessages,
     }),
-    deleteMemory: deleteMemoryTool(toolOptions),
+    ...(responseSurface === "web"
+      ? { deleteMemory: deleteMemoryTool(toolOptions) }
+      : {}),
     // Knowledge
     addToKnowledgeBase: addToKnowledgeBaseTool(toolOptions),
     // Forward

@@ -36,6 +36,7 @@ export const assistantConfirmableActionTypeSchema = z.enum([
   "create_rule",
   "delete_rule",
   "save_memory",
+  "delete_memory",
 ]);
 export type AssistantConfirmableActionType = z.infer<
   typeof assistantConfirmableActionTypeSchema
@@ -228,6 +229,27 @@ export type PendingSaveMemoryToolOutput = z.infer<
 export const confirmAssistantSaveMemoryBody = confirmAssistantActionBaseBody;
 export type ConfirmAssistantSaveMemoryBody = z.infer<
   typeof confirmAssistantSaveMemoryBody
+>;
+
+export const pendingDeleteMemoryToolOutputSchema = z.object({
+  success: z.literal(true),
+  actionType: z.literal("delete_memory"),
+  requiresConfirmation: z.literal(true),
+  confirmationState: z.enum(["pending", "processing", "confirmed"]),
+  confirmationProcessingAt: z.string().optional(),
+  memoryId: z.string().trim().min(1),
+  content: z.string().trim().min(1),
+  confirmationResult: z
+    .object({
+      memoryId: z.string().trim().min(1),
+      content: z.string().trim().min(1),
+      confirmedAt: z.string().min(1),
+      alreadyDeleted: z.boolean().optional(),
+    })
+    .optional(),
+});
+export type PendingDeleteMemoryToolOutput = z.infer<
+  typeof pendingDeleteMemoryToolOutputSchema
 >;
 
 export const pendingBulkInboxActionToolOutputSchema = z.object({

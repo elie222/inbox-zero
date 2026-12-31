@@ -1662,6 +1662,10 @@ msgstr "이미 적용됨"
 msgid "Already cancelled your subscription? Click the button below to proceed."
 msgstr "이미 구독을 취소하셨나요? 아래 버튼을 눌러 계속하세요."
 
+#: components/assistant-chat/tools.tsx
+msgid "Already deleted"
+msgstr "이미 삭제됨"
+
 #: app/(app)/[emailAccountId]/mail/use-thread-translation.ts
 msgid "Already in {languageName}"
 msgstr "이미 {languageName}(으)로 되어 있어요"
@@ -1669,6 +1673,10 @@ msgstr "이미 {languageName}(으)로 되어 있어요"
 #: app/(app)/[emailAccountId]/mail/use-thread-translation.ts
 msgid "Already in your language"
 msgstr "이미 내 언어로 되어 있어요"
+
+#: components/assistant-chat/tools.tsx
+msgid "Already removed from memory"
+msgstr "이미 메모리에서 삭제됨"
 
 #: components/assistant-chat/tools.tsx
 msgid "Already saved"
@@ -3538,6 +3546,10 @@ msgid "Configured"
 msgstr "설정됨"
 
 #: components/assistant-chat/tools.tsx
+msgid "Confirm delete"
+msgstr "삭제 확인"
+
+#: components/assistant-chat/tools.tsx
 msgid "Confirm rule deletion"
 msgstr "규칙 삭제 확인"
 
@@ -3913,6 +3925,10 @@ msgstr "이 규칙을 만들지 못했어요."
 #: components/assistant-chat/tools.tsx
 msgid "Could not delete these drafts."
 msgstr "이 초안을 삭제할 수 없습니다."
+
+#: components/assistant-chat/tools.tsx
+msgid "Could not delete this memory."
+msgstr "이 메모리를 삭제할 수 없습니다."
 
 #: components/assistant-chat/tools.tsx
 msgid "Could not delete this rule."
@@ -4494,6 +4510,10 @@ msgstr "지식 베이스 항목 삭제"
 #: app/(app)/[emailAccountId]/meetings/MeetingDetail.tsx
 msgid "Delete meeting notes?"
 msgstr "미팅 노트를 삭제할까요?"
+
+#: components/assistant-chat/tools.tsx
+msgid "Delete memory"
+msgstr "메모리 삭제"
 
 #: app/(app)/[emailAccountId]/meetings/MeetingDetail.tsx
 msgid "Delete notes"
@@ -8799,6 +8819,10 @@ msgstr "멤버 ({memberCount})"
 msgid "Memory deleted"
 msgstr "메모리가 삭제되었습니다"
 
+#: components/assistant-chat/tools.tsx
+msgid "Memory deleted."
+msgstr "메모리가 삭제되었습니다."
+
 #: components/assistant-chat/message-part.tsx
 msgid "Memory saved"
 msgstr "메모리를 저장했어요"
@@ -8806,6 +8830,10 @@ msgstr "메모리를 저장했어요"
 #: components/assistant-chat/tools.tsx
 msgid "Memory saved."
 msgstr "메모리를 저장했어요."
+
+#: components/assistant-chat/tools.tsx
+msgid "Memory was already deleted."
+msgstr "메모리가 이미 삭제되었습니다."
 
 #: components/assistant-chat/tools.tsx
 msgid "Memory was already saved."
@@ -11041,6 +11069,10 @@ msgstr "{0} 제거됨"
 #: app/(app)/[emailAccountId]/drive/DriveSetup.tsx
 msgid "Removed {staleFolderCount, plural, one {# deleted folder} other {# deleted folders}} from your saved list."
 msgstr "삭제된 폴더 {staleFolderCount, plural, other {#개}}를 저장된 목록에서 제거했어요."
+
+#: components/assistant-chat/tools.tsx
+msgid "Removed from future conversations"
+msgstr "향후 대화에서 제거됨"
 
 #: components/assistant-chat/tools.tsx
 msgid "Removed labels"

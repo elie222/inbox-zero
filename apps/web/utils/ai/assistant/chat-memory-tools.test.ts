@@ -5,6 +5,7 @@ import { deleteMemoryTool, searchMemoriesTool } from "./chat-memory-tools";
 const { mockPrisma } = vi.hoisted(() => ({
   mockPrisma: {
     chatMemory: {
+      findFirst: vi.fn(),
       findMany: vi.fn(),
       deleteMany: vi.fn(),
     },
@@ -49,8 +50,11 @@ describe("chat-memory-tools", () => {
     });
   });
 
-  it("deleteMemoryTool deletes a memory scoped to the email account", async () => {
-    mockPrisma.chatMemory.deleteMany.mockResolvedValueOnce({ count: 1 });
+  it("deleteMemoryTool prepares a pending confirmation instead of deleting immediately", async () => {
+    mockPrisma.chatMemory.findFirst.mockResolvedValueOnce({
+      id: "mem-1",
+      content: "I prefer 30-minute meetings",
+    });
 
     const tool = deleteMemoryTool({
       email: "user@example.com",
@@ -60,18 +64,24 @@ describe("chat-memory-tools", () => {
 
     const result = await tool.execute({ memoryId: "mem-1" }, {} as never);
 
-    expect(mockPrisma.chatMemory.deleteMany).toHaveBeenCalledWith({
+    expect(mockPrisma.chatMemory.findFirst).toHaveBeenCalledWith({
       where: { id: "mem-1", emailAccountId: "acct-1" },
+      select: { id: true, content: true },
     });
+    expect(mockPrisma.chatMemory.deleteMany).not.toHaveBeenCalled();
     expect(result).toEqual({
       success: true,
-      deleted: true,
+      deleted: false,
+      actionType: "delete_memory",
+      requiresConfirmation: true,
+      confirmationState: "pending",
       memoryId: "mem-1",
+      content: "I prefer 30-minute meetings",
     });
   });
 
   it("deleteMemoryTool returns an error when no matching memory exists", async () => {
-    mockPrisma.chatMemory.deleteMany.mockResolvedValueOnce({ count: 0 });
+    mockPrisma.chatMemory.findFirst.mockResolvedValueOnce(null);
 
     const tool = deleteMemoryTool({
       email: "user@example.com",
