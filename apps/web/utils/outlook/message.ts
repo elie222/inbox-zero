@@ -1191,12 +1191,18 @@ export function formatRecipientsList(
   if (!recipients || recipients.length === 0) return;
 
   const formatted = recipients
-    .map((recipient) =>
-      formatEmailWithName(
-        recipient.emailAddress?.name,
-        recipient.emailAddress?.address,
-      ),
-    )
+    .map((recipient) => {
+      const address = recipient.emailAddress?.address;
+      const rawName = recipient.emailAddress?.name;
+      if (!address) return "";
+      if (!rawName || rawName === address) return address;
+      // Quote names with RFC 5322 separators so comma-joined recipient headers
+      // cannot split a display name into a separate address.
+      const name = /[,;"<>:\\()]/.test(rawName)
+        ? `"${rawName.replace(/\\/g, "\\\\").replace(/"/g, '\\"')}"`
+        : rawName;
+      return formatEmailWithName(name, address);
+    })
     .filter(Boolean)
     .join(", ");
 

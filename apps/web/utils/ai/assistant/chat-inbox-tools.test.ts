@@ -378,6 +378,47 @@ describe("chat inbox tools", () => {
     });
   });
 
+  it("preserves an explicitly requested self-CC when replyAll is false", async () => {
+    const message: ParsedMessage = {
+      id: "message-self-cc",
+      threadId: "thread-self-cc",
+      snippet: "Hi",
+      subject: "Hello",
+      headers: {
+        from: "Alice <alice@example.com>",
+        to: TEST_EMAIL,
+        subject: "Hello",
+      },
+      textPlain: "Hi",
+      date: "2026-04-20T10:00:00.000Z",
+    } as ParsedMessage;
+
+    vi.mocked(createEmailProvider).mockResolvedValue({
+      name: "google",
+      getMessage: vi.fn().mockResolvedValue(message),
+    } as any);
+
+    const toolInstance = replyEmailTool({
+      email: TEST_EMAIL,
+      emailAccountId: "email-account-1",
+      provider: "google",
+      logger,
+    });
+
+    const result = await (toolInstance.execute as any)({
+      messageId: "message-self-cc",
+      content: "Noted.",
+      cc: TEST_EMAIL,
+    });
+
+    expect(result).toMatchObject({
+      success: true,
+      pendingAction: {
+        cc: TEST_EMAIL,
+      },
+    });
+  });
+
   it("surfaces resultSizeEstimate from Gmail searchMessages", async () => {
     vi.mocked(createEmailProvider).mockResolvedValue({
       searchMessages: vi.fn().mockResolvedValue({

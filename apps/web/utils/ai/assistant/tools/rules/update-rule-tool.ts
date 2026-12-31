@@ -84,7 +84,7 @@ export const updateRuleTool = ({
               .boolean()
               .optional()
               .describe(
-                "Whether the rule also runs on follow-up replies in threads (true) or only on the first message of a thread (false).",
+                "Whether the rule also runs on follow-up replies in threads (true) or normally only on the first message of a thread (false; follow-up replies can still match in threads where the rule previously applied).",
               ),
             condition: createPatchConditionSchema().optional(),
             actions: z

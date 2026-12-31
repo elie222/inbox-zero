@@ -1505,6 +1505,7 @@ export class GmailProvider implements EmailProvider {
   }): Promise<{
     messages: ParsedMessage[];
     nextPageToken?: string;
+    resultSizeEstimate?: number;
   }> {
     // Build query string for date filtering
     let query = options.query || "";
@@ -1629,6 +1630,7 @@ export class GmailProvider implements EmailProvider {
   }): Promise<{
     messages: ParsedMessage[];
     nextPageToken?: string;
+    resultSizeEstimate?: number;
   }> {
     return this.getMessagesWithPagination({
       query: `from:${options.senderEmail}`,

@@ -2436,18 +2436,16 @@ function resolveReplyCc({
   explicitCc?: string | null;
   userEmails: string[];
 }): string | null {
-  const candidates: string[] = [];
+  const autoCandidates: string[] = [];
   if (replyAll) {
     if (message.headers.to) {
-      candidates.push(...splitRecipientList(message.headers.to));
+      autoCandidates.push(...splitRecipientList(message.headers.to));
     }
     if (message.headers.cc) {
-      candidates.push(...splitRecipientList(message.headers.cc));
+      autoCandidates.push(...splitRecipientList(message.headers.cc));
     }
   }
-  if (explicitCc) {
-    candidates.push(...splitRecipientList(explicitCc));
-  }
+  const explicitCandidates = explicitCc ? splitRecipientList(explicitCc) : [];
 
   const primaryReplyTo = extractEmailAddress(
     message.headers["reply-to"] || message.headers.from || "",
@@ -2458,11 +2456,20 @@ function resolveReplyCc({
   const seen = new Set<string>();
   const resolved: string[] = [];
 
-  for (const recipient of candidates) {
+  for (const recipient of autoCandidates) {
     const address = extractEmailAddress(recipient).toLowerCase();
     if (!address || !isValidEmail(address)) continue;
     if (address === primaryReplyTo) continue;
     if (userEmailSet.has(address)) continue;
+    if (seen.has(address)) continue;
+    seen.add(address);
+    resolved.push(recipient);
+  }
+
+  for (const recipient of explicitCandidates) {
+    const address = extractEmailAddress(recipient).toLowerCase();
+    if (!address || !isValidEmail(address)) continue;
+    if (address === primaryReplyTo) continue;
     if (seen.has(address)) continue;
     seen.add(address);
     resolved.push(recipient);
