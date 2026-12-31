@@ -225,6 +225,8 @@ type PendingEmailToolPart = {
     confirmationState?: string;
     pendingAction?: {
       to?: string;
+      cc?: string | null;
+      bcc?: string | null;
       subject?: string;
       messageHtml?: string | null;
       content?: string | null;
