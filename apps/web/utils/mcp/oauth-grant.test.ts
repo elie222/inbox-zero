@@ -3,7 +3,13 @@ import {
   exchangeAuthorization,
   refreshAuthorization,
 } from "@modelcontextprotocol/sdk/client/auth.js";
-import { acquireOwnedLock, clearOwnedLock } from "@/utils/redis/owned-lock";
+import { InvalidClientError } from "@modelcontextprotocol/sdk/server/auth/errors.js";
+import { Prisma } from "@/generated/prisma/client";
+import {
+  acquireOwnedLock,
+  clearOwnedLock,
+  markOwnedLockProcessed,
+} from "@/utils/redis/owned-lock";
 import prisma from "@/utils/__mocks__/prisma";
 import { MCP_INTEGRATIONS } from "./integrations";
 import { getAuthToken, handleOAuthCallback } from "./oauth";
@@ -17,6 +23,7 @@ vi.mock("@/env", () => ({
 }));
 vi.mock("@/utils/redis/owned-lock", () => ({
   acquireOwnedLock: vi.fn(),
+  markOwnedLockProcessed: vi.fn(),
   clearOwnedLock: vi.fn(),
 }));
 vi.mock("@modelcontextprotocol/sdk/client/auth.js", () => ({
@@ -27,8 +34,16 @@ vi.mock("@modelcontextprotocol/sdk/client/auth.js", () => ({
 const notionIntegration = { ...MCP_INTEGRATIONS.notion, isCustom: false };
 
 describe("OAuth grant replacement", () => {
+  const atomic = {
+    integration: { ...MCP_INTEGRATIONS.atomicmail, isCustom: false },
+    emailAccountId: "mailbox-1",
+  };
+  let connection: Record<string, unknown>;
   beforeEach(() => {
     vi.resetAllMocks();
+    vi.mocked(acquireOwnedLock).mockResolvedValue("owner");
+    vi.mocked(clearOwnedLock).mockResolvedValue(true);
+    vi.mocked(markOwnedLockProcessed).mockResolvedValue(true);
     prisma.mcpIntegration.findUnique.mockResolvedValue({
       id: "integration-1",
       oauthClientId: "client-id",
@@ -39,7 +54,7 @@ describe("OAuth grant replacement", () => {
     prisma.mcpIntegration.upsert.mockResolvedValue({
       id: "integration-1",
     } as never);
-    let connection: Record<string, unknown> = {
+    connection = {
       id: "connection-1",
       emailAccountId: "mailbox-1",
       accessToken: "old-account-access",
@@ -49,17 +64,28 @@ describe("OAuth grant replacement", () => {
       isActive: true,
     };
     prisma.mcpConnection.findFirst.mockImplementation(
-      async () => connection as never,
+      () => Promise.resolve({ ...connection }) as never,
     );
-    prisma.mcpConnection.upsert.mockImplementation(async ({ update }) => {
+    prisma.mcpConnection.upsert.mockImplementation(({ update }) => {
       for (const [key, value] of Object.entries(update)) {
         if (value !== undefined) connection[key] = value;
       }
-      return connection as never;
+      return Promise.resolve(connection) as never;
     });
-    prisma.mcpConnection.update.mockImplementation(async ({ data }) => {
+    prisma.mcpConnection.update.mockImplementation(({ where, data }) => {
+      if (
+        (where.updatedAt && where.updatedAt !== connection.updatedAt) ||
+        (where.isActive !== undefined && where.isActive !== connection.isActive)
+      ) {
+        return Promise.reject(
+          new Prisma.PrismaClientKnownRequestError("Grant changed", {
+            code: "P2025",
+            clientVersion: "test",
+          }),
+        ) as never;
+      }
       connection = { ...connection, ...data };
-      return connection as never;
+      return Promise.resolve(connection) as never;
     });
     vi.mocked(refreshAuthorization).mockResolvedValue({
       access_token: "refreshed-old-account-access",
@@ -188,22 +214,101 @@ describe("OAuth grant replacement", () => {
     }
   });
 
-  it("only updates the same active grant after a refresh", async () => {
-    vi.mocked(acquireOwnedLock).mockResolvedValue("owner");
-    vi.mocked(clearOwnedLock).mockResolvedValue(true);
-    await getAuthToken({
-      integration: { ...MCP_INTEGRATIONS.atomicmail, isCustom: false },
-      emailAccountId: "mailbox-1",
+  it.each([
+    "success",
+    "invalid client",
+  ])("preserves a reconnect during an old refresh (%s)", async (outcome) => {
+    vi.mocked(refreshAuthorization).mockImplementationOnce(async () => {
+      connection = {
+        ...connection,
+        updatedAt: new Date(700),
+        refreshToken: "new-grant",
+        accessToken: "new-access",
+      };
+      if (outcome === "invalid client") throw new InvalidClientError("retired");
+      return {
+        access_token: "stale",
+        refresh_token: "stale-grant",
+        token_type: "Bearer",
+      };
     });
-    expect(prisma.mcpConnection.update).toHaveBeenCalledWith(
+    await expect(getAuthToken(atomic)).rejects.toThrow();
+    expect(connection).toMatchObject({
+      isActive: true,
+      accessToken: "new-access",
+      refreshToken: "new-grant",
+    });
+    expect(prisma.mcpIntegration.update).not.toHaveBeenCalled();
+  });
+
+  it("clears the rejected client when the current grant was deactivated", async () => {
+    vi.mocked(refreshAuthorization).mockRejectedValueOnce(
+      new InvalidClientError("retired"),
+    );
+    await expect(getAuthToken(atomic)).rejects.toThrow("reconnect");
+    expect(connection.isActive).toBe(false);
+    expect(prisma.mcpIntegration.update).toHaveBeenCalledWith(
       expect.objectContaining({
-        where: expect.objectContaining({
-          id: "connection-1",
-          isActive: true,
-          updatedAt: new Date(500),
-        }),
+        where: { name: "atomicmail", oauthClientId: "client-id" },
+        data: expect.objectContaining({ oauthClientId: null }),
       }),
     );
+  });
+
+  it("keeps the rotated credentials on pause without returning access or resuming", async () => {
+    vi.mocked(refreshAuthorization).mockImplementationOnce(async () => {
+      connection = { ...connection, updatedAt: new Date(800), isActive: false };
+      return {
+        access_token: "fresh",
+        refresh_token: "rotated",
+        token_type: "Bearer",
+      };
+    });
+    await expect(getAuthToken(atomic)).rejects.toThrow("paused");
+    expect(connection).toMatchObject({
+      isActive: false,
+      accessToken: "fresh",
+      refreshToken: "rotated",
+    });
+  });
+
+  it("releases a late Redis acquisition without starting a refresh", async () => {
+    vi.useFakeTimers();
+    try {
+      const late = Promise.withResolvers<string>();
+      vi.mocked(acquireOwnedLock).mockReturnValueOnce(late.promise);
+      const result = expect(getAuthToken(atomic)).rejects.toThrow("retry");
+      await vi.advanceTimersByTimeAsync(30_001);
+      await result;
+      late.resolve("late");
+      await vi.advanceTimersByTimeAsync(0);
+      expect(refreshAuthorization).not.toHaveBeenCalled();
+      expect(clearOwnedLock).toHaveBeenCalledWith({
+        key: "mcp:refresh:connection-1",
+        lockToken: "late",
+      });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("renews ownership until the database saves the rotated grant", async () => {
+    vi.useFakeTimers();
+    try {
+      const write = Promise.withResolvers<never>();
+      prisma.mcpConnection.update.mockReturnValueOnce(write.promise as never);
+      const result = getAuthToken(atomic);
+      await vi.advanceTimersByTimeAsync(35_000);
+      const renewals = vi.mocked(markOwnedLockProcessed).mock.calls.length;
+      write.resolve({ isActive: true } as never);
+      await result;
+      expect(renewals).toBeGreaterThanOrEqual(2);
+      await vi.advanceTimersByTimeAsync(35_000);
+      expect(markOwnedLockProcessed).toHaveBeenCalledTimes(renewals);
+      expect(clearOwnedLock).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("does not refresh a new authorization using the previous external account's grant", async () => {
