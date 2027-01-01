@@ -74,6 +74,8 @@ describe("OAuth grant replacement", () => {
     });
     prisma.mcpConnection.update.mockImplementation(({ where, data }) => {
       if (
+        where.id !== connection.id ||
+        where.emailAccountId !== connection.emailAccountId ||
         (where.updatedAt && where.updatedAt !== connection.updatedAt) ||
         (where.isActive !== undefined && where.isActive !== connection.isActive)
       ) {
@@ -233,6 +235,14 @@ describe("OAuth grant replacement", () => {
       };
     });
     await expect(getAuthToken(atomic)).rejects.toThrow();
+    expect(prisma.mcpConnection.update).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: expect.objectContaining({
+          id: "connection-1",
+          emailAccountId: "mailbox-1",
+        }),
+      }),
+    );
     expect(connection).toMatchObject({
       isActive: true,
       accessToken: "new-access",
@@ -253,6 +263,64 @@ describe("OAuth grant replacement", () => {
         data: expect.objectContaining({ oauthClientId: null }),
       }),
     );
+  });
+
+  it("clears a rejected client if the same grant was paused", async () => {
+    vi.mocked(refreshAuthorization).mockImplementationOnce(async () => {
+      connection = { ...connection, updatedAt: new Date(800), isActive: false };
+      throw new InvalidClientError("retired");
+    });
+    await expect(getAuthToken(atomic)).rejects.toThrow("reconnect");
+    expect(connection.isActive).toBe(false);
+    expect(prisma.mcpIntegration.update).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: { name: "atomicmail", oauthClientId: "client-id" },
+        data: expect.objectContaining({ oauthClientId: null }),
+      }),
+    );
+  });
+
+  it("stops renewing a stalled write and lets the next caller retry", async () => {
+    vi.useFakeTimers();
+    try {
+      prisma.mcpConnection.update.mockReturnValueOnce(
+        new Promise(() => {}) as never,
+      );
+      const result = getAuthToken(atomic).catch(
+        (error: Error) => error.message,
+      );
+      await vi.advanceTimersByTimeAsync(65_000);
+      const count = vi.mocked(markOwnedLockProcessed).mock.calls.length;
+      await vi.advanceTimersByTimeAsync(35_000);
+      expect(markOwnedLockProcessed).toHaveBeenCalledTimes(count);
+      await expect(result).resolves.toMatch(/timed out/);
+      await expect(getAuthToken(atomic)).resolves.toBe(
+        "refreshed-old-account-access",
+      );
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("allows another attempt when Redis hangs releasing a failed refresh", async () => {
+    vi.useFakeTimers();
+    try {
+      vi.mocked(clearOwnedLock).mockReturnValueOnce(new Promise(() => {}));
+      vi.mocked(refreshAuthorization).mockRejectedValueOnce(
+        new Error("network failure"),
+      );
+      const result = getAuthToken(atomic).catch(
+        (error: Error) => error.message,
+      );
+      await vi.advanceTimersByTimeAsync(2000);
+      const retry = getAuthToken(atomic);
+      await vi.advanceTimersByTimeAsync(0);
+      expect(refreshAuthorization).toHaveBeenCalledTimes(2);
+      await expect(result).resolves.toBe("network failure");
+      await expect(retry).resolves.toBe("refreshed-old-account-access");
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("keeps the rotated credentials on pause without returning access or resuming", async () => {

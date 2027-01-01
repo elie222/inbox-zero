@@ -269,19 +269,35 @@ async function getValidAccessToken({
 // Leave time to persist rotated credentials before the lease ends.
 const REFRESH_LOCK_SECONDS = 30;
 const REFRESH_TIMEOUT_MS = 20_000;
+// Stop waiting and renewing even if a version-guarded database write stalls.
+const REFRESH_OPERATION_MS = 60_000;
+const RELEASE_TIMEOUT_MS = 1000;
 const pendingRefreshes = new Map<string, Promise<string>>();
 
 async function refreshOnce(id: string, refresh: () => Promise<string>) {
   const pending = pendingRefreshes.get(id);
   if (pending) return pending;
 
-  const result = withRefreshLock(id, refresh);
+  const result = withRefreshLock(id, () =>
+    withDeadline(refresh(), REFRESH_OPERATION_MS),
+  );
   pendingRefreshes.set(id, result);
   try {
     return await result;
   } finally {
     pendingRefreshes.delete(id);
   }
+}
+
+async function withDeadline<T>(operation: Promise<T>, ms: number) {
+  let timer: ReturnType<typeof setTimeout>;
+  const timeout = new Promise<never>((_, reject) => {
+    timer = setTimeout(
+      () => reject(new Error("MCP refresh operation timed out")),
+      ms,
+    );
+  });
+  return Promise.race([operation, timeout]).finally(() => clearTimeout(timer));
 }
 
 async function withRefreshLock(id: string, refresh: () => Promise<string>) {
@@ -329,7 +345,10 @@ async function withRefreshLock(id: string, refresh: () => Promise<string>) {
 }
 
 async function releaseRefreshLock(key: string, lockToken: string) {
-  await clearOwnedLock({ key, lockToken }).catch((error) =>
+  await withDeadline(
+    clearOwnedLock({ key, lockToken }),
+    RELEASE_TIMEOUT_MS,
+  ).catch((error) =>
     logger.warn("Failed to release MCP refresh lock", { error }),
   );
 }
@@ -446,7 +465,16 @@ async function refreshOAuthTokens({
         emailAccountId,
         version,
       });
-      if (deactivated && error instanceof InvalidClientError) {
+      if (
+        error instanceof InvalidClientError &&
+        (deactivated ||
+          (version &&
+            (await isPausedGrant(
+              connection.id,
+              emailAccountId,
+              connection.refreshToken,
+            ))))
+      ) {
         // The registered OAuth client itself was rejected - clear it so the
         // next connect attempt re-registers instead of reusing the bad client
         await clearRegisteredClient(integration.name, clientInfo.client_id);
@@ -849,6 +877,20 @@ async function deactivateConnection({
     });
     return false;
   }
+}
+
+// A pause updates the row version but does not replace the grant. Never
+// clear credentials for a reconnect that happened during the request.
+async function isPausedGrant(
+  id: string,
+  emailAccountId: string,
+  refreshToken: string,
+) {
+  const current = await prisma.mcpConnection.findFirst({
+    where: { id, emailAccountId, isActive: false },
+    select: { refreshToken: true, isActive: true },
+  });
+  return current?.isActive === false && current.refreshToken === refreshToken;
 }
 
 async function clearRegisteredClient(
