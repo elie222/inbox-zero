@@ -3,11 +3,22 @@ import {
   exchangeAuthorization,
   refreshAuthorization,
 } from "@modelcontextprotocol/sdk/client/auth.js";
+import { acquireOwnedLock, clearOwnedLock } from "@/utils/redis/owned-lock";
 import prisma from "@/utils/__mocks__/prisma";
 import { MCP_INTEGRATIONS } from "./integrations";
 import { getAuthToken, handleOAuthCallback } from "./oauth";
 
 vi.mock("@/utils/prisma");
+vi.mock("@/env", () => ({
+  env: {
+    REDIS_HTTP_URL: "https://redis.example.com",
+    REDIS_HTTP_TOKEN: "test",
+  },
+}));
+vi.mock("@/utils/redis/owned-lock", () => ({
+  acquireOwnedLock: vi.fn(),
+  clearOwnedLock: vi.fn(),
+}));
 vi.mock("@modelcontextprotocol/sdk/client/auth.js", () => ({
   exchangeAuthorization: vi.fn(),
   refreshAuthorization: vi.fn(),
@@ -54,6 +65,60 @@ describe("OAuth grant replacement", () => {
       token_type: "Bearer",
       expires_in: 3600,
     });
+  });
+
+  it("shares one Atomic Mail refresh across concurrent requests", async () => {
+    let locked = false;
+    vi.mocked(acquireOwnedLock).mockImplementation(async () => {
+      if (locked) return null;
+      locked = true;
+      return "owner";
+    });
+    vi.mocked(clearOwnedLock).mockImplementation(async () => {
+      locked = false;
+      return true;
+    });
+    const request = {
+      integration: { ...MCP_INTEGRATIONS.atomicmail, isCustom: false },
+      emailAccountId: "mailbox-1",
+    };
+    const tokens = await Promise.all([
+      getAuthToken(request),
+      getAuthToken(request),
+    ]);
+    expect(tokens).toEqual([
+      "refreshed-old-account-access",
+      "refreshed-old-account-access",
+    ]);
+    expect(refreshAuthorization).toHaveBeenCalledTimes(1);
+    expect(clearOwnedLock).toHaveBeenCalledWith({
+      key: "mcp:refresh:connection-1",
+      lockToken: "owner",
+    });
+    expect(locked).toBe(false);
+  });
+
+  it("uses the grant saved by another worker while waiting for the lock", async () => {
+    vi.mocked(clearOwnedLock).mockResolvedValue(true);
+    vi.mocked(acquireOwnedLock)
+      .mockResolvedValueOnce(null)
+      .mockImplementationOnce(async () => {
+        prisma.mcpConnection.findFirst.mockResolvedValueOnce({
+          accessToken: "other-worker-token",
+          refreshToken: "rotated",
+          expiresAt: new Date(Date.now() + 900_000),
+        } as never);
+        return "owner";
+      });
+
+    await expect(
+      getAuthToken({
+        integration: { ...MCP_INTEGRATIONS.atomicmail, isCustom: false },
+        emailAccountId: "mailbox-1",
+      }),
+    ).resolves.toBe("other-worker-token");
+    expect(refreshAuthorization).not.toHaveBeenCalled();
+    expect(clearOwnedLock).toHaveBeenCalledTimes(1);
   });
 
   it("does not refresh a new authorization using the previous external account's grant", async () => {

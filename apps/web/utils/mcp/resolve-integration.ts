@@ -17,6 +17,7 @@ export type ResolvedMcpIntegration = {
   allowedTools?: string[];
   ruleActionWriteTools?: string[];
   oauthConfig?: {
+    serializeRefresh?: boolean;
     pinnedIssuer?: string;
     authorization_endpoint: string;
     token_endpoint: string;

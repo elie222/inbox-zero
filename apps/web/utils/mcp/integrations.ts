@@ -23,6 +23,7 @@ export const MCP_INTEGRATIONS: Record<
     allowedTools?: string[];
     comingSoon?: boolean;
     oauthConfig?: {
+      serializeRefresh?: boolean;
       pinnedIssuer?: string;
       authorization_endpoint: string;
       token_endpoint: string;
@@ -341,6 +342,7 @@ export const MCP_INTEGRATIONS: Record<
     authType: "oauth",
     scopes: ["mail.read"],
     oauthConfig: {
+      serializeRefresh: true,
       pinnedIssuer: "https://auth.atomicmail.ai",
       authorization_endpoint: "https://auth.atomicmail.ai/oauth/authorize",
       token_endpoint: "https://auth.atomicmail.ai/oauth/token",

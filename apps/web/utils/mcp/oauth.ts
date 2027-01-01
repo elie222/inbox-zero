@@ -16,6 +16,8 @@ import {
   InvalidClientError,
   InvalidGrantError,
 } from "@modelcontextprotocol/sdk/server/auth/errors.js";
+import { env } from "@/env";
+import { acquireOwnedLock, clearOwnedLock } from "@/utils/redis/owned-lock";
 import prisma from "@/utils/prisma";
 import { createScopedLogger } from "@/utils/logger";
 import { getMcpFetch } from "@/utils/mcp/safe-fetch";
@@ -241,8 +243,11 @@ async function getValidAccessToken({
       emailAccountId,
     });
 
-    const tokens = await refreshOAuthTokens({ integration, emailAccountId });
-    return tokens.access_token;
+    const refresh = () => refreshOAuthTokens({ integration, emailAccountId });
+    if (integration.oauthConfig?.serializeRefresh) {
+      return refreshOnce(connection.id, refresh);
+    }
+    return refresh();
   }
 
   if (isExpired) {
@@ -256,9 +261,47 @@ async function getValidAccessToken({
   return connection.accessToken;
 }
 
+const pendingRefreshes = new Map<string, Promise<string>>();
+
+async function refreshOnce(id: string, refresh: () => Promise<string>) {
+  const pending = pendingRefreshes.get(id);
+  if (pending) return pending;
+
+  const result = withRefreshLock(id, refresh);
+  pendingRefreshes.set(id, result);
+  try {
+    return await result;
+  } finally {
+    pendingRefreshes.delete(id);
+  }
+}
+
+async function withRefreshLock(id: string, refresh: () => Promise<string>) {
+  if (!env.REDIS_HTTP_URL || !env.REDIS_HTTP_TOKEN) return refresh();
+
+  const key = `mcp:refresh:${id}`;
+  for (let attempt = 0; attempt < 6; attempt++) {
+    const lockToken = await acquireOwnedLock({
+      key,
+      processingTtlSeconds: 120,
+    });
+    if (lockToken) {
+      try {
+        return await refresh();
+      } finally {
+        await clearOwnedLock({ key, lockToken }).catch((error) =>
+          logger.warn("Failed to release MCP refresh lock", { error }),
+        );
+      }
+    }
+    await new Promise((resolve) => setTimeout(resolve, 100 * 2 ** attempt));
+  }
+  throw new Error("MCP token refresh in progress. Please retry.");
+}
+
 /**
  * Refresh OAuth tokens for an integration
- * Updates tokens in database and returns new tokens
+ * Updates tokens in database and returns the access token
  */
 async function refreshOAuthTokens({
   integration,
@@ -266,7 +309,7 @@ async function refreshOAuthTokens({
 }: {
   integration: ResolvedMcpIntegration;
   emailAccountId: string;
-}): Promise<OAuthTokens> {
+}): Promise<string> {
   if (!integration.serverUrl) {
     throw new Error(`No server URL configured for ${integration.name}`);
   }
@@ -281,6 +324,16 @@ async function refreshOAuthTokens({
       integration: true,
     },
   });
+
+  // Another worker may have rotated the grant while we waited.
+  if (
+    integration.oauthConfig?.serializeRefresh &&
+    connection?.accessToken &&
+    connection.expiresAt &&
+    connection.expiresAt.getTime() > Date.now() + TOKEN_EXPIRY_BUFFER_MS
+  ) {
+    return connection.accessToken;
+  }
 
   if (!connection?.refreshToken) {
     throw new Error(
@@ -347,7 +400,7 @@ async function refreshOAuthTokens({
     emailAccountId,
   });
 
-  return tokens;
+  return tokens.access_token;
 }
 
 /**
