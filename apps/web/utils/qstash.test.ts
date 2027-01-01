@@ -1,3 +1,4 @@
+import { SignatureError } from "@upstash/qstash";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { createTestLogger } from "@/__tests__/helpers";
 
@@ -16,15 +17,22 @@ async function loadMiddleware({
   qstashToken,
   internalApiKeyValid,
   verifyResponse,
+  verifyError,
 }: {
   qstashToken?: string;
   internalApiKeyValid: boolean;
   verifyResponse?: Response;
+  verifyError?: unknown;
 }) {
   vi.resetModules();
 
   const isValidInternalApiKey = vi.fn(() => internalApiKeyValid);
   const verifySignatureAppRouter = vi.fn((handler: (...args: any[]) => any) => {
+    if (verifyError !== undefined) {
+      return vi.fn(async () => {
+        throw verifyError;
+      });
+    }
     if (verifyResponse) return vi.fn(() => verifyResponse);
     return handler;
   });
@@ -136,5 +144,45 @@ describe("withQstashOrInternal", () => {
     expect(response.status).toBe(200);
     expect(handler).toHaveBeenCalledTimes(1);
     expect(isValidInternalApiKey).toHaveBeenCalledTimes(1);
+  });
+
+  it("returns 403 when QStash signature verification throws SignatureError", async () => {
+    const { withQstashOrInternal, verifySignatureAppRouter } =
+      await loadMiddleware({
+        qstashToken: "qstash-token",
+        internalApiKeyValid: false,
+        verifyError: new SignatureError("signature verification failed"),
+      });
+
+    const handler = vi.fn(() => new Response("ok"));
+    const wrapped = withQstashOrInternal(handler as any);
+
+    const response = await wrapped(
+      createRequest({ "upstash-signature": "invalid" }),
+      { params: Promise.resolve({}) },
+    );
+
+    expect(response.status).toBe(403);
+    expect(await response.text()).toBe("Invalid signature");
+    expect(verifySignatureAppRouter).toHaveBeenCalledTimes(1);
+    expect(handler).not.toHaveBeenCalled();
+  });
+
+  it("rethrows unexpected errors from QStash verification or handler", async () => {
+    const boom = new Error("unexpected failure");
+    const { withQstashOrInternal } = await loadMiddleware({
+      qstashToken: "qstash-token",
+      internalApiKeyValid: false,
+      verifyError: boom,
+    });
+
+    const handler = vi.fn(() => new Response("ok"));
+    const wrapped = withQstashOrInternal(handler as any);
+
+    await expect(
+      wrapped(createRequest({ "upstash-signature": "sig" }), {
+        params: Promise.resolve({}),
+      }),
+    ).rejects.toThrow("unexpected failure");
   });
 });
