@@ -113,6 +113,38 @@ describe("OAuth registration recovery", () => {
     expect(clientMetadata).not.toHaveProperty("scope");
   });
 
+  it("requests only mail.read for the Atomic Mail MCP resource", async () => {
+    const resource = "https://mcp.atomicmail.ai/mcp";
+    const issuer = "https://auth.atomicmail.ai";
+    vi.mocked(discoverOAuthProtectedResourceMetadata).mockResolvedValue({
+      resource,
+      authorization_servers: [issuer],
+    });
+    vi.mocked(discoverAuthorizationServerMetadata).mockResolvedValue({
+      issuer,
+      authorization_endpoint: `${issuer}/oauth/authorize`,
+      token_endpoint: `${issuer}/oauth/token`,
+      registration_endpoint: `${issuer}/oauth/register`,
+      response_types_supported: ["code"],
+    });
+
+    await generateOAuthUrl({
+      integration: builtIn("atomicmail"),
+      redirectUri: "https://example.com/oauth/callback",
+      state: "oauth-state",
+    });
+
+    const [, { clientMetadata }] = vi.mocked(registerClient).mock.calls[0];
+    expect(clientMetadata.scope).toBe("mail.read");
+    expect(startAuthorization).toHaveBeenCalledWith(
+      `${issuer}/oauth/authorize`,
+      expect.objectContaining({
+        scope: "mail.read",
+        resource: new URL(resource),
+      }),
+    );
+  });
+
   it("registers with the integration's scopes when declared", async () => {
     await generateOAuthUrl({
       integration: builtIn("attio"),

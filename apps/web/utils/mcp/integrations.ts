@@ -331,6 +331,21 @@ export const MCP_INTEGRATIONS: Record<
       "CALENDLY_GET_EVENT_INVITEE",
     ],
   },
+  atomicmail: {
+    name: "atomicmail",
+    displayName: "Atomic Mail",
+    description: "Search and read email in AI agent inboxes",
+    url: "atomicmail.ai",
+    serverUrl: "https://mcp.atomicmail.ai/mcp",
+    authType: "oauth",
+    scopes: ["mail.read"],
+    allowedTools: [
+      "list_agents",
+      "read_inbox",
+      "search_messages",
+      "read_message",
+    ],
+  },
   pipedream: {
     name: "pipedream",
     displayName: "HubSpot, Slack, Airtable, Todoist, and more (via Pipedream)",

@@ -6,5 +6,6 @@ import type { MessageDescriptor } from "@lingui/core";
 export const INTEGRATION_DESCRIPTION_MESSAGES: Partial<
   Record<string, MessageDescriptor>
 > = {
+  atomicmail: msg`Search and read email in AI agent inboxes`,
   pipedream: msg`Hundreds more apps`,
 };

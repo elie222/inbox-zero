@@ -60,6 +60,33 @@ describe("syncMcpTools", () => {
     });
   });
 
+  it("limits Atomic Mail to inbox search and reading even when more tools are advertised", async () => {
+    mockConnection([], "atomicmail");
+    const reads = [
+      "list_agents",
+      "read_inbox",
+      "search_messages",
+      "read_message",
+    ];
+    mockListMcpTools.mockResolvedValue(
+      [
+        ...reads,
+        "send_email",
+        "reply_to_message",
+        "send_invite",
+        "new_tool",
+      ].map((name) => ({ name, description: name })),
+    );
+
+    await syncMcpTools("atomicmail", "email-account-1", logger);
+
+    expect(prisma.mcpTool.createMany).toHaveBeenCalledWith({
+      data: reads.map((name) =>
+        expect.objectContaining({ name, isWrite: false }),
+      ),
+    });
+  });
+
   it("only syncs Pipedream tools that both declare and look read-only", async () => {
     mockConnection([], "pipedream");
     mockListMcpTools.mockResolvedValue([

@@ -11634,6 +11634,10 @@ msgstr "搜索"
 msgid "Search accounts..."
 msgstr "搜索账号..."
 
+#: app/(app)/[emailAccountId]/integrations/integration-messages.ts
+msgid "Search and read email in AI agent inboxes"
+msgstr "搜索并阅读 AI 智能体收件箱中的邮件"
+
 #: app/(app)/[emailAccountId]/mail/MailSearchSuggestions.tsx
 msgid "Search by sender, subject, or any words in the email"
 msgstr "按发件人、主题或邮件中的任意字词搜索"
