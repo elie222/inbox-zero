@@ -168,7 +168,7 @@ describe("withQstashOrInternal", () => {
     expect(handler).not.toHaveBeenCalled();
   });
 
-  it("rethrows unexpected errors from QStash verification or handler", async () => {
+  it("rethrows unexpected errors from QStash verification", async () => {
     const boom = new Error("unexpected failure");
     const { withQstashOrInternal } = await loadMiddleware({
       qstashToken: "qstash-token",
@@ -184,5 +184,24 @@ describe("withQstashOrInternal", () => {
         params: Promise.resolve({}),
       }),
     ).rejects.toThrow("unexpected failure");
+  });
+
+  it("rethrows SignatureError thrown by the wrapped handler after verification", async () => {
+    const { withQstashOrInternal } = await loadMiddleware({
+      qstashToken: "qstash-token",
+      internalApiKeyValid: false,
+    });
+
+    const handler = vi.fn(async () => {
+      throw new SignatureError("downstream signature error");
+    });
+    const wrapped = withQstashOrInternal(handler as any);
+
+    await expect(
+      wrapped(createRequest({ "upstash-signature": "sig" }), {
+        params: Promise.resolve({}),
+      }),
+    ).rejects.toThrow("downstream signature error");
+    expect(handler).toHaveBeenCalledTimes(1);
   });
 });
