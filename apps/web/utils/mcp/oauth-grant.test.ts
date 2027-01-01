@@ -39,8 +39,10 @@ describe("OAuth grant replacement", () => {
     emailAccountId: "mailbox-1",
   };
   let connection: Record<string, unknown>;
+  let saveGate: Promise<void> | undefined;
   beforeEach(() => {
     vi.resetAllMocks();
+    saveGate = undefined;
     vi.mocked(acquireOwnedLock).mockResolvedValue("owner");
     vi.mocked(clearOwnedLock).mockResolvedValue(true);
     vi.mocked(markOwnedLockProcessed).mockResolvedValue(true);
@@ -73,21 +75,30 @@ describe("OAuth grant replacement", () => {
       return Promise.resolve(connection) as never;
     });
     prisma.mcpConnection.update.mockImplementation(({ where, data }) => {
-      if (
-        where.id !== connection.id ||
-        where.emailAccountId !== connection.emailAccountId ||
-        (where.updatedAt && where.updatedAt !== connection.updatedAt) ||
-        (where.isActive !== undefined && where.isActive !== connection.isActive)
-      ) {
-        return Promise.reject(
-          new Prisma.PrismaClientKnownRequestError("Grant changed", {
-            code: "P2025",
-            clientVersion: "test",
-          }),
-        ) as never;
-      }
-      connection = { ...connection, ...data };
-      return Promise.resolve(connection) as never;
+      const save = async () => {
+        if (data.accessToken && saveGate) await saveGate;
+        if (
+          where.id !== connection.id ||
+          where.emailAccountId !== connection.emailAccountId ||
+          (where.updatedAt && where.updatedAt !== connection.updatedAt) ||
+          (where.isActive !== undefined &&
+            where.isActive !== connection.isActive)
+        ) {
+          return Promise.reject(
+            new Prisma.PrismaClientKnownRequestError("Grant changed", {
+              code: "P2025",
+              clientVersion: "test",
+            }),
+          ) as never;
+        }
+        connection = {
+          ...connection,
+          ...data,
+          updatedAt: new Date(Number(connection.updatedAt) + 1),
+        };
+        return connection;
+      };
+      return save() as never;
     });
     vi.mocked(refreshAuthorization).mockResolvedValue({
       access_token: "refreshed-old-account-access",
@@ -208,7 +219,9 @@ describe("OAuth grant replacement", () => {
         vi.mocked(acquireOwnedLock).mock.calls[0][0].processingTtlSeconds *
           1000,
       );
-      expect(prisma.mcpConnection.update).not.toHaveBeenCalled();
+      expect(connection.refreshToken).toBe("old-account-refresh");
+      await expect(getAuthToken(atomic)).rejects.toThrow("reconnect");
+      expect(refreshAuthorization).toHaveBeenCalledTimes(1);
       expect(clearOwnedLock).toHaveBeenCalledTimes(1);
     } finally {
       fetchMock.mockRestore();
@@ -235,7 +248,7 @@ describe("OAuth grant replacement", () => {
       };
     });
     await expect(getAuthToken(atomic)).rejects.toThrow();
-    expect(prisma.mcpConnection.update).toHaveBeenCalledWith(
+    expect(prisma.mcpConnection.update).toHaveBeenLastCalledWith(
       expect.objectContaining({
         where: expect.objectContaining({
           id: "connection-1",
@@ -280,12 +293,29 @@ describe("OAuth grant replacement", () => {
     );
   });
 
-  it("stops renewing a stalled write and lets the next caller retry", async () => {
+  it("keeps a failed pause probe from masking the reconnect error", async () => {
+    vi.mocked(refreshAuthorization).mockImplementationOnce(async () => {
+      connection = { ...connection, updatedAt: new Date(800), isActive: false };
+      prisma.mcpConnection.findFirst.mockRejectedValueOnce(
+        new Error("database down"),
+      );
+      throw new InvalidClientError("retired");
+    });
+    await expect(getAuthToken(atomic)).rejects.toThrow("reconnect");
+    expect(prisma.mcpIntegration.update).not.toHaveBeenCalled();
+  });
+
+  it("stops renewing a stalled write without replaying the old grant", async () => {
     vi.useFakeTimers();
     try {
-      prisma.mcpConnection.update.mockReturnValueOnce(
-        new Promise(() => {}) as never,
-      );
+      const write = Promise.withResolvers<void>();
+      saveGate = write.promise;
+      vi.mocked(refreshAuthorization).mockResolvedValueOnce({
+        access_token: "new-access",
+        refresh_token: "rotated",
+        expires_in: 3600,
+        token_type: "Bearer",
+      });
       const result = getAuthToken(atomic).catch(
         (error: Error) => error.message,
       );
@@ -294,9 +324,15 @@ describe("OAuth grant replacement", () => {
       await vi.advanceTimersByTimeAsync(35_000);
       expect(markOwnedLockProcessed).toHaveBeenCalledTimes(count);
       await expect(result).resolves.toMatch(/timed out/);
-      await expect(getAuthToken(atomic)).resolves.toBe(
-        "refreshed-old-account-access",
-      );
+      await expect(getAuthToken(atomic)).rejects.toThrow("in progress");
+      expect(refreshAuthorization).toHaveBeenCalledTimes(1);
+      write.resolve();
+      await vi.advanceTimersByTimeAsync(0);
+      await expect(getAuthToken(atomic)).resolves.toBe("new-access");
+      expect(connection).toMatchObject({
+        isActive: true,
+        refreshToken: "rotated",
+      });
     } finally {
       vi.useRealTimers();
     }
@@ -363,12 +399,12 @@ describe("OAuth grant replacement", () => {
   it("renews ownership until the database saves the rotated grant", async () => {
     vi.useFakeTimers();
     try {
-      const write = Promise.withResolvers<never>();
-      prisma.mcpConnection.update.mockReturnValueOnce(write.promise as never);
+      const write = Promise.withResolvers<void>();
+      saveGate = write.promise;
       const result = getAuthToken(atomic);
       await vi.advanceTimersByTimeAsync(35_000);
       const renewals = vi.mocked(markOwnedLockProcessed).mock.calls.length;
-      write.resolve({ isActive: true } as never);
+      write.resolve();
       await result;
       expect(renewals).toBeGreaterThanOrEqual(2);
       await vi.advanceTimersByTimeAsync(35_000);

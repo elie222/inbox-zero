@@ -232,6 +232,17 @@ async function getValidAccessToken({
     },
   });
 
+  if (
+    integration.oauthConfig?.serializeRefresh &&
+    connection?.refreshToken &&
+    !connection.accessToken
+  ) {
+    const pending = pendingRefreshes.get(connection.id);
+    if (pending) return pending;
+    throw new Error(
+      "MCP token refresh in progress. Retry or reconnect if it persists.",
+    );
+  }
   if (!connection?.accessToken) {
     throw new Error(
       `No access token found for ${integration.name}. Please connect the integration first.`,
@@ -428,23 +439,48 @@ async function refreshOAuthTokens({
 
   // A reconnect replaces the grant in place. Never overwrite or disable it
   // with the result of a request started against an earlier version.
-  const version = deadline ? connection.updatedAt : undefined;
+  const identity = { id: connection.id, emailAccountId };
+  let version: Date | undefined;
+  if (deadline) {
+    // Claim the grant before sending it. A Redis lease may expire while the
+    // rotated credentials are still being saved. A missing access token
+    // prevents another worker from replaying the old refresh token.
+    if (!connection.accessToken)
+      throw new Error("MCP token refresh in progress. Please retry.");
+    deadline.throwIfAborted();
+    const claimed = await prisma.mcpConnection.update({
+      where: {
+        ...identity,
+        updatedAt: connection.updatedAt,
+        isActive: true,
+        accessToken: { not: null },
+      },
+      data: { accessToken: null },
+      select: { updatedAt: true },
+    });
+    version = claimed.updatedAt;
+  }
   const fetchFn = getMcpFetch(integration);
-  deadline?.throwIfAborted();
+  let rotationPossible = false;
   let tokens: OAuthTokens;
   try {
+    deadline?.throwIfAborted();
     tokens = await refreshAuthorization(metadata.token_endpoint, {
       metadata,
       clientInformation: clientInfo,
       refreshToken: connection.refreshToken,
       fetchFn: deadline
-        ? (url, init) =>
-            (fetchFn ?? fetch)(url, {
+        ? async (url, init) => {
+            rotationPossible = true;
+            const response = await (fetchFn ?? fetch)(url, {
               ...init,
               signal: init?.signal
                 ? AbortSignal.any([deadline, init.signal])
                 : deadline,
-            })
+            });
+            if (response.status === 429) rotationPossible = false;
+            return response;
+          }
         : fetchFn,
       ...getResourceParam(integration),
     });
@@ -483,6 +519,19 @@ async function refreshOAuthTokens({
         `The ${integration.displayName} connection is no longer authorized. Please reconnect.`,
       );
     }
+    if (version && !rotationPossible) {
+      // Only release our own claim. An ambiguous timeout needs a reconnect.
+      await prisma.mcpConnection
+        .update({
+          where: { ...identity, updatedAt: version, accessToken: null },
+          data: { accessToken: connection.accessToken },
+        })
+        .catch((failure) =>
+          logger.warn("Could not release MCP refresh claim", {
+            error: failure,
+          }),
+        );
+    }
     throw error;
   }
 
@@ -491,7 +540,6 @@ async function refreshOAuthTokens({
     isRefresh: true,
   });
 
-  const identity = { id: connection.id, emailAccountId };
   const data = {
     accessToken: tokens.access_token,
     refreshToken: tokens.refresh_token || connection.refreshToken,
@@ -503,7 +551,8 @@ async function refreshOAuthTokens({
         ...identity,
         ...(version && { updatedAt: version, isActive: true }),
       },
-      data,
+      // The encryption extension mutates its input. Keep plaintext for the guarded retry.
+      data: { ...data },
     });
   } catch (error) {
     if (!version || !isNotFoundError(error)) throw error;
@@ -886,10 +935,15 @@ async function isPausedGrant(
   emailAccountId: string,
   refreshToken: string,
 ) {
-  const current = await prisma.mcpConnection.findFirst({
-    where: { id, emailAccountId, isActive: false },
-    select: { refreshToken: true, isActive: true },
-  });
+  const current = await prisma.mcpConnection
+    .findFirst({
+      where: { id, emailAccountId, isActive: false },
+      select: { refreshToken: true, isActive: true },
+    })
+    .catch((error) => {
+      logger.warn("Could not verify paused MCP grant", { error });
+      return null;
+    });
   return current?.isActive === false && current.refreshToken === refreshToken;
 }
 
