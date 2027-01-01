@@ -44,6 +44,7 @@ describe("OAuth grant replacement", () => {
       emailAccountId: "mailbox-1",
       accessToken: "old-account-access",
       refreshToken: "old-account-refresh",
+      updatedAt: new Date(500),
       expiresAt: new Date(0),
       isActive: true,
     };
@@ -119,6 +120,90 @@ describe("OAuth grant replacement", () => {
     ).resolves.toBe("other-worker-token");
     expect(refreshAuthorization).not.toHaveBeenCalled();
     expect(clearOwnedLock).toHaveBeenCalledTimes(1);
+  });
+
+  it("waits for a slow refresh and reuses the saved token after 7 seconds", async () => {
+    vi.useFakeTimers();
+    try {
+      const start = Date.now();
+      vi.mocked(clearOwnedLock).mockResolvedValue(true);
+      vi.mocked(acquireOwnedLock).mockImplementation(async () => {
+        if (Date.now() - start < 7000) return null;
+        prisma.mcpConnection.findFirst.mockResolvedValueOnce({
+          accessToken: "rotated-access",
+          expiresAt: new Date(Date.now() + 900_000),
+        } as never);
+        return "owner";
+      });
+      const result = expect(
+        getAuthToken({
+          integration: { ...MCP_INTEGRATIONS.atomicmail, isCustom: false },
+          emailAccountId: "mailbox-1",
+        }),
+      ).resolves.toBe("rotated-access");
+      await vi.advanceTimersByTimeAsync(10_000);
+      await result;
+      expect(refreshAuthorization).not.toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("cancels the token request before the refresh lock expires", async () => {
+    vi.mocked(acquireOwnedLock).mockResolvedValue("owner");
+    vi.mocked(clearOwnedLock).mockResolvedValue(true);
+    const request = new AbortController();
+    const timeout = vi
+      .spyOn(AbortSignal, "timeout")
+      .mockReturnValue(request.signal);
+    const fetchMock = vi
+      .spyOn(globalThis, "fetch")
+      .mockImplementation(async (_, init) => {
+        request.abort(new Error("refresh deadline"));
+        init?.signal?.throwIfAborted();
+        throw new Error("Missing token request signal");
+      });
+    vi.mocked(refreshAuthorization).mockImplementationOnce(
+      async (url, options) => {
+        await options.fetchFn?.(url);
+        throw new Error("Missing refresh fetch");
+      },
+    );
+    try {
+      await expect(
+        getAuthToken({
+          integration: { ...MCP_INTEGRATIONS.atomicmail, isCustom: false },
+          emailAccountId: "mailbox-1",
+        }),
+      ).rejects.toThrow("refresh deadline");
+      expect(timeout.mock.calls[0][0]).toBeLessThan(
+        vi.mocked(acquireOwnedLock).mock.calls[0][0].processingTtlSeconds *
+          1000,
+      );
+      expect(prisma.mcpConnection.update).not.toHaveBeenCalled();
+      expect(clearOwnedLock).toHaveBeenCalledTimes(1);
+    } finally {
+      fetchMock.mockRestore();
+      timeout.mockRestore();
+    }
+  });
+
+  it("only updates the same active grant after a refresh", async () => {
+    vi.mocked(acquireOwnedLock).mockResolvedValue("owner");
+    vi.mocked(clearOwnedLock).mockResolvedValue(true);
+    await getAuthToken({
+      integration: { ...MCP_INTEGRATIONS.atomicmail, isCustom: false },
+      emailAccountId: "mailbox-1",
+    });
+    expect(prisma.mcpConnection.update).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: expect.objectContaining({
+          id: "connection-1",
+          isActive: true,
+          updatedAt: new Date(500),
+        }),
+      }),
+    );
   });
 
   it("does not refresh a new authorization using the previous external account's grant", async () => {

@@ -261,6 +261,9 @@ async function getValidAccessToken({
   return connection.accessToken;
 }
 
+// Leave time to persist rotated credentials before the lease ends.
+const REFRESH_LOCK_SECONDS = 30;
+const REFRESH_TIMEOUT_MS = 20_000;
 const pendingRefreshes = new Map<string, Promise<string>>();
 
 async function refreshOnce(id: string, refresh: () => Promise<string>) {
@@ -280,10 +283,12 @@ async function withRefreshLock(id: string, refresh: () => Promise<string>) {
   if (!env.REDIS_HTTP_URL || !env.REDIS_HTTP_TOKEN) return refresh();
 
   const key = `mcp:refresh:${id}`;
-  for (let attempt = 0; attempt < 6; attempt++) {
+  const deadline = Date.now() + REFRESH_LOCK_SECONDS * 1000;
+  let delay = 100;
+  while (true) {
     const lockToken = await acquireOwnedLock({
       key,
-      processingTtlSeconds: 120,
+      processingTtlSeconds: REFRESH_LOCK_SECONDS,
     });
     if (lockToken) {
       try {
@@ -294,7 +299,12 @@ async function withRefreshLock(id: string, refresh: () => Promise<string>) {
         );
       }
     }
-    await new Promise((resolve) => setTimeout(resolve, 100 * 2 ** attempt));
+    const remaining = deadline - Date.now();
+    if (remaining <= 0) break;
+    await new Promise((resolve) =>
+      setTimeout(resolve, Math.min(delay, remaining)),
+    );
+    delay = Math.min(delay * 2, 1000);
   }
   throw new Error("MCP token refresh in progress. Please retry.");
 }
@@ -310,6 +320,9 @@ async function refreshOAuthTokens({
   integration: ResolvedMcpIntegration;
   emailAccountId: string;
 }): Promise<string> {
+  const deadline = integration.oauthConfig?.serializeRefresh
+    ? AbortSignal.timeout(REFRESH_TIMEOUT_MS)
+    : undefined;
   if (!integration.serverUrl) {
     throw new Error(`No server URL configured for ${integration.name}`);
   }
@@ -344,13 +357,26 @@ async function refreshOAuthTokens({
   const clientInfo = await getOAuthClient(integration);
   const metadata = await discoverMetadata(integration);
 
+  // A reconnect replaces the grant in place. Never overwrite or disable it
+  // with the result of a request started against an earlier version.
+  const version = deadline ? connection.updatedAt : undefined;
+  const fetchFn = getMcpFetch(integration);
+  deadline?.throwIfAborted();
   let tokens: OAuthTokens;
   try {
     tokens = await refreshAuthorization(metadata.token_endpoint, {
       metadata,
       clientInformation: clientInfo,
       refreshToken: connection.refreshToken,
-      fetchFn: getMcpFetch(integration),
+      fetchFn: deadline
+        ? (url, init) =>
+            (fetchFn ?? fetch)(url, {
+              ...init,
+              signal: init?.signal
+                ? AbortSignal.any([deadline, init.signal])
+                : deadline,
+            })
+        : fetchFn,
       ...getResourceParam(integration),
     });
   } catch (error) {
@@ -368,6 +394,7 @@ async function refreshOAuthTokens({
       await deactivateConnection({
         connectionId: connection.id,
         emailAccountId,
+        version,
       });
       if (error instanceof InvalidClientError) {
         // The registered OAuth client itself was rejected - clear it so the
@@ -387,7 +414,11 @@ async function refreshOAuthTokens({
   });
 
   await prisma.mcpConnection.update({
-    where: { id: connection.id, emailAccountId },
+    where: {
+      id: connection.id,
+      emailAccountId,
+      ...(version && { updatedAt: version, isActive: true }),
+    },
     data: {
       accessToken: tokens.access_token,
       refreshToken: tokens.refresh_token || connection.refreshToken,
@@ -725,14 +756,20 @@ function getResourceParam(
 
 async function deactivateConnection({
   connectionId,
+  version,
   emailAccountId,
 }: {
   connectionId: string;
+  version?: Date;
   emailAccountId: string;
 }) {
   try {
     await prisma.mcpConnection.update({
-      where: { id: connectionId, emailAccountId },
+      where: {
+        id: connectionId,
+        emailAccountId,
+        ...(version && { updatedAt: version, isActive: true }),
+      },
       data: { isActive: false },
     });
   } catch (error) {
