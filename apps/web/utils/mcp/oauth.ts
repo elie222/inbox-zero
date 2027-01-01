@@ -362,6 +362,17 @@ async function discoverMetadata(
   const fetchFn = getMcpFetch(integration);
   const serverUrl = getOAuthServerUrl(integration);
 
+  // Pinned presets never accept endpoints from discovery or its cache.
+  const config = integration.oauthConfig;
+  if (config?.pinnedIssuer) {
+    return createAuthServerMetadata(
+      config.pinnedIssuer,
+      config.authorization_endpoint,
+      config.token_endpoint,
+      config.registration_endpoint,
+    );
+  }
+
   // Check cache first
   const stored = await prisma.mcpIntegration.findUnique({
     where: { name },

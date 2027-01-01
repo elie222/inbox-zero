@@ -116,26 +116,24 @@ describe("OAuth registration recovery", () => {
   it("requests only mail.read for the Atomic Mail MCP resource", async () => {
     const resource = "https://mcp.atomicmail.ai/mcp";
     const issuer = "https://auth.atomicmail.ai";
-    vi.mocked(discoverOAuthProtectedResourceMetadata).mockResolvedValue({
-      resource,
-      authorization_servers: [issuer],
-    });
-    vi.mocked(discoverAuthorizationServerMetadata).mockResolvedValue({
-      issuer,
-      authorization_endpoint: `${issuer}/oauth/authorize`,
-      token_endpoint: `${issuer}/oauth/token`,
-      registration_endpoint: `${issuer}/oauth/register`,
-      response_types_supported: ["code"],
-    });
-
     await generateOAuthUrl({
       integration: builtIn("atomicmail"),
       redirectUri: "https://example.com/oauth/callback",
       state: "oauth-state",
     });
 
-    const [, { clientMetadata }] = vi.mocked(registerClient).mock.calls[0];
-    expect(clientMetadata.scope).toBe("mail.read");
+    expect(discoverOAuthProtectedResourceMetadata).not.toHaveBeenCalled();
+    expect(discoverAuthorizationServerMetadata).not.toHaveBeenCalled();
+    expect(registerClient).toHaveBeenCalledWith(
+      `${issuer}/oauth/register`,
+      expect.objectContaining({
+        clientMetadata: expect.objectContaining({ scope: "mail.read" }),
+        metadata: expect.objectContaining({
+          issuer,
+          token_endpoint: `${issuer}/oauth/token`,
+        }),
+      }),
+    );
     expect(startAuthorization).toHaveBeenCalledWith(
       `${issuer}/oauth/authorize`,
       expect.objectContaining({

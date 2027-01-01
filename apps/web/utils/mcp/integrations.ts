@@ -23,6 +23,7 @@ export const MCP_INTEGRATIONS: Record<
     allowedTools?: string[];
     comingSoon?: boolean;
     oauthConfig?: {
+      pinnedIssuer?: string;
       authorization_endpoint: string;
       token_endpoint: string;
       registration_endpoint?: string;
@@ -339,6 +340,12 @@ export const MCP_INTEGRATIONS: Record<
     serverUrl: "https://mcp.atomicmail.ai/mcp",
     authType: "oauth",
     scopes: ["mail.read"],
+    oauthConfig: {
+      pinnedIssuer: "https://auth.atomicmail.ai",
+      authorization_endpoint: "https://auth.atomicmail.ai/oauth/authorize",
+      token_endpoint: "https://auth.atomicmail.ai/oauth/token",
+      registration_endpoint: "https://auth.atomicmail.ai/oauth/register",
+    },
     allowedTools: [
       "list_agents",
       "read_inbox",
