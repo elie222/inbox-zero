@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import {
   confirmAssistantBulkInboxActionForAccount,
   confirmAssistantCreateRuleForAccount,
+  confirmAssistantDeleteMemoryForAccount,
   confirmAssistantDeleteRuleForAccount,
   confirmAssistantEmailActionForAccount,
   confirmAssistantSaveMemoryForAccount,
@@ -109,6 +110,10 @@ export const POST = withEmailAccount(
       }
       case "save_memory": {
         const result = await confirmAssistantSaveMemoryForAccount(commonArgs);
+        return NextResponse.json(result);
+      }
+      case "delete_memory": {
+        const result = await confirmAssistantDeleteMemoryForAccount(commonArgs);
         return NextResponse.json(result);
       }
     }

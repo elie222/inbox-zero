@@ -1192,7 +1192,7 @@ export function formatRecipientsList(
 
   const formatted = recipients
     .map((recipient) =>
-      formatEmailWithName(
+      formatOutlookAddress(
         recipient.emailAddress?.name,
         recipient.emailAddress?.address,
       ),
@@ -1253,7 +1253,7 @@ export function convertMessage(
     bodyContentType: bodyType,
     headers: {
       from:
-        formatEmailWithName(
+        formatOutlookAddress(
           message.from?.emailAddress?.name,
           message.from?.emailAddress?.address,
         ) || "",
@@ -1669,4 +1669,18 @@ function toODataDateFilter(
           ? "le"
           : "lt";
   return `${field} ${odataOperator} ${isoLiteral}`;
+}
+
+function formatOutlookAddress(
+  rawName: string | null | undefined,
+  address: string | null | undefined,
+): string {
+  if (!address) return "";
+  if (!rawName || rawName === address) return address;
+  // Quote names with RFC 5322 separators so recipient/from headers cannot split
+  // a display name into an extra address.
+  const name = /[,;"<>:\\()]/.test(rawName)
+    ? `"${rawName.replace(/\\/g, "\\\\").replace(/"/g, '\\"')}"`
+    : rawName;
+  return formatEmailWithName(name, address);
 }

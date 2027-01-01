@@ -1450,6 +1450,149 @@ export function PendingSaveMemoryToolCard({
   );
 }
 
+export function PendingDeleteMemoryToolCard({
+  output,
+  chatMessageId,
+  toolCallId,
+  disableConfirm,
+}: {
+  output: unknown;
+  chatMessageId?: string;
+  toolCallId: string;
+  disableConfirm?: boolean;
+}) {
+  const { t } = useLingui();
+  const { emailAccountId } = useAccount();
+  const { chatId } = useChat();
+  const [isConfirming, setIsConfirming] = useState(false);
+  const [confirmedAtOverride, setConfirmedAtOverride] = useState<string | null>(
+    null,
+  );
+  const [alreadyDeletedOverride, setAlreadyDeletedOverride] = useState<
+    boolean | null
+  >(null);
+
+  const content = getOutputField<string>(output, "content");
+  if (!content) return null;
+
+  const requiresConfirmation =
+    getOutputField<boolean>(output, "requiresConfirmation") === true;
+  const confirmationState =
+    getOutputField<string>(output, "confirmationState") || "pending";
+  const confirmationResult = getOutputField<Record<string, unknown>>(
+    output,
+    "confirmationResult",
+  );
+  const isProcessing = confirmationState === "processing";
+  const confirmedAt =
+    confirmedAtOverride ||
+    (typeof confirmationResult?.confirmedAt === "string"
+      ? confirmationResult.confirmedAt
+      : null);
+  const alreadyDeleted =
+    alreadyDeletedOverride ??
+    (typeof confirmationResult?.alreadyDeleted === "boolean"
+      ? confirmationResult.alreadyDeleted
+      : false);
+  const isConfirmed = confirmationState === "confirmed" || Boolean(confirmedAt);
+
+  const handleConfirm = async () => {
+    setIsConfirming(true);
+    try {
+      if (!chatId) {
+        toastError({ description: t`Could not delete this memory.` });
+        return;
+      }
+
+      const input = {
+        actionType: "delete_memory" as const,
+        chatId,
+        chatMessageId,
+        toolCallId,
+      };
+      const result = await postAssistantConfirmationAction<{
+        confirmationResult?: { confirmedAt?: string; alreadyDeleted?: boolean };
+      }>(emailAccountId, input, t`Could not delete this memory.`);
+
+      if (result.error) {
+        toastError({ description: result.error });
+        return;
+      }
+
+      const nextConfirmationResult = result.data?.confirmationResult;
+      if (!nextConfirmationResult?.confirmedAt) {
+        toastError({ description: t`Could not delete this memory.` });
+        return;
+      }
+
+      setConfirmedAtOverride(nextConfirmationResult.confirmedAt);
+      setAlreadyDeletedOverride(Boolean(nextConfirmationResult.alreadyDeleted));
+      toastSuccess({
+        description: nextConfirmationResult.alreadyDeleted
+          ? t`Memory was already deleted.`
+          : t`Memory deleted.`,
+      });
+    } finally {
+      setIsConfirming(false);
+    }
+  };
+
+  return (
+    <Card>
+      <CardHeader className="px-4 py-3.5">
+        <div className="flex items-center justify-between gap-3">
+          <div>
+            <h3 className="text-sm font-medium">
+              <Trans>Delete memory</Trans>
+            </h3>
+            <p className="mt-1 text-xs text-muted-foreground">
+              {isConfirmed
+                ? alreadyDeleted
+                  ? t`Already removed from memory`
+                  : t`Removed from future conversations`
+                : t`Pending confirmation`}
+            </p>
+          </div>
+          {confirmedAt && (
+            <Badge color="gray" className="text-xs">
+              {alreadyDeleted ? t`Already deleted` : t`Deleted`}
+            </Badge>
+          )}
+        </div>
+      </CardHeader>
+
+      <CardContent className="space-y-3 px-4 py-3.5">
+        <div className="rounded-md border bg-muted/30 px-3 py-2 text-sm">
+          {content}
+        </div>
+      </CardContent>
+
+      {!isConfirmed && requiresConfirmation && (
+        <CardFooter className="justify-end border-t px-4 py-3">
+          <Button
+            onClick={handleConfirm}
+            disabled={disableConfirm || isConfirming || isProcessing}
+            size="sm"
+            variant="destructive"
+            className="gap-2"
+          >
+            {isProcessing ? (
+              t`Deleting...`
+            ) : isConfirming ? (
+              <>
+                <Loader2 className="size-4 animate-spin" />
+                <Trans>Deleting...</Trans>
+              </>
+            ) : (
+              t`Confirm delete`
+            )}
+          </Button>
+        </CardFooter>
+      )}
+    </Card>
+  );
+}
+
 function PendingCreateRuleCardContent({
   args,
   disableConfirm,

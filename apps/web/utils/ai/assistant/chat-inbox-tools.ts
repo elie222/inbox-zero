@@ -122,6 +122,14 @@ const replyEmailToolInputSchema = z
       .min(1)
       .max(10_000)
       .describe("Reply body content to include in the draft."),
+    replyAll: z
+      .boolean()
+      .optional()
+      .describe(
+        "Set true only when the user asks to reply all; automatically CCs other recipients from the original email (excluding the user's own address).",
+      ),
+    cc: ccRecipientFieldSchema,
+    bcc: bccRecipientFieldSchema,
   })
   .strict();
 const forwardEmailToolInputSchema = z
@@ -607,7 +615,7 @@ const gmailSearchInboxTool = ({
 }: InboxToolOptions) =>
   tool({
     description:
-      "Search inbox messages and return concise message metadata. Returns at most 20 messages per call. If hasMore=true, more matches remain; for bulk or all-matching requests, keep calling searchInbox with nextPageToken until hasMore=false before reporting completion. totalReturned is only the number of messages returned by this call, so do not present it or a single search page as an exact mailbox, folder, or label count. If the tool returns an error or provider search feedback instead of messages, treat the lookup as inconclusive rather than evidence that the email is absent.",
+      "Search inbox messages and return concise message metadata. Returns at most 20 messages per call. When resultSizeEstimate is returned, it is Gmail's approximate total match count (not exact). If hasMore=true, more matches remain; for bulk or all-matching requests, keep calling searchInbox with nextPageToken until hasMore=false before reporting completion. totalReturned is only the number of messages returned by this call, so do not present it or a single search page as an exact mailbox, folder, or label count. If the tool returns an error or provider search feedback instead of messages, treat the lookup as inconclusive rather than evidence that the email is absent.",
     inputSchema: gmailSearchInboxInputSchema,
     execute: async (input) => {
       trackToolCall({ tool: "search_inbox", email, logger });
@@ -1468,8 +1476,26 @@ export const replyEmailTool = ({
           logger,
         });
         const message = await emailProvider.getMessage(input.messageId);
+        const sendAsAliases = input.replyAll
+          ? await tryGetSendAsEmails({
+              provider: emailProvider,
+              userEmail: email,
+              logger,
+            })
+          : null;
+        const resolvedCc = resolveReplyCc({
+          message,
+          replyAll: Boolean(input.replyAll),
+          explicitCc: input.cc,
+          userEmails: [email, ...(sendAsAliases ?? [])],
+        });
 
-        return createPendingReplyEmailOutput(input, message, emailAccountId);
+        return createPendingReplyEmailOutput(
+          input,
+          message,
+          emailAccountId,
+          resolvedCc,
+        );
       } catch (error) {
         logger.error("Failed to prepare reply from chat", { error });
         return { error: "Failed to prepare reply" };
@@ -1580,6 +1606,7 @@ function createPendingReplyEmailOutput(
   input: z.infer<typeof replyEmailToolInputSchema>,
   message: ParsedMessage,
   emailAccountId: string,
+  resolvedCc?: string | null,
 ) {
   // Match the Reply-To delivery target used by replyToEmail and confirmationResult.
   const to = getReplyToTarget(message.headers) || undefined;
@@ -1594,6 +1621,9 @@ function createPendingReplyEmailOutput(
       messageId: input.messageId,
       content: input.content,
       to,
+      ...(resolvedCc ? { cc: resolvedCc } : {}),
+      ...(input.bcc ? { bcc: input.bcc } : {}),
+      ...(input.replyAll ? { replyAll: true } : {}),
     },
     reference: {
       messageId: message.id,
@@ -1715,6 +1745,9 @@ function formatSearchInboxResult({
   return {
     queryUsed,
     totalReturned: items.length,
+    ...(typeof searchResult.resultSizeEstimate === "number"
+      ? { resultSizeEstimate: searchResult.resultSizeEstimate }
+      : {}),
     nextPageToken: searchResult.nextPageToken,
     hasMore: Boolean(searchResult.nextPageToken),
     summary: summarizeSearchResults(items),
@@ -2395,4 +2428,57 @@ function formatUnsubscribeFailureSummary(
       ? ` Existing messages were still archived (${archivedMessagesCount}).`
       : "";
   return `Could not automatically unsubscribe from ${failedSenderDetails.length} ${failedSenderDetails.length === 1 ? "sender" : "senders"}. ${details}${archiveNote}`;
+}
+
+function resolveReplyCc({
+  message,
+  replyAll,
+  explicitCc,
+  userEmails,
+}: {
+  message: ParsedMessage;
+  replyAll: boolean;
+  explicitCc?: string | null;
+  userEmails: string[];
+}): string | null {
+  const autoCandidates: string[] = [];
+  if (replyAll) {
+    if (message.headers.to) {
+      autoCandidates.push(...splitRecipientList(message.headers.to));
+    }
+    if (message.headers.cc) {
+      autoCandidates.push(...splitRecipientList(message.headers.cc));
+    }
+  }
+  const explicitCandidates = explicitCc ? splitRecipientList(explicitCc) : [];
+
+  const primaryReplyTo = extractEmailAddress(
+    getReplyToTarget(message.headers),
+  ).toLowerCase();
+  const userEmailSet = new Set(
+    userEmails.map((userEmail) => userEmail.toLowerCase()),
+  );
+  const seen = new Set<string>();
+  const resolved: string[] = [];
+
+  for (const recipient of autoCandidates) {
+    const address = extractEmailAddress(recipient).toLowerCase();
+    if (!address || !isValidEmail(address)) continue;
+    if (address === primaryReplyTo) continue;
+    if (userEmailSet.has(address)) continue;
+    if (seen.has(address)) continue;
+    seen.add(address);
+    resolved.push(recipient);
+  }
+
+  for (const recipient of explicitCandidates) {
+    const address = extractEmailAddress(recipient).toLowerCase();
+    if (!address || !isValidEmail(address)) continue;
+    if (address === primaryReplyTo) continue;
+    if (seen.has(address)) continue;
+    seen.add(address);
+    resolved.push(recipient);
+  }
+
+  return resolved.length > 0 ? resolved.join(", ") : null;
 }

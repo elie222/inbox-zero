@@ -248,6 +248,21 @@ describe("buildPendingEmailSummary", () => {
     ).toBe("Reply to reply-to@example.com.");
   });
 
+  it("keeps CC and BCC in reply summaries with a separate Reply-To", () => {
+    expect(
+      buildPendingEmailSummary({
+        actionType: "reply_email",
+        to: "desk@example.com",
+        referenceFrom: "sender@example.com",
+        referenceSubject: "Question",
+        cc: "copy@example.com",
+        bcc: "audit@example.com",
+      }),
+    ).toBe(
+      'Reply to desk@example.com about "Question". (CC: copy@example.com; BCC: audit@example.com)',
+    );
+  });
+
   it("formats forward summaries with source and destination", () => {
     expect(
       buildPendingEmailSummary({

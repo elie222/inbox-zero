@@ -19,6 +19,7 @@ const {
   mockPrisma,
   mockSaveLearnedPatterns,
   mockSetRuleEnabled,
+  mockSetRuleRunOnThreads,
   mockUpdateRuleActions,
 } = vi.hoisted(() => ({
   mockCreateRule: vi.fn(),
@@ -26,6 +27,7 @@ const {
   mockPartialUpdateRule: vi.fn(),
   mockSaveLearnedPatterns: vi.fn(),
   mockSetRuleEnabled: vi.fn(),
+  mockSetRuleRunOnThreads: vi.fn(),
   mockUpdateRuleActions: vi.fn(),
   mockPrisma: {
     emailAccount: {
@@ -55,6 +57,7 @@ vi.mock("@/utils/rule/rule", async (importOriginal) => {
     actionsNeedChatRiskConfirmation: mockActionsNeedChatRiskConfirmation,
     partialUpdateRule: mockPartialUpdateRule,
     setRuleEnabled: mockSetRuleEnabled,
+    setRuleRunOnThreads: mockSetRuleRunOnThreads,
     updateRuleActions: mockUpdateRuleActions,
   };
 });
@@ -903,6 +906,151 @@ describe("updateRuleTool", () => {
     );
     expect(mockSetRuleEnabled).not.toHaveBeenCalled();
     expect(mockSaveLearnedPatterns).not.toHaveBeenCalled();
+  });
+
+  it("allows updateRule during a long turn (>2m since read) when DB revision is unchanged, but rejects past the 15m window", async () => {
+    const ruleUpdatedAt = new Date("2026-04-27T00:00:00.000Z");
+    mockPrisma.rule.findUnique.mockResolvedValue({
+      id: "rule-id",
+      name: "Newsletter",
+      enabled: true,
+      updatedAt: ruleUpdatedAt,
+      organizationRuleId: null,
+      instructions: "Match newsletters",
+      from: null,
+      to: null,
+      subject: null,
+      conditionalOperator: "AND",
+      actions: [],
+      emailAccount: { rulesRevision: 3 },
+    });
+    mockPrisma.emailAccount.findUnique.mockResolvedValue({
+      about: "",
+      rulesRevision: 4,
+      rules: [
+        {
+          name: "Newsletter",
+          instructions: "Match newsletters",
+          updatedAt: new Date("2026-04-27T00:01:00.000Z"),
+          from: null,
+          to: null,
+          subject: null,
+          conditionalOperator: "AND",
+          enabled: false,
+          runOnThreads: true,
+          actions: [],
+        },
+      ],
+      messagingChannels: [],
+    });
+
+    const fiveMinutesAgo = Date.now() - 5 * 60 * 1000;
+    const validResult = await updateRuleTool({
+      email: "user@example.com",
+      emailAccountId: "email-account-id",
+      provider: "google",
+      logger,
+      getRuleReadState: () => ({
+        readAt: fiveMinutesAgo,
+        rulesRevision: 3,
+        ruleUpdatedAtByName: new Map([
+          ["Newsletter", ruleUpdatedAt.toISOString()],
+        ]),
+      }),
+    }).execute({
+      ruleName: "Newsletter",
+      updates: { enabled: false },
+    });
+
+    expect(validResult.success).toBe(true);
+
+    const sixteenMinutesAgo = Date.now() - 16 * 60 * 1000;
+    const expiredResult = await updateRuleTool({
+      email: "user@example.com",
+      emailAccountId: "email-account-id",
+      provider: "google",
+      logger,
+      getRuleReadState: () => ({
+        readAt: sixteenMinutesAgo,
+        rulesRevision: 3,
+        ruleUpdatedAtByName: new Map([
+          ["Newsletter", ruleUpdatedAt.toISOString()],
+        ]),
+      }),
+    }).execute({
+      ruleName: "Newsletter",
+      updates: { enabled: false },
+    });
+
+    expect(expiredResult.success).toBe(false);
+    expect(expiredResult.error).toContain("Rules may be stale");
+  });
+
+  it("updates runOnThreads via setRuleRunOnThreads", async () => {
+    const ruleUpdatedAt = new Date("2026-04-27T00:00:00.000Z");
+    mockPrisma.rule.findUnique.mockResolvedValue({
+      id: "rule-cold",
+      name: "Cold Email",
+      enabled: true,
+      runOnThreads: false,
+      updatedAt: ruleUpdatedAt,
+      organizationRuleId: null,
+      instructions: "Match cold outreach",
+      from: null,
+      to: null,
+      subject: null,
+      conditionalOperator: "AND",
+      actions: [],
+      emailAccount: { rulesRevision: 5 },
+    });
+    mockSetRuleRunOnThreads.mockResolvedValue({ id: "rule-cold" });
+    mockPrisma.emailAccount.findUnique.mockResolvedValue({
+      about: "",
+      rulesRevision: 6,
+      rules: [
+        {
+          name: "Cold Email",
+          instructions: "Match cold outreach",
+          updatedAt: new Date("2026-04-27T00:01:00.000Z"),
+          from: null,
+          to: null,
+          subject: null,
+          conditionalOperator: "AND",
+          enabled: true,
+          runOnThreads: true,
+          actions: [],
+        },
+      ],
+      messagingChannels: [],
+    });
+
+    const result = await updateRuleTool({
+      email: "user@example.com",
+      emailAccountId: "email-account-id",
+      provider: "google",
+      logger,
+      getRuleReadState: () => ({
+        readAt: Date.now(),
+        rulesRevision: 5,
+        ruleUpdatedAtByName: new Map([
+          ["Cold Email", ruleUpdatedAt.toISOString()],
+        ]),
+      }),
+    }).execute({
+      ruleName: "Cold Email",
+      updates: { runOnThreads: true },
+    });
+
+    expect(mockSetRuleRunOnThreads).toHaveBeenCalledWith({
+      ruleId: "rule-cold",
+      emailAccountId: "email-account-id",
+      runOnThreads: true,
+    });
+    expect(result).toMatchObject({
+      success: true,
+      originalRunOnThreads: false,
+      updatedRunOnThreads: true,
+    });
   });
 });
 

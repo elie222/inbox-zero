@@ -3,8 +3,11 @@ import { z } from "zod";
 import type { Logger } from "@/utils/logger";
 import type { ExecutedRuleStatus } from "@/generated/prisma/enums";
 import { serializedMatchMetadataSchema } from "@/utils/ai/assistant/chat-context-validation";
+import { createEmailProvider } from "@/utils/email/provider";
 import prisma from "@/utils/prisma";
 import { trackRuleToolCall } from "./shared";
+
+const THREAD_FALLBACK_MAX_EXECUTIONS = 20;
 
 const getRuleExecutionForMessageInputSchema = z.object({
   messageId: z
@@ -37,9 +40,11 @@ type GetRuleExecutionForMessageOutput =
   | {
       messageId: string;
       threadId: string | null;
+      matchedBy: "message" | "thread" | null;
       evidence: RuleExecutionEvidence;
       executions: Array<{
         executedRuleId: string;
+        messageId: string;
         ruleId: string | null;
         ruleName: string | null;
         status: ExecutedRuleStatus;
@@ -66,18 +71,52 @@ type GetRuleExecutionForMessageOutput =
       error: string;
     };
 
+const executedRuleSelect = {
+  id: true,
+  messageId: true,
+  ruleId: true,
+  threadId: true,
+  createdAt: true,
+  status: true,
+  reason: true,
+  matchMetadata: true,
+  automated: true,
+  actionItems: {
+    select: {
+      type: true,
+      executionStatus: true,
+      label: true,
+      labelId: true,
+      subject: true,
+      to: true,
+      cc: true,
+      bcc: true,
+      url: true,
+      folderName: true,
+    },
+  },
+  rule: {
+    select: {
+      id: true,
+      name: true,
+    },
+  },
+} as const;
+
 export const getRuleExecutionForMessageTool = ({
   email,
   emailAccountId,
+  provider,
   logger,
 }: {
   email: string;
   emailAccountId: string;
+  provider?: string;
   logger: Logger;
 }) =>
   tool({
     description:
-      "Fetch the recorded rule executions for a specific processed email by message ID. Returns an evidence summary plus executions for that message, including status, matched rule, reason, and actions such as drafting, labeling, archiving, or forwarding. Use this when the user asks what happened to a particular email, why it was processed a certain way, or whether multiple rules matched. For setup questions, explain that initial setup labels existing mail but intentionally skips archiving it. New arrivals follow the full rule. Neither a label-only run nor current settings prove setup processed this message. When rootCauseKnown is false, say the cause cannot be determined from the available evidence; do not infer even a likely cause from rule configuration or message content.",
+      "Fetch recorded rule executions for a message ID, falling back to the same thread when the message (e.g. a draft or reply) has no direct record. Returns an evidence summary plus executions (status, matched rule, reason, and actions like drafting, labeling, archiving, or forwarding). Use this when the user asks why an email was handled a certain way, whether a rule created a draft, or whether multiple rules matched. For setup questions, explain that initial setup labels existing mail but intentionally skips archiving it. New arrivals follow the full rule. Neither a label-only run nor current settings prove setup processed this message. When rootCauseKnown is false, say the cause cannot be determined from the available evidence; do not infer even a likely cause from rule configuration or message content.",
     inputSchema: getRuleExecutionForMessageInputSchema,
     execute: async ({
       messageId,
@@ -89,46 +128,48 @@ export const getRuleExecutionForMessageTool = ({
       });
 
       try {
-        const executedRules = await prisma.executedRule.findMany({
+        let executedRules = await prisma.executedRule.findMany({
           where: {
             emailAccountId,
             messageId,
           },
           orderBy: { createdAt: "desc" },
-          select: {
-            id: true,
-            ruleId: true,
-            threadId: true,
-            createdAt: true,
-            status: true,
-            reason: true,
-            matchMetadata: true,
-            automated: true,
-            actionItems: {
-              select: {
-                type: true,
-                executionStatus: true,
-                label: true,
-                labelId: true,
-                subject: true,
-                to: true,
-                cc: true,
-                bcc: true,
-                url: true,
-                folderName: true,
-              },
-            },
-            rule: {
-              select: {
-                id: true,
-                name: true,
-              },
-            },
-          },
+          select: executedRuleSelect,
         });
+
+        let matchedBy: "message" | "thread" | null =
+          executedRules.length > 0 ? "message" : null;
+        let resolvedThreadId: string | null =
+          executedRules[0]?.threadId ?? null;
+
+        // Drafts and follow-up replies have a different messageId than the
+        // incoming message that triggered rule execution on the same thread.
+        if (executedRules.length === 0 && provider) {
+          resolvedThreadId = await resolveThreadIdForMessage({
+            emailAccountId,
+            provider,
+            messageId,
+            logger,
+          });
+          if (resolvedThreadId) {
+            executedRules = await prisma.executedRule.findMany({
+              where: {
+                emailAccountId,
+                threadId: resolvedThreadId,
+              },
+              orderBy: { createdAt: "desc" },
+              take: THREAD_FALLBACK_MAX_EXECUTIONS,
+              select: executedRuleSelect,
+            });
+            if (executedRules.length > 0) {
+              matchedBy = "thread";
+            }
+          }
+        }
 
         const executions = executedRules.map((executedRule) => ({
           executedRuleId: executedRule.id,
+          messageId: executedRule.messageId,
           ruleId: executedRule.ruleId,
           ruleName: executedRule.rule?.name ?? null,
           status: executedRule.status,
@@ -154,8 +195,9 @@ export const getRuleExecutionForMessageTool = ({
 
         return {
           messageId,
-          threadId: executedRules[0]?.threadId ?? null,
-          evidence: getExecutionEvidence(executions),
+          threadId: resolvedThreadId,
+          matchedBy,
+          evidence: getExecutionEvidence(executions, matchedBy),
           executions,
         };
       } catch (error) {
@@ -175,6 +217,34 @@ export type GetRuleExecutionForMessageTool = InferUITool<
   ReturnType<typeof getRuleExecutionForMessageTool>
 >;
 
+async function resolveThreadIdForMessage({
+  emailAccountId,
+  provider,
+  messageId,
+  logger,
+}: {
+  emailAccountId: string;
+  provider: string;
+  messageId: string;
+  logger: Logger;
+}): Promise<string | null> {
+  try {
+    const emailProvider = await createEmailProvider({
+      emailAccountId,
+      provider,
+      logger,
+    });
+    const message = await emailProvider.getMessage(messageId);
+    return message.threadId || null;
+  } catch (error) {
+    logger.warn("Could not resolve threadId for rule execution fallback", {
+      error,
+      messageId,
+    });
+    return null;
+  }
+}
+
 function getExecutionEvidence(
   executions: Array<{
     ruleId: string | null;
@@ -182,6 +252,7 @@ function getExecutionEvidence(
     matchMetadata: unknown;
     actions: unknown[];
   }>,
+  matchedBy: "message" | "thread" | null,
 ): RuleExecutionEvidence {
   if (executions.length === 0) {
     return {
@@ -198,6 +269,15 @@ function getExecutionEvidence(
       rootCauseKnown: false,
       summary:
         "Only inconclusive skipped execution records were found. They do not establish whether a specific rule matched, was later deleted, or why processing was skipped.",
+    };
+  }
+
+  if (matchedBy === "thread") {
+    return {
+      state: "RECORDED_EXECUTIONS",
+      rootCauseKnown: null,
+      summary:
+        "No execution record was found for this exact messageId; returning recorded executions from other messages in the same thread (e.g. the email that triggered a draft). Use each execution's messageId, rule, status, reason, match metadata, and actions to explain only what those records establish.",
     };
   }
 

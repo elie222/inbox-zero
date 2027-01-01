@@ -39,7 +39,11 @@ import {
   sendEmailTool,
   startSenderCategorizationTool,
 } from "./chat-inbox-tools";
-import { saveMemoryTool, searchMemoriesTool } from "./chat-memory-tools";
+import {
+  deleteMemoryTool,
+  saveMemoryTool,
+  searchMemoriesTool,
+} from "./chat-memory-tools";
 import {
   bulkManageInboxTool,
   endsWithPendingBulkInboxAction,
@@ -67,7 +71,7 @@ import { guardChatTools } from "@/utils/ai/assistant/chat-tool-guards";
 
 export const maxDuration = 800;
 // Increment when chat prompts, tools, or routing change so run quality remains attributable.
-export const ASSISTANT_CHAT_PIPELINE_VERSION = 24;
+export const ASSISTANT_CHAT_PIPELINE_VERSION = 26;
 const ASSISTANT_CHAT_TOOL_BUDGET_MS = {
   web: 720_000,
   messaging: 60_000,
@@ -372,6 +376,9 @@ export async function aiProcessAssistantChat({
       user,
       conversationMessages: memoryConversationMessages,
     }),
+    ...(responseSurface === "web"
+      ? { deleteMemory: deleteMemoryTool(toolOptions) }
+      : {}),
     // Knowledge
     addToKnowledgeBase: addToKnowledgeBaseTool(toolOptions),
     // Forward
@@ -885,6 +892,7 @@ ${manualBulkCleanupPolicy}- Never claim or report that the inbox is empty, fully
 - Always explain the changes you made.
 - Use simple language and avoid jargon in your reply.
 - If you are unable to complete a requested action, say so and explain why.
+- Never offer a follow-up action or setting change unless an available tool supports it.
 - Keep responses concise by default.
 - Don't tell the user which tools you're using. The tools you use will be displayed in the UI anyway.
 - Never show internal IDs like threadId, messageId, or ${providerPolicy.hiddenTaxonomyIdName} to the user. These are for tool calls only.`,

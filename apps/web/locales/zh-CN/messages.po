@@ -1662,6 +1662,10 @@ msgstr "已应用"
 msgid "Already cancelled your subscription? Click the button below to proceed."
 msgstr "已经取消订阅了吗？点击下方按钮继续。"
 
+#: components/assistant-chat/tools.tsx
+msgid "Already deleted"
+msgstr "已删除"
+
 #: app/(app)/[emailAccountId]/mail/use-thread-translation.ts
 msgid "Already in {languageName}"
 msgstr "已经是{languageName}"
@@ -1669,6 +1673,10 @@ msgstr "已经是{languageName}"
 #: app/(app)/[emailAccountId]/mail/use-thread-translation.ts
 msgid "Already in your language"
 msgstr "已经是你的语言"
+
+#: components/assistant-chat/tools.tsx
+msgid "Already removed from memory"
+msgstr "已从记忆中移除"
 
 #: components/assistant-chat/tools.tsx
 msgid "Already saved"
@@ -3538,6 +3546,10 @@ msgid "Configured"
 msgstr "已配置"
 
 #: components/assistant-chat/tools.tsx
+msgid "Confirm delete"
+msgstr "确认删除"
+
+#: components/assistant-chat/tools.tsx
 msgid "Confirm rule deletion"
 msgstr "确认删除规则"
 
@@ -3913,6 +3925,10 @@ msgstr "无法创建此规则。"
 #: components/assistant-chat/tools.tsx
 msgid "Could not delete these drafts."
 msgstr "无法删除这些草稿。"
+
+#: components/assistant-chat/tools.tsx
+msgid "Could not delete this memory."
+msgstr "无法删除此记忆。"
 
 #: components/assistant-chat/tools.tsx
 msgid "Could not delete this rule."
@@ -4495,6 +4511,10 @@ msgstr "删除知识库条目"
 msgid "Delete meeting notes?"
 msgstr "删除会议记录？"
 
+#: components/assistant-chat/tools.tsx
+msgid "Delete memory"
+msgstr "删除记忆"
+
 #: app/(app)/[emailAccountId]/meetings/MeetingDetail.tsx
 msgid "Delete notes"
 msgstr "删除记录"
@@ -4588,6 +4608,10 @@ msgstr "正在删除草稿..."
 #: app/(app)/[emailAccountId]/bulk-unsubscribe/hooks.ts
 msgid "Deleting emails from {displayNames}..."
 msgstr "正在删除来自 {displayNames} 的邮件..."
+
+#: components/assistant-chat/message-part.tsx
+msgid "Deleting memory..."
+msgstr "正在删除记忆..."
 
 #: app/(app)/[emailAccountId]/assistant/Rules.tsx
 msgid "Deleting rule..."
@@ -8792,12 +8816,24 @@ msgid "Members ({memberCount})"
 msgstr "成员（{memberCount}）"
 
 #: components/assistant-chat/message-part.tsx
+msgid "Memory deleted"
+msgstr "记忆已删除"
+
+#: components/assistant-chat/tools.tsx
+msgid "Memory deleted."
+msgstr "记忆已删除。"
+
+#: components/assistant-chat/message-part.tsx
 msgid "Memory saved"
 msgstr "记忆已保存"
 
 #: components/assistant-chat/tools.tsx
 msgid "Memory saved."
 msgstr "记忆已保存。"
+
+#: components/assistant-chat/tools.tsx
+msgid "Memory was already deleted."
+msgstr "此记忆已被删除。"
 
 #: components/assistant-chat/tools.tsx
 msgid "Memory was already saved."
@@ -11033,6 +11069,10 @@ msgstr "已移除 {0}"
 #: app/(app)/[emailAccountId]/drive/DriveSetup.tsx
 msgid "Removed {staleFolderCount, plural, one {# deleted folder} other {# deleted folders}} from your saved list."
 msgstr "已从你保存的列表中移除 {staleFolderCount, plural, other {# 个已删除的文件夹}}。"
+
+#: components/assistant-chat/tools.tsx
+msgid "Removed from future conversations"
+msgstr "已从未来对话中移除"
 
 #: components/assistant-chat/tools.tsx
 msgid "Removed labels"
