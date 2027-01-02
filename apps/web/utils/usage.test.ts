@@ -309,6 +309,12 @@ describe("calculateUsageCost", () => {
     ["anthropic", "claude-haiku-5-5", 0.1, 0.5],
     ["openrouter", "anthropic/claude-sonnet-5.5", 2, 10],
     ["anthropic", "claude-sonnet-5-5", 2, 10],
+    ["openrouter", "anthropic/claude-sonnet-5.6", 2, 10],
+    ["anthropic", "claude-sonnet-5-6", 2, 10],
+    ["anthropic", "claude-opus-5-6", 4, 20],
+    ["anthropic", "claude-fable-5-2", 8, 40],
+    ["anthropic", "claude-fable-5-1", 10, 50],
+    ["anthropic", "claude-fable-5", 10, 50],
   ])("estimates %s %s costs", (provider, model, inputPerM, outputPerM) => {
     const usage = languageModelUsage({
       inputTokens: 1000,
@@ -322,11 +328,90 @@ describe("calculateUsageCost", () => {
     );
   });
 
-  it("applies Haiku 5.5 long-context rates from 100k prompt tokens", () => {
+  it.each([
+    ["claude-sonnet-5-6", 0.1, 2.5],
+    ["claude-opus-5-6", 0.2, 5],
+    ["claude-fable-5-2", 0.2, 10],
+    ["claude-fable-5-1", 0.25, 12.5],
+    ["claude-fable-5", 1, 12.5],
+  ])("prices %s cache reads and writes", (model, readPerM, writePerM) => {
     const usage = languageModelUsage({
-      inputTokens: 100_000,
+      inputTokens: 1_000_000,
+      cachedInputTokens: 600_000,
+      cacheWriteTokens: 400_000,
+      outputTokens: 0,
+      totalTokens: 1_000_000,
+    });
+
+    expect(
+      calculateUsageCost({ provider: "anthropic", model, usage }),
+    ).toBeCloseTo(0.6 * readPerM + 0.4 * writePerM, 12);
+  });
+
+  it.each([
+    ["global.anthropic.claude-sonnet-5-6", 1, 0.1],
+    ["anthropic.claude-sonnet-5-5", 1.1, 0.1],
+    ["us.anthropic.claude-sonnet-5-6", 1.1, 0.1],
+    ["in.anthropic.claude-sonnet-5-6", 1.1, 0.1],
+    ["ca.anthropic.claude-sonnet-5-5", 1.1, 0.1],
+    ["eu.anthropic.claude-sonnet-5", 1.1, 0.2],
+  ])("prices Bedrock %s at %sx Anthropic's rates", (model, multiplier, cachedInputPerM) => {
+    const usage = languageModelUsage({
+      inputTokens: 1_000_000,
+      cachedInputTokens: 600_000,
+      cacheWriteTokens: 200_000,
+      outputTokens: 1_000_000,
+      totalTokens: 2_000_000,
+    });
+
+    expect(
+      calculateUsageCost({ provider: "bedrock", model, usage }),
+    ).toBeCloseTo(
+      multiplier * (0.2 * 2 + 0.6 * cachedInputPerM + 0.2 * 2.5 + 10),
+      12,
+    );
+  });
+
+  it.each([
+    ["global.anthropic.claude-sonnet-4-6", 1],
+    ["us.anthropic.claude-sonnet-4-6", 1.1],
+    ["us.anthropic.claude-sonnet-4-20250514-v1:0", 1],
+  ])("prices Bedrock %s at %sx Anthropic's Sonnet 4 rates", (model, multiplier) => {
+    const usage = languageModelUsage({
+      inputTokens: 1_000_000,
+      outputTokens: 1_000_000,
+      totalTokens: 2_000_000,
+    });
+
+    expect(
+      calculateUsageCost({ provider: "bedrock", model, usage }),
+    ).toBeCloseTo(multiplier * (3 + 15), 12);
+  });
+
+  it("applies the Bedrock regional premium to Haiku 5.5 long-context rates", () => {
+    const usage = languageModelUsage({
+      inputTokens: 100_001,
       outputTokens: 1000,
-      totalTokens: 101_000,
+      totalTokens: 101_001,
+    });
+
+    expect(
+      calculateUsageCost({
+        provider: "bedrock",
+        model: "in.anthropic.claude-haiku-5-5",
+        usage,
+      }),
+    ).toBeCloseTo((100_001 * 0.55 + 1000 * 2.75) / 1_000_000, 12);
+  });
+
+  it.each([
+    [100_000, 0.1, 0.5],
+    [100_001, 0.5, 2.5],
+  ])("prices a %s-token Haiku 5.5 prompt at $%s input and $%s output per million", (inputTokens, inputPerM, outputPerM) => {
+    const usage = languageModelUsage({
+      inputTokens,
+      outputTokens: 1000,
+      totalTokens: inputTokens + 1000,
     });
 
     expect(
@@ -335,7 +420,10 @@ describe("calculateUsageCost", () => {
         model: "claude-haiku-5-5",
         usage,
       }),
-    ).toBeCloseTo((100_000 * 0.5 + 1000 * 2.5) / 1_000_000, 12);
+    ).toBeCloseTo(
+      (inputTokens * inputPerM + 1000 * outputPerM) / 1_000_000,
+      12,
+    );
   });
 
   it("resolves prefixed OpenRouter pricing for non-prefixed model names", () => {
