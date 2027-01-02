@@ -106,6 +106,7 @@ export async function aiGenerateArgs({
       level: "full",
       outputConstraint: "plain-text",
     },
+    cacheSystemPrompt: true,
     onModelUsed: attributionTracker.onModelUsed,
   });
 
