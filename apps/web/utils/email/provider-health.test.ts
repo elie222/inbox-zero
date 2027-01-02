@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanupInvalidTokens } from "@/utils/auth/cleanup-invalid-tokens";
+import { SafeError } from "@/utils/error";
 import {
   classifyEmailAccountProviderIssue,
   recordEmailAccountProviderIssue,
@@ -306,6 +307,17 @@ describe("provider health", () => {
         error: new Error("The specified object was not found in the store."),
       }),
     ).toBeNull();
+  });
+
+  it("classifies expired Microsoft authorization SafeError as invalid_grant", () => {
+    expect(
+      classifyEmailAccountProviderIssue({
+        provider: "microsoft",
+        error: new SafeError(
+          "Your Microsoft authorization has expired. Please sign out and log in again to reconnect your account.",
+        ),
+      }),
+    ).toEqual({ reason: "invalid_grant" });
   });
 });
 
