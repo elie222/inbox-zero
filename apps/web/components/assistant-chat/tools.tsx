@@ -50,6 +50,8 @@ import { isProcessingLeaseExpired } from "@/components/assistant-chat/bulk-inbox
 import { deleteRuleAction, toggleRuleAction } from "@/utils/actions/rule";
 import { deleteMailSplitAction } from "@/utils/actions/mail-split";
 import { useMailSettings } from "@/hooks/useMailSettings";
+import { useMessagesBatch } from "@/hooks/useMessagesBatch";
+import { getReplyToTarget } from "@/utils/email";
 import { useAction } from "next-safe-action/hooks";
 import { useAccount } from "@/providers/EmailAccountProvider";
 import { useChat } from "@/providers/ChatProvider";
@@ -710,9 +712,26 @@ function EmailActionResult({
     output,
     key: "subject",
   });
-  const referenceFrom = getPendingString(reference, "from");
-  const recipient =
-    to || (actionType === "reply_email" ? referenceFrom : undefined);
+  // Older drafts stored From, which may not be the address that receives replies.
+  const draftAccountId = getOutputField<string>(output, "emailAccountId");
+  const replyMessageId =
+    actionType === "reply_email" &&
+    requiresConfirmation &&
+    !isConfirmed &&
+    !to &&
+    (!draftAccountId || draftAccountId === emailAccountId)
+      ? getPendingString(pendingAction, "messageId")
+      : undefined;
+  const { data: replySource, isLoading: isLoadingReply } = useMessagesBatch({
+    ids: replyMessageId ? [replyMessageId] : undefined,
+  });
+  const recipient = getEmailActionRecipient({
+    actionType,
+    confirmationResultTo: confirmationResult?.to,
+    pendingOrOutputTo: to,
+    replyMessageId,
+    messages: replySource?.messages,
+  });
   const referenceSubject = getPendingString(reference, "subject");
   const displaySubject = decodeHtmlEntities(subject || referenceSubject);
   const body = getActionBodyText({ actionType, pendingAction });
@@ -786,6 +805,7 @@ function EmailActionResult({
     actionType,
     isConfirmed,
     recipient,
+    isLoadingReply,
     i18n,
   });
 
@@ -916,7 +936,12 @@ function EmailActionResult({
           {!isConfirmed && requiresConfirmation && (
             <Button
               onClick={handleSend}
-              disabled={isConfirming || isProcessing || isChatBusy}
+              disabled={
+                isConfirming ||
+                isProcessing ||
+                isChatBusy ||
+                (actionType === "reply_email" && !recipient)
+              }
               size="sm"
               className="gap-2"
             >
@@ -2678,17 +2703,43 @@ function getActionBodyText({
   return decodeHtmlEntities(getPendingString(pendingAction, "content"));
 }
 
+export function getEmailActionRecipient({
+  actionType,
+  confirmationResultTo,
+  pendingOrOutputTo,
+  replyMessageId,
+  messages,
+}: {
+  actionType: PendingEmailActionType;
+  confirmationResultTo?: string | null;
+  pendingOrOutputTo?: string;
+  replyMessageId?: string;
+  messages?: { id: string; headers: Parameters<typeof getReplyToTarget>[0] }[];
+}) {
+  const to = confirmationResultTo?.trim() || pendingOrOutputTo?.trim();
+  if (to) return to;
+  if (actionType !== "reply_email" || !replyMessageId) return;
+  const source = messages?.find((message) => message.id === replyMessageId);
+  if (source) return getReplyToTarget(source.headers) || undefined;
+}
+
 function getEmailActionHeading({
   actionType,
   isConfirmed,
   recipient = "",
+  isLoadingReply,
   i18n,
 }: {
   actionType: PendingEmailActionType;
   isConfirmed: boolean;
   recipient?: string;
+  isLoadingReply: boolean;
   i18n: I18n;
 }): string {
+  if (actionType === "reply_email" && !recipient) {
+    if (isConfirmed) return i18n._(msg`Reply sent.`);
+    return isLoadingReply ? i18n._(msg`Loading...`) : i18n._(msg`No recipient`);
+  }
   if (isConfirmed) {
     if (actionType === "send_email")
       return i18n._(msg`Sent email to ${recipient}`);

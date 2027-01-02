@@ -6,6 +6,7 @@ import { createTestLogger, getMockMessage } from "@/__tests__/helpers";
 import { createEmailProvider } from "@/utils/email/provider";
 import { SafeError } from "@/utils/error";
 import { addChatActionTotals } from "@/utils/ai/assistant/chat-action-totals";
+import { pendingReplyEmailToolOutputSchema } from "@/utils/actions/assistant-chat.validation";
 import {
   forwardEmailTool,
   getAccountOverviewTool,
@@ -323,6 +324,149 @@ describe("chat inbox tools", () => {
         messageId: "message-1",
         threadId: "thread-1",
       },
+    });
+  });
+
+  it("targets the Reply-To address in the pending reply confirmation payload", async () => {
+    prisma.emailAccount.findUnique.mockResolvedValue({
+      name: "Test User",
+      email: TEST_EMAIL,
+    } as any);
+
+    const message: ParsedMessage = {
+      id: "message-1",
+      threadId: "thread-1",
+      snippet: "",
+      historyId: "",
+      inline: [],
+      headers: {
+        from: "sender@example.com",
+        "reply-to": "reply-to@example.com",
+        to: TEST_EMAIL,
+        subject: "Question",
+        date: "2026-02-18T00:00:00.000Z",
+      },
+      subject: "Question",
+      date: "2026-02-18T00:00:00.000Z",
+    };
+
+    const getMessage = vi.fn().mockResolvedValue(message);
+    const replyToEmail = vi.fn().mockResolvedValue(undefined);
+
+    vi.mocked(createEmailProvider).mockResolvedValue({
+      getMessage,
+      replyToEmail,
+    } as any);
+
+    const toolInstance = replyEmailTool({
+      email: TEST_EMAIL,
+      emailAccountId: "email-account-1",
+      provider: "google",
+      logger,
+    });
+
+    const result = await (toolInstance.execute as any)({
+      messageId: "message-1",
+      content: "Thanks for the update.",
+    });
+
+    expect(replyToEmail).not.toHaveBeenCalled();
+    expect(result.pendingAction.to).toBe("reply-to@example.com");
+    expect(result.reference.from).toBe("sender@example.com");
+
+    const parsed = pendingReplyEmailToolOutputSchema.parse(result);
+    expect(parsed.pendingAction.to).toBe("reply-to@example.com");
+  });
+
+  it("falls back to the From address in the pending reply payload without Reply-To", async () => {
+    prisma.emailAccount.findUnique.mockResolvedValue({
+      name: "Test User",
+      email: TEST_EMAIL,
+    } as any);
+
+    const message: ParsedMessage = {
+      id: "message-1",
+      threadId: "thread-1",
+      snippet: "",
+      historyId: "",
+      inline: [],
+      headers: {
+        from: "sender@example.com",
+        to: TEST_EMAIL,
+        subject: "Question",
+        date: "2026-02-18T00:00:00.000Z",
+      },
+      subject: "Question",
+      date: "2026-02-18T00:00:00.000Z",
+    };
+
+    vi.mocked(createEmailProvider).mockResolvedValue({
+      getMessage: vi.fn().mockResolvedValue(message),
+      replyToEmail: vi.fn(),
+    } as any);
+
+    const toolInstance = replyEmailTool({
+      email: TEST_EMAIL,
+      emailAccountId: "email-account-1",
+      provider: "google",
+      logger,
+    });
+
+    const result = await (toolInstance.execute as any)({
+      messageId: "message-1",
+      content: "Thanks!",
+    });
+
+    expect(result.pendingAction.to).toBe("sender@example.com");
+  });
+
+  it("normalizes whitespace-only Reply-To to From in the pending reply payload", async () => {
+    prisma.emailAccount.findUnique.mockResolvedValue({
+      name: "Test User",
+      email: TEST_EMAIL,
+    } as any);
+
+    const message: ParsedMessage = {
+      id: "message-1",
+      threadId: "thread-1",
+      snippet: "",
+      historyId: "",
+      inline: [],
+      headers: {
+        from: "sender@example.com",
+        "reply-to": "   ",
+        to: TEST_EMAIL,
+        subject: "Question",
+        date: "2026-02-18T00:00:00.000Z",
+      },
+      subject: "Question",
+      date: "2026-02-18T00:00:00.000Z",
+    };
+
+    vi.mocked(createEmailProvider).mockResolvedValue({
+      getMessage: vi.fn().mockResolvedValue(message),
+      replyToEmail: vi.fn(),
+    } as any);
+
+    const toolInstance = replyEmailTool({
+      email: TEST_EMAIL,
+      emailAccountId: "email-account-1",
+      provider: "google",
+      logger,
+    });
+
+    const result = await (toolInstance.execute as any)({
+      messageId: "message-1",
+      content: "Thanks!",
+      cc: "sender@example.com, copy@example.com",
+      bcc: "audit@example.com",
+    });
+
+    const parsed = pendingReplyEmailToolOutputSchema.parse(result);
+    expect(parsed.pendingAction).toMatchObject({
+      to: "sender@example.com",
+      cc: "copy@example.com",
+      bcc: "audit@example.com",
     });
   });
 

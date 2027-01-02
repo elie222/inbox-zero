@@ -11,6 +11,7 @@ import {
   extractEmailAddress,
   extractEmailAddresses,
   extractUniqueEmailAddresses,
+  getReplyToTarget,
   isValidEmail,
   splitRecipientList,
 } from "@/utils/email";
@@ -1607,6 +1608,9 @@ function createPendingReplyEmailOutput(
   emailAccountId: string,
   resolvedCc?: string | null,
 ) {
+  // Match the Reply-To delivery target used by replyToEmail and confirmationResult.
+  const to = getReplyToTarget(message.headers) || undefined;
+
   return {
     success: true,
     emailAccountId,
@@ -1616,6 +1620,7 @@ function createPendingReplyEmailOutput(
     pendingAction: {
       messageId: input.messageId,
       content: input.content,
+      to,
       ...(resolvedCc ? { cc: resolvedCc } : {}),
       ...(input.bcc ? { bcc: input.bcc } : {}),
       ...(input.replyAll ? { replyAll: true } : {}),
@@ -2448,7 +2453,7 @@ function resolveReplyCc({
   const explicitCandidates = explicitCc ? splitRecipientList(explicitCc) : [];
 
   const primaryReplyTo = extractEmailAddress(
-    message.headers["reply-to"] || message.headers.from || "",
+    getReplyToTarget(message.headers),
   ).toLowerCase();
   const userEmailSet = new Set(
     userEmails.map((userEmail) => userEmail.toLowerCase()),

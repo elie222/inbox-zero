@@ -14,6 +14,7 @@ import {
   isSameOrganization,
   getInitials,
   formatRecipientNames,
+  getReplyToTarget,
 } from "./email";
 
 describe("email utils", () => {
@@ -630,6 +631,33 @@ describe("email utils", () => {
     ])("returns %s", (_caseName, left, right, expected) => {
       expect(isSameOrganization(left, right)).toBe(expected);
     });
+  });
+});
+
+describe("getReplyToTarget", () => {
+  it("returns trimmed Reply-To when present and non-blank", () => {
+    expect(
+      getReplyToTarget({
+        "reply-to": " reply-to@example.com ",
+        from: "sender@example.com",
+      }),
+    ).toBe("reply-to@example.com");
+  });
+
+  it("falls back to trimmed From when Reply-To is missing or whitespace-only", () => {
+    expect(
+      getReplyToTarget({
+        from: " sender@example.com ",
+        "reply-to": "   ",
+      }),
+    ).toBe("sender@example.com");
+    expect(getReplyToTarget({ from: "sender@example.com" })).toBe(
+      "sender@example.com",
+    );
+  });
+
+  it("returns empty string when neither header has a value", () => {
+    expect(getReplyToTarget({ "reply-to": "  " })).toBe("");
   });
 });
 

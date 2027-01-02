@@ -346,6 +346,14 @@ export function unquoteDisplayName(name: string) {
   return quoted[1].replace(/\\(.)/g, "$1").trim();
 }
 
+// Shared reply destination so cards and send paths agree when Reply-To is blank.
+export function getReplyToTarget(headers: {
+  "reply-to"?: string;
+  from?: string;
+}): string {
+  return headers["reply-to"]?.trim() || headers.from?.trim() || "";
+}
+
 function recipientFirstName(recipient: string) {
   const email = extractEmailAddress(recipient);
   const name = extractNameFromEmail(recipient);
