@@ -181,18 +181,17 @@ export function createBackendMailboxSource(input: {
         return mapReadError(error);
       }
       const parsed = enumerationResultSchema.parse(response.json);
+      const pageBase = {
+        bootstrapId: parsed.bootstrapId,
+        scopeId: parsed.scopeId,
+        changes: parsed.changes,
+        requiredHydration: parsed.requiredHydration,
+        bodies: parsed.bodies ?? [],
+      };
       if (parsed.nextPage) {
         return {
           status: "ok",
-          value: {
-            bootstrapId: parsed.bootstrapId,
-            scopeId: parsed.scopeId,
-            changes: parsed.changes,
-            requiredHydration: parsed.requiredHydration,
-            bodies: parsed.bodies ?? [],
-            nextPage: parsed.nextPage,
-            catchUpFrom: null,
-          },
+          value: { ...pageBase, nextPage: parsed.nextPage, catchUpFrom: null },
         };
       }
       if (!parsed.catchUpFrom) {
@@ -201,11 +200,7 @@ export function createBackendMailboxSource(input: {
       return {
         status: "ok",
         value: {
-          bootstrapId: parsed.bootstrapId,
-          scopeId: parsed.scopeId,
-          changes: parsed.changes,
-          requiredHydration: parsed.requiredHydration,
-          bodies: parsed.bodies ?? [],
+          ...pageBase,
           nextPage: null,
           catchUpFrom: parsed.catchUpFrom,
         },
@@ -241,7 +236,6 @@ export function createBackendMailboxSource(input: {
         }),
         signal,
       });
-      // Servers that predate the batch route answer with a plain 404.
       if (response.status === 404 && !parseError(response)) {
         changesBatchUnsupported = true;
         return readEach();
@@ -546,20 +540,13 @@ function parseReset(response: { status: number; json: unknown }) {
 function mapReadError(error: Pick<MailHttpError, "error">) {
   if (error.error.code === "blocked_auth")
     return { status: "blocked_auth" as const };
-  if (error.error.code === "throttled" || error.error.code === "unavailable") {
-    return {
-      status: "paused" as const,
-      retryAfterMs: error.error.retryAfterMs ?? 1000,
-      reason:
-        error.error.code === "throttled"
-          ? ("throttled" as const)
-          : ("unavailable" as const),
-    };
-  }
   return {
     status: "paused" as const,
     retryAfterMs: error.error.retryAfterMs ?? 1000,
-    reason: "unavailable" as const,
+    reason:
+      error.error.code === "throttled"
+        ? ("throttled" as const)
+        : ("unavailable" as const),
   };
 }
 

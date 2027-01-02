@@ -136,11 +136,8 @@ function observeSnapshot<T>(
   method: string,
   payload: () => unknown,
 ): RefreshableQueryHandle<T> {
-  // An identical query already being observed, such as a conversation warmed
-  // ahead of opening, has the answer the host is about to send. Starting from
-  // it lets the new observer render without waiting for the round trip.
   const initialKey = JSON.stringify(payload());
-  const seed = [...context.live].find(
+  const existingReadyObservation = [...context.live].find(
     (other) =>
       other.method === method &&
       other.requestKey === initialKey &&
@@ -148,8 +145,8 @@ function observeSnapshot<T>(
   );
   const observation: LiveObservation = {
     method,
-    requestKey: seed ? initialKey : null,
-    snapshot: seed?.snapshot ?? {
+    requestKey: existingReadyObservation ? initialKey : null,
+    snapshot: existingReadyObservation?.snapshot ?? {
       status: "loading",
       revision: null,
       data: null,

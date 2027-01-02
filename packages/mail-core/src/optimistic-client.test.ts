@@ -144,7 +144,6 @@ describe("withOptimisticChanges", () => {
     const submitted = client.submitConversations(starCommand(true));
     expect(secondNotifications).toBe(0);
 
-    // Subscribing to an already-closed handle must be a no-op.
     second.subscribe(() => {
       secondNotifications += 1;
     });
@@ -174,7 +173,6 @@ describe("withOptimisticChanges", () => {
     });
     expect(handle.getSnapshot().data?.conversations[0].starred).toBe(false);
 
-    // Second command settles first as admitted; engine publishes starred: false.
     mailbox.publish(mailboxView({ starred: false }));
     admissions[1]({
       status: "queued",
@@ -183,7 +181,6 @@ describe("withOptimisticChanges", () => {
     });
     await second;
 
-    // First command is still in flight, but must not revert the view back to starred: true.
     expect(handle.getSnapshot().data?.conversations[0].starred).toBe(false);
 
     admissions[0]({

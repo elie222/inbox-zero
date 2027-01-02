@@ -3,12 +3,10 @@ import {
   MAX_CONVERSATION_PAGE_SIZE,
   conversationQuerySchema,
   mailboxCountsQuerySchema,
-  mailboxViewSchema,
 } from "../queries";
 import {
   submitConversationCommandSchema,
   submitMetadataCommandSchema,
-  admissionSchema,
 } from "../commands";
 import {
   conversationKeySchema,
@@ -151,18 +149,3 @@ export const mailIpcRequestSchema = z.discriminatedUnion("method", [
   }),
 ]);
 export type MailIpcRequest = z.infer<typeof mailIpcRequestSchema>;
-
-export const mailIpcMailboxSnapshotSchema = z.object({
-  protocolVersion: z.literal(MAIL_IPC_PROTOCOL_VERSION),
-  requestId: z.string(),
-  queryId: z.string(),
-  databaseEpoch: z.string(),
-  sequence: z.number().int(),
-  view: mailboxViewSchema,
-});
-
-export const mailIpcAdmissionSchema = z.object({
-  protocolVersion: z.literal(MAIL_IPC_PROTOCOL_VERSION),
-  requestId: z.string(),
-  admission: admissionSchema,
-});

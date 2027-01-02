@@ -2,9 +2,14 @@ import { z } from "zod";
 import {
   accountIdSchema,
   conversationKeySchema,
-  localRevisionSchema,
+  type LocalRevision,
 } from "./identities";
-import { inboxSectionSchema, mailboxRoleSchema } from "./messages";
+import {
+  type InboxSection,
+  inboxSectionSchema,
+  type MailboxRole,
+  mailboxRoleSchema,
+} from "./messages";
 
 export const MAX_CONVERSATION_PAGE_SIZE = 1000;
 export const MAX_MESSAGE_PREDICATE_IDS = 10_000;
@@ -39,7 +44,7 @@ export const mailPredicateSchema: z.ZodType<MailPredicate> = z.lazy(() =>
     }),
     z.object({
       kind: z.literal("role"),
-      role: z.enum(["inbox", "sent", "draft", "trash", "spam"]),
+      role: mailboxRoleSchema,
     }),
     z.object({
       kind: z.literal("mailbox"),
@@ -87,11 +92,11 @@ export type MailPredicate =
   | { kind: "any"; predicates: MailPredicate[] }
   | { kind: "not"; predicate: MailPredicate }
   | { kind: "no_matching_message"; predicate: MailPredicate }
-  | { kind: "role"; role: "inbox" | "sent" | "draft" | "trash" | "spam" }
+  | { kind: "role"; role: MailboxRole }
   | { kind: "mailbox"; mailbox: WellKnownMailbox }
   | { kind: "read"; value: boolean }
   | { kind: "starred"; value: boolean }
-  | { kind: "inbox_section"; section: "focused" | "other" }
+  | { kind: "inbox_section"; section: InboxSection }
   | {
       kind: "membership";
       membership: "folder" | "label" | "category";
@@ -208,21 +213,9 @@ export const mailboxCountsViewSchema = z.object({
 });
 export type MailboxCountsView = z.infer<typeof mailboxCountsViewSchema>;
 
-export const querySnapshotSchema = z.object({
-  status: z.enum(["loading", "ready", "unavailable", "error"]),
-  revision: localRevisionSchema.nullable(),
-  data: z.unknown().nullable(),
-  refreshing: z.boolean(),
-  error: z
-    .object({
-      code: z.string(),
-      retryable: z.boolean(),
-    })
-    .nullable(),
-});
 export type QuerySnapshot<T> = {
   status: "loading" | "ready" | "unavailable" | "error";
-  revision: z.infer<typeof localRevisionSchema> | null;
+  revision: LocalRevision | null;
   data: T | null;
   refreshing: boolean;
   error: { code: string; retryable: boolean } | null;

@@ -281,37 +281,27 @@ describe("backend mailbox source", () => {
     expect(result.value.sizeBytes).toBe(3);
   });
 
-  it("does not retry a missing attachment", async () => {
-    const source = createBackendMailboxSource({
-      accountId: "acc-1",
-      request: async () => ({
-        status: 404,
-        json: {
-          protocolVersion: MAIL_PROTOCOL_VERSION,
-          requestId: "r1",
-          error: { code: "not_found", retryable: false },
-        },
-      }),
-    });
-    await expect(
-      source.readAttachment({
-        session: { accountId: "acc-1", generation: "g1" },
+  it.each([
+    {
+      name: "structured not_found error",
+      json: {
+        protocolVersion: MAIL_PROTOCOL_VERSION,
         requestId: "r1",
-        signal: new AbortController().signal,
-        key: { accountId: "acc-1", messageId: "missing" },
-        attachmentId: "att-1",
-      }),
-    ).resolves.toEqual({
-      status: "not_found",
-    });
-  });
-
-  it("treats a bare HTTP 404 as a missing attachment", async () => {
+        error: { code: "not_found", retryable: false },
+      },
+    },
+    {
+      name: "bare HTTP 404",
+      json: null,
+    },
+  ])("treats $name as a missing attachment without retrying", async ({
+    json,
+  }) => {
     const source = createBackendMailboxSource({
       accountId: "acc-1",
       request: async () => ({
         status: 404,
-        json: null,
+        json,
       }),
     });
     await expect(

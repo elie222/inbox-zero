@@ -325,11 +325,9 @@ describe("createMailIpcClient", () => {
       after: null,
     });
 
-    // Close before transport.subscribe resolves on the host.
     handle.close();
     expect(unsubscribed).toEqual([]);
 
-    // Host finishes registering the subscription; client must follow up with unsubscribe.
     pendingSubscribes.get("sub-early-close")?.();
     await vi.waitFor(() => {
       expect(unsubscribed).toEqual(["sub-early-close"]);
@@ -375,7 +373,6 @@ describe("createMailIpcClient", () => {
     });
     if (!handle) throw new Error("missing mailbox window handle");
 
-    // Replace the first subscription before its subscribe RPC finishes.
     const [firstId] = [...pendingSubscribes.keys()];
     expect(firstId).toBeDefined();
     const loadMore = handle.loadMore();

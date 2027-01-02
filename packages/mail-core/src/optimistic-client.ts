@@ -41,8 +41,7 @@ export function withOptimisticChanges(client: MailClient): MailClient {
       try {
         listener();
       } catch {
-        // Isolate subscriber errors so one failing listener cannot drop a
-        // submission or block remaining listeners.
+        // ignore subscriber errors
       }
     }
   }
@@ -82,8 +81,6 @@ export function withOptimisticChanges(client: MailClient): MailClient {
       },
       subscribe(listener: () => void) {
         if (state.status === "closed") return () => undefined;
-        // Wrap per subscription so unsubscribing or closing one handle never
-        // removes the same callback registered on another handle.
         const subscribed = state.subscribed;
         const notifyListener = () => listener();
         listeners.add(notifyListener);
@@ -140,35 +137,53 @@ export function withOptimisticChanges(client: MailClient): MailClient {
 }
 
 function applyToMailbox(view: MailboxView, pending: PendingChange) {
+  if (!affectsSummaryFields(pending.change)) return view;
   let changed = false;
   const conversations = view.conversations.map((summary) => {
     if (!pending.conversations.has(conversationId(summary.key))) return summary;
-    const next = applyToSummary(summary, pending.change);
+    const next = applySummaryFieldChange(summary, pending.change);
     if (next !== summary) changed = true;
     return next;
   });
   return changed ? { ...view, conversations } : view;
 }
 
-// Changes that move a conversation between mailboxes need the engine's query
-// semantics to drop or add rows, so the summary overlay stops at its fields.
-function applyToSummary(
+function affectsSummaryFields(change: MetadataChange): boolean {
+  return (
+    change.kind === "set_read" ||
+    change.kind === "set_starred" ||
+    (change.kind === "set_membership" && change.membership === "label")
+  );
+}
+
+function applySummaryFieldChange(
   summary: ConversationSummary,
   change: MetadataChange,
 ): ConversationSummary {
   switch (change.kind) {
-    case "set_read":
-      return { ...summary, unread: !change.read };
+    case "set_read": {
+      const unread = !change.read;
+      return summary.unread === unread ? summary : { ...summary, unread };
+    }
     case "set_starred":
-      return { ...summary, starred: change.starred };
-    case "set_membership":
+      return summary.starred === change.starred
+        ? summary
+        : { ...summary, starred: change.starred };
+    case "set_membership": {
       if (change.membership !== "label") return summary;
-      return {
-        ...summary,
-        labelIds: change.present
-          ? [...new Set([...summary.labelIds, change.id])]
-          : summary.labelIds.filter((id) => id !== change.id),
-      };
+      const hasLabel = summary.labelIds.includes(change.id);
+      if (change.present) {
+        return hasLabel
+          ? summary
+          : { ...summary, labelIds: [...summary.labelIds, change.id] };
+      }
+      return hasLabel
+        ? {
+            ...summary,
+            labelIds: summary.labelIds.filter((id) => id !== change.id),
+          }
+        : summary;
+    }
     default:
       return summary;
   }
@@ -186,7 +201,7 @@ function applyToConversation(view: ConversationView, pending: PendingChange) {
 }
 
 function conversationId(key: ConversationKey) {
-  return JSON.stringify([key.accountId, key.conversationId]);
+  return `${key.accountId}\0${key.conversationId}`;
 }
 
 function changeSlot(change: MetadataChange): string {
