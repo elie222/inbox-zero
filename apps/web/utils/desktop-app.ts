@@ -14,6 +14,15 @@ export type InboxZeroDesktopApi = {
    */
   switchInbox?: (path: string) => Promise<boolean | "current" | "reused">;
   signalInboxReady?: (accountId: string) => void;
+  beginAccountReorder?: () => Promise<boolean> | null;
+  onAccountOrderRead?: (listener: (readId: number) => void) => () => void;
+  onAccountOrder?: (
+    listener: (
+      confirmation:
+        | { ids: string[]; readId: number; retryLocally: boolean }
+        | { ids: null; retryLocally: true },
+    ) => void,
+  ) => () => void;
   /** Loads these inboxes in the background so switching to one is instant. */
   warmInboxes?: (paths: string[]) => void;
   /** Asks a reused inbox to show another view of itself, given as a search. */

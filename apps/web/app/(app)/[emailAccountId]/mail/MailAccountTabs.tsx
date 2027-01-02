@@ -2,11 +2,13 @@
 
 import { useLingui } from "@lingui/react/macro";
 import { LayersIcon } from "lucide-react";
-import { memo, useEffect, useRef, type ReactNode } from "react";
+import { motion } from "motion/react";
+import { memo, useEffect, type PointerEvent, type ReactNode } from "react";
 import type { GetEmailAccountsResponse } from "@/app/api/user/email-accounts/route";
 import { ProfileImage } from "@/components/ProfileImage";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/utils";
+import { useAccountReorder } from "./use-account-reorder";
 
 export const MailAccountTabs = memo(function MailAccountTabs({
   accounts,
@@ -24,23 +26,30 @@ export const MailAccountTabs = memo(function MailAccountTabs({
   onSelectAll: () => void;
 }) {
   const { t } = useLingui();
-  const tabsRef = useRef<HTMLDivElement>(null);
+  const {
+    listRef: tabsRef,
+    drag,
+    orderedAccounts,
+    suppressClickRef,
+    trackAccountPress,
+  } = useAccountReorder(accounts, "horizontal");
   // The picked tab shows as selected right away, even while its inbox loads.
   const selectedAccountId =
     pendingAccountId === undefined ? activeAccountId : pendingAccountId;
 
-  useEffect(() => {
-    const activeIndex =
-      activeAccountId === null
-        ? 0
-        : accounts.findIndex((account) => account.id === activeAccountId) + 1;
-    if (activeIndex === 0 && activeAccountId !== null) return;
+  const activeIndex =
+    activeAccountId === null
+      ? 0
+      : orderedAccounts.findIndex((account) => account.id === activeAccountId) +
+        1;
 
+  useEffect(() => {
+    if (activeIndex === 0 && activeAccountId !== null) return;
     tabsRef.current?.children[activeIndex]?.scrollIntoView({
       block: "nearest",
       inline: "nearest",
     });
-  }, [accounts, activeAccountId]);
+  }, [activeIndex, activeAccountId, tabsRef]);
 
   return (
     <nav
@@ -49,7 +58,7 @@ export const MailAccountTabs = memo(function MailAccountTabs({
     >
       <div
         ref={tabsRef}
-        className="flex min-w-0 items-center gap-1 overflow-x-auto overscroll-x-contain px-0.5 [-webkit-app-region:no-drag] [scrollbar-width:thin]"
+        className="relative flex min-w-0 items-center gap-1 overflow-x-auto overscroll-x-contain px-0.5 [-webkit-app-region:no-drag] [scrollbar-width:thin]"
       >
         <AccountTab
           active={activeAccountId === null}
@@ -57,26 +66,43 @@ export const MailAccountTabs = memo(function MailAccountTabs({
           label={t`All accounts`}
           shortLabel={t`All`}
           icon={<LayersIcon aria-hidden className="size-4 shrink-0" />}
-          onSelect={onSelectAll}
+          onSelect={() => {
+            if (!suppressClickRef.current) onSelectAll();
+          }}
         />
-        {accounts.map((account) => (
-          <AccountTab
+        {orderedAccounts.map((account) => (
+          <motion.div
             key={account.id}
-            active={activeAccountId === account.id}
-            selected={selectedAccountId === account.id}
-            label={account.email}
-            icon={
-              <span aria-hidden className="shrink-0">
-                <ProfileImage
-                  className="size-4 text-[10px]"
-                  image={account.image}
-                  label={account.email}
-                  size={16}
-                />
-              </span>
+            data-account-id={account.id}
+            layout={drag ? "position" : false}
+            transition={{ duration: 0.15, ease: "easeOut" }}
+            className={cn(
+              "flex shrink-0 select-none [&_img]:pointer-events-none",
+              drag?.id === account.id && "opacity-40",
+            )}
+            onPointerDown={(event: PointerEvent<HTMLDivElement>) =>
+              trackAccountPress(event, account.id)
             }
-            onSelect={() => onSelectAccount(account.id)}
-          />
+          >
+            <AccountTab
+              active={activeAccountId === account.id}
+              selected={selectedAccountId === account.id}
+              label={account.email}
+              icon={
+                <span aria-hidden className="shrink-0">
+                  <ProfileImage
+                    className="size-4 text-[10px]"
+                    image={account.image}
+                    label={account.email}
+                    size={16}
+                  />
+                </span>
+              }
+              onSelect={() => {
+                if (!suppressClickRef.current) onSelectAccount(account.id);
+              }}
+            />
+          </motion.div>
         ))}
       </div>
     </nav>
@@ -107,6 +133,7 @@ function AccountTab({
       title={label}
       className={cn(
         "max-w-64 shrink-0 gap-1.5 rounded-md border px-2 focus-visible:ring-inset focus-visible:ring-offset-0",
+        !shortLabel && "cursor-grab active:cursor-grabbing",
         selected
           ? "border-border bg-background text-foreground shadow-sm"
           : "border-transparent",

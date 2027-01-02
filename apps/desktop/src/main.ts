@@ -26,6 +26,8 @@ import {
   type DesktopBootFailure,
   installDesktopLoadRecovery,
 } from "./load-recovery";
+import { createAccountOrderRefresh } from "./account-order";
+import { observeAccountOrderSaves } from "./account-order-save";
 import { configureDesktopApplicationMenu } from "./application-menu";
 import { installDesktopContextMenu } from "./context-menu";
 import { recordDesktopDiagnostics } from "./diagnostics";
@@ -243,6 +245,56 @@ function startDesktopApp() {
       return false;
     }
     return switchInbox(source.appWindow, url, Date.now());
+  });
+  const refreshAccountOrder = createAccountOrderRefresh(
+    (signal) =>
+      session
+        .fromPartition(PARTITION)
+        .fetch(new URL("/api/user/email-accounts", appOrigin).toString(), {
+          signal,
+          credentials: "include",
+          cache: "no-store",
+          redirect: "error",
+        }),
+    (confirmation) => {
+      for (const { tabs } of appWindows) {
+        for (const { contents } of tabs) {
+          if (contents.isDestroyed()) continue;
+          const accountId = getDesktopMailAccountId(
+            contents.getURL(),
+            appOrigin,
+          );
+          if (accountId) {
+            const { ids } = confirmation;
+            // Never send account IDs into a window outside the current set.
+            contents.send(
+              "desktop:account-order",
+              ids?.includes(accountId)
+                ? confirmation
+                : { ids: null, retryLocally: true },
+            );
+          }
+        }
+      }
+    },
+    (readId) => {
+      for (const { tabs } of appWindows) {
+        for (const { contents } of tabs) {
+          if (
+            !contents.isDestroyed() &&
+            getDesktopMailAccountId(contents.getURL(), appOrigin)
+          )
+            contents.send("desktop:account-order-read", readId);
+        }
+      }
+    },
+  );
+  const orderSaves = observeAccountOrderSaves(refreshAccountOrder);
+  ipcMain.handle("desktop:observe-account-save", (event) => {
+    if (!isTrustedDesktopEvent(event)) return false;
+    if (!getDesktopMailAccountId(event.sender.getURL(), appOrigin))
+      return false;
+    return orderSaves.expectSave(event.sender.id);
   });
   ipcMain.on("desktop:warm-inboxes", (event, paths: unknown) => {
     if (!isTrustedDesktopEvent(event) || !Array.isArray(paths)) return;
@@ -469,14 +521,23 @@ function startDesktopApp() {
         .fromPartition(PARTITION)
         .preconnect({ url: appOrigin, numSockets: 2 });
     }
-    session
-      .fromPartition(PARTITION)
-      .webRequest.onErrorOccurred({ urls: [`${appOrigin}/*`] }, (details) => {
-        if (details.webContentsId === undefined) return;
-        loadRecoveryByContents
-          .get(details.webContentsId)
-          ?.recordRequestError(details);
-      });
+    const { webRequest } = session.fromPartition(PARTITION);
+    const appRequests = { urls: [`${appOrigin}/*`] };
+    webRequest.onSendHeaders(appRequests, (details) => {
+      if (
+        details.method === "POST" &&
+        getDesktopMailAccountId(details.url, appOrigin)
+      )
+        orderSaves.sent(details);
+    });
+    webRequest.onCompleted(appRequests, orderSaves.finished);
+    webRequest.onErrorOccurred(appRequests, (details) => {
+      orderSaves.finished(details);
+      if (details.webContentsId === undefined) return;
+      loadRecoveryByContents
+        .get(details.webContentsId)
+        ?.recordRequestError(details);
+    });
     // A page fetched just before sleep, or while the network was coming back,
     // is the usual cause of a window that never boots.
     powerMonitor.on("resume", () => {

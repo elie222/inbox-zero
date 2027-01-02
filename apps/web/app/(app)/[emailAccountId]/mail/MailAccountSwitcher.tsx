@@ -6,12 +6,10 @@ import {
   memo,
   type PointerEvent,
   type ReactNode,
-  useCallback,
   useRef,
   useState,
 } from "react";
 import { motion } from "motion/react";
-import { toast } from "sonner";
 import Link from "next/link";
 import {
   CheckIcon,
@@ -38,7 +36,6 @@ import {
   TooltipTrigger,
 } from "@/components/ui/tooltip";
 import { useAccount } from "@/providers/EmailAccountProvider";
-import { useAccounts } from "@/hooks/useAccounts";
 import {
   formatShortcutKeys,
   getShortcut,
@@ -46,11 +43,9 @@ import {
 } from "@/lib/shortcuts/registry";
 import { getMailAccountUrl } from "@/app/(app)/[emailAccountId]/mail/mail-account-url";
 import { getInboxZeroDesktopApp } from "@/utils/desktop-app";
-import { reorderEmailAccountsAction } from "@/utils/actions/all-accounts";
-import { getActionErrorMessage } from "@/utils/error";
 import { logOut } from "@/utils/user";
 import { cn } from "@/utils";
-import { useDragReorder } from "./use-drag-reorder";
+import { useAccountReorder, useMailAccounts } from "./use-account-reorder";
 
 export const MailAccountSwitcher = memo(function MailAccountSwitcher({
   isAllAccounts,
@@ -67,34 +62,9 @@ export const MailAccountSwitcher = memo(function MailAccountSwitcher({
   collapsed?: boolean;
 }) {
   const { t } = useLingui();
-  const { data, mutate } = useAccounts();
+  const { data, mutate } = useMailAccounts();
   const { emailAccount } = useAccount();
   const [isSelectionOpen, setIsSelectionOpen] = useState(false);
-
-  const onReorder = useCallback(
-    async (emailAccountIds: string[]) => {
-      // Shown right away so a dropped account doesn't jump back while saving.
-      if (data) {
-        mutate(
-          {
-            ...data,
-            emailAccounts: orderAccounts(data.emailAccounts, emailAccountIds),
-          },
-          { revalidate: false },
-        );
-      }
-      const result = await reorderEmailAccountsAction({
-        emailAccountIds,
-      }).catch(() => null);
-      mutate();
-      if (!result || result.serverError || result.validationErrors) {
-        toast.error(
-          getActionErrorMessage(result ?? {}, t`Failed to save account order`),
-        );
-      }
-    },
-    [data, mutate, t],
-  );
 
   if (!data) return null;
 
@@ -181,7 +151,6 @@ export const MailAccountSwitcher = memo(function MailAccountSwitcher({
             accounts={data.emailAccounts}
             activeAccountId={isAllAccounts ? null : (emailAccount?.id ?? null)}
             isDesktopApp={isDesktopApp}
-            onReorder={onReorder}
             onSelect={onSelectAccount}
           />
           <DropdownMenuSeparator />
@@ -227,40 +196,20 @@ function AccountList({
   accounts,
   activeAccountId,
   isDesktopApp,
-  onReorder,
   onSelect,
 }: {
   accounts: EmailAccount[];
   activeAccountId: string | null;
   isDesktopApp: boolean;
-  onReorder: (emailAccountIds: string[]) => void;
   onSelect: (accountId: string) => void;
 }) {
-  const listRef = useRef<HTMLDivElement>(null);
-  const { drag, suppressClickRef, trackPress } = useDragReorder<DragState>();
-
-  const orderedAccounts = drag ? orderAccounts(accounts, drag.order) : accounts;
-
-  const trackAccountPress = (
-    event: PointerEvent<HTMLDivElement>,
-    accountId: string,
-  ) => {
-    if (accounts.length < 2) return;
-    const initialOrder = accounts.map(({ id }) => id);
-
-    trackPress(event, {
-      start: () => ({ id: accountId, order: initialOrder }),
-      orderForPointer: (moveEvent, current) =>
-        orderForPointer({
-          container: listRef.current,
-          drag: current,
-          y: moveEvent.clientY,
-        }),
-      commit: (order) => {
-        if (order.join() !== initialOrder.join()) onReorder(order);
-      },
-    });
-  };
+  const {
+    listRef,
+    drag,
+    orderedAccounts,
+    suppressClickRef,
+    trackAccountPress,
+  } = useAccountReorder(accounts, "vertical");
 
   return (
     <div ref={listRef} className="relative">
@@ -411,49 +360,4 @@ function isDesktopNewWindowClick(event: {
 
 type EmailAccount = GetEmailAccountsResponse["emailAccounts"][number];
 
-type DragState = {
-  id: string;
-  order: string[];
-};
-
 const ITEM_MOVE_TRANSITION = { duration: 0.15, ease: "easeOut" } as const;
-
-/**
- * The order with the dragged account placed above or below the account under
- * the pointer, by which half of it the pointer is in. Reads layout boxes rather
- * than on-screen rects, so items still sliding into place don't cause swaps.
- */
-function orderForPointer({
-  container,
-  drag,
-  y,
-}: {
-  container: HTMLElement | null;
-  drag: DragState;
-  y: number;
-}): string[] | null {
-  if (!container) return null;
-  const pointerY = y - container.getBoundingClientRect().top;
-
-  for (const item of container.querySelectorAll<HTMLElement>(
-    "[data-account-id]",
-  )) {
-    const targetId = item.dataset.accountId;
-    if (!targetId || targetId === drag.id) continue;
-    const { offsetTop, offsetHeight } = item;
-    if (pointerY < offsetTop || pointerY > offsetTop + offsetHeight) continue;
-
-    const below = pointerY > offsetTop + offsetHeight / 2;
-    const order = drag.order.filter((id) => id !== drag.id);
-    order.splice(order.indexOf(targetId) + (below ? 1 : 0), 0, drag.id);
-    return order.join() === drag.order.join() ? null : order;
-  }
-  return null;
-}
-
-function orderAccounts(accounts: EmailAccount[], ids: string[]) {
-  const accountsById = new Map(
-    accounts.map((account) => [account.id, account]),
-  );
-  return ids.flatMap((id) => accountsById.get(id) ?? []);
-}

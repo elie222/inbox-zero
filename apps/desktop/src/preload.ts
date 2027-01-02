@@ -9,6 +9,112 @@ ipcRenderer.on("desktop:open-settings", () => {
   else openSettingsPending = true;
 });
 
+// The page controls the DOM, so a click on a marked element alone must
+// not allow a refresh. Admit one save during a real drag's release.
+type Gesture =
+  | {
+      kind: "pressed";
+      id: number;
+      x: number;
+      y: number;
+      row: Element;
+      index: number;
+    }
+  | { kind: "dragging"; id: number; row: Element; index: number }
+  | { kind: "released" };
+let gesture: Gesture | undefined;
+
+window.addEventListener(
+  "pointerdown",
+  (event) => {
+    if (!event.isTrusted) return;
+    if (
+      gesture &&
+      gesture.kind !== "released" &&
+      gesture.id !== event.pointerId
+    )
+      return;
+    gesture = undefined;
+    if (event.button !== 0 || !(event.target instanceof Element)) return;
+    const row = event.target.closest("[data-account-id]");
+    if (!row?.parentElement) return;
+    gesture = {
+      kind: "pressed",
+      row,
+      index: Array.from(row.parentElement.children).indexOf(row),
+      id: event.pointerId,
+      x: event.clientX,
+      y: event.clientY,
+    };
+  },
+  true,
+);
+window.addEventListener(
+  "pointermove",
+  (event) => {
+    if (
+      !event.isTrusted ||
+      gesture?.kind !== "pressed" ||
+      event.pointerId !== gesture.id
+    )
+      return;
+    if (Math.hypot(event.clientX - gesture.x, event.clientY - gesture.y) >= 4)
+      gesture = {
+        kind: "dragging",
+        id: event.pointerId,
+        row: gesture.row,
+        index: gesture.index,
+      };
+  },
+  true,
+);
+window.addEventListener(
+  "pointercancel",
+  (event) => {
+    if (
+      event.isTrusted &&
+      gesture &&
+      gesture.kind !== "released" &&
+      gesture.id === event.pointerId
+    )
+      gesture = undefined;
+  },
+  true,
+);
+window.addEventListener(
+  "keydown",
+  (event) => {
+    if (event.isTrusted && event.key === "Escape") gesture = undefined;
+  },
+  true,
+);
+window.addEventListener(
+  "pointerup",
+  (event) => {
+    if (
+      !event.isTrusted ||
+      !gesture ||
+      gesture.kind === "released" ||
+      gesture.id !== event.pointerId
+    )
+      return;
+    if (
+      gesture.kind !== "dragging" ||
+      !gesture.row.parentElement ||
+      gesture.row.parentElement.children[gesture.index] === gesture.row
+    ) {
+      gesture = undefined;
+      return;
+    }
+    const released = { kind: "released" } as const;
+    gesture = released;
+    setTimeout(() => {
+      if (gesture === released) gesture = undefined;
+    }, 0);
+  },
+  true,
+);
+
 contextBridge.exposeInMainWorld("inboxZeroDesktop", {
   setUnreadCount: (count: number) =>
     ipcRenderer.send("desktop:unread-count", count),
@@ -18,6 +124,26 @@ contextBridge.exposeInMainWorld("inboxZeroDesktop", {
     ipcRenderer.invoke("desktop:switch-inbox", path),
   signalInboxReady: (accountId: string) =>
     ipcRenderer.send("desktop:inbox-ready", accountId),
+  beginAccountReorder: () => {
+    if (gesture?.kind !== "released") return null;
+    gesture = undefined;
+    return ipcRenderer.invoke("desktop:observe-account-save");
+  },
+  onAccountOrderRead: (listener: (readId: number) => void) => {
+    const handler = (_event: unknown, readId: number) => listener(readId);
+    ipcRenderer.on("desktop:account-order-read", handler);
+    return () => {
+      ipcRenderer.removeListener("desktop:account-order-read", handler);
+    };
+  },
+  onAccountOrder: (listener: (confirmation: unknown) => void) => {
+    const handler = (_event: unknown, confirmation: unknown) =>
+      listener(confirmation);
+    ipcRenderer.on("desktop:account-order", handler);
+    return () => {
+      ipcRenderer.removeListener("desktop:account-order", handler);
+    };
+  },
   warmInboxes: (paths: string[]) =>
     ipcRenderer.send("desktop:warm-inboxes", paths),
   onApplyInboxView: (listener: (search: string) => void) => {
