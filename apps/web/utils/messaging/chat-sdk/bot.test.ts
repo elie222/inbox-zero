@@ -220,14 +220,14 @@ describe("buildAffirmativeReactionMessage", () => {
 });
 
 describe("buildPendingEmailSummary", () => {
-  it("includes reply target context when available", () => {
+  it("does not label a referenced sender as the recipient of a legacy reply", () => {
     expect(
       buildPendingEmailSummary({
         actionType: "reply_email",
         referenceFrom: "sender@example.com",
         referenceSubject: "Question",
       }),
-    ).toBe('Reply to sender@example.com about "Question".');
+    ).toBe('Reply about "Question".');
   });
 
   it("prefers to over referenceFrom for reply summaries when to is provided", () => {
@@ -341,6 +341,60 @@ describe("buildMessagingUserMessages", () => {
 });
 
 describe("buildPendingEmailConfirmationCard", () => {
+  it("keeps reply addresses literal in both Slack summaries", () => {
+    const { args } = getPendingEmailCardFixture("Got it");
+    const to = "Sales & Support <team@example.com>";
+    const part = {
+      ...args.part,
+      output: { pendingAction: { to }, reference: { subject: "Q&A" } },
+    };
+    const pending = buildPendingEmailConfirmationCard({ ...args, part });
+    const sent = buildHandledPendingEmailCard({
+      messagingProvider: "slack",
+      confirmationResult: { to },
+      part,
+    });
+    for (const card of [pending, sent]) {
+      const blocks = cardToBlockKit(card) as KnownBlock[];
+      const summary = blocks.find((block) => block.type === "section");
+      expect(summary?.text?.text).toBe(
+        'Reply to Sales &amp; Support &lt;team@example.com&gt; about "Q&amp;A".',
+      );
+    }
+    const teams = buildPendingEmailConfirmationCard({
+      ...args,
+      provider: "teams",
+      part,
+    });
+    expect(teams.children[0]).toMatchObject({
+      content: 'Reply to Sales & Support <team@example.com> about "Q&A".',
+    });
+  });
+
+  it("requires a fresh confirmation for an old reply missing its target", () => {
+    const { args } = getPendingEmailCardFixture("Thanks");
+    const part = {
+      ...args.part,
+      output: {
+        confirmationState: "pending",
+        pendingAction: { content: "Thanks" },
+        reference: { from: "sender@example.com" },
+      },
+    };
+    const pending = buildPendingEmailConfirmationCard({ ...args, part });
+    expect(pending.children.some((child) => child.type === "actions")).toBe(
+      false,
+    );
+    const sent = buildHandledPendingEmailCard({
+      messagingProvider: "slack",
+      confirmationResult: { to: "desk@example.com" },
+      part,
+    });
+    expect(sent.children[0]).toMatchObject({
+      content: "Reply to desk@example.com.",
+    });
+  });
+
   it("escapes Telegram Markdown control characters in pending email cards", () => {
     const card = buildPendingEmailConfirmationCard({
       chatMessageId: "chat-message-1",

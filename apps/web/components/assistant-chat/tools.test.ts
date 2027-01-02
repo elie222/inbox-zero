@@ -26,7 +26,6 @@ describe("getEmailActionRecipient", () => {
       getEmailActionRecipient({
         actionType: "reply_email",
         pendingOrOutputTo: "reply-to@example.com",
-        referenceFrom: "sender@example.com",
       }),
     ).toBe("reply-to@example.com");
   });
@@ -37,7 +36,6 @@ describe("getEmailActionRecipient", () => {
         actionType: "reply_email",
         confirmationResultTo: "reply-to@example.com",
         pendingOrOutputTo: undefined,
-        referenceFrom: "sender@example.com",
       }),
     ).toBe("reply-to@example.com");
   });
@@ -48,23 +46,56 @@ describe("getEmailActionRecipient", () => {
         actionType: "reply_email",
         confirmationResultTo: "confirmed@example.com",
         pendingOrOutputTo: "pending@example.com",
-        referenceFrom: "sender@example.com",
       }),
     ).toBe("confirmed@example.com");
   });
 
-  it("falls back to reference From only for legacy reply payloads without a target", () => {
+  it("uses the matching source message for a reply saved before the target was recorded", () => {
+    const messages = [
+      { id: "other", headers: { from: "other@example.com" } },
+      {
+        id: "source",
+        headers: {
+          from: "sender@example.com",
+          "reply-to": " desk@example.com ",
+        },
+      },
+    ];
     expect(
       getEmailActionRecipient({
         actionType: "reply_email",
-        referenceFrom: "sender@example.com",
+        replyMessageId: "source",
+        messages,
       }),
-    ).toBe("sender@example.com");
+    ).toBe("desk@example.com");
+    expect(
+      getEmailActionRecipient({
+        actionType: "reply_email",
+        replyMessageId: "missing",
+        messages,
+      }),
+    ).toBeUndefined();
     expect(
       getEmailActionRecipient({
         actionType: "send_email",
-        referenceFrom: "sender@example.com",
+        replyMessageId: "source",
+        messages,
       }),
     ).toBeUndefined();
+  });
+
+  it("uses From only after checking the original headers for Reply-To", () => {
+    expect(
+      getEmailActionRecipient({
+        actionType: "reply_email",
+        replyMessageId: "source",
+        messages: [
+          {
+            id: "source",
+            headers: { from: "sender@example.com", "reply-to": " " },
+          },
+        ],
+      }),
+    ).toBe("sender@example.com");
   });
 });

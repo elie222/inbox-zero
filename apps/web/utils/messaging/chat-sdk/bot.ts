@@ -62,7 +62,10 @@ import { getPendingTeamsMemoryChatId } from "@/utils/messaging/providers/teams/p
 import { disconnectTeamsAccounts } from "@/utils/messaging/providers/teams/disconnect";
 import { getSlackTeamId } from "@/utils/messaging/action-event-identifiers";
 import { buildPendingEmailPreview } from "@/utils/messaging/pending-email-preview";
-import { markdownToSlackMrkdwn } from "@/utils/messaging/providers/slack/format";
+import {
+  escapeSlackText,
+  markdownToSlackMrkdwn,
+} from "@/utils/messaging/providers/slack/format";
 import {
   escapeTelegramMarkdown,
   markdownToTelegramText,
@@ -105,6 +108,8 @@ const CHAT_SDK_STATE_KEY_PREFIX = "inbox-zero:chat-sdk";
 const CONNECT_COMMAND_REGEX =
   /^\/?connect(?:@[A-Za-z0-9_]+)?\s+([A-Za-z0-9._-]+)\s*$/i;
 const PENDING_EMAIL_CONFIRM_ACTION_ID = "acpe";
+const MISSING_REPLY_RECIPIENT =
+  "I couldn't confirm who will receive this reply. Ask me to prepare it again.";
 const SLACK_SECTION_MAX_CHARS = 3000;
 const SLACK_DRAFT_SECTIONS_PER_CARD = 47;
 const LEGACY_PENDING_EMAIL_CONFIRM_ACTION_ID =
@@ -1045,6 +1050,17 @@ async function handlePendingEmailConfirmAction({
     toolCallId: pendingAction.toolCallId,
   });
 
+  // Previously posted cards can still show From even if replies go elsewhere.
+  if (pendingToolPart && needsNewReplyCard(pendingToolPart)) {
+    await postPendingEmailActionFeedback({
+      event,
+      provider,
+      text: MISSING_REPLY_RECIPIENT,
+      logger,
+    });
+    return;
+  }
+
   try {
     const confirmation = await confirmAssistantEmailActionForAccount({
       chatId,
@@ -1149,6 +1165,33 @@ export async function postPendingEmailCard({
   }
 }
 
+function needsNewReplyCard(part: PendingEmailToolPart) {
+  return (
+    part.type === "tool-replyEmail" &&
+    part.output?.confirmationState === "pending" &&
+    !part.output.pendingAction?.to?.trim()
+  );
+}
+
+function getEmailCardSummary(
+  part: PendingEmailToolPart,
+  provider: SupportedPlatform,
+  confirmedTo?: string | null,
+) {
+  const { pendingAction, reference } = part.output ?? {};
+  const summary = buildPendingEmailSummary({
+    actionType: pendingActionTypeFromToolPartType(part.type),
+    to: confirmedTo?.trim() || pendingAction?.to?.trim(),
+    cc: pendingAction?.cc?.trim(),
+    bcc: pendingAction?.bcc?.trim(),
+    subject: pendingAction?.subject?.trim(),
+    referenceFrom: reference?.from?.trim(),
+    referenceSubject: reference?.subject?.trim(),
+  });
+  if (provider === "slack") return escapeSlackText(summary);
+  return getMessagingCardText({ provider, text: summary });
+}
+
 export function buildPendingEmailConfirmationCard({
   chatMessageId,
   part,
@@ -1158,6 +1201,16 @@ export function buildPendingEmailConfirmationCard({
   part: PendingEmailToolPart;
   provider: SupportedPlatform;
 }) {
+  if (needsNewReplyCard(part)) {
+    return Card({
+      title: "Review draft",
+      children: [
+        CardText(
+          getMessagingCardText({ provider, text: MISSING_REPLY_RECIPIENT }),
+        ),
+      ],
+    });
+  }
   const actionType = pendingActionTypeFromToolPartType(part.type);
   const value = createPendingEmailActionToken({
     actionType,
@@ -1165,28 +1218,13 @@ export function buildPendingEmailConfirmationCard({
     toolCallId: part.toolCallId,
   });
 
-  const subject = part.output?.pendingAction?.subject?.trim();
-  const to = part.output?.pendingAction?.to?.trim();
-  const cc = part.output?.pendingAction?.cc?.trim() || undefined;
-  const bcc = part.output?.pendingAction?.bcc?.trim() || undefined;
-  const referenceFrom = part.output?.reference?.from?.trim() || undefined;
-  const referenceSubject = part.output?.reference?.subject?.trim() || undefined;
-  const summary = buildPendingEmailSummary({
-    actionType,
-    to,
-    cc,
-    bcc,
-    subject,
-    referenceFrom,
-    referenceSubject,
-  });
   const preview = buildPendingEmailPreview(
     part,
     provider === "slack" ? null : undefined,
   );
 
   const cardChildren: CardChild[] = [
-    CardText(getMessagingCardText({ provider, text: summary })),
+    CardText(getEmailCardSummary(part, provider)),
   ];
   if (preview) {
     const maxChars =
@@ -1237,6 +1275,7 @@ async function replacePendingEmailConfirmationCard({
     messageId?: string | null;
     threadId?: string | null;
     externalUrl?: string | null;
+    to?: string | null;
   } | null;
   event: ActionEvent;
   logger: Logger;
@@ -1371,11 +1410,10 @@ export function buildPendingEmailSummary({
   }
 
   if (actionType === "reply_email") {
-    const recipient = to || referenceFrom;
-    if (recipient && referenceSubject) {
-      return `Reply to ${recipient} about "${referenceSubject}".${recipientSuffix}`;
+    if (to && referenceSubject) {
+      return `Reply to ${to} about "${referenceSubject}".${recipientSuffix}`;
     }
-    if (recipient) return `Reply to ${recipient}.${recipientSuffix}`;
+    if (to) return `Reply to ${to}.${recipientSuffix}`;
     if (referenceSubject)
       return `Reply about "${referenceSubject}".${recipientSuffix}`;
     return `Review this reply.${recipientSuffix}`;
@@ -1437,30 +1475,16 @@ export function buildHandledPendingEmailCard({
     messageId?: string | null;
     threadId?: string | null;
     externalUrl?: string | null;
+    to?: string | null;
   } | null;
   messagingProvider: SupportedPlatform;
   part: PendingEmailToolPart;
 }) {
   const actionType = pendingActionTypeFromToolPartType(part.type);
-  const subject = part.output?.pendingAction?.subject?.trim();
-  const to = part.output?.pendingAction?.to?.trim();
-  const cc = part.output?.pendingAction?.cc?.trim() || undefined;
-  const bcc = part.output?.pendingAction?.bcc?.trim() || undefined;
-  const referenceFrom = part.output?.reference?.from?.trim() || undefined;
-  const referenceSubject = part.output?.reference?.subject?.trim() || undefined;
-  const summary = buildPendingEmailSummary({
-    actionType,
-    to,
-    cc,
-    bcc,
-    subject,
-    referenceFrom,
-    referenceSubject,
-  });
   const preview = buildPendingEmailPreview(part);
   const children: CardChild[] = [
     CardText(
-      getMessagingCardText({ provider: messagingProvider, text: summary }),
+      getEmailCardSummary(part, messagingProvider, confirmationResult?.to),
     ),
   ];
 
