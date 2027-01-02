@@ -24,6 +24,177 @@ describe("mailbox change signals", () => {
     });
   });
 
+  it("resets the silence timer on heartbeats and catches up after a stalled stream", async () => {
+    vi.useFakeTimers();
+    const parent = new AbortController();
+    const onChange = vi.fn();
+    const encoder = new TextEncoder();
+    let stream!: ReadableStreamDefaultController<Uint8Array>;
+    let attempts = 0;
+    const following = followMailboxSignal({
+      origin: "https://mail.example",
+      accountId: "acc-1",
+      cookieHeader: () => "",
+      signal: parent.signal,
+      onChange,
+      fetchImpl: async (_url, init) => {
+        attempts++;
+        return new Response(
+          new ReadableStream<Uint8Array>({
+            start(controller) {
+              stream = controller;
+              init?.signal?.addEventListener("abort", () =>
+                controller.error(new DOMException("Aborted", "AbortError")),
+              );
+              if (attempts === 2) {
+                controller.enqueue(
+                  encoder.encode("event: ready\ndata: {}\n\n"),
+                );
+              }
+            },
+          }),
+        );
+      },
+    });
+    try {
+      for (let i = 0; i < 3; i++) {
+        await vi.advanceTimersByTimeAsync(25_000);
+        stream.enqueue(encoder.encode("event: heartbeat\ndata: {}\n\n"));
+      }
+      await vi.advanceTimersByTimeAsync(59_000);
+      expect(attempts).toBe(1);
+      expect(onChange).not.toHaveBeenCalled();
+      await vi.advanceTimersByTimeAsync(2000);
+      expect(attempts).toBe(2);
+      expect(onChange).toHaveBeenCalledOnce();
+      parent.abort();
+      await following;
+      expect(vi.getTimerCount()).toBe(0);
+    } finally {
+      parent.abort();
+      await following;
+      vi.useRealTimers();
+    }
+  });
+
+  it("does not duplicate a pending cookie lookup and can stop while waiting", async () => {
+    vi.useFakeTimers();
+    const parent = new AbortController();
+    const cookieHeader = vi.fn(() => new Promise<string>(() => {}));
+    const fetchImpl = vi.fn();
+    const following = followMailboxSignal({
+      origin: "https://mail.example",
+      accountId: "acc-1",
+      cookieHeader,
+      signal: parent.signal,
+      onChange: vi.fn(),
+      fetchImpl,
+    });
+    try {
+      await vi.advanceTimersByTimeAsync(180_000);
+      expect(cookieHeader).toHaveBeenCalledOnce();
+      expect(fetchImpl).not.toHaveBeenCalled();
+    } finally {
+      parent.abort();
+      await following;
+      vi.useRealTimers();
+    }
+  });
+
+  it.each([
+    ["heartbeat", "closes"],
+    ["heartbeat", "fails"],
+    ["ready", "closes"],
+    ["ready", "fails"],
+  ])("keeps backing off when a stream sends %s then immediately %s", async (event, outcome) => {
+    vi.useFakeTimers();
+    const parent = new AbortController();
+    const chunk = new TextEncoder().encode(`event: ${event}\ndata: {}\n\n`);
+    const fetchImpl = vi.fn(
+      async () =>
+        new Response(
+          new ReadableStream<Uint8Array>({
+            start(controller) {
+              controller.enqueue(chunk);
+            },
+            pull(controller) {
+              if (outcome === "closes") controller.close();
+              else controller.error(new Error("Connection dropped"));
+            },
+          }),
+        ),
+    );
+    const following = followMailboxSignal({
+      origin: "https://mail.example",
+      accountId: "acc-1",
+      cookieHeader: () => "",
+      signal: parent.signal,
+      onChange: vi.fn(),
+      fetchImpl,
+    });
+    try {
+      await vi.advanceTimersByTimeAsync(1000);
+      expect(fetchImpl).toHaveBeenCalledTimes(2);
+      await vi.advanceTimersByTimeAsync(1999);
+      expect(fetchImpl).toHaveBeenCalledTimes(2);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(fetchImpl).toHaveBeenCalledTimes(3);
+    } finally {
+      parent.abort();
+      await following;
+      vi.useRealTimers();
+    }
+  });
+
+  it("resets backoff after a healthy stream rotates", async () => {
+    vi.useFakeTimers();
+    const parent = new AbortController();
+    const encoder = new TextEncoder();
+    let stream!: ReadableStreamDefaultController<Uint8Array>;
+    const fetchImpl = vi
+      .fn(
+        async () =>
+          new Response(
+            new ReadableStream<Uint8Array>({
+              start(controller) {
+                stream = controller;
+                controller.enqueue(encoder.encode("event: ready\n\n"));
+              },
+            }),
+          ),
+      )
+      .mockRejectedValueOnce(new Error("Offline"));
+    const following = followMailboxSignal({
+      origin: "https://mail.example",
+      accountId: "acc-1",
+      cookieHeader: () => "",
+      signal: parent.signal,
+      onChange: vi.fn(),
+      fetchImpl,
+    });
+    try {
+      await vi.advanceTimersByTimeAsync(1000);
+      for (let i = 0; i < 3; i++) {
+        await vi.advanceTimersByTimeAsync(25_000);
+        stream.enqueue(encoder.encode("event: heartbeat\n\n"));
+      }
+      stream.close();
+      await vi.advanceTimersByTimeAsync(1000);
+      expect(fetchImpl).toHaveBeenCalledTimes(3);
+      // Only the failure after rotation exposes the stored retry delay.
+      stream.close();
+      await vi.advanceTimersByTimeAsync(999);
+      expect(fetchImpl).toHaveBeenCalledTimes(3);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(fetchImpl).toHaveBeenCalledTimes(4);
+    } finally {
+      parent.abort();
+      stream?.error(new Error("Stopped"));
+      await following;
+      vi.useRealTimers();
+    }
+  });
+
   it("ignores heartbeats and other accounts' event names", () => {
     expect(
       consumeMailboxSignalBuffer("event: heartbeat\ndata: {}\n\n").changed,

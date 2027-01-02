@@ -1,6 +1,13 @@
+import {
+  mailboxSignalClose,
+  mailboxSignalRetry,
+} from "./mailbox-signal-policy";
+
 const INITIAL_RETRY_MS = 1000;
 const MAX_RETRY_MS = 30_000;
 const ACCOUNT_RESCAN_MS = 5000;
+// The server sends heartbeats every 25s. A socket can silently stall across sleep.
+const SIGNAL_SILENCE_MS = 60_000;
 const CHANGE_EVENT_LINES = new Set(["event: mailbox-change", "event: ready"]);
 
 export function consumeMailboxSignalBuffer(buffer: string) {
@@ -23,18 +30,53 @@ export async function followMailboxSignal(input: {
   fetchImpl?: typeof fetch;
 }) {
   const fetchImpl = input.fetchImpl ?? fetch;
+  const url = new URL("/api/mail-stream", input.origin);
+  url.searchParams.set("emailAccountId", input.accountId);
   let retryMs = INITIAL_RETRY_MS;
   while (!input.signal.aborted) {
+    const connection = new AbortController();
+    const signal = AbortSignal.any([input.signal, connection.signal]);
+    let timeout: ReturnType<typeof setTimeout> | undefined;
+    let outcome: "closed" | "failed" | "aborted";
     try {
-      await readMailboxSignal(input, fetchImpl);
-      retryMs = INITIAL_RETRY_MS;
-      if (input.signal.aborted) return;
-      await abortableDelay(INITIAL_RETRY_MS, input.signal);
+      // The cookie broker cannot cancel a lookup. Retrying it on a stream
+      // timeout would leave one more request pending on every attempt.
+      const cookie = await cookieFor(
+        input.cookieHeader,
+        url.toString(),
+        input.signal,
+      );
+      signal.throwIfAborted();
+      timeout = setTimeout(() => connection.abort(), SIGNAL_SILENCE_MS);
+      const activeMs = await readMailboxSignal({
+        url,
+        cookie,
+        signal,
+        fetchImpl,
+        onChange: input.onChange,
+        onActivity: () => timeout?.refresh(),
+      });
+      outcome = mailboxSignalClose(activeMs);
     } catch (error) {
-      if (input.signal.aborted || isAbortError(error)) return;
-      await abortableDelay(retryMs, input.signal);
-      retryMs = Math.min(retryMs * 2, MAX_RETRY_MS);
+      outcome =
+        error instanceof Error && error.name === "AbortError"
+          ? "aborted"
+          : "failed";
+    } finally {
+      clearTimeout(timeout);
     }
+    const retry = mailboxSignalRetry({
+      stopped: input.signal.aborted,
+      timedOut: connection.signal.aborted,
+      outcome,
+    });
+    if (retry === "stop") return;
+    const waitMs = retry === "backoff" ? retryMs : INITIAL_RETRY_MS;
+    retryMs =
+      retry === "backoff"
+        ? Math.min(retryMs * 2, MAX_RETRY_MS)
+        : INITIAL_RETRY_MS;
+    await abortableDelay(waitMs, input.signal);
   }
 }
 
@@ -143,27 +185,18 @@ export async function watchMailboxSignals(input: {
   }
 }
 
-async function readMailboxSignal(
-  input: {
-    origin: string;
-    accountId: string;
-    cookieHeader: (url: string) => Promise<string> | string;
-    signal: AbortSignal;
-    onChange: () => void;
-  },
-  fetchImpl: typeof fetch,
-) {
-  const url = new URL("/api/mail-stream", input.origin);
-  url.searchParams.set("emailAccountId", input.accountId);
-  const cookieHeader = await cookieFor(
-    input.cookieHeader,
-    url.toString(),
-    input.signal,
-  );
-  const response = await fetchImpl(url, {
+async function readMailboxSignal(input: {
+  url: URL;
+  cookie: string;
+  signal: AbortSignal;
+  fetchImpl: typeof fetch;
+  onChange: () => void;
+  onActivity: () => void;
+}) {
+  const response = await input.fetchImpl(input.url, {
     headers: {
       accept: "text/event-stream",
-      ...(cookieHeader ? { cookie: cookieHeader } : {}),
+      ...(input.cookie ? { cookie: input.cookie } : {}),
     },
     signal: input.signal,
   });
@@ -173,15 +206,21 @@ async function readMailboxSignal(
   const reader = response.body.getReader();
   const decoder = new TextDecoder();
   let buffer = "";
+  let activeSince: number | undefined;
   try {
     while (!input.signal.aborted) {
       const { done, value } = await reader.read();
-      if (done || input.signal.aborted) return;
+      if (done || input.signal.aborted) break;
+      input.onActivity();
       buffer += decoder.decode(value, { stream: true });
       const consumed = consumeMailboxSignalBuffer(buffer);
       buffer = consumed.rest;
-      if (consumed.changed) input.onChange();
+      if (consumed.changed) {
+        activeSince ??= performance.now();
+        input.onChange();
+      }
     }
+    return activeSince === undefined ? 0 : performance.now() - activeSince;
   } finally {
     await reader.cancel().catch(() => undefined);
   }
@@ -244,10 +283,6 @@ function track(work: Set<Promise<void>>, pending: Promise<unknown>) {
   settled.finally(() => {
     work.delete(settled);
   });
-}
-
-function isAbortError(error: unknown) {
-  return error instanceof Error && error.name === "AbortError";
 }
 
 function abortError() {
