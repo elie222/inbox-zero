@@ -15,8 +15,10 @@ protocols:
     schemes:
       - inboxzero
 linux:
+  executableName: inbox-zero
+  category: Office
   target:
-    - target: dir
+    - target: AppImage
       arch:
         - x64
 mac:

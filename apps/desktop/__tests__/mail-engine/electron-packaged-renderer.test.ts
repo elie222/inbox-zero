@@ -13,10 +13,7 @@ import {
 } from "./electron-binary";
 
 const desktopRoot = join(dirname(fileURLToPath(import.meta.url)), "../..");
-const packagedBin = join(
-  desktopRoot,
-  "release/linux-unpacked/@inboxzerodesktop",
-);
+const packagedBin = join(desktopRoot, "release/linux-unpacked/inbox-zero");
 const hostedMailUrl = "https://www.getinboxzero.com/account-1/mail?type=inbox";
 
 describe.skipIf(!hasElectronBinary())(
