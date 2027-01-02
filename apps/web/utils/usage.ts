@@ -16,6 +16,7 @@ import { createScopedLogger } from "@/utils/logger";
 const logger = createScopedLogger("usage");
 const MAX_MODELS_WARNED_FOR_MISSING_PRICING = 1000;
 const modelsWarnedForMissingPricing = new Set<string>();
+const ANTHROPIC_ONE_HOUR_CACHE_WRITE_INPUT_MULTIPLIER = 2;
 
 export type AiUsageEvent = {
   cachedInputTokens: number;
@@ -206,6 +207,10 @@ export function calculateUsageCost(options: {
     inputTokens - cachedInputTokens,
     normalizedCacheWriteTokens,
   );
+  const oneHourCacheWriteTokens = Math.min(
+    cacheWriteTokens,
+    getAnthropicOneHourCacheWriteTokens(usage),
+  );
   const uncachedInputTokens = Math.max(
     0,
     inputTokens - cachedInputTokens - cacheWriteTokens,
@@ -217,11 +222,14 @@ export function calculateUsageCost(options: {
       : pricing;
   const cachedInputTokenPrice = rates.cachedInput ?? rates.input;
   const cacheWriteTokenPrice = rates.cacheWrite ?? rates.input;
+  const oneHourCacheWriteTokenPrice =
+    rates.input * ANTHROPIC_ONE_HOUR_CACHE_WRITE_INPUT_MULTIPLIER;
 
   return (
     uncachedInputTokens * rates.input +
     cachedInputTokens * cachedInputTokenPrice +
-    cacheWriteTokens * cacheWriteTokenPrice +
+    (cacheWriteTokens - oneHourCacheWriteTokens) * cacheWriteTokenPrice +
+    oneHourCacheWriteTokens * oneHourCacheWriteTokenPrice +
     outputTokens * rates.output
   );
 }
@@ -360,4 +368,13 @@ function toTinybirdBoolean(value: boolean): 0 | 1 {
 
 function invokeUsageSink(operation: () => unknown) {
   return new Promise<unknown>((resolve) => resolve(operation()));
+}
+
+function getAnthropicOneHourCacheWriteTokens(usage: LanguageModelUsage) {
+  const cacheCreation = usage.raw?.cache_creation;
+  if (!cacheCreation || typeof cacheCreation !== "object") return 0;
+  if (!("ephemeral_1h_input_tokens" in cacheCreation)) return 0;
+
+  const tokens = cacheCreation.ephemeral_1h_input_tokens;
+  return typeof tokens === "number" && tokens > 0 ? tokens : 0;
 }
