@@ -171,10 +171,20 @@ export async function partialUpdateRule({
   if (hasRuleScopeUpdate(data)) {
     const existingRule = await prisma.rule.findUnique({
       where: { id: ruleId, emailAccountId },
-      select: RULE_SCOPE_SELECT,
+      select: {
+        ...RULE_SCOPE_SELECT,
+        actions: data.from != null && { select: { type: true } },
+      },
     });
 
     if (!existingRule) throw new Error("Rule not found");
+
+    if (data.from != null && data.from !== existingRule.from) {
+      validateLowTrustStaticFromOutboundActions({
+        from: data.from,
+        actionTypes: existingRule.actions.map((action) => action.type),
+      });
+    }
 
     await assertNoSenderOnlyOverlap({
       emailAccountId,
@@ -574,12 +584,25 @@ export async function upsertSystemRule({
 
 export async function updateRuleActions({
   ruleId,
+  data = {},
   actions,
   provider,
   emailAccountId,
   logger,
 }: {
   ruleId: string;
+  data?: Partial<
+    Pick<
+      Rule,
+      | "name"
+      | "enabled"
+      | "conditionalOperator"
+      | "instructions"
+      | "from"
+      | "to"
+      | "subject"
+    >
+  >;
   actions: CreateOrUpdateRuleSchema["actions"];
   provider: string;
   emailAccountId: string;
@@ -588,7 +611,7 @@ export async function updateRuleActions({
   const existingRule = await prisma.rule.findFirst({
     where: { id: ruleId, emailAccountId },
     select: {
-      from: true,
+      ...RULE_SCOPE_SELECT,
       actions: { select: { type: true } },
     },
   });
@@ -597,11 +620,20 @@ export async function updateRuleActions({
     throw new Error("Rule not found");
   }
 
+  const scope = mergeRuleScope(data, existingRule);
+  if (hasRuleScopeUpdate(data)) {
+    await assertNoSenderOnlyOverlap({
+      emailAccountId,
+      excludeRuleId: ruleId,
+      rule: scope,
+    });
+  }
+
   assertRuleActionUpdateEnabled(actions, existingRule.actions);
   await assertIntegrationActionsEnabled(actions, emailAccountId);
 
   validateLowTrustStaticFromOutboundActions({
-    from: existingRule.from,
+    from: scope.from,
     actionTypes: actions.map((action) => action.type),
   });
 
@@ -613,9 +645,12 @@ export async function updateRuleActions({
   );
   validateWebhookUrlsInActions(mappedActions);
 
-  const rule = await prisma.rule.update({
-    where: { id: ruleId, emailAccountId },
+  return updateRuleAndQueueHistory({
+    ruleId,
+    emailAccountId,
+    triggerType: Object.keys(data).length ? "updated" : "actions_updated",
     data: {
+      ...data,
       actions: {
         deleteMany: getReplaceableRuleActionsWhere(),
         createMany: {
@@ -623,12 +658,7 @@ export async function updateRuleActions({
         },
       },
     },
-    include: ruleHistoryRuleInclude,
   });
-
-  queueRuleHistory({ rule, triggerType: "actions_updated" });
-
-  return rule;
 }
 
 export async function deleteRule({

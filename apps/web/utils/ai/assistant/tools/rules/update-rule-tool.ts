@@ -102,7 +102,7 @@ export const updateRuleTool = ({
           }),
       })
       .describe("Patch update for an existing rule."),
-    execute: async ({ ruleName, updates }) =>
+    execute: async ({ ruleName, updates: requestedUpdates }) =>
       runSerializedRuleOperation(async () => {
         trackRuleToolCall({ tool: "update_rule", email, logger });
         try {
@@ -183,6 +183,22 @@ export const updateRuleTool = ({
             });
           }
 
+          const updates = { ...requestedUpdates };
+          if (updates.condition?.conditionalOperator === null) {
+            const { conditionalOperator: _, ...condition } = updates.condition;
+            if (
+              Object.keys(updates).length === 1 &&
+              Object.keys(condition).length === 0
+            ) {
+              return {
+                success: false,
+                error:
+                  "The condition operator cannot be cleared. Use AND or OR.",
+              };
+            }
+            updates.condition = condition;
+          }
+
           const originalConditions = {
             aiInstructions: rule.instructions,
             static: filterNullProperties({
@@ -252,21 +268,20 @@ export const updateRuleTool = ({
             };
           }
 
-          if (effectiveUpdates.name || effectiveUpdates.condition) {
-            await partialUpdateRule({
-              ruleId: rule.id,
-              emailAccountId,
-              data: {
-                ...(effectiveUpdates.name && { name: effectiveUpdates.name }),
-                ...(effectiveUpdates.condition &&
-                  buildConditionUpdateData(effectiveUpdates.condition)),
-              },
-            });
-          }
+          const data = {
+            ...(effectiveUpdates.name && { name: effectiveUpdates.name }),
+            ...(effectiveUpdates.condition &&
+              buildConditionUpdateData(effectiveUpdates.condition)),
+            ...(effectiveUpdates.enabled !== undefined &&
+              effectiveUpdates.enabled !== rule.enabled && {
+                enabled: effectiveUpdates.enabled,
+              }),
+          };
 
           if (effectiveUpdates.actions) {
             await updateRuleActions({
               ruleId: rule.id,
+              data,
               actions: effectiveUpdates.actions.map((action) => ({
                 type: action.type,
                 fields: buildProviderRuleActionFields({
@@ -279,16 +294,13 @@ export const updateRuleTool = ({
               emailAccountId,
               logger,
             });
-          }
-
-          if (
-            effectiveUpdates.enabled !== undefined &&
-            effectiveUpdates.enabled !== rule.enabled
-          ) {
+          } else if (effectiveUpdates.name || effectiveUpdates.condition) {
+            await partialUpdateRule({ ruleId: rule.id, emailAccountId, data });
+          } else if (data.enabled !== undefined) {
             await setRuleEnabled({
               ruleId: rule.id,
               emailAccountId,
-              enabled: effectiveUpdates.enabled,
+              enabled: data.enabled,
             });
           }
 
@@ -615,7 +627,7 @@ function createPatchConditionSchema() {
         .nullish(),
     })
     .describe(
-      "Condition patch. Omitted condition fields are preserved; null clears fields only when explicit.",
+      "Omit unchanged fields. Use null to clear static conditions. The operator must be AND or OR and cannot be cleared.",
     );
 }
 
