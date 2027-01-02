@@ -11634,6 +11634,10 @@ msgstr "Arama"
 msgid "Search accounts..."
 msgstr "Hesap ara..."
 
+#: app/(app)/[emailAccountId]/integrations/integration-messages.ts
+msgid "Search and read email in AI agent inboxes"
+msgstr "Yapay zekâ ajanlarının gelen kutularında e-posta arayın ve okuyun"
+
 #: app/(app)/[emailAccountId]/mail/MailSearchSuggestions.tsx
 msgid "Search by sender, subject, or any words in the email"
 msgstr "Gönderene, konuya veya e-postadaki herhangi bir kelimeye göre arayın"

@@ -16,6 +16,13 @@ import {
   InvalidClientError,
   InvalidGrantError,
 } from "@modelcontextprotocol/sdk/server/auth/errors.js";
+import { env } from "@/env";
+import { isNotFoundError } from "@/utils/prisma-helpers";
+import {
+  acquireOwnedLock,
+  clearOwnedLock,
+  markOwnedLockProcessed,
+} from "@/utils/redis/owned-lock";
 import prisma from "@/utils/prisma";
 import { createScopedLogger } from "@/utils/logger";
 import { getMcpFetch } from "@/utils/mcp/safe-fetch";
@@ -225,6 +232,15 @@ async function getValidAccessToken({
     },
   });
 
+  if (
+    integration.oauthConfig?.serializeRefresh &&
+    connection?.refreshToken &&
+    !connection.accessToken
+  ) {
+    return refreshOnce(connection.id, () =>
+      refreshOAuthTokens({ integration, emailAccountId }),
+    );
+  }
   if (!connection?.accessToken) {
     throw new Error(
       `No access token found for ${integration.name}. Please connect the integration first.`,
@@ -241,8 +257,11 @@ async function getValidAccessToken({
       emailAccountId,
     });
 
-    const tokens = await refreshOAuthTokens({ integration, emailAccountId });
-    return tokens.access_token;
+    const refresh = () => refreshOAuthTokens({ integration, emailAccountId });
+    if (integration.oauthConfig?.serializeRefresh) {
+      return refreshOnce(connection.id, refresh);
+    }
+    return refresh();
   }
 
   if (isExpired) {
@@ -256,17 +275,137 @@ async function getValidAccessToken({
   return connection.accessToken;
 }
 
+// Leave time to persist rotated credentials before the lease ends.
+const REFRESH_LOCK_SECONDS = 30;
+const REFRESH_TIMEOUT_MS = 20_000;
+// Stop waiting and renewing even if a version-guarded database write stalls.
+const REFRESH_OPERATION_MS = 60_000;
+const RETRY_AFTER_MS = REFRESH_TIMEOUT_MS + 5000;
+const RETRY_CUTOFF_MS = 60_000 - REFRESH_TIMEOUT_MS;
+const STALE_CLAIM_MS = 2 * REFRESH_OPERATION_MS;
+const RELEASE_TIMEOUT_MS = 1000;
+const pendingRefreshes = new Map<string, Promise<string>>();
+
+async function refreshOnce(id: string, refresh: () => Promise<string>) {
+  const pending = pendingRefreshes.get(id);
+  if (pending) return pending;
+
+  const result = withRefreshLock(id, () =>
+    withDeadline(refresh(), REFRESH_OPERATION_MS),
+  );
+  pendingRefreshes.set(id, result);
+  try {
+    return await result;
+  } finally {
+    pendingRefreshes.delete(id);
+  }
+}
+
+async function withDeadline<T>(operation: Promise<T>, ms: number) {
+  let timer: ReturnType<typeof setTimeout>;
+  const timeout = new Promise<never>((_, reject) => {
+    timer = setTimeout(
+      () => reject(new Error("MCP refresh operation timed out")),
+      ms,
+    );
+  });
+  return Promise.race([operation, timeout]).finally(() => clearTimeout(timer));
+}
+
+async function withRefreshLock(id: string, refresh: () => Promise<string>) {
+  if (!env.REDIS_HTTP_URL || !env.REDIS_HTTP_TOKEN) return refresh();
+
+  const key = `mcp:refresh:${id}`;
+  const deadline = Date.now() + REFRESH_LOCK_SECONDS * 1000;
+  let delay = 100;
+  while (Date.now() < deadline) {
+    const lockToken = await acquireBeforeDeadline(key, deadline);
+    if (lockToken) {
+      // Reapply the same owner token atomically, including while Prisma is writing.
+      const heartbeat = setInterval(
+        () => {
+          markOwnedLockProcessed({
+            key,
+            lockToken,
+            processedStatus: lockToken,
+            processedTtlSeconds: REFRESH_LOCK_SECONDS,
+          })
+            .then((owned) => {
+              if (!owned) clearInterval(heartbeat);
+            })
+            .catch((error) =>
+              logger.warn("Failed to renew MCP refresh lock", { error }),
+            );
+        },
+        (REFRESH_LOCK_SECONDS * 1000) / 3,
+      );
+      try {
+        return await refresh();
+      } finally {
+        clearInterval(heartbeat);
+        await releaseRefreshLock(key, lockToken);
+      }
+    }
+    const remaining = deadline - Date.now();
+    if (remaining <= 0) break;
+    await new Promise((resolve) =>
+      setTimeout(resolve, Math.min(delay, remaining)),
+    );
+    delay = Math.min(delay * 2, 1000);
+  }
+  throw new Error("MCP token refresh in progress. Please retry.");
+}
+
+async function releaseRefreshLock(key: string, lockToken: string) {
+  await withDeadline(
+    clearOwnedLock({ key, lockToken }),
+    RELEASE_TIMEOUT_MS,
+  ).catch((error) =>
+    logger.warn("Failed to release MCP refresh lock", { error }),
+  );
+}
+
+async function acquireBeforeDeadline(key: string, deadline: number) {
+  // Redis can still grant the lease after the caller has stopped waiting.
+  const remaining = deadline - Date.now();
+  if (remaining <= 0) return null;
+  let timedOut = false;
+  let timer: ReturnType<typeof setTimeout>;
+  const timeout = new Promise<null>((resolve) => {
+    timer = setTimeout(() => {
+      timedOut = true;
+      resolve(null);
+    }, remaining);
+  });
+  const attempt = acquireOwnedLock({
+    key,
+    processingTtlSeconds: REFRESH_LOCK_SECONDS,
+  }).then(async (token) => {
+    if (token && (timedOut || Date.now() >= deadline)) {
+      await releaseRefreshLock(key, token);
+      return null;
+    }
+    return token;
+  });
+  return Promise.race([attempt, timeout]).finally(() => clearTimeout(timer));
+}
+
 /**
  * Refresh OAuth tokens for an integration
- * Updates tokens in database and returns new tokens
+ * Updates tokens in database and returns the access token
  */
 async function refreshOAuthTokens({
   integration,
   emailAccountId,
+  retryClaim,
 }: {
   integration: ResolvedMcpIntegration;
   emailAccountId: string;
-}): Promise<OAuthTokens> {
+  retryClaim?: { id: string; version: Date };
+}): Promise<string> {
+  const deadline = integration.oauthConfig?.serializeRefresh
+    ? AbortSignal.timeout(REFRESH_TIMEOUT_MS)
+    : undefined;
   if (!integration.serverUrl) {
     throw new Error(`No server URL configured for ${integration.name}`);
   }
@@ -282,22 +421,122 @@ async function refreshOAuthTokens({
     },
   });
 
+  // Another worker may have rotated the grant while we waited.
+  if (
+    integration.oauthConfig?.serializeRefresh &&
+    connection?.accessToken &&
+    connection.expiresAt &&
+    connection.expiresAt.getTime() > Date.now() + TOKEN_EXPIRY_BUFFER_MS
+  ) {
+    return connection.accessToken;
+  }
+
   if (!connection?.refreshToken) {
     throw new Error(
       `No refresh token found for ${integration.name} connection ${emailAccountId}`,
     );
   }
 
+  // Atomic Mail can return the same replacement for 60s after rotation.
+  // Wait out the first request and leave 20s for transport. A second claim
+  // consumes that one retry, even if its owner also crashes.
+  const recovering = !!deadline && !connection.accessToken;
+  if (
+    retryClaim &&
+    (!recovering ||
+      connection.id !== retryClaim.id ||
+      connection.updatedAt.getTime() !== retryClaim.version.getTime())
+  ) {
+    throw new Error("MCP connection changed during refresh. Please retry.");
+  }
+  const startedAt = connection.expiresAt?.getTime();
+  if (recovering) {
+    const age = Date.now() - (startedAt ?? connection.updatedAt.getTime());
+    if (age >= STALE_CLAIM_MS) {
+      await deactivateConnection({
+        connectionId: connection.id,
+        emailAccountId,
+        version: connection.updatedAt,
+      });
+      throw new Error("Refresh could not be confirmed. Please reconnect.");
+    }
+    if (
+      !startedAt ||
+      age < 0 ||
+      (!retryClaim && age < RETRY_AFTER_MS) ||
+      age >= RETRY_CUTOFF_MS
+    ) {
+      throw new Error(
+        "MCP token refresh in progress. Retry or reconnect if it persists.",
+      );
+    }
+  }
+
   const clientInfo = await getOAuthClient(integration);
   const metadata = await discoverMetadata(integration);
 
+  // A reconnect replaces the grant in place. Never overwrite or disable it
+  // with the result of a request started against an earlier version.
+  const identity = { id: connection.id, emailAccountId };
+  let version: Date | undefined;
+  if (deadline) {
+    // While accessToken is null, expiresAt records when we first claimed
+    // the grant. Unlike updatedAt, pausing cannot move this timestamp.
+    deadline.throwIfAborted();
+    const claimed = await prisma.mcpConnection
+      .update({
+        where: {
+          ...identity,
+          updatedAt: connection.updatedAt,
+          isActive: true,
+          accessToken: recovering ? null : { not: null },
+        },
+        data: { accessToken: null, expiresAt: recovering ? null : new Date() },
+        select: { updatedAt: true },
+      })
+      .catch((error) => {
+        if (!isNotFoundError(error)) throw error;
+        throw new Error(
+          "MCP connection paused, changed or already refreshing. Please retry.",
+        );
+      });
+    version = claimed.updatedAt;
+  }
+  const fetchFn = getMcpFetch(integration);
+  const checkRetryWindow = () => {
+    if (
+      recovering &&
+      (!startedAt || Date.now() - startedAt >= RETRY_CUTOFF_MS)
+    ) {
+      throw new Error("Refresh retry window expired. Please reconnect.");
+    }
+  };
+  let rotationPossible = false;
+  let transientFailure = false;
   let tokens: OAuthTokens;
   try {
+    deadline?.throwIfAborted();
+    checkRetryWindow();
     tokens = await refreshAuthorization(metadata.token_endpoint, {
       metadata,
       clientInformation: clientInfo,
       refreshToken: connection.refreshToken,
-      fetchFn: getMcpFetch(integration),
+      fetchFn: deadline
+        ? async (url, init) => {
+            checkRetryWindow();
+            rotationPossible = true;
+            transientFailure = true;
+            const response = await (fetchFn ?? fetch)(url, {
+              ...init,
+              signal: init?.signal
+                ? AbortSignal.any([deadline, init.signal])
+                : deadline,
+            });
+            transientFailure = response.status >= 500;
+            if (response.status === 429) rotationPossible = false;
+            return response;
+          }
+        : fetchFn,
       ...getResourceParam(integration),
     });
   } catch (error) {
@@ -312,18 +551,54 @@ async function refreshOAuthTokens({
         integration: integration.name,
         emailAccountId,
       });
-      await deactivateConnection({
+      const deactivated = await deactivateConnection({
         connectionId: connection.id,
         emailAccountId,
+        version,
       });
-      if (error instanceof InvalidClientError) {
+      if (
+        error instanceof InvalidClientError &&
+        (deactivated ||
+          (version &&
+            (await isPausedGrant(
+              connection.id,
+              emailAccountId,
+              connection.refreshToken,
+            ))))
+      ) {
         // The registered OAuth client itself was rejected - clear it so the
         // next connect attempt re-registers instead of reusing the bad client
-        await clearRegisteredClient(integration.name);
+        await clearRegisteredClient(integration.name, clientInfo.client_id);
       }
       throw new Error(
         `The ${integration.displayName} connection is no longer authorized. Please reconnect.`,
       );
+    }
+    // A settled transport failure can use the single recovery attempt now.
+    // Re-read and claim the exact same version under the existing lock.
+    if (version && !recovering && !retryClaim && transientFailure) {
+      await new Promise((resolve) => setTimeout(resolve, 250));
+      return refreshOAuthTokens({
+        integration,
+        emailAccountId,
+        retryClaim: { id: connection.id, version },
+      });
+    }
+    if (version && !recovering && !rotationPossible) {
+      // Only release our own claim. An ambiguous timeout needs a reconnect.
+      await prisma.mcpConnection
+        .update({
+          where: { ...identity, updatedAt: version, accessToken: null },
+          data: {
+            accessToken: connection.accessToken,
+            expiresAt: connection.expiresAt,
+          },
+        })
+        .catch((failure) =>
+          logger.warn("Could not release MCP refresh claim", {
+            error: failure,
+          }),
+        );
     }
     throw error;
   }
@@ -333,21 +608,42 @@ async function refreshOAuthTokens({
     isRefresh: true,
   });
 
-  await prisma.mcpConnection.update({
-    where: { id: connection.id, emailAccountId },
-    data: {
-      accessToken: tokens.access_token,
-      refreshToken: tokens.refresh_token || connection.refreshToken,
-      expiresAt,
-    },
-  });
+  const data = {
+    accessToken: tokens.access_token,
+    refreshToken: tokens.refresh_token || connection.refreshToken,
+    expiresAt,
+  };
+  try {
+    await prisma.mcpConnection.update({
+      where: {
+        ...identity,
+        ...(version && { updatedAt: version, isActive: true }),
+      },
+      // The encryption extension mutates its input. Keep plaintext for the guarded retry.
+      data: { ...data },
+    });
+  } catch (error) {
+    if (!version || !isNotFoundError(error)) throw error;
+    // A pause changes updatedAt without replacing the grant. Compare the
+    // decrypted token, then guard the retry against a concurrent reconnect.
+    const current = await prisma.mcpConnection.findFirst({
+      where: identity,
+      select: { refreshToken: true, updatedAt: true, isActive: true },
+    });
+    if (current?.refreshToken !== connection.refreshToken) throw error;
+    await prisma.mcpConnection.update({
+      where: { ...identity, updatedAt: current.updatedAt },
+      data,
+    });
+    if (!current.isActive) throw new Error("MCP connection is paused.");
+  }
 
   logger.info("OAuth tokens refreshed", {
     integration: integration.name,
     emailAccountId,
   });
 
-  return tokens;
+  return tokens.access_token;
 }
 
 /**
@@ -361,6 +657,17 @@ async function discoverMetadata(
   const name = integration.name;
   const fetchFn = getMcpFetch(integration);
   const serverUrl = getOAuthServerUrl(integration);
+
+  // Pinned presets never accept endpoints from discovery or its cache.
+  const config = integration.oauthConfig;
+  if (config?.pinnedIssuer) {
+    return createAuthServerMetadata(
+      config.pinnedIssuer,
+      config.authorization_endpoint,
+      config.token_endpoint,
+      config.registration_endpoint,
+    );
+  }
 
   // Check cache first
   const stored = await prisma.mcpIntegration.findUnique({
@@ -661,31 +968,62 @@ function getResourceParam(
 
 async function deactivateConnection({
   connectionId,
+  version,
   emailAccountId,
 }: {
   connectionId: string;
+  version?: Date;
   emailAccountId: string;
 }) {
   try {
     await prisma.mcpConnection.update({
-      where: { id: connectionId, emailAccountId },
+      where: {
+        id: connectionId,
+        emailAccountId,
+        ...(version && { updatedAt: version, isActive: true }),
+      },
       data: { isActive: false },
     });
+    return true;
   } catch (error) {
+    if (version && isNotFoundError(error)) return false;
     logger.error("Failed to deactivate MCP connection", {
       error,
       connectionId,
       emailAccountId,
     });
+    return false;
   }
 }
 
-async function clearRegisteredClient(integration: string) {
+// A pause updates the row version but does not replace the grant. Never
+// clear credentials for a reconnect that happened during the request.
+async function isPausedGrant(
+  id: string,
+  emailAccountId: string,
+  refreshToken: string,
+) {
+  const current = await prisma.mcpConnection
+    .findFirst({
+      where: { id, emailAccountId, isActive: false },
+      select: { refreshToken: true, isActive: true },
+    })
+    .catch((error) => {
+      logger.warn("Could not verify paused MCP grant", { error });
+      return null;
+    });
+  return current?.isActive === false && current.refreshToken === refreshToken;
+}
+
+async function clearRegisteredClient(
+  integration: string,
+  oauthClientId: string,
+) {
   try {
     // Also clear the cached discovery metadata: the cached variant omits the
     // registration endpoint, which fresh dynamic registration needs
     await prisma.mcpIntegration.update({
-      where: { name: integration },
+      where: { name: integration, oauthClientId },
       data: {
         oauthClientId: null,
         oauthClientSecret: null,

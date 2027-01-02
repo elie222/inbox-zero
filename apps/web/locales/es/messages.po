@@ -11634,6 +11634,10 @@ msgstr "Buscador"
 msgid "Search accounts..."
 msgstr "Buscar cuentas..."
 
+#: app/(app)/[emailAccountId]/integrations/integration-messages.ts
+msgid "Search and read email in AI agent inboxes"
+msgstr "Busca y lee correos en las bandejas de entrada de agentes de IA"
+
 #: app/(app)/[emailAccountId]/mail/MailSearchSuggestions.tsx
 msgid "Search by sender, subject, or any words in the email"
 msgstr "Busca por remitente, asunto o cualquier palabra del correo"

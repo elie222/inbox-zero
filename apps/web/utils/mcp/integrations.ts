@@ -23,6 +23,8 @@ export const MCP_INTEGRATIONS: Record<
     allowedTools?: string[];
     comingSoon?: boolean;
     oauthConfig?: {
+      serializeRefresh?: boolean;
+      pinnedIssuer?: string;
       authorization_endpoint: string;
       token_endpoint: string;
       registration_endpoint?: string;
@@ -329,6 +331,28 @@ export const MCP_INTEGRATIONS: Record<
       "CALENDLY_GET_EVENT",
       "CALENDLY_LIST_EVENT_INVITEES",
       "CALENDLY_GET_EVENT_INVITEE",
+    ],
+  },
+  atomicmail: {
+    name: "atomicmail",
+    displayName: "Atomic Mail",
+    description: "Search and read email in AI agent inboxes",
+    url: "atomicmail.ai",
+    serverUrl: "https://mcp.atomicmail.ai/mcp",
+    authType: "oauth",
+    scopes: ["mail.read"],
+    oauthConfig: {
+      serializeRefresh: true,
+      pinnedIssuer: "https://auth.atomicmail.ai",
+      authorization_endpoint: "https://auth.atomicmail.ai/oauth/authorize",
+      token_endpoint: "https://auth.atomicmail.ai/oauth/token",
+      registration_endpoint: "https://auth.atomicmail.ai/oauth/register",
+    },
+    allowedTools: [
+      "list_agents",
+      "read_inbox",
+      "search_messages",
+      "read_message",
     ],
   },
   pipedream: {
