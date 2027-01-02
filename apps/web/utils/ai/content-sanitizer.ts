@@ -1,4 +1,5 @@
 import { load, type CheerioAPI } from "cheerio";
+import { parse } from "postcss";
 import { emailToContent, type EmailToContentOptions } from "@/utils/mail";
 import type { ParsedMessage } from "@/utils/types";
 
@@ -52,7 +53,12 @@ export function emailToContentForAI(
   );
 }
 
-function sanitizeNode($: CheerioAPI, node: SanitizableNode) {
+function sanitizeNode(
+  $: CheerioAPI,
+  node: SanitizableNode,
+  zeroFont = false,
+  rootSize = 16,
+) {
   node.contents().each((_index, child) => {
     if (child.type === "comment") {
       $(child).remove();
@@ -60,56 +66,92 @@ function sanitizeNode($: CheerioAPI, node: SanitizableNode) {
     }
 
     if (child.type === "text") {
-      child.data = stripHiddenText(child.data);
+      if (zeroFont) $(child).remove();
+      else child.data = stripHiddenText(child.data);
       return;
     }
 
     if (child.type !== "tag") return;
 
     const style = $(child).attr("style");
-    if (style && hasHiddenInlineStyle(style)) {
+    const visibility = style
+      ? inlineVisibility(style, zeroFont, rootSize)
+      : zeroFont;
+    if (visibility === "hidden") {
       $(child).remove();
       return;
     }
 
-    sanitizeNode($, $(child));
+    // Require a readable size to restore hidden copy. Ordinary small print
+    // outside a zero-sized wrapper should keep its previous behavior.
+    const hidden =
+      typeof visibility === "number"
+        ? visibility === 0 || (zeroFont && visibility < 8)
+        : visibility;
+    if (hidden) {
+      // html-to-text also emits attributes when link and image options are on.
+      $(child).removeAttr("href").removeAttr("alt");
+    }
+    const nextRoot =
+      child.name === "html" && typeof visibility === "number"
+        ? visibility
+        : rootSize;
+    sanitizeNode($, $(child), hidden, nextRoot);
   });
 }
 
-function hasHiddenInlineStyle(style: string) {
-  const declarations = style
-    .split(";")
-    .map((declaration) => declaration.trim())
-    .filter(Boolean);
+const PIXELS_PER_UNIT: Record<string, number> = {
+  px: 1,
+  pt: 96 / 72,
+  pc: 16,
+  in: 96,
+  cm: 96 / 2.54,
+  mm: 96 / 25.4,
+  q: 96 / 101.6,
+};
 
-  for (const declaration of declarations) {
-    const separatorIndex = declaration.indexOf(":");
-    if (separatorIndex === -1) continue;
-
-    const property = declaration.slice(0, separatorIndex).trim().toLowerCase();
-    const value = declaration
-      .slice(separatorIndex + 1)
-      .trim()
-      .toLowerCase();
-    const normalizedValue = normalizeStyleValue(value);
-
-    if (property === "display" && normalizedValue === "none") return true;
-    if (property === "visibility" && normalizedValue === "hidden") return true;
-    if (property === "font-size" && isZeroLength(normalizedValue)) return true;
+function inlineVisibility(style: string, inheritedZero: boolean, rootSize: number) {
+  let size: number | boolean = inheritedZero;
+  let important = false;
+  let declarations: ReturnType<typeof parse>["nodes"];
+  try {
+    declarations = parse(style).nodes;
+  } catch {
+    // Never restore text from a malformed declaration list.
+    return inheritedZero || /(?:display|visibility|font-size)\s*:/i.test(style)
+      ? "hidden"
+      : false;
   }
 
-  return false;
+  for (const declaration of declarations) {
+    if (declaration.type !== "decl") continue;
+    const property = declaration.prop.toLowerCase();
+    const value = declaration.value.trim().toLowerCase();
+    if (property === "display" && value === "none") return "hidden";
+    if (property === "visibility" && value === "hidden") return "hidden";
+    if (property !== "font-size" || (important && !declaration.important)) continue;
+
+    size = fontSize(value, inheritedZero, rootSize);
+    important = Boolean(declaration.important);
+  }
+
+  return size;
 }
 
-function normalizeStyleValue(value: string) {
-  return value
-    .replace(/\s*!important\s*$/i, "")
-    .trim()
-    .replace(/^['"]|['"]$/g, "")
-    .split(/\s+/, 1)[0]
-    .toLowerCase();
-}
-
-function isZeroLength(value: string) {
-  return /^(?:0+|0*\.0+)(?:[a-z%]+)?$/.test(value);
+function fontSize(value: string, inheritedZero: boolean, rootSize: number) {
+  if (/^(initial|medium|large|x-large|xx-large|xxx-large)$/.test(value)) return 16;
+  // Resolve only a single literal in calc(). Expressions and variables cannot
+  // reliably establish visibility without a browser's computed styles.
+  const literal = value.match(/^calc\(\s*([^()]+?)\s*\)$/)?.[1] ?? value;
+  const match = literal.match(
+    /^([+-]?(?:\d*\.)?\d+(?:e[+-]?\d+)?)([a-z%]*)$/,
+  );
+  if (!match) return inheritedZero;
+  const amount = Number(match[1]);
+  if (!Number.isFinite(amount) || amount < 0) return inheritedZero;
+  if (amount === 0) return 0;
+  const unit = match[2] ?? "";
+  if (unit === "rem") return amount * rootSize;
+  const factor = PIXELS_PER_UNIT[unit];
+  return typeof factor === "number" ? amount * factor : inheritedZero;
 }
