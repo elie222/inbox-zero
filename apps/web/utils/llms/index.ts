@@ -298,6 +298,10 @@ export function createGenerateText({
         label,
       });
 
+    // Retrying or falling back re-runs the whole generation from step 1, so
+    // once a tool has executed, replaying it could duplicate side effects.
+    let toolExecuted = false;
+
     const generate = async (candidate: ResolvedModel) => {
       const systemText = applyPromptHardeningToSystem({
         instructions:
@@ -314,13 +318,18 @@ export function createGenerateText({
         userId: emailAccount.userId,
         emailAccountId: emailAccount.id,
       });
-      const protectedTools = wrapToolsWithSensitiveDataPolicy({
-        tools: protectedOptions.tools,
-        policy: emailAccount.sensitiveDataPolicy,
-        label,
-        userId: emailAccount.userId,
-        emailAccountId: emailAccount.id,
-      });
+      const protectedTools = trackToolExecution(
+        wrapToolsWithSensitiveDataPolicy({
+          tools: protectedOptions.tools,
+          policy: emailAccount.sensitiveDataPolicy,
+          label,
+          userId: emailAccount.userId,
+          emailAccountId: emailAccount.id,
+        }),
+        () => {
+          toolExecuted = true;
+        },
+      );
 
       if (!redactLogs)
         logger.trace("Generating text", {
@@ -366,6 +375,17 @@ export function createGenerateText({
         {
           ...protectedRequestOptions,
           ...(bridged.tools ? { tools: bridged.tools } : {}),
+          // Provider-executed tools have no local execute to track, so a
+          // finished step with one also marks the run as replay-unsafe.
+          // `invalid` only means the call could not be matched/parsed
+          // locally; a provider-executed call may already have run on the
+          // provider, so it must block replay regardless. Invalid local
+          // calls never executed and do not set this flag.
+          onStepEnd: async (step) => {
+            if (step.toolCalls?.some((toolCall) => toolCall.providerExecuted))
+              toolExecuted = true;
+            await options.onStepEnd?.(step);
+          },
           ...commonOptions,
           telemetry: buildLlmTelemetry({
             userEmail: emailAccount.email,
@@ -377,6 +397,8 @@ export function createGenerateText({
           }),
           providerOptions,
           model: bridged.model,
+          // withLLMRetry owns retries; the SDK default would stack on top.
+          maxRetries: 0,
         },
         ...restArgs,
       );
@@ -418,13 +440,21 @@ export function createGenerateText({
       try {
         return await withLLMRetry(
           () =>
-            withNetworkRetry(() => generate(candidate), { label, redactLogs }),
-          { label },
+            withNetworkRetry(() => generate(candidate), {
+              label,
+              redactLogs,
+              canRetry: () => !toolExecuted,
+            }),
+          { label, canRetry: () => !toolExecuted },
         );
       } catch (error) {
         if (error instanceof SafeError) throw error;
 
-        if (nextCandidate && shouldFallbackToNextModel(error)) {
+        if (
+          nextCandidate &&
+          !toolExecuted &&
+          shouldFallbackToNextModel(error)
+        ) {
           logger.warn("LLM call failed, trying fallback model", {
             label,
             provider: candidate.provider,
@@ -578,6 +608,8 @@ export function createGenerateObject({
         providerOptions,
         model: candidate.model,
         ...(cacheOverrides ?? {}),
+        // withLLMRetry owns retries; the SDK default would stack on top.
+        maxRetries: 0,
       };
 
       const result = await generateObject(request).catch(
@@ -1072,6 +1104,34 @@ function getModelOptionsForRoute({
     : getModel(userAi, modelType);
 }
 
+function trackToolExecution<TTools extends ToolSet | undefined>(
+  tools: TTools,
+  onExecute: () => void,
+): TTools {
+  if (!tools) return tools;
+
+  const trackedTools: ToolSet = { ...tools };
+
+  for (const [toolName, toolDefinition] of Object.entries(trackedTools)) {
+    const execute = toolDefinition.execute;
+    if (!execute) continue;
+
+    trackedTools[toolName] = {
+      ...toolDefinition,
+      execute(
+        input: Parameters<NonNullable<typeof execute>>[0],
+        options: Parameters<NonNullable<typeof execute>>[1],
+      ) {
+        // Mark before running: a tool that throws may still have acted.
+        onExecute();
+        return execute.call(toolDefinition, input, options);
+      },
+    } as ToolSet[string];
+  }
+
+  return trackedTools as TTools;
+}
+
 // An abort ends the stream but still runs tool calls the model had already
 // emitted, so check before each call to keep a stopped run from acting.
 function skipToolsAfterAbort<TTools extends ToolSet | undefined>(
@@ -1285,7 +1345,18 @@ async function handleError(
     );
   }
 
-  if (RetryError.isInstance(error) && isAiQuotaExceededError(error)) {
+  // With SDK retries disabled these arrive as raw provider errors rather
+  // than RetryError wrappers, so classify them directly as well.
+  const errorInfo = extractLLMErrorInfo(error);
+  const rawApiError = getAIApiCallError(error);
+  // A Gemini spending cap on our key is an operator problem, not the
+  // user's quota, even though it also arrives as a 429.
+  const isSpendingCap = !!rawApiError && isGeminiSpendingCapError(rawApiError);
+  if (
+    (RetryError.isInstance(error) && isAiQuotaExceededError(error)) ||
+    ((errorInfo.isRateLimit || errorInfo.isInsufficientCredits) &&
+      !isSpendingCap)
+  ) {
     return await addUserErrorMessageWithNotification({
       userId,
       userEmail,
@@ -1459,6 +1530,7 @@ function getLlmFallbackFailureCategory(
   const errorInfo = extractLLMErrorInfo(error);
   if (
     errorInfo.isRateLimit ||
+    errorInfo.isInsufficientCredits ||
     (RetryError.isInstance(error) && isAiQuotaExceededError(error))
   ) {
     return "rate_limit";
@@ -1497,7 +1569,11 @@ function shouldFallbackToNextModel(error: unknown): boolean {
   }
 
   const llmErrorInfo = extractLLMErrorInfo(error);
-  if (llmErrorInfo.retryable) return true;
+  // Exhausted credits should not retry the same model, but another
+  // provider's model may still have balance.
+  if (llmErrorInfo.retryable || llmErrorInfo.isInsufficientCredits) {
+    return true;
+  }
 
   return isTransientNetworkError(error);
 }
