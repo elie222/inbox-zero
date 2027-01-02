@@ -1,4 +1,9 @@
-import type { JSONValue, ModelMessage, ToolResultPart } from "ai";
+import type {
+  AssistantModelMessage,
+  JSONValue,
+  ModelMessage,
+  ToolResultPart,
+} from "ai";
 import {
   getToolOutputText,
   truncatePromptContent,
@@ -33,19 +38,54 @@ export function trimStaleToolResults(messages: ModelMessage[]) {
   );
   if (staleResults.size === 0) return messages;
 
-  return messages.map((message): ModelMessage => {
-    if (message.role !== "tool") return message;
+  let passedTrimmedResult = false;
 
-    return {
-      ...message,
-      content: message.content.map((part) =>
-        part.type === "tool-result" && staleResults.has(part)
-          ? { ...part, output: trimOutput(part.toolName, part.output) }
-          : part,
-      ),
-    };
+  return messages.flatMap((message): ModelMessage[] => {
+    if (message.role === "assistant" && passedTrimmedResult) {
+      return withoutSignedReasoning(message);
+    }
+    if (message.role !== "tool") return [message];
+
+    return [
+      {
+        ...message,
+        content: message.content.map((part) => {
+          if (part.type !== "tool-result" || !staleResults.has(part))
+            return part;
+
+          passedTrimmedResult = true;
+          return { ...part, output: trimOutput(part.toolName, part.output) };
+        }),
+      },
+    ];
   });
 }
+
+// A reasoning signature is bound to the exact content before it, so signed reasoning that followed a shortened result would be rejected.
+function withoutSignedReasoning(
+  message: AssistantModelMessage,
+): AssistantModelMessage[] {
+  if (typeof message.content === "string") return [message];
+
+  const content = message.content.filter(
+    (part) => part.type !== "reasoning" || !isSigned(part.providerOptions),
+  );
+  return content.length > 0 ? [{ ...message, content }] : [];
+}
+
+function isSigned(providerOptions: ReasoningPart["providerOptions"]) {
+  return SIGNED_REASONING_PROVIDERS.some((provider) => {
+    const metadata = providerOptions?.[provider];
+    return metadata?.signature != null || metadata?.redactedData != null;
+  });
+}
+
+const SIGNED_REASONING_PROVIDERS = ["anthropic", "bedrock", "amazonBedrock"];
+
+type ReasoningPart = Extract<
+  Exclude<AssistantModelMessage["content"], string>[number],
+  { type: "reasoning" }
+>;
 
 function isTrimmable(part: ToolResultPart) {
   const { output } = part;
