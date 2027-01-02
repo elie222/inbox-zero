@@ -119,6 +119,13 @@ export function classifyEmailAccountProviderIssue({
     return { reason: "mailbox_unavailable" };
   }
 
+  if (
+    provider === "microsoft" &&
+    message?.includes("Your Microsoft authorization has expired")
+  ) {
+    return { reason: "invalid_grant" };
+  }
+
   if (isInvalidGrantError(error) || message?.includes("No refresh token")) {
     return { reason: "invalid_grant" };
   }
