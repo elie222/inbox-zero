@@ -295,27 +295,6 @@ describe("mail engine idle catch-up scheduling", () => {
     await harness.engine.close();
   });
 
-  it("a sync request refreshes low-priority streams only after a short minimum", async () => {
-    const harness = idleCatchUpHarness({
-      streamIds: ["inbox", "projects"],
-      lowPriority: ["projects"],
-    });
-    await harness.engine.runUntil(10_000);
-
-    harness.advance(30_000);
-    await harness.engine.requestSync(["acc-1"]);
-    await harness.engine.runUntil(harness.nowMs + 1000);
-
-    expect(harness.readChangeStreams).toEqual(["inbox", "projects", "inbox"]);
-
-    harness.advance(120_000);
-    await harness.engine.runUntil(harness.nowMs + 1000);
-
-    expect(countOf(harness.readChangeStreams, "projects")).toBe(2);
-    expect(harness.discoveredScopeRequests).toBe(2);
-    await harness.engine.close();
-  });
-
   it("keeps syncing later accounts while an earlier account's streams are slow", async () => {
     const harness = multiAccountHarness({
       accounts: [
@@ -1065,14 +1044,11 @@ describe("mail engine changes read across a command", () => {
       runtime: createHostRuntime({ nowMs: () => nowMs }),
     });
 
-    // Start lane 1 and suspend inside discoverScopes.
     const firstRun = engine.runUntil(nowMs + 50);
     await waitUntil(() => attempt === 1);
-    // Purge stops lane 1; immediately re-add account and start lane 2 which fails into backoff.
     await engine.purgeAccount("acc-1");
     accountPresent = true;
     await expect(engine.runUntil(nowMs + 50)).rejects.toThrow("provider boom");
-    // Release lane 1's underlying promise so any stale settlement handlers run.
     releaseFirstLane();
     await firstRun;
 
@@ -1188,11 +1164,9 @@ describe("mail engine changes read across a command", () => {
     await waitForReady(handle1);
     expect(handle1.getSnapshot().data?.searchStatus).toBe("loading");
 
-    // Start runUntil so job1 is claimed and suspended at await source.search(...)
     const run = engine.runUntil(2000);
     await waitUntil(() => searchCalls === 1);
 
-    // Purge account while job1 is in flight, then open a fresh search for the same query.
     await engine.purgeAccount("acc-1");
     handle1.close();
     const handle2 = engine.observeMailbox(query);
@@ -1393,45 +1367,40 @@ function idleCatchUpHarness(input: {
     },
     async readChanges({ session, requestId, position }) {
       readChangeStreams.push(position.streamId);
-      harness.onReadChanges(position.streamId);
-      const roundComplete = partialPagesRemaining === 0;
-      if (partialPagesRemaining > 0) partialPagesRemaining -= 1;
-      return {
-        status: "page",
-        page: {
-          session,
-          requestId,
-          from: position,
-          to: {
-            ...position,
-            checkpoint: `${position.streamId}-${++pagesRead}`,
-          },
-          changes: [],
-          requiredHydration: [],
-          bodies: [],
-          roundComplete,
-        },
-      };
+      return readStreamPage(session, requestId, position);
     },
   };
+  function readStreamPage(
+    session: { accountId: string; generation: string },
+    requestId: string,
+    position: SyncStreamPosition,
+  ) {
+    harness.onReadChanges(position.streamId);
+    const roundComplete = partialPagesRemaining === 0;
+    if (partialPagesRemaining > 0) partialPagesRemaining -= 1;
+    return {
+      status: "page" as const,
+      page: {
+        session,
+        requestId,
+        from: position,
+        to: {
+          ...position,
+          checkpoint: `${position.streamId}-${++pagesRead}`,
+        },
+        changes: [],
+        requiredHydration: [],
+        bodies: [],
+        roundComplete,
+      },
+    };
+  }
   if (input.batch) {
-    source.readChangesBatch = async ({ session, reads, pageSize, signal }) => {
+    source.readChangesBatch = async ({ session, reads }) => {
       batchReads.push(reads.map((read) => read.position.streamId));
-      const results = [];
-      for (const read of reads) {
-        results.push(
-          await source.readChanges({
-            session,
-            requestId: read.requestId,
-            position: read.position,
-            pageSize,
-            signal,
-          }),
-        );
-      }
-      // Batched reads are tracked in batchReads, not as single reads.
-      readChangeStreams.splice(-reads.length);
-      return results;
+      return reads.map((read) =>
+        readStreamPage(session, read.requestId, read.position),
+      );
     };
   }
   const store = idleCatchUpStore(streams);

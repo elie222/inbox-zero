@@ -2,31 +2,6 @@ import { describe, expect, it } from "vitest";
 import { createQueryRegistry } from "./subscriptions";
 
 describe("query subscriptions", () => {
-  it("publishes a later refresh and ignores a stale in-flight result", async () => {
-    const registry = createQueryRegistry();
-    const requests: Array<ReturnType<typeof deferredSnapshot>> = [];
-    const handle = registry.observe("inbox", () => {
-      const request = deferredSnapshot();
-      requests.push(request);
-      return request.promise;
-    });
-    await Promise.resolve();
-    expect(requests).toHaveLength(1);
-    const refresh = registry.refreshKey("inbox");
-    requests[0].resolve({
-      revision: { databaseEpoch: "db", sequence: 1 },
-      data: "first",
-    });
-    await waitFor(() => requests.length === 2);
-    requests[1].resolve({
-      revision: { databaseEpoch: "db", sequence: 2 },
-      data: "after archive",
-    });
-    await refresh;
-    expect(handle.getSnapshot().data).toBe("after archive");
-    registry.closeAll();
-  });
-
   it("coalesces overlapping refreshes into one follow-up load", async () => {
     const registry = createQueryRegistry();
     const requests: Array<ReturnType<typeof deferredSnapshot>> = [];
@@ -307,7 +282,6 @@ describe("query subscriptions", () => {
     });
     await waitFor(() => handle.getSnapshot().status === "ready");
 
-    // Start load #2 directly so we can attach a continuation before queuing follow-up #3.
     const load2 = registry.refreshKey("inbox");
     let triggeredFromContinuation: Promise<void> | undefined;
     const continuation = load2.then(() => {

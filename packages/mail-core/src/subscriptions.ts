@@ -11,6 +11,33 @@ import { revisionEquals, type LocalRevision } from "./identities";
 export function createQueryRegistry() {
   const groups = new Map<string, QueryGroup<unknown>>();
 
+  async function refreshAccounts(
+    accountIds: Iterable<string>,
+    options?: { conversationIds?: ReadonlySet<string> },
+  ) {
+    const target = new Set(accountIds);
+    if (target.size === 0) return;
+    const conversationIds = options?.conversationIds;
+    await Promise.all(
+      [...groups.values()]
+        .filter((group) => {
+          if (
+            conversationIds &&
+            group.conversationId !== null &&
+            !conversationIds.has(group.conversationId)
+          ) {
+            return false;
+          }
+          if (group.accountIds === null) return true;
+          for (const id of target) {
+            if (group.accountIds.has(id)) return true;
+          }
+          return false;
+        })
+        .map((group) => group.refresh()),
+    );
+  }
+
   return {
     observe<T>(
       key: string,
@@ -37,56 +64,13 @@ export function createQueryRegistry() {
     async refreshKey(key: string) {
       await groups.get(key)?.refresh();
     },
-    async refreshPrefix(prefix: string) {
-      await Promise.all(
-        [...groups.entries()]
-          .filter(([key]) => key.startsWith(prefix))
-          .map(([, group]) => group.refresh()),
-      );
-    },
     async refreshAccount(
       accountId: string,
       options?: { conversationIds?: ReadonlySet<string> },
     ) {
-      const conversationIds = options?.conversationIds;
-      await Promise.all(
-        [...groups.values()]
-          .filter(
-            (group) =>
-              (group.accountIds === null || group.accountIds.has(accountId)) &&
-              (!conversationIds ||
-                group.conversationId === null ||
-                conversationIds.has(group.conversationId)),
-          )
-          .map((group) => group.refresh()),
-      );
+      await refreshAccounts([accountId], options);
     },
-    async refreshAccounts(
-      accountIds: Iterable<string>,
-      options?: { conversationIds?: ReadonlySet<string> },
-    ) {
-      const target = new Set(accountIds);
-      if (target.size === 0) return;
-      const conversationIds = options?.conversationIds;
-      await Promise.all(
-        [...groups.values()]
-          .filter((group) => {
-            if (
-              conversationIds &&
-              group.conversationId !== null &&
-              !conversationIds.has(group.conversationId)
-            ) {
-              return false;
-            }
-            if (group.accountIds === null) return true;
-            for (const id of target) {
-              if (group.accountIds.has(id)) return true;
-            }
-            return false;
-          })
-          .map((group) => group.refresh()),
-      );
-    },
+    refreshAccounts,
     async refreshAll() {
       await Promise.all([...groups.values()].map((group) => group.refresh()));
     },
@@ -123,11 +107,10 @@ type MutableHandle<T> = {
 
 type GroupLoadState =
   | { status: "idle" }
-  | { status: "loading"; read: number; promise: Promise<void> }
+  | { status: "loading"; read: number }
   | {
       status: "loading_with_follow_up";
       read: number;
-      promise: Promise<void>;
       followUp: Promise<void>;
       resolveFollowUp: () => void;
       rejectFollowUp: (error: unknown) => void;
@@ -143,24 +126,18 @@ function createGroup<T>(
   const handles = new Set<MutableHandle<T>>();
   let latestRead = 0;
   let loadState: GroupLoadState = { status: "idle" };
-  let publishedData: string | null = null;
-  // A late observer of a loaded query starts from its last ready snapshot
-  // instead of waiting for its own read.
-  let settled: QuerySnapshot<T> | null = null;
+  let lastPublishedJson: string | null = null;
+  let lastReadySnapshot: QuerySnapshot<T> | null = null;
 
   async function runLoad(read: number) {
     try {
       const loaded = await load();
       if (read !== latestRead) return;
-      // The revision is database-wide, so most refreshes follow unrelated
-      // writes; skip republishing identical data. Query data is plain schema
-      // data (no Map, Set, or Date), so comparing its JSON form is faithful.
-      // Cross-query comparisons need proof the same data was checked again.
-      const data = JSON.stringify(
+      const serializedPayload = JSON.stringify(
         publishRevisionChanges ? loaded : loaded.data,
       );
-      const unchanged = data === publishedData;
-      publishedData = data;
+      const unchanged = serializedPayload === lastPublishedJson;
+      lastPublishedJson = serializedPayload;
       const snapshot: QuerySnapshot<T> = {
         status: "ready",
         revision: loaded.revision,
@@ -168,16 +145,15 @@ function createGroup<T>(
         refreshing: false,
         error: null,
       };
-      settled = snapshot;
+      lastReadySnapshot = snapshot;
       for (const handle of handles) {
         if (unchanged && handle.getSnapshot().status === "ready") continue;
         handle.publish(snapshot);
       }
     } catch {
       if (read !== latestRead) return;
-      // A late observer should load rather than start in the error state.
-      settled = null;
-      publishedData = null;
+      lastReadySnapshot = null;
+      lastPublishedJson = null;
       for (const handle of handles) {
         const current = handle.getSnapshot();
         handle.publish({
@@ -205,14 +181,10 @@ function createGroup<T>(
       resolveFollowUp();
       return;
     }
-    // Start the queued follow-up synchronously before this load's promise
-    // resolves so no caller can observe an idle gap and launch a second load.
     const next = startLoad();
     next.then(resolveFollowUp, rejectFollowUp);
   }
 
-  // A caller waits for the load in flight plus at most one load that starts
-  // after its request, never for refreshes requested later.
   function refresh(): Promise<void> {
     if (handles.size === 0) return Promise.resolve();
     if (loadState.status === "idle") return startLoad();
@@ -226,7 +198,6 @@ function createGroup<T>(
       loadState = {
         status: "loading_with_follow_up",
         read: loadState.read,
-        promise: loadState.promise,
         followUp,
         resolveFollowUp,
         rejectFollowUp,
@@ -243,15 +214,8 @@ function createGroup<T>(
       }
     }
     const read = ++latestRead;
-    const loadingState: Extract<GroupLoadState, { status: "loading" }> = {
-      status: "loading",
-      read,
-      promise: Promise.resolve(),
-    };
-    loadState = loadingState;
-    const promise = runLoad(read);
-    loadingState.promise = promise;
-    return promise;
+    loadState = { status: "loading", read };
+    return runLoad(read);
   }
 
   return {
@@ -259,7 +223,7 @@ function createGroup<T>(
     conversationId,
     handles,
     observe() {
-      const handle = createHandle<T>(settled);
+      const handle = createHandle<T>(lastReadySnapshot);
       handles.add(handle);
       refresh().catch(() => undefined);
       return {
@@ -319,7 +283,6 @@ function snapshotEquals<T>(left: QuerySnapshot<T>, right: QuerySnapshot<T>) {
   if (left.status !== right.status) return false;
   if (left.refreshing !== right.refreshing) return false;
   if ((left.error?.code ?? null) !== (right.error?.code ?? null)) return false;
-  // Runtime query state can change without a database write.
   if (left.revision && right.revision) {
     return (
       revisionEquals(left.revision, right.revision) && left.data === right.data

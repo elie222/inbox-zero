@@ -22,7 +22,6 @@ import type {
   OperationState,
   OperationStatus,
   PreparedOperation,
-  TargetOutcome,
 } from "../operations";
 import type {
   ContactSuggestion,
@@ -33,15 +32,16 @@ import type {
   MailboxCountsQuery,
   MailboxCountsView,
   MailboxView,
-  QuerySnapshot,
 } from "../queries";
 import type {
   BodyObservation,
   ConversationMembershipPage,
   ProviderChange,
   SyncPage,
+  SyncPosition,
 } from "../sync";
 import type { MessageAttachmentDescriptor, MessageMetadata } from "../messages";
+import type { ExecutionResult } from "./operation-executor";
 
 export type ConversationPage = {
   after: string | null;
@@ -113,11 +113,7 @@ export type ClaimedWork =
       jobId: string;
       accountId: string;
       session: AccountSession;
-      position: {
-        streamId: string;
-        generation: string;
-        checkpoint: string | null;
-      };
+      position: SyncStreamPosition;
     }
   | {
       kind: "prepare";
@@ -149,11 +145,7 @@ export type ClaimedWork =
       page: string | null;
     };
 
-export type SyncStreamPosition = {
-  streamId: string;
-  generation: string;
-  checkpoint: string | null;
-};
+export type SyncStreamPosition = SyncPosition;
 
 export type BootstrapScan = {
   accountId: string;
@@ -453,22 +445,7 @@ export interface MailStore {
   settleAttempt(input: {
     attemptId: string;
     operation: PreparedOperation;
-    result:
-      | {
-          status: "confirmed";
-          receiptId: string | null;
-          observations: ProviderChange[];
-          bodies?: BodyObservation[];
-          targets: TargetOutcome[];
-        }
-      | { status: "accepted"; receiptId: string; retryAfterMs: number }
-      | {
-          status: "not_dispatched";
-          reason: "throttled" | "blocked_auth" | "unavailable";
-          retryAfterMs: number | null;
-        }
-      | { status: "rejected"; code: string; targets: TargetOutcome[] }
-      | { status: "uncertain"; receiptId: string | null };
+    result: ExecutionResult;
   }): Promise<
     { status: "committed"; revision: LocalRevision } | { status: "stale" }
   >;
@@ -489,5 +466,3 @@ export interface MailStore {
     seenMessageIds: string[];
   }): Promise<LocalRevision>;
 }
-
-export type { QuerySnapshot };

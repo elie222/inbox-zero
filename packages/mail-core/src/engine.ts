@@ -10,12 +10,13 @@ import type {
   SaveDraft,
   SubmitSend,
 } from "./drafts";
-import type {
-  ConversationKey,
-  DraftKey,
-  LocalRevision,
-  MessageKey,
-  OperationKey,
+import {
+  messageKeyEquals,
+  type ConversationKey,
+  type DraftKey,
+  type LocalRevision,
+  type MessageKey,
+  type OperationKey,
 } from "./identities";
 import { HELD_SEND_CANCEL_TIMEOUT_MS, type OperationState } from "./operations";
 import {
@@ -407,21 +408,9 @@ export function createMailEngine(input: {
       return store.getDiagnostics(accountId);
     },
     async purgeAccount(accountId) {
-      accountPurgeEpochs.set(
-        accountId,
-        (accountPurgeEpochs.get(accountId) ?? 0) + 1,
-      );
-      beginAccountPurge(accountId);
-      stopSyncLane(accountId);
-      idleCatchUpGates.delete(accountId);
-      forgetRemoteSearches(accountId);
-      try {
-        const revision = await store.purgeAccount(accountId);
-        await queries.refreshAccount(accountId);
-        return revision;
-      } finally {
-        endAccountPurge(accountId);
-      }
+      const revision = await purgeAccountState(accountId);
+      await queries.refreshAccount(accountId);
+      return revision;
     },
     async retainAccounts(accountIds) {
       // An empty list is never a real account set, so it must not wipe the device.
@@ -431,20 +420,8 @@ export function createMailEngine(input: {
       const purgedAccountIds: string[] = [];
       for (const account of accounts) {
         if (retained.has(account.accountId)) continue;
-        accountPurgeEpochs.set(
-          account.accountId,
-          (accountPurgeEpochs.get(account.accountId) ?? 0) + 1,
-        );
-        beginAccountPurge(account.accountId);
-        stopSyncLane(account.accountId);
-        idleCatchUpGates.delete(account.accountId);
-        forgetRemoteSearches(account.accountId);
-        try {
-          await store.purgeAccount(account.accountId);
-          purgedAccountIds.push(account.accountId);
-        } finally {
-          endAccountPurge(account.accountId);
-        }
+        await purgeAccountState(account.accountId);
+        purgedAccountIds.push(account.accountId);
       }
       if (purgedAccountIds.length > 0) {
         await queries.refreshAccounts(purgedAccountIds);
@@ -570,34 +547,20 @@ export function createMailEngine(input: {
             continue;
           return;
         }
-        if (work.kind === "command") {
-          const result = await executor.execute({
-            operation: work.operation,
-            attemptId: work.attemptId,
-            signal: signal ?? new AbortController().signal,
-          });
-          const settled = await store.settleAttempt({
-            attemptId: work.attemptId,
-            operation: work.operation,
-            result,
-          });
-          if (settled.status === "committed") noteSettledMessages(result);
-          if (
-            settled.status !== "stale" &&
-            result.status === "not_dispatched" &&
-            result.reason === "blocked_auth"
-          ) {
-            await noteConnection(work.operation.key.accountId, "blocked_auth");
-          }
-          await queries.refreshAccount(work.operation.key.accountId);
-          continue;
-        }
-        if (work.kind === "inspect") {
-          const result = await executor.inspect({
-            operation: work.operation,
-            receiptId: work.receiptId,
-            signal: signal ?? new AbortController().signal,
-          });
+        if (work.kind === "command" || work.kind === "inspect") {
+          const callSignal = signal ?? new AbortController().signal;
+          const result =
+            work.kind === "command"
+              ? await executor.execute({
+                  operation: work.operation,
+                  attemptId: work.attemptId,
+                  signal: callSignal,
+                })
+              : await executor.inspect({
+                  operation: work.operation,
+                  receiptId: work.receiptId,
+                  signal: callSignal,
+                });
           const settled = await store.settleAttempt({
             attemptId: work.attemptId,
             operation: work.operation,
@@ -730,10 +693,8 @@ export function createMailEngine(input: {
             updateSearchHydration(
               work.keys.filter(
                 (key) =>
-                  !unavailableKeys.some(
-                    (unavailable) =>
-                      unavailable.accountId === key.accountId &&
-                      unavailable.messageId === key.messageId,
+                  !unavailableKeys.some((unavailable) =>
+                    messageKeyEquals(unavailable, key),
                   ),
               ),
               "ready",
@@ -778,6 +739,18 @@ export function createMailEngine(input: {
               current.state.pendingPage === work.page
             );
           };
+          const failSearchJob = async (error: unknown): Promise<never> => {
+            if (isCurrentSearch()) {
+              const active = remoteSearches.get(searchKey);
+              if (active) active.state = { status: "failed" };
+            }
+            await store.completeJob({
+              jobId: work.jobId,
+              attemptId: work.attemptId,
+            });
+            await queries.refreshAccount(work.accountId);
+            throw error;
+          };
           const searched = await source
             .search({
               session: work.session,
@@ -787,18 +760,7 @@ export function createMailEngine(input: {
               page: work.page,
               pageSize: 50,
             })
-            .catch(async (error) => {
-              if (isCurrentSearch()) {
-                const current = remoteSearches.get(searchKey);
-                if (current) current.state = { status: "failed" };
-              }
-              await store.completeJob({
-                jobId: work.jobId,
-                attemptId: work.attemptId,
-              });
-              await queries.refreshAccount(work.accountId);
-              throw error;
-            });
+            .catch(failSearchJob);
           const current = isCurrentSearch()
             ? remoteSearches.get(searchKey)
             : undefined;
@@ -820,18 +782,7 @@ export function createMailEngine(input: {
                   keys: searched.value.matches,
                   purpose: "body",
                 })
-                .catch(async (error) => {
-                  if (isCurrentSearch()) {
-                    const active = remoteSearches.get(searchKey);
-                    if (active) active.state = { status: "failed" };
-                  }
-                  await store.completeJob({
-                    jobId: work.jobId,
-                    attemptId: work.attemptId,
-                  });
-                  await queries.refreshAccount(work.accountId);
-                  throw error;
-                });
+                .catch(failSearchJob);
             }
           }
           if (
@@ -1226,13 +1177,9 @@ export function createMailEngine(input: {
       let outcome: SyncLaneOutcome = "running";
       const timeout = setTimeout(() => {
         if (outcome !== "running") return;
-        // Far more wall time than the timeout means the device slept or the
-        // process was frozen mid-request. The lane restarts without a report
-        // or backoff, since its connection is likely gone, not hung.
-        outcome =
-          runtime.nowMs() - startedAtMs > 2 * syncLaneTimeoutMs
-            ? "slept"
-            : "timed_out";
+        const deviceSlept =
+          runtime.nowMs() - startedAtMs > 2 * syncLaneTimeoutMs;
+        outcome = deviceSlept ? "slept" : "timed_out";
         abort.abort();
       }, syncLaneTimeoutMs);
       // The lane settles on abort even if a request ignores the signal.
@@ -1259,7 +1206,6 @@ export function createMailEngine(input: {
       const lane: Extract<SyncLaneState, { status: "running" }> = {
         status: "running",
         laneId,
-        abort,
         stop() {
           outcome = "stopped";
           clearTimeout(timeout);
@@ -1901,7 +1847,7 @@ export function createMailEngine(input: {
   }
 
   function noteSettledMessages(result: ExecutionResult) {
-    if (result.status !== "confirmed") return;
+    if (result.status !== "confirmed" || openChangeReads.size === 0) return;
     settledCommandCount += 1;
     const keys = [
       ...result.targets
@@ -2132,6 +2078,12 @@ export function createMailEngine(input: {
       }
       return "paused";
     }
+    if (
+      page.page.entries.length === 0 &&
+      page.page.nextCursor === (account.assistantCursor ?? null)
+    ) {
+      return "caught_up";
+    }
     await store.applyAssistantEntries({
       accountId: session.accountId,
       cursor: page.page.nextCursor,
@@ -2182,9 +2134,25 @@ export function createMailEngine(input: {
     }
   }
 
+  async function purgeAccountState(accountId: string) {
+    accountPurgeEpochs.set(
+      accountId,
+      (accountPurgeEpochs.get(accountId) ?? 0) + 1,
+    );
+    beginAccountPurge(accountId);
+    stopSyncLane(accountId);
+    idleCatchUpGates.delete(accountId);
+    forgetRemoteSearches(accountId);
+    try {
+      return await store.purgeAccount(accountId);
+    } finally {
+      endAccountPurge(accountId);
+    }
+  }
+
   async function noteConnection(
     accountId: string,
-    status: string,
+    status: SourceConnectionStatus,
     missingFolderPriority?: ScopeDescriptor["priority"],
   ) {
     if (missingFolderPriority === "low") return;
@@ -2196,8 +2164,16 @@ export function createMailEngine(input: {
   }
 }
 
+type SourceConnectionStatus =
+  | "ok"
+  | "page"
+  | "paused"
+  | "blocked_auth"
+  | "reset_required"
+  | "unsupported";
+
 const CONNECTION_BY_SOURCE_STATUS: Partial<
-  Record<string, "ready" | "offline" | "blocked_auth">
+  Record<SourceConnectionStatus, "ready" | "offline" | "blocked_auth">
 > = {
   blocked_auth: "blocked_auth",
   paused: "offline",
@@ -2211,7 +2187,6 @@ type SyncLaneState =
   | {
       status: "running";
       laneId: number;
-      abort: AbortController;
       done: Promise<void>;
       stop(): void;
     }
