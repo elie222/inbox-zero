@@ -220,9 +220,10 @@ describe("OAuth grant replacement", () => {
           1000,
       );
       expect(connection.refreshToken).toBe("old-account-refresh");
-      await expect(getAuthToken(atomic)).rejects.toThrow("reconnect");
-      expect(refreshAuthorization).toHaveBeenCalledTimes(1);
       expect(clearOwnedLock).toHaveBeenCalledTimes(1);
+      await expect(getAuthToken(atomic)).rejects.toThrow("in progress");
+      expect(refreshAuthorization).toHaveBeenCalledTimes(1);
+      expect(clearOwnedLock).toHaveBeenCalledTimes(2);
     } finally {
       fetchMock.mockRestore();
       timeout.mockRestore();
@@ -303,6 +304,79 @@ describe("OAuth grant replacement", () => {
     });
     await expect(getAuthToken(atomic)).rejects.toThrow("reconnect");
     expect(prisma.mcpIntegration.update).not.toHaveBeenCalled();
+  });
+
+  it("recovers a lost response after a restart without extending the retry window", async () => {
+    connection = {
+      ...connection,
+      accessToken: null,
+      expiresAt: new Date(Date.now() - 30_000),
+    };
+    vi.mocked(refreshAuthorization).mockResolvedValueOnce({
+      access_token: "new-access",
+      refresh_token: "replacement",
+      expires_in: 900,
+      token_type: "Bearer",
+    });
+    await expect(getAuthToken(atomic)).resolves.toBe("new-access");
+    expect(connection.refreshToken).toBe("replacement");
+    expect(refreshAuthorization).toHaveBeenCalledTimes(1);
+  });
+
+  it("does not start a third exchange when the recovery response is also lost", async () => {
+    connection = {
+      ...connection,
+      accessToken: null,
+      expiresAt: new Date(Date.now() - 30_000),
+    };
+    vi.mocked(refreshAuthorization).mockRejectedValueOnce(
+      new Error("lost response"),
+    );
+    await expect(getAuthToken(atomic)).rejects.toThrow("lost response");
+    await expect(getAuthToken(atomic)).rejects.toThrow("reconnect");
+    expect(refreshAuthorization).toHaveBeenCalledTimes(1);
+  });
+
+  it("does not send a retired grant after the provider recovery window", async () => {
+    connection = {
+      ...connection,
+      accessToken: null,
+      expiresAt: new Date(Date.now() - 125_000),
+      updatedAt: new Date(),
+    };
+    await expect(getAuthToken(atomic)).rejects.toThrow("reconnect");
+    expect(connection.isActive).toBe(false);
+    expect(refreshAuthorization).not.toHaveBeenCalled();
+  });
+
+  it("handles a pause between reading and claiming a grant", async () => {
+    prisma.mcpConnection.update.mockRejectedValueOnce(
+      new Prisma.PrismaClientKnownRequestError("row moved", {
+        code: "P2025",
+        clientVersion: "test",
+      }),
+    );
+    await expect(getAuthToken(atomic)).rejects.toThrow("paused");
+    expect(refreshAuthorization).not.toHaveBeenCalled();
+  });
+
+  it("does not retry if the recovery claim itself took too long", async () => {
+    vi.useFakeTimers();
+    try {
+      connection = {
+        ...connection,
+        accessToken: null,
+        expiresAt: new Date(Date.now() - 30_000),
+      };
+      prisma.mcpConnection.update.mockImplementationOnce(() => {
+        vi.setSystemTime(Date.now() + 20_000);
+        return Promise.resolve({ updatedAt: new Date() }) as never;
+      });
+      await expect(getAuthToken(atomic)).rejects.toThrow("reconnect");
+      expect(refreshAuthorization).not.toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("stops renewing a stalled write without replaying the old grant", async () => {

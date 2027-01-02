@@ -237,10 +237,8 @@ async function getValidAccessToken({
     connection?.refreshToken &&
     !connection.accessToken
   ) {
-    const pending = pendingRefreshes.get(connection.id);
-    if (pending) return pending;
-    throw new Error(
-      "MCP token refresh in progress. Retry or reconnect if it persists.",
+    return refreshOnce(connection.id, () =>
+      refreshOAuthTokens({ integration, emailAccountId }),
     );
   }
   if (!connection?.accessToken) {
@@ -282,6 +280,9 @@ const REFRESH_LOCK_SECONDS = 30;
 const REFRESH_TIMEOUT_MS = 20_000;
 // Stop waiting and renewing even if a version-guarded database write stalls.
 const REFRESH_OPERATION_MS = 60_000;
+const RETRY_AFTER_MS = REFRESH_TIMEOUT_MS + 5000;
+const RETRY_CUTOFF_MS = 60_000 - REFRESH_TIMEOUT_MS;
+const STALE_CLAIM_MS = 2 * REFRESH_OPERATION_MS;
 const RELEASE_TIMEOUT_MS = 1000;
 const pendingRefreshes = new Map<string, Promise<string>>();
 
@@ -434,6 +435,28 @@ async function refreshOAuthTokens({
     );
   }
 
+  // Atomic Mail can return the same replacement for 60s after rotation.
+  // Wait out the first request and leave 20s for transport. A second claim
+  // consumes that one retry, even if its owner also crashes.
+  const recovering = !!deadline && !connection.accessToken;
+  const startedAt = connection.expiresAt?.getTime();
+  if (recovering) {
+    const age = Date.now() - (startedAt ?? connection.updatedAt.getTime());
+    if (age >= STALE_CLAIM_MS) {
+      await deactivateConnection({
+        connectionId: connection.id,
+        emailAccountId,
+        version: connection.updatedAt,
+      });
+      throw new Error("Refresh could not be confirmed. Please reconnect.");
+    }
+    if (!startedAt || age < RETRY_AFTER_MS || age >= RETRY_CUTOFF_MS) {
+      throw new Error(
+        "MCP token refresh in progress. Retry or reconnect if it persists.",
+      );
+    }
+  }
+
   const clientInfo = await getOAuthClient(integration);
   const metadata = await discoverMetadata(integration);
 
@@ -442,35 +465,49 @@ async function refreshOAuthTokens({
   const identity = { id: connection.id, emailAccountId };
   let version: Date | undefined;
   if (deadline) {
-    // Claim the grant before sending it. A Redis lease may expire while the
-    // rotated credentials are still being saved. A missing access token
-    // prevents another worker from replaying the old refresh token.
-    if (!connection.accessToken)
-      throw new Error("MCP token refresh in progress. Please retry.");
+    // While accessToken is null, expiresAt records when we first claimed
+    // the grant. Unlike updatedAt, pausing cannot move this timestamp.
     deadline.throwIfAborted();
-    const claimed = await prisma.mcpConnection.update({
-      where: {
-        ...identity,
-        updatedAt: connection.updatedAt,
-        isActive: true,
-        accessToken: { not: null },
-      },
-      data: { accessToken: null },
-      select: { updatedAt: true },
-    });
+    const claimed = await prisma.mcpConnection
+      .update({
+        where: {
+          ...identity,
+          updatedAt: connection.updatedAt,
+          isActive: true,
+          accessToken: recovering ? null : { not: null },
+        },
+        data: { accessToken: null, expiresAt: recovering ? null : new Date() },
+        select: { updatedAt: true },
+      })
+      .catch((error) => {
+        if (!isNotFoundError(error)) throw error;
+        throw new Error(
+          "MCP connection paused, changed or already refreshing. Please retry.",
+        );
+      });
     version = claimed.updatedAt;
   }
   const fetchFn = getMcpFetch(integration);
+  const checkRetryWindow = () => {
+    if (
+      recovering &&
+      (!startedAt || Date.now() - startedAt >= RETRY_CUTOFF_MS)
+    ) {
+      throw new Error("Refresh retry window expired. Please reconnect.");
+    }
+  };
   let rotationPossible = false;
   let tokens: OAuthTokens;
   try {
     deadline?.throwIfAborted();
+    checkRetryWindow();
     tokens = await refreshAuthorization(metadata.token_endpoint, {
       metadata,
       clientInformation: clientInfo,
       refreshToken: connection.refreshToken,
       fetchFn: deadline
         ? async (url, init) => {
+            checkRetryWindow();
             rotationPossible = true;
             const response = await (fetchFn ?? fetch)(url, {
               ...init,
@@ -519,12 +556,15 @@ async function refreshOAuthTokens({
         `The ${integration.displayName} connection is no longer authorized. Please reconnect.`,
       );
     }
-    if (version && !rotationPossible) {
+    if (version && !recovering && !rotationPossible) {
       // Only release our own claim. An ambiguous timeout needs a reconnect.
       await prisma.mcpConnection
         .update({
           where: { ...identity, updatedAt: version, accessToken: null },
-          data: { accessToken: connection.accessToken },
+          data: {
+            accessToken: connection.accessToken,
+            expiresAt: connection.expiresAt,
+          },
         })
         .catch((failure) =>
           logger.warn("Could not release MCP refresh claim", {
