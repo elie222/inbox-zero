@@ -188,13 +188,13 @@ describe("OAuth grant replacement", () => {
     }
   });
 
-  it("cancels the token request before the refresh lock expires", async () => {
+  it("retries a timed-out request once with a fresh deadline under the same lock", async () => {
     vi.mocked(acquireOwnedLock).mockResolvedValue("owner");
     vi.mocked(clearOwnedLock).mockResolvedValue(true);
     const request = new AbortController();
     const timeout = vi
       .spyOn(AbortSignal, "timeout")
-      .mockReturnValue(request.signal);
+      .mockReturnValueOnce(request.signal);
     const fetchMock = vi
       .spyOn(globalThis, "fetch")
       .mockImplementation(async (_, init) => {
@@ -209,21 +209,18 @@ describe("OAuth grant replacement", () => {
       },
     );
     try {
-      await expect(
-        getAuthToken({
-          integration: { ...MCP_INTEGRATIONS.atomicmail, isCustom: false },
-          emailAccountId: "mailbox-1",
-        }),
-      ).rejects.toThrow("refresh deadline");
+      await expect(getAuthToken(atomic)).resolves.toBe(
+        "refreshed-old-account-access",
+      );
+      expect(request.signal.aborted).toBe(true);
       expect(timeout.mock.calls[0][0]).toBeLessThan(
         vi.mocked(acquireOwnedLock).mock.calls[0][0].processingTtlSeconds *
           1000,
       );
       expect(connection.refreshToken).toBe("old-account-refresh");
       expect(clearOwnedLock).toHaveBeenCalledTimes(1);
-      await expect(getAuthToken(atomic)).rejects.toThrow("in progress");
-      expect(refreshAuthorization).toHaveBeenCalledTimes(1);
-      expect(clearOwnedLock).toHaveBeenCalledTimes(2);
+      expect(refreshAuthorization).toHaveBeenCalledTimes(2);
+      expect(acquireOwnedLock).toHaveBeenCalledTimes(1);
     } finally {
       fetchMock.mockRestore();
       timeout.mockRestore();
@@ -304,6 +301,82 @@ describe("OAuth grant replacement", () => {
     });
     await expect(getAuthToken(atomic)).rejects.toThrow("reconnect");
     expect(prisma.mcpIntegration.update).not.toHaveBeenCalled();
+  });
+
+  it("does not submit a refresh 45 seconds after the claim or deactivate it early", async () => {
+    connection = {
+      ...connection,
+      accessToken: null,
+      expiresAt: new Date(Date.now() - 45_000),
+    };
+    await expect(getAuthToken(atomic)).rejects.toThrow("in progress");
+    expect(refreshAuthorization).not.toHaveBeenCalled();
+    expect(prisma.mcpConnection.update).not.toHaveBeenCalled();
+    expect(connection.isActive).toBe(true);
+  });
+
+  it.each([
+    503, 429,
+  ])("handles HTTP %i without replaying a rate-limited request", async (status) => {
+    const transport = vi
+      .spyOn(globalThis, "fetch")
+      .mockResolvedValueOnce(new Response("", { status }));
+    vi.mocked(refreshAuthorization)
+      .mockImplementationOnce(async (url, options) => {
+        await options.fetchFn?.(url);
+        throw new Error("upstream error");
+      })
+      .mockResolvedValueOnce({
+        access_token: "new-access",
+        refresh_token: "replacement",
+        expires_in: 900,
+        token_type: "Bearer",
+      });
+    try {
+      if (status === 429) {
+        await expect(getAuthToken(atomic)).rejects.toThrow("upstream error");
+        expect(refreshAuthorization).toHaveBeenCalledTimes(1);
+        expect(connection.accessToken).toBe("old-account-access");
+      } else {
+        await expect(getAuthToken(atomic)).resolves.toBe("new-access");
+        expect(refreshAuthorization).toHaveBeenCalledTimes(2);
+        expect(connection.refreshToken).toBe("replacement");
+      }
+    } finally {
+      transport.mockRestore();
+    }
+  });
+
+  it.each([
+    true,
+    false,
+  ])("bounds transport retries when the grant changes: %s", async (changed) => {
+    const transport = vi
+      .spyOn(globalThis, "fetch")
+      .mockImplementation(async () => {
+        if (changed)
+          connection = {
+            ...connection,
+            updatedAt: new Date(900),
+            accessToken: "other-access",
+            refreshToken: "other-refresh",
+          };
+        throw new Error("offline");
+      });
+    vi.mocked(refreshAuthorization).mockImplementation(async (url, options) => {
+      await options.fetchFn?.(url);
+      throw new Error("missing transport");
+    });
+    try {
+      await expect(getAuthToken(atomic)).rejects.toThrow(
+        changed ? "changed" : "offline",
+      );
+      expect(transport).toHaveBeenCalledTimes(changed ? 1 : 2);
+      if (changed) expect(connection.refreshToken).toBe("other-refresh");
+      expect(acquireOwnedLock).toHaveBeenCalledTimes(1);
+    } finally {
+      transport.mockRestore();
+    }
   });
 
   it("recovers a lost response after a restart without extending the retry window", async () => {

@@ -397,9 +397,11 @@ async function acquireBeforeDeadline(key: string, deadline: number) {
 async function refreshOAuthTokens({
   integration,
   emailAccountId,
+  retryClaim,
 }: {
   integration: ResolvedMcpIntegration;
   emailAccountId: string;
+  retryClaim?: { id: string; version: Date };
 }): Promise<string> {
   const deadline = integration.oauthConfig?.serializeRefresh
     ? AbortSignal.timeout(REFRESH_TIMEOUT_MS)
@@ -439,6 +441,14 @@ async function refreshOAuthTokens({
   // Wait out the first request and leave 20s for transport. A second claim
   // consumes that one retry, even if its owner also crashes.
   const recovering = !!deadline && !connection.accessToken;
+  if (
+    retryClaim &&
+    (!recovering ||
+      connection.id !== retryClaim.id ||
+      connection.updatedAt.getTime() !== retryClaim.version.getTime())
+  ) {
+    throw new Error("MCP connection changed during refresh. Please retry.");
+  }
   const startedAt = connection.expiresAt?.getTime();
   if (recovering) {
     const age = Date.now() - (startedAt ?? connection.updatedAt.getTime());
@@ -450,7 +460,12 @@ async function refreshOAuthTokens({
       });
       throw new Error("Refresh could not be confirmed. Please reconnect.");
     }
-    if (!startedAt || age < RETRY_AFTER_MS || age >= RETRY_CUTOFF_MS) {
+    if (
+      !startedAt ||
+      age < 0 ||
+      (!retryClaim && age < RETRY_AFTER_MS) ||
+      age >= RETRY_CUTOFF_MS
+    ) {
       throw new Error(
         "MCP token refresh in progress. Retry or reconnect if it persists.",
       );
@@ -497,6 +512,7 @@ async function refreshOAuthTokens({
     }
   };
   let rotationPossible = false;
+  let transientFailure = false;
   let tokens: OAuthTokens;
   try {
     deadline?.throwIfAborted();
@@ -509,12 +525,14 @@ async function refreshOAuthTokens({
         ? async (url, init) => {
             checkRetryWindow();
             rotationPossible = true;
+            transientFailure = true;
             const response = await (fetchFn ?? fetch)(url, {
               ...init,
               signal: init?.signal
                 ? AbortSignal.any([deadline, init.signal])
                 : deadline,
             });
+            transientFailure = response.status >= 500;
             if (response.status === 429) rotationPossible = false;
             return response;
           }
@@ -555,6 +573,16 @@ async function refreshOAuthTokens({
       throw new Error(
         `The ${integration.displayName} connection is no longer authorized. Please reconnect.`,
       );
+    }
+    // A settled transport failure can use the single recovery attempt now.
+    // Re-read and claim the exact same version under the existing lock.
+    if (version && !recovering && !retryClaim && transientFailure) {
+      await new Promise((resolve) => setTimeout(resolve, 250));
+      return refreshOAuthTokens({
+        integration,
+        emailAccountId,
+        retryClaim: { id: connection.id, version },
+      });
     }
     if (version && !recovering && !rotationPossible) {
       // Only release our own claim. An ambiguous timeout needs a reconnect.
