@@ -297,12 +297,16 @@ describe("backend mailbox source", () => {
   ])("treats $name as a missing attachment without retrying", async ({
     json,
   }) => {
+    let calls = 0;
     const source = createBackendMailboxSource({
       accountId: "acc-1",
-      request: async () => ({
-        status: 404,
-        json,
-      }),
+      request: async () => {
+        calls += 1;
+        return {
+          status: 404,
+          json,
+        };
+      },
     });
     await expect(
       source.readAttachment({
@@ -315,6 +319,7 @@ describe("backend mailbox source", () => {
     ).resolves.toEqual({
       status: "not_found",
     });
+    expect(calls).toBe(1);
   });
 });
 

@@ -11,6 +11,33 @@ import { revisionEquals, type LocalRevision } from "./identities";
 export function createQueryRegistry() {
   const groups = new Map<string, QueryGroup<unknown>>();
 
+  async function refreshAccounts(
+    accountIds: Iterable<string>,
+    options?: { conversationIds?: ReadonlySet<string> },
+  ) {
+    const target = new Set(accountIds);
+    if (target.size === 0) return;
+    const conversationIds = options?.conversationIds;
+    await Promise.all(
+      [...groups.values()]
+        .filter((group) => {
+          if (
+            conversationIds &&
+            group.conversationId !== null &&
+            !conversationIds.has(group.conversationId)
+          ) {
+            return false;
+          }
+          if (group.accountIds === null) return true;
+          for (const id of target) {
+            if (group.accountIds.has(id)) return true;
+          }
+          return false;
+        })
+        .map((group) => group.refresh()),
+    );
+  }
+
   return {
     observe<T>(
       key: string,
@@ -41,34 +68,9 @@ export function createQueryRegistry() {
       accountId: string,
       options?: { conversationIds?: ReadonlySet<string> },
     ) {
-      await this.refreshAccounts([accountId], options);
+      await refreshAccounts([accountId], options);
     },
-    async refreshAccounts(
-      accountIds: Iterable<string>,
-      options?: { conversationIds?: ReadonlySet<string> },
-    ) {
-      const target = new Set(accountIds);
-      if (target.size === 0) return;
-      const conversationIds = options?.conversationIds;
-      await Promise.all(
-        [...groups.values()]
-          .filter((group) => {
-            if (
-              conversationIds &&
-              group.conversationId !== null &&
-              !conversationIds.has(group.conversationId)
-            ) {
-              return false;
-            }
-            if (group.accountIds === null) return true;
-            for (const id of target) {
-              if (group.accountIds.has(id)) return true;
-            }
-            return false;
-          })
-          .map((group) => group.refresh()),
-      );
-    },
+    refreshAccounts,
     async refreshAll() {
       await Promise.all([...groups.values()].map((group) => group.refresh()));
     },

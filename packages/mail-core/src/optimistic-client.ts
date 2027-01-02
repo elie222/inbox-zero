@@ -201,7 +201,7 @@ function applyToConversation(view: ConversationView, pending: PendingChange) {
 }
 
 function conversationId(key: ConversationKey) {
-  return `${key.accountId}\0${key.conversationId}`;
+  return `${key.accountId.length}:${key.accountId}:${key.conversationId}`;
 }
 
 function changeSlot(change: MetadataChange): string {
