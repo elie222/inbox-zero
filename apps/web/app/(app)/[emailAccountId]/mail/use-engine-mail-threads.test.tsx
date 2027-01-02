@@ -13,6 +13,7 @@ import type {
   MailPredicate,
   QuerySnapshot,
 } from "@inboxzero/mail-core/queries";
+import { canDisplayInbox } from "@/utils/mail-engine/mail-ui-policy";
 import type { ThreadsQuery } from "@/utils/threads/validation";
 import { useEngineMailThreads } from "./use-engine-mail-threads";
 
@@ -403,6 +404,16 @@ describe("useEngineMailThreads", () => {
 
     await waitFor(() => expect(result.current.isLoading).toBe(false));
     expect(result.current.isSyncing).toBe(true);
+    expect(result.current.threads).toHaveLength(0);
+    expect(
+      canDisplayInbox({
+        hasAccounts: true,
+        hasSettings: true,
+        searchSettled: true,
+        hasRows: result.current.threads.length > 0,
+        isLoading: result.current.isLoading,
+      }),
+    ).toBe(true);
 
     act(() => {
       snapshot = emptyView("complete");

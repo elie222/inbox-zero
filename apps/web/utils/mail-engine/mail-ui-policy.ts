@@ -2,6 +2,22 @@
 // Kept independent of React, browser, and Node globals so scripts/mail-models/
 // can exhaustively verify them with TLA-ts.
 
+export function canDisplayInbox(input: {
+  hasAccounts: boolean;
+  hasSettings: boolean;
+  searchSettled: boolean;
+  hasRows: boolean;
+  isLoading: boolean;
+}) {
+  // An empty local result can render its syncing state before history finishes.
+  return (
+    input.hasAccounts &&
+    input.hasSettings &&
+    input.searchSettled &&
+    (input.hasRows || !input.isLoading)
+  );
+}
+
 export type OptimisticArchivePhase =
   | "visible"
   | "hiding"
