@@ -23,6 +23,7 @@ import { normalizeGroupItemValue } from "@/utils/group/group-item";
 import { getEmailSearchUrl, getEmailUrlForMessage } from "@/utils/url";
 import { sendSummaryEmailBody } from "./validation";
 import { createEmailProvider } from "@/utils/email/provider";
+import { classifyEmailAccountProviderIssue } from "@/utils/email/provider-health";
 import {
   isGoogleProvider,
   isMicrosoftProvider,
@@ -364,28 +365,50 @@ async function getMessages({
     return [];
   }
 
-  if (!isGoogleProvider(provider) && !isMicrosoftProvider(provider)) {
+  const providerType = isGoogleProvider(provider)
+    ? "google"
+    : isMicrosoftProvider(provider)
+      ? "microsoft"
+      : null;
+
+  if (!providerType) {
     logger.warn("Skipping summary message fetch: unsupported provider", {
       provider,
     });
     return [];
   }
 
-  const emailProvider = await createEmailProvider({
-    emailAccountId,
-    provider,
-    logger,
-  });
+  try {
+    const emailProvider = await createEmailProvider({
+      emailAccountId,
+      provider,
+      logger,
+    });
 
-  const messages: ParsedMessage[] = [];
-  const batchSize = 100;
+    const messages: ParsedMessage[] = [];
+    const batchSize = 100;
 
-  for (let i = 0; i < uniqueMessageIds.length; i += batchSize) {
-    const batch = uniqueMessageIds.slice(i, i + batchSize);
-    messages.push(...(await emailProvider.getMessagesBatch(batch)));
+    for (let i = 0; i < uniqueMessageIds.length; i += batchSize) {
+      const batch = uniqueMessageIds.slice(i, i + batchSize);
+      messages.push(...(await emailProvider.getMessagesBatch(batch)));
+    }
+
+    return messages;
+  } catch (error) {
+    const providerIssue = classifyEmailAccountProviderIssue({
+      error,
+      provider: providerType,
+    });
+    if (providerIssue) {
+      logger.warn("Skipping summary message fetch: provider account issue", {
+        provider,
+        reason: providerIssue.reason,
+      });
+      return [];
+    }
+
+    throw error;
   }
-
-  return messages;
 }
 
 // Immediate and delayed archives are queried separately so each can start from

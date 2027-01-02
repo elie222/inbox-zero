@@ -26,16 +26,26 @@ vi.mock("@/env", async (importOriginal) => {
 });
 
 const {
+  mockCaptureException,
   mockCreateEmailProvider,
   mockCreateUnsubscribeToken,
   mockIsAuthorizedCronOrInternalRequest,
   mockSendSummaryEmail,
 } = vi.hoisted(() => ({
+  mockCaptureException: vi.fn(),
   mockCreateEmailProvider: vi.fn(),
   mockCreateUnsubscribeToken: vi.fn(),
   mockIsAuthorizedCronOrInternalRequest: vi.fn(),
   mockSendSummaryEmail: vi.fn(),
 }));
+
+vi.mock("@/utils/error", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/utils/error")>();
+  return {
+    ...actual,
+    captureException: (...args: unknown[]) => mockCaptureException(...args),
+  };
+});
 
 vi.mock("@/utils/middleware", async () => {
   const {
@@ -479,6 +489,107 @@ describe("summary email route", () => {
         },
       }),
     });
+  });
+
+  it("skips message previews without failing when the account OAuth grant is revoked", async () => {
+    const archivedAt = new Date("2026-06-28T12:00:00.000Z");
+
+    prisma.emailAccount.findUnique
+      .mockResolvedValueOnce({ lastSummaryEmailAt: null })
+      .mockResolvedValueOnce({
+        userId: "user-1",
+        email: "user@example.com",
+        account: {
+          provider: "google",
+          refresh_token: "revoked-refresh-token",
+        },
+      });
+    prisma.rule.findUnique.mockResolvedValue(null);
+    prisma.executedAction.count
+      .mockResolvedValueOnce(1)
+      .mockResolvedValueOnce(0);
+    prisma.executedAction.findMany
+      .mockResolvedValueOnce([
+        {
+          createdAt: archivedAt,
+          executedRule: {
+            messageId: "archived-message-1",
+            threadId: "thread-archived-message-1",
+          },
+          scheduledAction: null,
+        },
+      ])
+      .mockResolvedValueOnce([]);
+    prisma.emailAccount.update.mockResolvedValue({});
+    mockCreateEmailProvider.mockRejectedValueOnce(new Error("invalid_grant"));
+
+    const response = await POST(
+      new NextRequest("http://localhost:3000/api/resend/summary", {
+        method: "POST",
+        body: JSON.stringify({ emailAccountId: "email-account-id" }),
+      }),
+    );
+
+    expect(response.status).toBe(200);
+    expect(mockCaptureException).not.toHaveBeenCalled();
+    expect(mockSendSummaryEmail).toHaveBeenCalledWith({
+      from: expect.any(String),
+      to: "user@example.com",
+      emailProps: expect.objectContaining({
+        archivedEmailCount: 1,
+        archivedEmails: [],
+        coldEmailCount: 0,
+        coldEmailers: [],
+      }),
+    });
+    expect(prisma.emailAccount.update).toHaveBeenCalledWith({
+      where: { id: "email-account-id" },
+      data: { lastSummaryEmailAt: expect.any(Date) },
+    });
+  });
+
+  it("still reports unexpected provider errors with a 500 response", async () => {
+    const archivedAt = new Date("2026-06-28T12:00:00.000Z");
+    const unexpectedError = new Error("Temporary network timeout");
+
+    prisma.emailAccount.findUnique
+      .mockResolvedValueOnce({ lastSummaryEmailAt: null })
+      .mockResolvedValueOnce({
+        userId: "user-1",
+        email: "user@example.com",
+        account: {
+          provider: "google",
+          refresh_token: "refresh-token",
+        },
+      });
+    prisma.rule.findUnique.mockResolvedValue(null);
+    prisma.executedAction.count
+      .mockResolvedValueOnce(1)
+      .mockResolvedValueOnce(0);
+    prisma.executedAction.findMany
+      .mockResolvedValueOnce([
+        {
+          createdAt: archivedAt,
+          executedRule: {
+            messageId: "archived-message-1",
+            threadId: "thread-archived-message-1",
+          },
+          scheduledAction: null,
+        },
+      ])
+      .mockResolvedValueOnce([]);
+    mockCreateEmailProvider.mockRejectedValueOnce(unexpectedError);
+
+    const response = await POST(
+      new NextRequest("http://localhost:3000/api/resend/summary", {
+        method: "POST",
+        body: JSON.stringify({ emailAccountId: "email-account-id" }),
+      }),
+    );
+
+    expect(response.status).toBe(500);
+    expect(mockCaptureException).toHaveBeenCalledWith(unexpectedError);
+    expect(mockSendSummaryEmail).not.toHaveBeenCalled();
   });
 });
 
