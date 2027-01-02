@@ -12,6 +12,7 @@ import type { EmailForLLM } from "@/utils/types";
 import prisma from "@/utils/prisma";
 import { getTodayForLLM, getUserInfoPrompt } from "@/utils/ai/helpers";
 
+const calendarDateSchema = z.iso.date();
 const timeSlotSchema = z.object({
   start: z.string().describe("Start time in format YYYY-MM-DD HH:MM"),
   end: z
@@ -40,6 +41,10 @@ type AvailabilityWindow = { startTime: string; endTime: string };
 
 const MODEL_TIME_FORMAT = "yyyy-MM-dd HH:mm";
 const DEFAULT_MINIMUM_NOTICE_MINUTES = 120;
+// Match the booking page's range and allow a full month of daily checks.
+const MAX_AVAILABILITY_HOURS = 32 * 24;
+const MAX_AVAILABILITY_CHECKS = 32;
+const MAX_CHECKED_INTERVALS = 4096;
 
 export async function aiGetCalendarAvailability({
   emailAccount,
@@ -161,24 +166,29 @@ ${threadContent}
     promptHardening: { trust: "untrusted", level: "full" },
   });
 
-  let result: CalendarAvailabilityContext | null = null;
-  let lastBusyPeriods: BusyPeriod[] = [];
-  let lastAvailabilityWindows: AvailabilityWindow[] | null = null;
+  const analysis: {
+    proposal?: z.infer<typeof schema>;
+    checks: number;
+    error?: string;
+  } = { checks: 0 };
+  const checkedBusyPeriods: BusyPeriod[] = [];
+  let checkedWindows: AvailabilityWindow[] | null = null;
 
   await generateText({
     ...modelOptions,
     instructions: system,
     prompt,
     stopWhen: (result) =>
+      !!analysis.error ||
       result.steps.some((step) =>
         step.toolCalls?.some(
           (call) => call.toolName === "returnSuggestedTimes",
         ),
-      ) || result.steps.length > 5,
+      ) ||
+      result.steps.length > 5,
     tools: {
       checkCalendarAvailability: tool({
-        description:
-          "Check calendar availability across all connected calendars (Google and Microsoft) for meeting requests",
+        description: `Check calendar availability across all connected calendars (Google and Microsoft) for meeting requests. Start each timestamp with YYYY-MM-DD. Check at most ${MAX_AVAILABILITY_HOURS} hours per call and make at most ${MAX_AVAILABILITY_CHECKS} checks.`,
         inputSchema: z.object({
           timeMin: z
             .string()
@@ -188,8 +198,20 @@ ${threadContent}
             .describe("The maximum time to check availability for"),
         }),
         execute: async ({ timeMin, timeMax }) => {
-          const startDate = new Date(timeMin);
-          const endDate = new Date(timeMax);
+          const startDate = parseCalendarBoundary(timeMin);
+          const endDate = parseCalendarBoundary(timeMax);
+          if (!startDate || !endDate || endDate < startDate) {
+            return skipIncompleteAvailability("Invalid calendar date range.");
+          }
+          const rangeMs = endDate.getTime() - startDate.getTime();
+          if (
+            analysis.error ||
+            analysis.checks >= MAX_AVAILABILITY_CHECKS ||
+            rangeMs > MAX_AVAILABILITY_HOURS * 60 * 60 * 1000
+          ) {
+            return skipIncompleteAvailability();
+          }
+          analysis.checks++;
 
           try {
             const busyPeriods = await getUnifiedCalendarAvailability({
@@ -204,8 +226,7 @@ ${threadContent}
               busyPeriods,
             });
 
-            lastBusyPeriods = busyPeriods;
-            lastAvailabilityWindows = defaultAvailabilitySchedule
+            const queryAvailabilityWindows = defaultAvailabilitySchedule
               ? expandWeeklyAvailability({
                   start: startDate,
                   end: endDate,
@@ -214,7 +235,16 @@ ${threadContent}
                 })
               : null;
 
-            const availabilityWindows = lastAvailabilityWindows?.map(
+            const intervalCount =
+              checkedBusyPeriods.length +
+              (checkedWindows?.length ?? 0) +
+              busyPeriods.length +
+              (queryAvailabilityWindows?.length ?? 0);
+            if (analysis.error || intervalCount > MAX_CHECKED_INTERVALS) {
+              return skipIncompleteAvailability();
+            }
+
+            const availabilityWindows = queryAvailabilityWindows?.map(
               (window) => ({
                 start: formatInUserTimezone(
                   new Date(window.startTime),
@@ -229,6 +259,13 @@ ${threadContent}
               }),
             );
 
+            // Each tool response covers one range, but suggestions can span several.
+            checkedBusyPeriods.push(...busyPeriods);
+            if (queryAvailabilityWindows) {
+              checkedWindows ??= [];
+              checkedWindows.push(...queryAvailabilityWindows);
+            }
+
             return availabilityWindows
               ? { busyPeriods, availabilityWindows }
               : { busyPeriods };
@@ -242,28 +279,46 @@ ${threadContent}
         description: "Return suggested times for a meeting",
         inputSchema: schema,
         execute: async (data) => {
-          const suggestedTimes = data.suggestedTimes.filter((slot) =>
-            isAllowedSuggestedSlot({
-              slot,
-              timezone: userTimezone,
-              busyPeriods: lastBusyPeriods,
-              availabilityWindows: lastAvailabilityWindows,
-              currentDate,
-              minimumNoticeMinutes: effectiveMinimumNoticeMinutes,
-            }),
-          );
-
-          result = {
-            ...data,
-            suggestedTimes,
-            timezone: userTimezone,
-          };
+          analysis.proposal = data;
         },
       }),
     },
   });
 
-  return result;
+  // The SDK can run the proposal and calendar checks in the same step.
+  if (!analysis.proposal || analysis.error) return null;
+
+  return {
+    ...analysis.proposal,
+    timezone: userTimezone,
+    suggestedTimes: analysis.proposal.suggestedTimes.filter((slot) =>
+      isAllowedSuggestedSlot({
+        slot,
+        timezone: userTimezone,
+        busyPeriods: checkedBusyPeriods,
+        availabilityWindows: checkedWindows,
+        currentDate,
+        minimumNoticeMinutes: effectiveMinimumNoticeMinutes,
+      }),
+    ),
+  };
+
+  function skipIncompleteAvailability(
+    message = "Calendar availability check limit exceeded.",
+  ) {
+    analysis.error ??= message;
+    return { error: analysis.error };
+  }
+}
+
+function parseCalendarBoundary(value: string) {
+  const timestamp = value.trim();
+  // Check the written date before Date can roll February 30 into March.
+  const [datePart] = timestamp.split(/[T ]/i, 1);
+  if (!calendarDateSchema.safeParse(datePart).success) return null;
+
+  const date = new Date(timestamp);
+  return Number.isNaN(date.getTime()) ? null : date;
 }
 
 function isAllowedSuggestedSlot({
