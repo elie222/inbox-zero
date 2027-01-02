@@ -942,6 +942,78 @@ describe("getFilableAttachments", () => {
 
     const message = getMockParsedMessage({
       attachments: [documentAttachment, inlineImage],
+      textHtml: '<p>Thanks</p><img src="cid:signature-logo">',
+    });
+
+    expect(getFilableAttachments(message)).toEqual([documentAttachment]);
+  });
+
+  it("excludes body-referenced inline images of any image type", () => {
+    const inlineSvg = {
+      ...createAttachment({
+        attachmentId: "attachment-1",
+        filename: "logo.svg",
+        mimeType: "image/svg+xml",
+      }),
+      headers: {
+        "content-description": "",
+        "content-disposition": 'inline; filename="logo.svg"',
+        "content-id": "<logo-svg>",
+        "content-transfer-encoding": "base64",
+        "content-type": 'image/svg+xml; name="logo.svg"',
+      },
+    };
+
+    const message = getMockParsedMessage({
+      attachments: [inlineSvg],
+      textHtml: '<p>Hi</p><img src="cid:logo-svg">',
+    });
+
+    expect(getFilableAttachments(message)).toEqual([]);
+  });
+
+  it("keeps body-referenced inline documents", () => {
+    const documentAttachment = {
+      ...createAttachment({
+        attachmentId: "attachment-1",
+        filename: "statement.pdf",
+        mimeType: "application/pdf",
+      }),
+      headers: {
+        "content-description": "",
+        "content-disposition": 'inline; filename="statement.pdf"',
+        "content-id": "<doc1>",
+        "content-transfer-encoding": "base64",
+        "content-type": 'application/pdf; name="statement.pdf"',
+      },
+    };
+
+    const message = getMockParsedMessage({
+      attachments: [documentAttachment],
+      textHtml: '<p>Hi</p><img src="cid:doc1">',
+    });
+
+    expect(getFilableAttachments(message)).toEqual([documentAttachment]);
+  });
+
+  it("keeps inline-disposition documents without a Content-ID", () => {
+    const documentAttachment = {
+      ...createAttachment({
+        attachmentId: "attachment-1",
+        filename: "invoice.pdf",
+        mimeType: "application/pdf",
+      }),
+      headers: {
+        "content-description": "",
+        "content-disposition": 'inline; filename="invoice.pdf"',
+        "content-id": "",
+        "content-transfer-encoding": "base64",
+        "content-type": 'application/pdf; name="invoice.pdf"',
+      },
+    };
+
+    const message = getMockParsedMessage({
+      attachments: [documentAttachment],
     });
 
     expect(getFilableAttachments(message)).toEqual([documentAttachment]);

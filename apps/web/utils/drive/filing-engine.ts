@@ -6,6 +6,11 @@ import type { EmailAccountWithAI } from "@/utils/llms/types";
 import type { Logger } from "@/utils/logger";
 import { createDriveProviderWithRefresh } from "@/utils/drive/provider";
 import {
+  extractHtmlContentIds,
+  isEmbeddedInlineAttachment,
+} from "@/utils/attachments/inline";
+import { normalizeContentId } from "@inboxzero/mail-ui/inline-images";
+import {
   createAndSaveFilingFolder,
   type FolderPathParent,
   joinFolderPath,
@@ -400,14 +405,37 @@ export async function processAttachment({
  * itself rather than user documents.
  */
 export function getFilableAttachments(message: ParsedMessage): Attachment[] {
+  const htmlContentIds = message.textHtml
+    ? extractHtmlContentIds(message.textHtml)
+    : undefined;
+
   return (message.attachments || []).filter((attachment) => {
     const contentDispositionType = attachment.headers?.["content-disposition"]
       ?.split(";", 1)[0]
       ?.trim()
       .toLowerCase();
 
+    const inline = contentDispositionType === "inline";
+    const contentId = attachment.headers?.["content-id"];
+    // The reader lists body-referenced non-raster images (e.g. SVG) as
+    // downloadable, but they are still part of the message, not documents.
+    const normalizedContentId = normalizeContentId(contentId);
+    const referencedInBody =
+      inline &&
+      attachment.mimeType.toLowerCase().startsWith("image/") &&
+      !!normalizedContentId &&
+      !!htmlContentIds?.has(normalizedContentId);
+
     return (
-      contentDispositionType !== "inline" &&
+      !referencedInBody &&
+      !isEmbeddedInlineAttachment({
+        inline,
+        mimeType: attachment.mimeType,
+        contentId,
+        html: message.textHtml,
+        text: message.textPlain,
+        htmlContentIds,
+      }) &&
       !isCalendarInviteAttachment(attachment)
     );
   });
